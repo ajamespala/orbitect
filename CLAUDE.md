@@ -4,8 +4,8 @@
 
 Open-source Python toolkit for designing, optimizing and verifying spacecraft trajectories and missions anywhere inside the Moon's orbit: LEO, GEO and cislunar space, with three-body dynamics at the core. The name is undecided; `orbitect` is the placeholder package name until it's chosen.
 
-- Plan and decisions: `docs/brief.md` is the source of truth. `docs/roadmap.md` has the architecture, phases, gates and topic map.
-- Benchmark: my MS thesis, MOONSET. The optimal control engine is proven when open solvers reproduce its 264.7 m/s disposal result. The thesis has known errata, so check its equations and numbers before relying on them, and never copy its hand-derived adjoint equations.
+- Plan and decisions: `docs/brief.md` is the source of truth. `docs/roadmap.md` has the architecture, phases, gates and topic map. Both are public.
+- Benchmark: my MS thesis, MOONSET. The optimal control engine is proven when open solvers reproduce its 264.7 m/s disposal result; the problem and targets are in the brief. The thesis PDF is not in the repo. It has known errata, so check its equations and numbers before relying on them, and never copy its hand-derived adjoint equations.
 
 ## Owner
 
@@ -31,7 +31,7 @@ James Pala (GitHub: ajamespala). MS Astronautical Engineering, CS undergrad, the
 - Validate against known answers: JPL's Three-Body Periodic Orbits catalog, analytic limits, thesis numbers.
 - Stack: Python 3.12+ (NumPy 2.5 requires it), NumPy and SciPy; CasADi with IPOPT from Phase 2; JAX later. No proprietary dependencies. GMAT is allowed only as an optional engine and cross-check.
 - Code style: ruff for format and lint, type hints on public functions, docstrings that state units.
-- User-facing design: easy on top, serious underneath. Sensible defaults, results in delta-v (m/s), days and kg, and a clean, uncluttered visual front end that grows from Phase 2 on.
+- User-facing design: easy on top, serious underneath. Design the interface for someone who is not an astrodynamicist: sensible defaults, plain-language labels, results in delta-v (m/s), days and kg, a plain pass or fail on every check, and a clean, uncluttered visual front end that grows from Phase 2 on.
 
 ## Commands
 
