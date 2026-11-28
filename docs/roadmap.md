@@ -1,0 +1,254 @@
+# Roadmap
+
+Architecture, phases, gates and the topic map. Decisions and status live in the [project brief](brief.md). The name is a placeholder.
+
+## Principles
+
+Every module follows five rules:
+
+- **One model, many solvers.** Dynamics are written once and shared by the propagator, every solver and every check, so a solver comparison is never secretly a model comparison.
+- **Verify before you trust.** Every solution ships with a feasibility report and, for optimal control, an automatic Pontryagin report. Adjoint equations come from the code, never derived by hand.
+- **Mass-agnostic first, mass-aware on demand.** Acceleration and delta-v for early trades; thrust, Isp and mass flow when the vehicle matters.
+- **Cislunar first, not cislunar only.** Two-body, J2 and Lambert sit beside the CR3BP, so LEO and GEO work uses the same tools.
+- **Benchmarks are the backlog.** A solver or feature earns its place by scoring on a shared problem set with published numbers.
+
+## Architecture
+
+Six layers, each using only the ones below it, with one verification layer that checks all of them.
+
+![Architecture: six layers plus verification](images/architecture.png)
+
+**The one interface that matters:** every dynamics model provides a numeric right-hand side, its Jacobian and a symbolic right-hand side. The propagator, every solver and the Pontryagin checker share one set of equations, and adjoints come from the Jacobian rather than by hand.
+
+**Stack:** Python 3.12+, NumPy and SciPy for models and propagation; CasADi with IPOPT for optimization from Phase 2; JAX for automatic differentiation and neural features later; spiceypy for real ephemerides in Phase 5; heyoka for high-order Taylor integration if DOP853 is not enough.
+
+**Package layout** (grows phase by phase):
+
+```
+src/orbitect/
+  core/        systems, units, frames, time scales
+  models/      cr3bp, two_body, j2, bcr4bp, ephemeris, thrust
+  propagate/   integrators, events, stm
+  orbits/      catalog, correct, continuation, manifolds, poincare
+  optimize/    problem, transcriptions, nlp, global, learn
+  verify/      propagation, feasibility, pontryagin, benchmarks
+  apps/        trade, two_mode, disposal, coverage, web front end
+tests/  docs/  examples/  benchmarks/
+```
+
+## Phase specs
+
+Each phase lists what it builds and the gates that close it. Hours are estimates for focused work; roughly 550 in total.
+
+### Phase 0 · Foundations (~6 h, done)
+
+Set the conventions everything else inherits.
+
+- Repo, Apache-2.0 license, pyproject.toml, pytest, GitHub Actions CI, ruff and mypy.
+
+- Docs site (Sphinx with MyST Markdown and Furo) with an API reference and worked examples.
+
+- Conventions: nondimensional units inside, km, s and kg at the API edge; every state names its frame (rotating or inertial).
+
+- [x] CI runs the test suite on every push
+
+- [ ] Docs site builds and publishes
+
+### Phase 1 · Core dynamics and validation (~25 h, next)
+
+A trustworthy propagator and orbit library, validated against JPL's catalog.
+
+- Models: CR3BP with analytic Jacobian; two-body; two-body plus J2.
+
+- Propagation: DOP853 with tuned defaults, events, state transition matrix.
+
+- Orbits: JPL catalog loader, symmetric differential corrector, Lagrange points, Jacobi constant, zero-velocity curves.
+
+- Verification: reversibility, Jacobi drift, periodicity, monodromy stability index.
+
+- Traditional orbits: Kepler propagation, element conversions, Lambert solver.
+
+- [ ] All 7 thesis validation orbits reproduce JPL's Jacobi constant and stability index
+
+- [ ] Corrector recovers each symmetric orbit from 7-digit seeds in 2 to 3 iterations
+
+- [ ] Two-body and J2 models pass energy and angular-momentum checks
+
+- [ ] Lambert solver matches a published test case
+
+### Phase 2 · Optimal control engine and MOONSET re-solve (~40 h)
+
+One way to pose a problem, several ways to solve it, and a report that says whether to trust the answer.
+
+- Problem spec: phases, dynamics, bounded controls, path constraints such as keepout spheres, boundary conditions, free final time.
+
+- Costs: per-axis L1 (as in MOONSET), Δv, minimum time; mass-agnostic acceleration control.
+
+- Solvers: burn-then-coast shooting to find starting guesses; Hermite–Simpson direct collocation on CasADi and IPOPT, with nodes packed into the burn arcs.
+
+- Feasibility report: re-propagate the control, state errors, constraint margins, in the format of the thesis's Table 3.2.
+
+- First visual front end: a 3D Earth-Moon view where you pick a start orbit and a destination and watch the trajectory appear, with a plain results panel (delta-v in m/s, propellant in kg, time in days, and a pass or fail verification badge).
+
+- [ ] MOONSET Part 1 re-solved within 5% of 264.7 m/s with every constraint met
+
+- [ ] Re-propagated position error at or below the thesis's 51 km average
+
+- [ ] Part 2 corridor-closing case re-solved (thesis: 283.7 m/s)
+
+### Phase 3 · Pontryagin checks, pseudospectral methods and mass (~60 h)
+
+The DIDO-like capability, open and checkable, plus real propulsion.
+
+- Costate estimates from solver multipliers (covector mapping); adjoint equations from the model's own Jacobian.
+
+- Automatic Pontryagin report: Hamiltonian value and evolution, minimization condition, switching functions, complementarity, transversality.
+
+- Transcriptions: Legendre–Gauss–Lobatto and Radau pseudospectral, then Birkhoff.
+
+- Indirect shooting with smoothing and homotopy (energy-optimal to fuel-optimal).
+
+- Thrust and mass: impulsive, finite burn, bang-bang, throttled; thrust, Isp and mass flow; power-limited electric propulsion.
+
+- [ ] Three transcriptions agree on MOONSET to within 1%
+
+- [ ] Every Pontryagin check rated Good on MOONSET Part 1
+
+- [ ] Mass-changing MOONSET solved (DIDO would not converge on it in the thesis)
+
+- [ ] Paper draft: MOONSET re-solved and verified with open tools, aimed at the 2027 Astrodynamics Specialist Conference
+
+### Phase 4 · Orbit families and dynamical structures (~60 h)
+
+The geometry of three-body space that cheap trajectories ride.
+
+- Continuation: natural-parameter and pseudo-arclength; multiple shooting; a family atlas (halo to NRHO, DRO, Lyapunov, butterfly, resonant).
+
+- Stability along families: Floquet multipliers and bifurcation points.
+
+- Invariant manifolds of periodic orbits, Poincaré sections, heteroclinic connections.
+
+- Zero-velocity surfaces and Hill regions in 3D.
+
+- [ ] Southern L2 halo family continued into the NRHOs, matching JPL members along the way
+
+- [ ] The point where the butterfly family branches off the halo family located
+
+- [ ] A zero-Δv L1-to-L2 Lyapunov connection found on a Poincaré section
+
+### Phase 5 · Higher-fidelity models (~70 h)
+
+Carry designs from the CR3BP into the real Sun–Earth–Moon system.
+
+- Bicircular restricted four-body problem (adds the Sun); full ephemeris n-body from JPL's DE440 via SPICE.
+
+- Lunar gravity harmonics, solar radiation pressure, regularized integration for close approaches.
+
+- Time scales: UTC, TT, TDB, and lunar time once NASA's Coordinated Lunar Time strategy (due by Dec 31, 2026) is public.
+
+- Model continuation from CR3BP to four-body to ephemeris by multiple shooting.
+
+- Cross-validation against NASA's GMAT.
+
+- [ ] A 9:2 NRHO converged in the ephemeris model over a multi-year span
+
+- [ ] MOONSET disposal re-checked with the Sun: does the closed L2 corridor stay closed?
+
+- [ ] One propagation matches GMAT to within 1 km after 30 days
+
+### Phase 6 · Mission design applications (~80 h)
+
+The tools people actually use, built on Phases 1 to 5.
+
+- Trade calculator: departure, transfer options, insertion, station-keeping and disposal, in Δv and kg.
+
+- Two-mode trajectory optimizer: chemical and electric thrust sharing one propellant and one power budget.
+
+- Disposal planner: MOONSET generalized to any starting orbit and thrust level.
+
+- Station-keeping Monte Carlo using x-axis crossing control.
+
+- Traditional: porkchop plots, Hohmann and bi-elliptic transfers, low-thrust spirals (Edelbaum, Q-law).
+
+- [ ] Each app has a README, a worked example and a published notebook
+
+- [ ] Trade calculator reproduces a published NRHO transfer and maintenance cost
+
+### Phase 7 · Global search, robustness and learning (~80 h)
+
+Find better answers than local solvers do, and test new ideas fairly.
+
+- Benchmark suite with published scores: MOONSET variants, classic transfers, low-thrust spirals.
+
+- Global search: multi-start, monotonic basin hopping, evolutionary hybrids.
+
+- More local methods: differential dynamic programming, sequential convex programming.
+
+- Robust design: uncertainty, missed-thrust events, high-order state transition tensors.
+
+- Learning: neural-network warm starts, surrogate models for fast trades, reinforcement-learning guidance experiments.
+
+- A custom solver: a research track, judged only by the benchmark board.
+
+- [ ] MOONSET global search finds a lower Δv than the local answer, or shows there is none nearby
+
+- [ ] Neural warm starts cut solve time across a family of problems, measured on the benchmark
+
+### Phase 8 · Navigation and space domain awareness (~70 h)
+
+Know where things are, and how well.
+
+- Orbit determination: batch least squares, extended and unscented Kalman filters, covariance propagation.
+
+- Tracking coverage and custody tool: sensors, visibility, uncertainty growth between sightings.
+
+- Lunar navigation coverage and DOP; horizon-based optical navigation.
+
+
+- [ ] Reproduces the published Artemis I ground-network coverage gap
+
+- [ ] A filter converges on a simulated NRHO tracking pass
+
+### Phase 9 · Product and v1.0 (~60 h)
+
+Make it usable by people who will never read the code.
+
+- Web app for trades, a stable Python API, versioned docs.
+
+- Papers and talks drawn from Phases 3, 4 and 7.
+
+- [ ] v1.0 published on PyPI
+
+- [ ] At least one peer-reviewed paper submitted
+
+## Advanced topics map
+
+Each topic lands in the first phase that has the tools it depends on. Manifolds, for example, wait for Phase 4 because they need the corrector, the STM and continuation.
+
+| Topic                                       | What it is                                                                                      | Phase | Why it matters here                                                             |
+|---------------------------------------------|-------------------------------------------------------------------------------------------------|-------|---------------------------------------------------------------------------------|
+| Zero-velocity surfaces and Hill regions     | Energy boundaries a coasting spacecraft cannot cross                                            | 1, 4  | The physics behind closing the L2 corridor in MOONSET                             |
+| Lambert's problem and porkchop plots        | Two-point transfers in two-body dynamics                                                        | 1, 6  | The baseline tool for traditional orbits                                        |
+| Direct collocation                          | Turning a trajectory into one large nonlinear program                                           | 2     | The engine inside most modern trajectory optimizers                             |
+| Pseudospectral and Birkhoff methods         | Polynomial transcriptions with built-in costate estimates                                       | 3     | The open replacement for DIDO                                                   |
+| Pontryagin's principle and covector mapping | Optimality conditions, and how solver multipliers become costates                               | 3     | Automatic evidence that an answer is extremal                                   |
+| Primer vector theory                        | Lawden's conditions for when and where impulsive burns are optimal                              | 3     | Says when to add, move or drop a burn                                           |
+| Indirect methods with homotopy              | Solving the Pontryagin boundary-value problem, easing from smooth to bang-bang                  | 3     | Exact burn-coast structure; a cross-check on direct answers                     |
+| Floquet theory and bifurcations             | Stability of periodic orbits and where families branch                                          | 4     | NRHOs and butterflies branch off the halo family                                |
+| Continuation methods                        | Marching a solution along a parameter such as energy or thrust                                  | 4     | Builds orbit families and rescues hard solves                                   |
+| Invariant manifolds                         | Tubes of trajectories flowing toward or away from an unstable orbit                             | 4     | Near-free transfers; transit through the L2 corridor happens inside these tubes |
+| Poincaré maps and heteroclinic connections  | Sections that turn flows into points; where manifolds intersect                                 | 4     | Finds zero-Δv transfers between orbits                                          |
+| Resonant orbits and lunar flybys            | Orbits commensurate with the Moon; gravity assists                                              | 4, 6  | Cheap energy changes and orbit tours                                            |
+| Quasi-periodic orbits and invariant tori    | Lissajous and quasi-halo motion on tori                                                         | 4, 5  | What periodic orbits become in real dynamics                                    |
+| Ballistic lunar transfers                   | Months-long transfers looping through Sun–Earth space                                           | 5, 6  | CAPSTONE-style arrivals for tens of m/s                                         |
+| Model continuation to ephemeris             | Carrying CR3BP solutions into real dynamics                                                     | 5     | Turns thesis-grade results into flight-grade ones                               |
+| Regularization                              | Coordinate changes (Levi-Civita, Kustaanheimo–Stiefel) that remove close-approach singularities | 5     | Accurate low perilune passes and flybys                                         |
+| Station-keeping control                     | x-axis crossing control and Floquet-mode targeting                                              | 6     | Real yearly costs of staying in an orbit                                        |
+| Low-thrust guidance laws                    | Edelbaum, Q-law and Lyapunov control                                                            | 6     | Fast guesses for spirals and the two-mode optimizer                             |
+| Differential dynamic programming            | Second-order sweeps along the trajectory                                                        | 7     | Long, many-revolution low-thrust problems                                       |
+| Sequential convex programming               | Repeated convex subproblems inside trust regions                                                | 7     | Fast and reliable; a path to onboard guidance                                   |
+| Robust and stochastic optimization          | Designing for navigation errors and missed thrust                                               | 7     | Electric-propulsion missions lose thrust in flight                              |
+| High-order state transition tensors         | Taylor expansions of the flow beyond the STM                                                    | 7, 8  | Nonlinear uncertainty propagation                                               |
+| Lagrangian coherent structures              | Ridges of maximum stretching (FTLE fields)                                                      | 7     | Transport barriers where manifolds blur in full ephemeris                       |
+| Scientific machine learning                 | Neural warm starts, surrogates, RL guidance, neural ODEs                                        | 7     | Speed, plus a research angle                                                    |
+| Koopman operator methods                    | Linear representations of nonlinear flows                                                       | 7+    | A research frontier for prediction and control                                  |

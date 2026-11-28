@@ -1,0 +1,46 @@
+# CLAUDE.md
+
+## Project
+
+Open-source Python toolkit for designing, optimizing and verifying spacecraft trajectories and missions anywhere inside the Moon's orbit: LEO, GEO and cislunar space, with three-body dynamics at the core. The name is undecided; use the placeholder package name `toolkit` until it's chosen.
+
+- Plan and decisions: `docs/brief.md` is the source of truth. `docs/roadmap.md` has the architecture, phases, gates and topic map.
+- Benchmark: my MS thesis, MOONSET. The optimal control engine is proven when open solvers reproduce its 264.7 m/s disposal result. The brief lists known thesis errata; never copy the thesis's hand-derived adjoint equations.
+
+## Owner
+
+James Pala (GitHub: ajamespala). MS Astronautical Engineering, CS undergrad, thesis on optimal control in the CR3BP. Technically fluent but rusty in places, so refresh the fundamentals before building on them.
+
+- The repo is public. Keep personal background, career plans and anything about my day job out of it: files, commits, issues and pull requests. That material lives in my private Claude Docs brief, not here.
+
+## How we work
+
+- Learn, then build. Before a new concept, give a short, rigorous explainer (equations, intuition, pitfalls, one key reference) and wait for my go-ahead before large changes.
+- Build from scratch, in small steps. Every change ships with tests. Run them and show the results before saying anything works.
+- Explain the design before writing code. When I ask to write a piece myself, give me the interface and the tests, not the implementation.
+- Flag errors in my reasoning or my thesis plainly. When there's a choice, give a recommendation.
+- First principles: break design choices down to physics, cost and the real requirement before copying what others do. Question each requirement, delete what isn't needed, simplify, and only then optimize or automate.
+- End each session with what changed, what's next and any decision I need to make. When a decision is made, propose the edit to `docs/brief.md` and ask before committing it.
+- Keep personal study out of the repo: no quiz questions, answers or study notes in files, commits or pull requests.
+
+## Engineering rules
+
+- One dynamics model, shared by the propagator, every solver and every check.
+- Jacobians and adjoints come from code (analytic or autodiff) and are tested against finite differences. Never hand-derive and paste them.
+- Nondimensional units internally, using JPL's Earth-Moon values so catalog orbits load directly: mu = 1.215058560962404e-2, LU = 389703.264829278 km, TU = 382981.289129055 s. Use km, s and kg at the API edge. Every state names its frame (rotating or inertial).
+- Validate against known answers: JPL's Three-Body Periodic Orbits catalog, analytic limits, thesis numbers.
+- Stack: Python 3.11+, NumPy and SciPy; CasADi with IPOPT from Phase 2; JAX later. No proprietary dependencies. GMAT is allowed only as an optional engine and cross-check.
+- Code style: ruff for format and lint, type hints on public functions, docstrings that state units.
+- User-facing design: easy on top, serious underneath. Sensible defaults, results in delta-v (m/s), days and kg, and a clean, uncluttered visual front end that grows from Phase 2 on.
+
+## Commands
+
+Fill these in during Phase 0.
+
+- Install: `pip install -e ".[dev]"`
+- Test: `pytest`
+- Lint: `ruff check . && ruff format --check .`
+
+## Writing
+
+Public text (README, docs, posts): concise, natural prose with no em dashes.

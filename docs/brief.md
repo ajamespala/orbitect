@@ -1,0 +1,73 @@
+# Project brief
+
+The source of truth for what this project is, the decisions behind it and where it stands. Architecture and phase details are in the [roadmap](roadmap.md). As of Nov 28, 2026.
+
+## Mission
+
+An open-source, user-friendly toolkit for designing, optimizing and verifying spacecraft trajectories and missions anywhere inside the Moon's orbit: LEO, GEO and cislunar space, with three-body dynamics at the core. It covers every kind of propulsion and spacecraft, with delta-v-only and full mass budgets, and adds mission analysis and design tools on top.
+
+## Who it's for
+
+- **Mission designers at small companies** who can't afford STK or FreeFlyer and need fast, trustworthy trades in kg and days.
+- **People who aren't astrodynamicists:** program managers, students and engineers from other fields who need an answer they can trust without learning the theory first.
+- **Students and researchers** who want an open, checkable three-body tool.
+
+## Guiding principles
+
+- **Usable by non-specialists.** Pick where you start and where you want to go; get delta-v in m/s, propellant in kg and time in days. Sensible defaults everywhere, plain-language labels, advanced settings hidden until wanted.
+- **Clean, visual interface.** An uncluttered interactive 3D Earth-Moon view with a simple results panel. The front end grows alongside the engine from Phase 2, not left to the end.
+- **Answers you can trust.** Every result says whether it passed its checks (feasibility, propagation, optimality) in plain words, with the details one click away.
+- **Own engine, GMAT as a cross-check.** Propagation and models are built here; NASA's GMAT is an optional flight-proven engine and side-by-side comparison, so differences point to bugs.
+- **The gap to fill.** STK/Astrogator is powerful but expensive; GMAT is free and flight-proven but hard to use and has no optimality checks.
+
+## Benchmark: MOONSET
+
+The optimal control engine is proven when open solvers reproduce the MOONSET result: a minimum-propellant disposal from a southern L2 halo orbit (Gateway-like) out through the L2 corridor.
+
+- **Start:** southern L2 halo, JPL catalog state x0 = 1.0175, z0 = -0.1788, vy0 = -0.0932 (nondimensional), period 6.4328 days, Jacobi constant 3.0512.
+- **Vehicle:** 1 N on 1,000 kg (a_max = 0.001 m/s^2), mass-agnostic acceleration control, per-axis L1 cost.
+- **Constraints:** 62,112 km lunar keepout sphere; final radius at least 1.5e6 km; free final time and free departure point on the orbit.
+- **Targets:** 264.7 m/s (single burn near apolune, about 45 days out). Closing the corridor with a final Jacobi constraint: 283.7 m/s. A two-body escape-velocity endpoint: about 780 m/s.
+- **Known issues:** the published hand-derived adjoint equations contain errors. Never copy them; adjoints come from the model's Jacobian in code.
+
+## Stages (about 550 hours)
+
+0. **Foundations (~6 h, done):** repo, CI, docs site, unit and frame conventions.
+1. **Core dynamics and validation (~25 h, next):** CR3BP, two-body, J2, propagator with STM, JPL catalog, differential corrector, Lambert.
+2. **Optimal control engine (~40 h):** problem spec, shooting, direct collocation on CasADi/IPOPT, feasibility reports, MOONSET re-solve within 5 percent; first visual front end.
+3. **Pontryagin checks and pseudospectral (~60 h):** costates from multipliers, automatic Pontryagin report, LGL/Radau/Birkhoff, indirect with homotopy, thrust and mass.
+4. **Orbit families and structures (~60 h):** continuation, bifurcations, invariant manifolds, Poincaré maps, heteroclinic connections, Hill regions.
+5. **Higher fidelity (~70 h):** bicircular four-body, SPICE ephemeris n-body, lunar gravity, SRP, time scales including lunar time, GMAT cross-check.
+6. **Mission design apps (~80 h):** trade calculator, two-mode optimizer, disposal planner, station-keeping Monte Carlo, porkchops and low-thrust spirals.
+7. **Global search, robustness, learning (~80 h):** benchmark suite, basin hopping, DDP, SCP, robust design, neural warm starts, a custom solver.
+8. **Navigation and awareness (~70 h):** orbit determination, filters, tracking coverage, lunar DOP, optical navigation.
+9. **Product and v1.0 (~60 h):** polished web app, stable API, PyPI release, papers.
+
+## Features
+
+- Dynamics: CR3BP, two-body, J2, bicircular four-body, full ephemeris n-body, lunar harmonics, SRP.
+- Verification on everything: reversibility, Jacobi drift, periodicity, feasibility re-propagation, automatic Pontryagin checks, mesh convergence, benchmarks.
+- Thrust: impulsive, finite burn, bang-bang, throttled, electric with power limits; delta-v mass-agnostic and mass-changing.
+- Solvers: shooting, collocation, pseudospectral, Birkhoff, indirect, global search, DDP, SCP, neural warm starts, a custom solver.
+- Advanced n-body: manifolds, Poincaré maps, resonant orbits and flybys, quasi-periodic tori, ballistic lunar transfers, regularization, Lagrangian coherent structures.
+
+## Decisions
+
+- Re-solve MOONSET with open-source solvers so everything is public and independently checkable.
+- Stack: Python 3.12+ (NumPy 2.5 requires it), NumPy and SciPy core, CasADi and IPOPT for optimization, JAX later, spiceypy for ephemerides.
+- One dynamics model shared by propagator, solvers and checks; Jacobians and adjoints from code, tested against finite differences.
+- Nondimensional units inside (JPL's Earth-Moon values), km, s and kg at the API edge; every state names its frame. Plain floats with explicit conversions, no units library in the numerics.
+- Mass-agnostic acceleration first, mass-changing thrust on demand. Cislunar first, but traditional orbits supported.
+- License: Apache-2.0, for its patent grant.
+- Public repo; docs (Sphinx with MyST Markdown and Furo) publish to GitHub Pages from main.
+- GMAT is called through its Python interface as an optional engine and cross-check, never forked.
+- `orbitect` is a placeholder name until the final one is chosen.
+
+## Open decisions
+
+- Final name.
+- Front-end technology for the Phase 2 visual interface.
+
+## Status
+
+Phase 0 is done: package skeleton, Earth-Moon system and unit conversions, frame-tagged states with rotating-inertial transforms, a Sphinx docs site with a conventions page, and CI (ruff, mypy strict, pytest on Python 3.12 to 3.14 plus macOS, docs build). An earlier prototype matched all seven thesis validation orbits to JPL's Jacobi constant within 3e-15 and its stability index to five decimals; those results are targets for the Phase 1 rebuild.
