@@ -1,1 +1,46 @@
-# orbitect
+# Orbitect
+
+An open-source Python toolkit for designing, optimizing and verifying spacecraft
+trajectories anywhere inside the Moon's orbit: LEO, GEO and cislunar space, with
+three-body dynamics at the core. The name is a placeholder.
+
+**Status:** Phase 0, foundations. Units, frames and project conventions are in
+place; dynamics, propagation and optimization come next. Nothing here is ready for
+use yet.
+
+## What's here
+
+- `orbitect.core.systems`: the CR3BP mass ratio and characteristic units, with
+  Earth-Moon values from JPL's Three-Body Periodic Orbits catalog.
+- `orbitect.core.units`: conversions between km, s and nondimensional units.
+- `orbitect.core.frames`: frame-tagged states and rotating-inertial transforms.
+
+```python
+from orbitect.core.frames import Frame, State
+
+s = State.from_dimensional(
+    r_km=[3.965212e5, 0.0, -6.967025e4],
+    v_kms=[0.0, -9.481664e-2, 0.0],
+    t_s=0.0,
+    frame=Frame.ROTATING,
+)
+s.to_frame(Frame.INERTIAL)
+```
+
+## Development
+
+Requires Python 3.12 or newer.
+
+```sh
+pip install -e ".[dev,docs]"
+pytest
+ruff check . && ruff format --check . && mypy
+sphinx-build -W -b html docs docs/_build/html
+```
+
+The conventions every module follows (units, frames, numerics) are in
+[docs/conventions.md](docs/conventions.md).
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

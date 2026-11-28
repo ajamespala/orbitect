@@ -2,7 +2,7 @@
 
 ## Project
 
-Open-source Python toolkit for designing, optimizing and verifying spacecraft trajectories and missions anywhere inside the Moon's orbit: LEO, GEO and cislunar space, with three-body dynamics at the core. The name is undecided; use the placeholder package name `toolkit` until it's chosen.
+Open-source Python toolkit for designing, optimizing and verifying spacecraft trajectories and missions anywhere inside the Moon's orbit: LEO, GEO and cislunar space, with three-body dynamics at the core. The name is undecided; `orbitect` is the placeholder package name until it's chosen.
 
 - Plan and decisions: `docs/brief.md` is the source of truth. `docs/roadmap.md` has the architecture, phases, gates and topic map.
 - Benchmark: my MS thesis, MOONSET. The optimal control engine is proven when open solvers reproduce its 264.7 m/s disposal result. The brief lists known thesis errata; never copy the thesis's hand-derived adjoint equations.
@@ -29,17 +29,16 @@ James Pala (GitHub: ajamespala). MS Astronautical Engineering, CS undergrad, the
 - Jacobians and adjoints come from code (analytic or autodiff) and are tested against finite differences. Never hand-derive and paste them.
 - Nondimensional units internally, using JPL's Earth-Moon values so catalog orbits load directly: mu = 1.215058560962404e-2, LU = 389703.264829278 km, TU = 382981.289129055 s. Use km, s and kg at the API edge. Every state names its frame (rotating or inertial).
 - Validate against known answers: JPL's Three-Body Periodic Orbits catalog, analytic limits, thesis numbers.
-- Stack: Python 3.11+, NumPy and SciPy; CasADi with IPOPT from Phase 2; JAX later. No proprietary dependencies. GMAT is allowed only as an optional engine and cross-check.
+- Stack: Python 3.12+ (NumPy 2.5 requires it), NumPy and SciPy; CasADi with IPOPT from Phase 2; JAX later. No proprietary dependencies. GMAT is allowed only as an optional engine and cross-check.
 - Code style: ruff for format and lint, type hints on public functions, docstrings that state units.
 - User-facing design: easy on top, serious underneath. Sensible defaults, results in delta-v (m/s), days and kg, and a clean, uncluttered visual front end that grows from Phase 2 on.
 
 ## Commands
 
-Fill these in during Phase 0.
-
-- Install: `pip install -e ".[dev]"`
+- Install: `pip install -e ".[dev,docs]"`
 - Test: `pytest`
-- Lint: `ruff check . && ruff format --check .`
+- Lint and types: `ruff check . && ruff format --check . && mypy`
+- Docs: `sphinx-build -W -b html docs docs/_build/html` (Sphinx, MyST Markdown, Furo)
 
 ## Writing
 
