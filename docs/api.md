@@ -17,3 +17,9 @@
 ```{eval-rst}
 .. automodule:: orbitect.core.frames
 ```
+
+## CR3BP model
+
+```{eval-rst}
+.. automodule:: orbitect.models.cr3bp
+```
