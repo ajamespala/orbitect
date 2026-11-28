@@ -54,12 +54,15 @@ def test_jacobi_drift_over_one_period(name: str) -> None:
 @pytest.mark.parametrize("name", ["butterfly_northern", "resonant_3_1"])
 def test_step_cap_improves_reversibility_on_close_approach_orbits(name: str) -> None:
     # Thesis section 2.5: capping the step at 0.001 improves reversibility on orbits
-    # with fast close approaches. Measured here: 30x (butterfly) and 80x (resonant).
+    # with fast close approaches. At these tolerances the uncapped error is already
+    # within a few hundred rounding errors, so the size of the gain depends on the
+    # machine: measured between 3.5x and 80x across Linux and macOS runners. The
+    # test asserts the direction and a bound, not the factor.
     orbit = ORBITS[name]
     free = vp.reversibility_error(CR, orbit.x0, orbit.period)
     capped = vp.reversibility_error(CR, orbit.x0, orbit.period, max_step=0.001)
-    assert capped < free / 5
-    assert capped < 1e-12
+    assert capped < free / 2
+    assert capped < 1e-11
 
 
 def test_stability_index_of_known_matrices() -> None:
