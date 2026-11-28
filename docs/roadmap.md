@@ -106,6 +106,8 @@ The DIDO-like capability, open and checkable, plus real propulsion.
 
 - Transcriptions: Legendre–Gauss–Lobatto and Radau pseudospectral, then Birkhoff.
 
+- Scaling to many nodes: Birkhoff for well-conditioned solves with thousands of points; multi-segment (hp) meshes with error-driven refinement that adds points where the solution needs them and places segment breaks at detected thrust switches.
+
 - Indirect shooting with smoothing and homotopy (energy-optimal to fuel-optimal).
 
 - Thrust and mass: impulsive, finite burn, bang-bang, throttled; thrust, Isp and mass flow; power-limited electric propulsion.
@@ -169,6 +171,8 @@ The tools people actually use, built on Phases 1 to 5.
 - Station-keeping Monte Carlo using x-axis crossing control.
 
 - Traditional: porkchop plots, Hohmann and bi-elliptic transfers, low-thrust spirals (Edelbaum, Q-law).
+
+- Many-revolution low-thrust transfers: modified equinoctial elements with an angle as the independent variable, seeded by Edelbaum or Q-law guesses, so months-long continuous burns stay tractable.
 
 - [ ] Each app has a README, a worked example and a published notebook
 
