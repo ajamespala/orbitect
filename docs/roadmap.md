@@ -106,6 +106,8 @@ The DIDO-like capability, open and checkable, plus real propulsion.
 
 - Transcriptions: Legendre–Gauss–Lobatto and Radau pseudospectral, then Birkhoff.
 
+- Scaling to many nodes: Birkhoff for well-conditioned solves with thousands of points; multi-segment (hp) meshes with error-driven refinement that adds points where the solution needs them and places segment breaks at detected thrust switches.
+
 - Indirect shooting with smoothing and homotopy (energy-optimal to fuel-optimal).
 
 - Thrust and mass: impulsive, finite burn, bang-bang, throttled; thrust, Isp and mass flow; power-limited electric propulsion.
@@ -170,6 +172,8 @@ The tools people actually use, built on Phases 1 to 5.
 
 - Traditional: porkchop plots, Hohmann and bi-elliptic transfers, low-thrust spirals (Edelbaum, Q-law).
 
+- Many-revolution low-thrust transfers: modified equinoctial elements with an angle as the independent variable, seeded by Edelbaum or Q-law guesses, so months-long continuous burns stay tractable.
+
 - [ ] Each app has a README, a worked example and a published notebook
 
 - [ ] Trade calculator reproduces a published NRHO transfer and maintenance cost
@@ -187,6 +191,8 @@ Find better answers than local solvers do, and test new ideas fairly.
 - Robust design: uncertainty, missed-thrust events, high-order state transition tensors.
 
 - Learning: neural-network warm starts, surrogate models for fast trades, reinforcement-learning guidance experiments.
+
+- Learned trajectory finder: a model trained on the solver's own verified solutions that proposes candidate trajectories for a new start, destination and thrust level. Every candidate is then refined and checked by the optimizer, so learning speeds up the search without replacing verification.
 
 - A custom solver: a research track, judged only by the benchmark board.
 
