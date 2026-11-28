@@ -35,3 +35,15 @@
 ```{eval-rst}
 .. automodule:: orbitect.propagate.propagator
 ```
+
+## Orbit catalog
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.catalog
+```
+
+## Propagation checks
+
+```{eval-rst}
+.. automodule:: orbitect.verify.propagation
+```
