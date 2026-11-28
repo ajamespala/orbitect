@@ -4,7 +4,13 @@ import pytest
 from orbitect.core.frames import Frame
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
-from orbitect.orbits.catalog import jpl_lagrange_points, load_orbit, validation_orbits
+from orbitect.orbits.catalog import (
+    VALIDATION_ORBITS,
+    jpl_lagrange_points,
+    list_orbits,
+    load_orbit,
+    validation_orbits,
+)
 
 from tolerances import EPS
 
@@ -24,10 +30,20 @@ THESIS_PERIOD_DAYS = dict(
 )
 
 
-def test_all_seven_orbits_load() -> None:
-    orbits = validation_orbits()
-    assert sorted(orbits) == sorted(NAMES)
-    for name, orbit in orbits.items():
+def test_validation_set_is_the_seven_thesis_orbits() -> None:
+    assert sorted(validation_orbits()) == sorted(NAMES) == sorted(VALIDATION_ORBITS)
+
+
+def test_every_listed_orbit_loads_with_a_description() -> None:
+    listing = list_orbits()
+    assert set(NAMES) < set(listing)
+    assert {"nrho_9_2_l2_southern", "nrho_4_1_l2_southern"} <= set(listing)
+    for name, description in listing.items():
+        orbit = load_orbit(name)
+        # Plain-language sentence a non-specialist can read.
+        assert description == orbit.description
+        assert 30 < len(description) < 250
+        assert description.endswith(".")
         assert orbit.name == name
         assert orbit.system is EARTH_MOON
         assert orbit.x0.shape == (6,)
@@ -57,9 +73,11 @@ def test_orbit_state_is_tagged_and_read_only() -> None:
     assert orbit.state.t == 0.0
     with pytest.raises(ValueError):
         orbit.x0[0] = 0.0
-    # The returned dict is a copy; changing it does not affect the catalog.
+    # The returned dicts are copies; changing them does not affect the catalog.
     validation_orbits().clear()
+    list_orbits().clear()
     assert len(validation_orbits()) == 7
+    assert len(list_orbits()) >= 9
 
 
 def test_unknown_orbit_lists_the_choices() -> None:
@@ -71,3 +89,14 @@ def test_lagrange_points_match_jpl() -> None:
     # JPL publishes 15 significant digits.
     ours = CR3BP(EARTH_MOON.mu).lagrange_points()
     np.testing.assert_allclose(ours, jpl_lagrange_points(), rtol=0, atol=64 * EPS)
+
+
+def test_nrho_presets_have_the_intended_periods() -> None:
+    # 9:2 and 4:1 with the 29.530588-day synodic month; the catalog is discrete, so
+    # the closest member is within 0.05 percent.
+    np.testing.assert_allclose(
+        load_orbit("nrho_9_2_l2_southern").period_days, 29.530588 * 2 / 9, rtol=5e-4
+    )
+    np.testing.assert_allclose(
+        load_orbit("nrho_4_1_l2_southern").period_days, 29.530588 / 4, rtol=5e-4
+    )
