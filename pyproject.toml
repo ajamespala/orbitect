@@ -50,6 +50,7 @@ packages = ["src/orbitect"]
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 markers = [
     "slow: long-running tests, deselect with -m 'not slow'",
@@ -65,10 +66,14 @@ select = ["E", "W", "F", "I", "B", "UP", "N", "NPY", "SIM", "RUF", "D"]
 ignore = [
     "D105",  # magic methods need no docstring
     "D107",  # __init__ documented on the class
-    "N803",  # physics names like LU_km are clearer than lu_km
+    "N802",  # physics names like VU_kms are clearer than vu_kms
+    "N803",
     "N806",
     "N815",
 ]
+
+[tool.ruff.lint.isort]
+known-local-folder = ["tolerances"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"
