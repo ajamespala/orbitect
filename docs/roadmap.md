@@ -192,6 +192,8 @@ Find better answers than local solvers do, and test new ideas fairly.
 
 - Learning: neural-network warm starts, surrogate models for fast trades, reinforcement-learning guidance experiments.
 
+- Learned trajectory finder: a model trained on the solver's own verified solutions that proposes candidate trajectories for a new start, destination and thrust level. Every candidate is then refined and checked by the optimizer, so learning speeds up the search without replacing verification.
+
 - A custom solver: a research track, judged only by the benchmark board.
 
 - [ ] MOONSET global search finds a lower Δv than the local answer, or shows there is none nearby

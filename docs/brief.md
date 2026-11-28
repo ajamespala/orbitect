@@ -48,12 +48,13 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 - Dynamics: CR3BP, two-body, J2, bicircular four-body, full ephemeris n-body, lunar harmonics, SRP.
 - Verification on everything: reversibility, Jacobi drift, periodicity, feasibility re-propagation, automatic Pontryagin checks, mesh convergence, benchmarks.
 - Thrust: impulsive, finite burn, bang-bang, throttled, electric with power limits; delta-v mass-agnostic and mass-changing.
-- Solvers: shooting, collocation, pseudospectral, Birkhoff, indirect, global search, DDP, SCP, neural warm starts, a custom solver.
+- Solvers: shooting, collocation, pseudospectral, Birkhoff, indirect, global search, DDP, SCP, neural warm starts, a learned trajectory finder, a custom solver.
 - Advanced n-body: manifolds, Poincaré maps, resonant orbits and flybys, quasi-periodic tori, ballistic lunar transfers, regularization, Lagrangian coherent structures.
 
 ## Decisions
 
 - Re-solve MOONSET with open-source solvers so everything is public and independently checkable.
+- Solver approach: pseudospectral and Birkhoff transcriptions, covector mapping and the Pontryagin report are built in-house on the open IPOPT engine through CasADi. A custom engine is a later research track.
 - Stack: Python 3.12+ (NumPy 2.5 requires it), NumPy and SciPy core, CasADi and IPOPT for optimization, JAX later, spiceypy for ephemerides.
 - One dynamics model shared by propagator, solvers and checks; Jacobians and adjoints from code, tested against finite differences.
 - Nondimensional units inside (JPL's Earth-Moon values), km, s and kg at the API edge; every state names its frame. Plain floats with explicit conversions, no units library in the numerics.
