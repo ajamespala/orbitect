@@ -135,7 +135,7 @@ def test_appendix_a_halo_initial_state() -> None:
     x_nd = units.state_to_nd(x_km)
     np.testing.assert_allclose(units.state_to_dim(x_nd), x_km, rtol=THESIS_7SIG_RTOL)
     # Table 3.1's scaled state agrees with it only to about 4 digits, although it
-    # prints 5. (Its km column is wrong for x0, vy0 and vz0; see the brief's errata.)
+    # prints 5.
     np.testing.assert_allclose(x_nd[0], 1.0175, rtol=THESIS_TABLE31_RTOL)
     np.testing.assert_allclose(x_nd[2], -1.7880e-1, rtol=THESIS_TABLE31_RTOL)
     np.testing.assert_allclose(x_nd[4], -9.3200e-2, rtol=THESIS_TABLE31_RTOL)

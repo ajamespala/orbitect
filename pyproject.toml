@@ -42,6 +42,7 @@ docs = [
 ]
 
 [project.urls]
+Documentation = "https://ajamespala.github.io/orbitect/"
 Repository = "https://github.com/ajamespala/orbitect"
 
 [tool.hatch.build.targets.wheel]

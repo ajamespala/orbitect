@@ -38,6 +38,8 @@ ruff check . && ruff format --check . && mypy
 sphinx-build -W -b html docs docs/_build/html
 ```
 
+Documentation: <https://ajamespala.github.io/orbitect/>
+
 The conventions every module follows (units, frames, numerics) are in
 [docs/conventions.md](docs/conventions.md).
 

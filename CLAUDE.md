@@ -5,7 +5,7 @@
 Open-source Python toolkit for designing, optimizing and verifying spacecraft trajectories and missions anywhere inside the Moon's orbit: LEO, GEO and cislunar space, with three-body dynamics at the core. The name is undecided; `orbitect` is the placeholder package name until it's chosen.
 
 - Plan and decisions: `docs/brief.md` is the source of truth. `docs/roadmap.md` has the architecture, phases, gates and topic map.
-- Benchmark: my MS thesis, MOONSET. The optimal control engine is proven when open solvers reproduce its 264.7 m/s disposal result. The brief lists known thesis errata; never copy the thesis's hand-derived adjoint equations.
+- Benchmark: my MS thesis, MOONSET. The optimal control engine is proven when open solvers reproduce its 264.7 m/s disposal result. The thesis has known errata, so check its equations and numbers before relying on them, and never copy its hand-derived adjoint equations.
 
 ## Owner
 
