@@ -1,0 +1,18 @@
+"""Run the Python code blocks in the docs so examples cannot go stale."""
+
+import re
+from pathlib import Path
+
+import pytest
+
+DOCS = Path(__file__).resolve().parents[1] / "docs"
+PAGES = ["index.md", "../README.md"]
+BLOCK = re.compile(r"```python\n(.*?)```", re.DOTALL)
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_python_blocks_run(page: str) -> None:
+    blocks = BLOCK.findall((DOCS / page).read_text())
+    assert blocks, f"no python blocks in {page}"
+    for code in blocks:
+        exec(compile(code, f"{page}", "exec"), {})

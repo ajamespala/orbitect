@@ -1,0 +1,31 @@
+# Orbitect
+
+Orbitect is an open-source Python toolkit for designing, optimizing and verifying
+spacecraft trajectories anywhere inside the Moon's orbit, with three-body dynamics
+at the core. The name is a placeholder.
+
+The project is in Phase 0: units, frames and the conventions everything else builds
+on.
+
+## Quick start
+
+```python
+from orbitect.core.frames import Frame, State
+
+# Southern L2 halo initial state (JPL catalog), rotating frame, km and km/s.
+s = State.from_dimensional(
+    r_km=[3.965212e5, 0.0, -6.967025e4],
+    v_kms=[0.0, -9.481664e-2, 0.0],
+    t_s=0.0,
+    frame=Frame.ROTATING,
+)
+s.x  # nondimensional state
+s.to_frame(Frame.INERTIAL)  # same physical state, inertial frame
+```
+
+```{toctree}
+:maxdepth: 2
+
+conventions
+api
+```
