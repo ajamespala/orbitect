@@ -68,7 +68,7 @@ A trustworthy propagator and orbit library, validated against JPL's catalog.
 
 - Traditional orbits: Kepler propagation, element conversions, Lambert solver.
 
-- [ ] All 7 thesis validation orbits reproduce JPL's Jacobi constant and stability index
+- [x] All 7 thesis validation orbits reproduce JPL's Jacobi constant and stability index
 
 - [ ] Corrector recovers each symmetric orbit from 7-digit seeds in 2 to 3 iterations
 
