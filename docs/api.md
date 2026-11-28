@@ -23,3 +23,15 @@
 ```{eval-rst}
 .. automodule:: orbitect.models.cr3bp
 ```
+
+## Model interface
+
+```{eval-rst}
+.. automodule:: orbitect.models.base
+```
+
+## Propagation
+
+```{eval-rst}
+.. automodule:: orbitect.propagate.propagator
+```
