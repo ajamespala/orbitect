@@ -24,6 +24,7 @@ The equations are singular at the two primaries; no regularization is applied.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -31,6 +32,7 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.optimize import brentq
 
 __all__ = [
+    "CR3BP",
     "eom",
     "jacobi_constant",
     "jacobian",
@@ -239,3 +241,41 @@ def lagrange_points(mu: float) -> NDArray[np.float64]:
     points[3] = [0.5 - mu, math.sqrt(3.0) / 2.0, 0.0]
     points[4] = [0.5 - mu, -math.sqrt(3.0) / 2.0, 0.0]
     return points
+
+
+@dataclass(frozen=True, slots=True)
+class CR3BP:
+    """The unpowered CR3BP as a :class:`orbitect.models.base.Model`.
+
+    Parameters
+    ----------
+    mu : float
+        Mass ratio, dimensionless, in ``(0, 0.5]``.
+    """
+
+    mu: float
+
+    def __post_init__(self) -> None:
+        if not 0.0 < self.mu <= 0.5:
+            raise ValueError(f"mu must be in (0, 0.5], got {self.mu!r}")
+
+    @property
+    def state_dim(self) -> int:
+        """Number of state components: position and velocity."""
+        return 6
+
+    def rhs(self, t: float, x: ArrayLike) -> NDArray[np.float64]:
+        """Time derivative of a rotating-frame state; see :func:`eom`."""
+        return eom(t, x, self.mu)
+
+    def jacobian(self, t: float, x: ArrayLike) -> NDArray[np.float64]:
+        """Jacobian of :meth:`rhs`; see :func:`jacobian`. Time is unused."""
+        return jacobian(x, self.mu)
+
+    def jacobi_constant(self, x: ArrayLike) -> NDArray[np.float64]:
+        """Jacobi constant of rotating-frame states; see :func:`jacobi_constant`."""
+        return jacobi_constant(x, self.mu)
+
+    def lagrange_points(self) -> NDArray[np.float64]:
+        """Positions of the five Lagrange points; see :func:`lagrange_points`."""
+        return lagrange_points(self.mu)
