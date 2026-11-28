@@ -16,7 +16,8 @@ use yet.
 - `orbitect.core.frames`: frame-tagged states and rotating-inertial transforms.
 - `orbitect.models.cr3bp`: CR3BP equations of motion, analytic Jacobian, Jacobi constant and Lagrange points.
 - `orbitect.propagate`: propagation of any model, with the state transition matrix and events.
-- `orbitect.orbits.catalog`: seven Earth-Moon validation orbits from JPL's Three-Body Periodic Orbits catalog.
+- `orbitect.orbits.catalog`: named starting orbits (Gateway's NRHO, a distant retrograde orbit, halos and more), each validated against JPL's Three-Body Periodic Orbits catalog.
+- `orbitect.orbits.jpl`: download any orbit family from JPL's catalog and pick a member by period, Jacobi constant or stability.
 - `orbitect.verify.propagation`: reversibility, conserved-quantity drift, periodicity and stability checks.
 
 ```python

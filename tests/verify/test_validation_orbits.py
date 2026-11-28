@@ -1,15 +1,18 @@
-"""Phase 1 gate: the seven validation orbits reproduce JPL's catalog values."""
+"""Phase 1 gate: every shipped orbit reproduces JPL's catalog values.
+
+The seven validation orbits are the gate; orbits added later get the same checks.
+"""
 
 import numpy as np
 import pytest
 
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
-from orbitect.orbits.catalog import validation_orbits
+from orbitect.orbits.catalog import list_orbits, load_orbit
 from orbitect.verify import propagation as vp
 
 CR = CR3BP(EARTH_MOON.mu)
-ORBITS = validation_orbits()
+ORBITS = {name: load_orbit(name) for name in list_orbits()}
 NAMES = sorted(ORBITS)
 
 

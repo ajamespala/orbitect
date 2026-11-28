@@ -27,5 +27,6 @@ s.to_frame(Frame.INERTIAL)  # same physical state, inertial frame
 :maxdepth: 2
 
 conventions
+orbits
 api
 ```

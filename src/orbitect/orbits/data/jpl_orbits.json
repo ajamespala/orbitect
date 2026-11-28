@@ -1,0 +1,203 @@
+{
+  "source": "NASA/JPL Three-Body Periodic Orbits API, https://ssd-api.jpl.nasa.gov/doc/periodic_orbits.html",
+  "units": "nondimensional, barycentric rotating frame",
+  "system": {
+    "name": "Earth-Moon",
+    "mass_ratio": "0.01215058560962404",
+    "lunit_km": "389703.264829278",
+    "tunit_s": "382981.289129055",
+    "lagrange_points": {
+      "L1": [
+        "0.836915125772357",
+        "0.0",
+        "0.0"
+      ],
+      "L2": [
+        "1.15568216544488",
+        "0.0",
+        "0.0"
+      ],
+      "L3": [
+        "-1.00506264581028",
+        "0.0",
+        "0.0"
+      ],
+      "L4": [
+        "0.487849414390376",
+        "0.866025403784439",
+        "0.0"
+      ],
+      "L5": [
+        "0.487849414390376",
+        "-0.866025403784439",
+        "0.0"
+      ]
+    }
+  },
+  "orbits": {
+    "halo_l2_southern": {
+      "description": "Near-rectilinear halo orbit around the L2 point beyond the Moon, passing low over the lunar north pole and lingering over the south; the MOONSET study's starting orbit.",
+      "query": {
+        "family": "halo",
+        "libr": "2",
+        "branch": "S"
+      },
+      "state": [
+        "1.0174951904669771",
+        "7.619048819401135e-27",
+        "-0.17877768687660633",
+        "-7.208424813558403e-14",
+        "-0.09318115295200154",
+        "-1.244977937507104e-12"
+      ],
+      "jacobi": "3.05124045333038",
+      "period": "1.4512269746018782",
+      "stability": "1.18960282222394"
+    },
+    "nrho_9_2_l2_southern": {
+      "description": "The orbit planned for the lunar Gateway station: a near-rectilinear halo orbit that goes around nine times for every two lunar months. Closest catalog member to that period.",
+      "query": {
+        "family": "halo",
+        "libr": "2",
+        "branch": "S"
+      },
+      "state": [
+        "1.0196625817475922",
+        "3.4173862952063685e-27",
+        "-0.18041918731575562",
+        "-1.8760072461303471e-13",
+        "-0.09805982467069076",
+        "-3.0285607115934284e-12"
+      ],
+      "jacobi": "3.04890858931598",
+      "period": "1.4799795545729917",
+      "stability": "1.25535328218046"
+    },
+    "nrho_4_1_l2_southern": {
+      "description": "A near-rectilinear halo orbit that goes around four times per lunar month, a common alternative to the Gateway orbit. Closest catalog member to that period.",
+      "query": {
+        "family": "halo",
+        "libr": "2",
+        "branch": "S"
+      },
+      "state": [
+        "1.0337146782336497",
+        "4.528531655282722e-27",
+        "-0.18913368328700852",
+        "-3.957403715980411e-14",
+        "-0.12736076790606726",
+        "-8.556822708271133e-13"
+      ],
+      "jacobi": "3.03611837573808",
+      "period": "1.666335328630795",
+      "stability": "1.58769159583298"
+    },
+    "low_prograde_eastern": {
+      "description": "A stable orbit close around the Moon, circling in the same direction the Moon moves.",
+      "query": {
+        "family": "lpo",
+        "branch": "E"
+      },
+      "state": [
+        "1.0668738000016984",
+        "-1.3017054050988038e-26",
+        "-6.732774300739196e-34",
+        "-6.78721569188947e-15",
+        "0.3067168188430346",
+        "4.3998014826547127e-32"
+      ],
+      "jacobi": "3.18266413663299",
+      "period": "1.3441366171084301",
+      "stability": "1.00000000006904"
+    },
+    "distant_retrograde": {
+      "description": "A wide, very stable orbit about 70,000 km from the Moon, circling opposite to the Moon's motion; similar to the orbit flown by Artemis I.",
+      "query": {
+        "family": "dro"
+      },
+      "state": [
+        "0.8021634408512693",
+        "-7.458961611487383e-24",
+        "-2.0539081037845994e-25",
+        "-7.981651654361505e-13",
+        "0.523684714290872",
+        "2.800860267377652e-25"
+      ],
+      "jacobi": "2.92630536726379",
+      "period": "3.2750150471371304",
+      "stability": "1.0000000001431"
+    },
+    "butterfly_northern": {
+      "description": "A figure-eight orbit that loops over both sides of the Moon and reaches high above its north pole.",
+      "query": {
+        "family": "butterfly",
+        "branch": "N"
+      },
+      "state": [
+        "0.9045389875057381",
+        "-3.0042855182227924e-26",
+        "0.14388186844294218",
+        "-8.565656373245014e-15",
+        "-0.049801575824700677",
+        "-1.9332247649544646e-14"
+      ],
+      "jacobi": "3.09106000718193",
+      "period": "3.7265552310265724",
+      "stability": "1.0"
+    },
+    "lyapunov_l1": {
+      "description": "A large, strongly unstable flat orbit around the L1 point between the Earth and the Moon.",
+      "query": {
+        "family": "lyapunov",
+        "libr": "1"
+      },
+      "state": [
+        "0.6474261879025457",
+        "-1.0196159945165218e-22",
+        "3.56530378011e-26",
+        "3.0620581655520607e-13",
+        "0.7581649998051122",
+        "3.774320785951755e-25"
+      ],
+      "jacobi": "2.91113555914615",
+      "period": "6.525492852637634",
+      "stability": "53.6707952348081"
+    },
+    "long_period_l4": {
+      "description": "A slow, stable orbit around the L4 point, 60 degrees ahead of the Moon.",
+      "query": {
+        "family": "longp",
+        "libr": "4"
+      },
+      "state": [
+        "0.487849413449431",
+        "0.8647954667862895",
+        "4.0724892683668715e-32",
+        "-0.0014377140112294706",
+        "0.0007809313191180236",
+        "-4.9011968797886496e-33"
+      ],
+      "jacobi": "2.98799777913355",
+      "period": "21.06985416400773",
+      "stability": "1.0"
+    },
+    "resonant_3_1": {
+      "description": "An Earth orbit in 3:1 resonance with the Moon that sweeps through all of cislunar space.",
+      "query": {
+        "family": "resonant",
+        "branch": "31"
+      },
+      "state": [
+        "0.30038968782487546",
+        "5.688862712682617e-20",
+        "8.952662541547594e-25",
+        "1.510213711419344e-13",
+        "1.754249928535296",
+        "-1.3009008691976144e-23"
+      ],
+      "jacobi": "3.36961196061724",
+      "period": "6.500950244537792",
+      "stability": "1.37356401266321"
+    }
+  }
+}

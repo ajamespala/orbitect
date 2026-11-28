@@ -42,6 +42,12 @@
 .. automodule:: orbitect.orbits.catalog
 ```
 
+## JPL catalog access
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.jpl
+```
+
 ## Propagation checks
 
 ```{eval-rst}
