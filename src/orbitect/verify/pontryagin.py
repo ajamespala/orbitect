@@ -58,12 +58,7 @@ from numpy.typing import NDArray
 
 from orbitect.core import units
 from orbitect.models.base import ControlledModel
-from orbitect.optimize.collocation import (
-    Duals,
-    Solution,
-    bernstein_matrix,
-    minimize_over_controls,
-)
+from orbitect.optimize.collocation import Duals, Solution, minimize_over_controls
 from orbitect.optimize.problem import Constraint, Cost, Problem
 from orbitect.optimize.symbolic import dynamics_function, split
 from orbitect.propagate.propagator import propagate
@@ -584,10 +579,13 @@ def _prices(
     lower, upper = problem.control_lower, problem.control_upper
     axes = "xyz" if m == 3 else [str(i + 1) for i in range(m)]
     times, values, component, magnitude = t, u, duals.control, duals.control_norm
-    if duals.between is not None and duals.control_between is not None:
+    if (
+        duals.between is not None
+        and duals.between_map is not None
+        and duals.control_between is not None
+    ):
         mesh = solution.knot_times
-        size = duals.between.size + 1
-        matrix = bernstein_matrix(size)[1:]
+        matrix = duals.between_map
         middle = (
             0.5 * (mesh[:-1] + mesh[1:])[:, None] + 0.5 * np.diff(mesh)[:, None] * duals.between
         )

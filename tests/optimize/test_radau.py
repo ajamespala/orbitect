@@ -315,7 +315,7 @@ def test_bernstein_coefficients_bound_the_polynomial(degree: int) -> None:
     # A polynomial lies between its smallest and largest Bernstein coefficient
     # everywhere on the interval, and its end values are the end coefficients.
     points, _ = radau_points(degree)
-    matrix = bernstein_matrix(degree)
+    matrix = bernstein_matrix(points)
     rng = np.random.default_rng(degree)
     dense = np.linspace(-1.0, 1.0, 401)
     for _ in range(20):

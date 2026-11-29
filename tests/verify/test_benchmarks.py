@@ -242,28 +242,30 @@ def test_part1_keepout_price_predicts_the_re_solved_cost(
     assert optimality.price("Lunar keepout").value == pytest.approx(slope, rel=0.01)
 
 
-# --- A second transcription agrees --------------------------------------------------
+# --- Phase 3 gate: three transcriptions agree --------------------------------------
 
 
-def test_radau_and_hermite_simpson_agree_on_part1(solution: Solution) -> None:
-    # The same problem from the same crude guess, transcribed with Radau
-    # collocation. The minimized cost agrees to a few parts in a hundred thousand
-    # and the delta-v, which is not what was minimized, to 0.1 percent: well
-    # inside the 1 percent the roadmap's gate asks of the transcriptions.
+@pytest.mark.parametrize("method", ["radau", "birkhoff"])
+def test_gate_three_transcriptions_agree_on_part1(solution: Solution, method: str) -> None:
+    # The same problem from the same crude guess, transcribed with Radau and with
+    # Birkhoff collocation, against the Hermite-Simpson solution. The minimized
+    # cost agrees to a few parts in a hundred thousand and the delta-v, which is
+    # not what was minimized, to 0.1 percent: well inside the gate's 1 percent.
     problem = moonset_problem()
-    radau = solve(problem, burn_coast_guess(problem), mesh=30, method="radau")
-    assert radau.success, radau.status
-    assert radau.cost == pytest.approx(solution.cost, rel=1e-3)
-    assert radau.delta_v_ms == pytest.approx(solution.delta_v_ms, rel=0.01)
-    assert radau.duration_days == pytest.approx(solution.duration_days, abs=0.3)
-    # It needs about a quarter of the mesh intervals and flies truer still.
-    assert radau.mesh.size < 0.4 * solution.mesh.size
-    flown = feasibility_report(radau)
+    other = solve(problem, burn_coast_guess(problem), mesh=30, method=method)
+    assert other.success, other.status
+    assert other.cost == pytest.approx(solution.cost, rel=1e-3)
+    assert other.delta_v_ms == pytest.approx(solution.delta_v_ms, rel=0.01)
+    assert other.delta_v_ms == pytest.approx(solution.delta_v_ms, rel=2e-3)
+    assert other.duration_days == pytest.approx(solution.duration_days, abs=0.3)
+    # Each needs about a quarter of the mesh intervals and flies truer still.
+    assert other.mesh.size < 0.4 * solution.mesh.size
+    flown = feasibility_report(other)
     assert flown.passed, str(flown)
     assert flown["Average position error"].value < 0.01  # km
-    report = pontryagin_report(radau)
+    report = pontryagin_report(other)
     assert report.passed, str(report)
-    # Both price the keepout sphere alike.
+    # All three price the keepout sphere alike.
     assert report.price("Lunar keepout").value == pytest.approx(0.00699, rel=0.02)
 
 

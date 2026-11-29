@@ -104,7 +104,7 @@ The DIDO-like capability, open and checkable, plus real propulsion.
 
 - Automatic Pontryagin report: Hamiltonian value and evolution, minimization condition, switching functions, complementarity, transversality, and the price of every limit in the problem.
 
-- Transcriptions: Legendre–Gauss–Lobatto and Radau pseudospectral, then Birkhoff.
+- Transcriptions: Hermite–Simpson and Radau collocation, then Birkhoff on Lobatto points.
 
 - Scaling to many nodes: Birkhoff for well-conditioned solves with thousands of points; multi-segment (hp) meshes with error-driven refinement that adds points where the solution needs them and places segment breaks at detected thrust switches.
 
@@ -112,7 +112,7 @@ The DIDO-like capability, open and checkable, plus real propulsion.
 
 - Thrust and mass: impulsive, finite burn, bang-bang, throttled; thrust, Isp and mass flow; power-limited electric propulsion.
 
-- [ ] Three transcriptions agree on MOONSET to within 1% (two so far: Hermite-Simpson and Radau agree to 0.1%)
+- [x] Three transcriptions agree on MOONSET to within 1%
 
 - [x] Every Pontryagin check passes on MOONSET Part 1
 

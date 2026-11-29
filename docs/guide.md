@@ -112,34 +112,38 @@ model. `problem.replace(...)` changes any setting on an existing problem.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `mesh` | 60 even intervals | Starting mesh; `guess.mesh` reuses a guess's own grid |
-| `method` | `"hermite_simpson"` | How the trajectory is turned into a finite problem. `"radau"` puts a higher-order polynomial on each interval; see below |
-| `degree` | 4 | For Radau: collocation points per mesh interval |
+| `method` | `"hermite_simpson"` | How the trajectory is turned into a finite problem: also `"radau"` or `"birkhoff"`, which put a higher-order polynomial on each interval; see below |
+| `degree` | 4 | For Radau and Birkhoff: the degree of each interval's polynomial |
 | `mesh_tol` | 1e-9 | Every interval must match the propagator this closely |
 | `switch_resolution` | 0.001 | Thrust switches are narrowed to this fraction of the flight |
 | `max_refinements` | 10 | Refinement passes allowed |
 | `tol`, `max_iter` | 1e-8, 3000 | IPOPT's convergence tolerance and iteration limit |
 | `max_seconds` | none | Wall-clock limit on the whole solve. If it runs out, the result is marked as failed with the status `Maximum_WallTime_Exceeded` |
 
-### Two transcriptions
+### Three transcriptions
 
 A transcription turns the continuous problem into a finite one the solver can
-handle. There are two, and every check on this page works with both.
+handle. There are three, and every check on this page works with all of them.
 
-| | Hermite-Simpson | Radau |
-| --- | --- | --- |
-| On each mesh interval | A cubic, checked against the dynamics at three points | A polynomial of the chosen degree, checked at that many points |
-| Error as intervals shrink | Fourth order | Order 2 × degree − 1: seventh for the default |
-| Thrust between nodes | A straight line | A polynomial, held within the thrust limits; it may jump at mesh points |
-| Suits | Anything; the default | Long smooth stretches, where it needs far fewer intervals |
+| | Hermite-Simpson | Radau | Birkhoff |
+| --- | --- | --- | --- |
+| On each mesh interval | A cubic, checked against the dynamics at three points | A polynomial, checked at `degree` Radau points | A polynomial, checked at `degree` + 1 Lobatto points, with the state's rates of change as unknowns of their own |
+| Error as intervals shrink | Fourth order | Order 2 × degree − 1: seventh by default | Order 2 × degree: eighth by default |
+| Thrust between nodes | A straight line | A polynomial held within the thrust limits; it may jump at mesh points | A polynomial held within the thrust limits; continuous across the mesh |
+| Suits | Anything; the default | Long smooth stretches, and thrust that switches | Long smooth stretches, and very high degree: one interval of degree 100 stays well behaved |
+
+Above degree 10 the thrust polynomial is held within its limits at its nodes
+only, so keep to lower degrees where thrust reaches its limits.
 
 ```python
 radau = solve(problem, scan.guess(scan.cheapest()), mesh=30, method="radau")
 print(feasibility_report(radau).passed, pontryagin_report(radau).passed)
 ```
 
-Solving a problem both ways is a check in its own right. The two share the
-dynamics model and nothing else about how the trajectory is represented, so an
-answer they agree on does not depend on that choice.
+Solving a problem more than one way is a check in its own right. The
+transcriptions share the dynamics model and nothing else about how the
+trajectory is represented, so an answer they agree on does not depend on that
+choice.
 
 ### The check: `feasibility_report`
 
