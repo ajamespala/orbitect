@@ -10,7 +10,7 @@ from orbitect.models.base import SymbolicModel
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import AccelerationControl
 from orbitect.models.two_body import J2, TwoBody
-from orbitect.optimize.symbolic import dynamics_function
+from orbitect.optimize.symbolic import dynamics_function, split
 
 from tolerances import EPS
 
@@ -58,3 +58,13 @@ def test_wrong_number_of_equations_is_rejected() -> None:
 
     with pytest.raises(ValueError, match="5 components"):
         dynamics_function(Broken())  # type: ignore[arg-type]
+
+
+def test_jacobi_expression_is_the_jacobi_constant_for_numbers_and_symbols() -> None:
+    cr = CR3BP(EARTH_MOON.mu)
+    x = ca.SX.sym("x", 6)
+    symbolic = ca.Function("C", [x], [cr.jacobi_expression(split(x))])
+    for state in STATES:
+        expected = float(cr.jacobi_constant(state))
+        assert cr.jacobi_expression(list(state)) == pytest.approx(expected, rel=4 * EPS)
+        assert float(symbolic(state)) == pytest.approx(expected, rel=16 * EPS)

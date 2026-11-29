@@ -124,7 +124,11 @@ def test_terminal_constraint_is_checked_on_the_flown_end_state() -> None:
     assert check.value == pytest.approx(2 / 3 - 0.7, abs=1e-12)
     assert not check.passed and not report.passed
     met = Constraint("Reach", lambda x: x[0], lower=0.6)
-    assert feasibility_report(ramp_solution(ramp_problem(terminal=[met]))).passed
+    passing = feasibility_report(ramp_solution(ramp_problem(terminal=[met])))
+    assert passing.passed
+    # A constraint with no margin unit is labeled without empty brackets.
+    assert passing["Reach"].name == "Reach: margin at the end"
+    assert passing["Reach"].desired == ">= -1e-06"
 
 
 def test_control_outside_its_bounds_fails() -> None:

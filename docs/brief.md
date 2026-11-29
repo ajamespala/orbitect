@@ -73,7 +73,7 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 ## Status
 
 As of Nov 29, 2026. Phases 0 and 1 are done. Phase 2 is in progress: the engine is
-built and the first two of its three gates are closed.
+built and all three of its gates are closed. The visual front end remains.
 
 Phase 2 so far:
 
@@ -83,7 +83,9 @@ Phase 2 so far:
 - Feasibility report: the control is re-flown through the propagator and every constraint gets a pass or fail.
 - MOONSET Part 1 re-solved: 265.2 m/s against the thesis's 264.7 m/s (0.2 percent), minimized cost 0.3311 against 0.3317, every constraint met, flown position error 0.02 km on average against the thesis's 51 km. Details are on the [MOONSET page](moonset.md).
 
-Still open in Phase 2: the Part 2 corridor-closing case (thesis: 283.7 m/s), the delta-v cost, and the first visual front end.
+- MOONSET Part 2 re-solved: 282.4 m/s against the thesis's 283.7 m/s (0.5 percent), with the final Jacobi constant met on the flown trajectory. The cost depends on the allowed flight time, because the corridor-closing burn gets cheaper the later it happens; the benchmark uses a 45 to 51 day window, which selects the thesis's solution.
+
+Still open in Phase 2: the delta-v cost with a bound on thrust magnitude, and the first visual front end.
 
 Phase 1:
 
@@ -95,4 +97,4 @@ Phase 1:
 - Two-body and J2 models conserve energy and angular momentum to 1e-12, and J2 nodal drift matches first-order theory.
 - Orbital elements, Kepler propagation and the Lambert solver match published textbook cases.
 
-Next: MOONSET Part 2, then the first visual front end.
+Next: the first visual front end, once its technology is chosen.

@@ -5,7 +5,16 @@ import math
 import numpy as np
 import pytest
 
-from orbitect.optimize import Constraint, Cost, GuessError, Problem, burn_coast_guess
+from orbitect.optimize import (
+    Constraint,
+    Cost,
+    Guess,
+    GuessError,
+    Problem,
+    burn_coast_guess,
+    coast_guess,
+    solve_on_mesh,
+)
 from orbitect.propagate import propagate_control
 
 from toy_models import DoubleIntegrator
@@ -85,3 +94,24 @@ def test_failure_and_bad_input_are_reported() -> None:
     for bad in ([0.0, 1.0], [20.0]):
         with pytest.raises(ValueError, match="burn durations"):
             burn_coast_guess(reach_problem(), bad)
+
+
+def test_coast_guess_extends_a_solution_with_a_ballistic_arc() -> None:
+    # Full thrust reaches x = 1 at t = sqrt(2) with speed sqrt(2); coasting on to
+    # t = 3 adds (3 - sqrt(2)) sqrt(2) of distance at that speed.
+    problem = reach_problem(cost=Cost.TIME)
+    guess = Guess(np.array([0.0, 2.0]), np.array([[0.0, 0.0], [1.0, 1.0]]), np.ones((2, 1)))
+    sol = solve_on_mesh(problem, guess, mesh=10)
+    assert sol.success and sol.tf == pytest.approx(math.sqrt(2.0), abs=1e-7)
+    longer = coast_guess(sol, 3.0, points=5)
+    assert longer.t.size == sol.t.size + 5 and longer.t[-1] == 3.0
+    np.testing.assert_array_equal(longer.u[: sol.t.size], sol.u)
+    np.testing.assert_array_equal(longer.u[sol.t.size :], 0.0)
+    assert longer.x[-1, 1] == pytest.approx(math.sqrt(2.0), abs=1e-4)
+    assert longer.x[-1, 0] == pytest.approx(
+        1.0 + (3.0 - math.sqrt(2.0)) * math.sqrt(2.0), abs=1e-3
+    )
+    with pytest.raises(ValueError, match="later than"):
+        coast_guess(sol, 1.0)
+    with pytest.raises(ValueError, match="points"):
+        coast_guess(sol, 3.0, points=0)

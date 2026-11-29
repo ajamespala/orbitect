@@ -35,7 +35,7 @@ from orbitect.models.thrust import AccelerationControl
 from orbitect.optimize.problem import Constraint, Cost, Problem, outside_sphere
 from orbitect.orbits.catalog import load_orbit
 
-__all__ = ["MOONSET_PART1", "MoonsetReference", "moonset_problem"]
+__all__ = ["MOONSET_PART1", "MOONSET_PART2", "MoonsetReference", "moonset_problem"]
 
 
 @dataclass(frozen=True)
@@ -75,15 +75,29 @@ MOONSET_PART1 = MoonsetReference(
 )
 """Thesis results for Part 1: 0.001 m/s^2 with the lunar keepout sphere."""
 
+MOONSET_PART2 = MoonsetReference(
+    delta_v_ms=283.7,
+    cost=0.3509,
+    duration_days=48.5,
+    average_position_error_km=102.2,
+    endpoint_position_error_km=234.1,
+    propellant_kg=90.2,
+)
+"""Thesis results for Part 2: Part 1 plus a final Jacobi constant that closes the
+L2 corridor (Tables 4.5 and 4.7)."""
+
 
 def moonset_problem(
     *,
     a_max_ms2: float = 1e-3,
     keepout_km: float | None = 62112.0,
     final_radius_km: float = 1.5e6,
+    min_days: float = 1.0,
     max_days: float = 120.0,
+    close_corridor: bool = False,
+    corridor_margin: float = 1e-3,
 ) -> Problem:
-    """Build the MOONSET Part 1 disposal problem.
+    """Build the MOONSET disposal problem: Part 1, or Part 2 with ``close_corridor``.
 
     Parameters
     ----------
@@ -94,8 +108,14 @@ def moonset_problem(
     final_radius_km : float
         Distance from the Earth-Moon barycenter that counts as disposed, in km.
         The default is the Hill radius of the Earth-Moon system about the Sun.
-    max_days : float
-        Longest allowed flight, in days.
+    min_days, max_days : float
+        Shortest and longest allowed flight, in days.
+    close_corridor : bool
+        Part 2: also require a final Jacobi constant above that of L2, so the
+        spacecraft cannot coast back in through the L2 corridor.
+    corridor_margin : float
+        How far above L2's Jacobi constant the final value must be, nondimensional.
+        The thesis uses 0.001.
 
     Returns
     -------
@@ -121,17 +141,30 @@ def moonset_problem(
         float(units.length_to_nd(final_radius_km, system)),
         scales=system,
     )
+    cr3bp = CR3BP(system.mu)
+    terminal = [disposed]
+    if close_corridor:
+        l2 = cr3bp.lagrange_points()[1]
+        c_l2 = float(cr3bp.jacobi_constant([*l2, 0.0, 0.0, 0.0]))
+        terminal.append(
+            Constraint(
+                "Final Jacobi constant",
+                cr3bp.jacobi_expression,
+                lower=c_l2 + corridor_margin,
+                tolerance=1e-6,
+            )
+        )
     return Problem(
-        model=AccelerationControl(CR3BP(system.mu)),
+        model=AccelerationControl(cr3bp),
         x0=orbit.x0,
         cost=Cost.L1_CONTROL,
         control_lower=-a_max * np.ones(3),
         control_upper=a_max * np.ones(3),
         tf_bounds=(
-            float(units.days_to_nd(1.0, system)),
+            float(units.days_to_nd(min_days, system)),
             float(units.days_to_nd(max_days, system)),
         ),
         path=tuple(path),
-        terminal=(disposed,),
+        terminal=tuple(terminal),
         scales=system,
     )

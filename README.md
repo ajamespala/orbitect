@@ -6,8 +6,8 @@ three-body dynamics at the core. The name is a placeholder.
 
 **Status:** Phase 2, the optimal control engine, is under way. Direct collocation on
 CasADi and IPOPT reproduces the MOONSET disposal benchmark to 0.2 percent (265.2 m/s
-against the published 264.7 m/s) and the result passes an independent re-propagation
-check. Phase 1, core dynamics, is complete and validated against JPL. Nothing here
+against the published 264.7 m/s), and its corridor-closing variant to 0.5 percent.
+Both results pass an independent re-propagation check. Phase 1, core dynamics, is complete and validated against JPL. Nothing here
 is ready for use yet.
 
 ## What's here

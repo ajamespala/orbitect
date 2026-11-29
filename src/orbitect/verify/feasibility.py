@@ -115,6 +115,11 @@ class FeasibilityReport:
         return "\n".join([lines[0], rule, *lines[1:], rule, verdict])
 
 
+def _unit(constraint: Constraint) -> str:
+    """Return the constraint's margin unit in brackets, or nothing if it has none."""
+    return f" [{constraint.margin_unit}]" if constraint.margin_unit else ""
+
+
 def _limit(constraint: Constraint) -> str:
     """Return the pass limit of a constraint's margin: zero less its tolerance."""
     return f">= {-constraint.tolerance:.2g}" if constraint.tolerance > 0.0 else ">= 0"
@@ -164,7 +169,7 @@ def feasibility_report(
 
     for constraint in problem.terminal:
         margin = float(constraint.margin(x[-1]))
-        label = f"{constraint.name}: margin at the end [{constraint.margin_unit}]"
+        label = f"{constraint.name}: margin at the end{_unit(constraint)}"
         checks.append(Check(label, _limit(constraint), margin, margin >= -constraint.tolerance))
 
     control_margin = float(
@@ -181,7 +186,7 @@ def feasibility_report(
 
     for constraint in problem.path:
         margin = float(constraint.margin(x).min())
-        label = f"{constraint.name}: smallest margin [{constraint.margin_unit}]"
+        label = f"{constraint.name}: smallest margin{_unit(constraint)}"
         checks.append(Check(label, _limit(constraint), margin, margin >= -constraint.tolerance))
 
     position_error = np.asarray(
