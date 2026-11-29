@@ -45,6 +45,7 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 
 ## Features
 
+- Starting orbits: named presets with plain-language descriptions (Gateway's NRHO, a distant retrograde orbit, halos and more), plus any orbit from JPL's Three-Body Periodic Orbits catalog.
 - Dynamics: CR3BP, two-body, J2, bicircular four-body, full ephemeris n-body, lunar harmonics, SRP.
 - Verification on everything: reversibility, Jacobi drift, periodicity, feasibility re-propagation, automatic Pontryagin checks, mesh convergence, benchmarks.
 - Thrust: impulsive, finite burn, bang-bang, throttled, electric with power limits; delta-v mass-agnostic and mass-changing.
@@ -71,4 +72,12 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 
 ## Status
 
-Phase 0 is done: package skeleton, Earth-Moon system and unit conversions, frame-tagged states with rotating-inertial transforms, a Sphinx docs site with a conventions page, and CI (ruff, mypy strict, pytest on Python 3.12 to 3.14 plus macOS, docs build). An earlier prototype matched all seven thesis validation orbits to JPL's Jacobi constant within 3e-15 and its stability index to five decimals; those results are targets for the Phase 1 rebuild.
+As of Nov 29, 2026. Phase 0 is done. Phase 1 is in progress, with both of its CR3BP gates closed:
+
+- CR3BP model with an analytic Jacobian checked against complex-step and finite differences.
+- Propagator for any model, with the state transition matrix and events.
+- Nine named Earth-Moon orbits from JPL's catalog, and a downloader for any catalog family.
+- All seven validation orbits reproduce JPL's Jacobi constant to 1e-14 and stability index to 1e-7.
+- The differential corrector recovers every symmetric orbit from 7-digit seeds in one or two iterations.
+
+Left in Phase 1: two-body and J2 models, and a Lambert solver.

@@ -42,6 +42,12 @@
 .. automodule:: orbitect.orbits.catalog
 ```
 
+## Differential corrector
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.correct
+```
+
 ## JPL catalog access
 
 ```{eval-rst}
