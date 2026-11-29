@@ -49,6 +49,7 @@ and 3.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import casadi as ca
@@ -57,7 +58,12 @@ from numpy.typing import NDArray
 
 from orbitect.core import units
 from orbitect.models.base import ControlledModel
-from orbitect.optimize.collocation import Duals, Solution, minimize_over_controls
+from orbitect.optimize.collocation import (
+    Duals,
+    Solution,
+    bernstein_matrix,
+    minimize_over_controls,
+)
 from orbitect.optimize.problem import Constraint, Cost, Problem
 from orbitect.optimize.symbolic import dynamics_function, split
 from orbitect.propagate.propagator import propagate
@@ -282,15 +288,13 @@ class _Adjoint:
     r"""A state, its costate and the Hamiltonian's explicit time dependence, as one model.
 
     The state is ``[x, lambda, w]`` with :math:`\dot\lambda = -A^T \lambda` and
-    :math:`\dot w = \lambda^T \partial f / \partial t`, flown along a control that
-    is linear in time. ``A`` is the model's own Jacobian.
+    :math:`\dot w = \lambda^T \partial f / \partial t`, flown along a given
+    control. ``A`` is the model's own Jacobian.
     """
 
     model: ControlledModel
     time_rate: ca.Function | None
-    ta: float
-    ua: NDArray[np.float64]
-    slope: NDArray[np.float64]
+    control: Callable[[float], NDArray[np.float64]]
 
     @property
     def state_dim(self) -> int:
@@ -299,7 +303,7 @@ class _Adjoint:
     def rhs(self, t: float, z: NDArray[np.float64]) -> NDArray[np.float64]:
         n = self.model.state_dim
         x, lam = z[:n], z[n : 2 * n]
-        u = self.ua + (t - self.ta) * self.slope
+        u = self.control(t)
         A = self.model.jacobians(t, x, u)[0]
         drift = 0.0
         if self.time_rate is not None:
@@ -317,40 +321,60 @@ def _fly_costates(
     time_rate: ca.Function | None,
     rtol: float,
     atol: float,
-) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
     """Integrate the costate equation across every mesh interval.
 
-    Each interval starts from the solver's state and costate at its first node
-    and is flown by the propagator along the solver's control. A path constraint
-    active at the midpoint kicks the costate there by its multiplier times its
-    gradient.
+    Each interval starts from the solver's state and costate at its first mesh
+    point and is flown by the propagator along the solver's control. A path
+    constraint active at a point inside the interval (a node between mesh points,
+    or Hermite-Simpson's midpoint) kicks the costate there by its multiplier
+    times its gradient.
 
     Returns
     -------
-    mismatch : numpy.ndarray, shape (N, n)
+    mismatch : numpy.ndarray, shape (intervals, n)
         Flown costate less the solver's, at the end of each interval.
-    drift : numpy.ndarray, shape (N,)
-        Change of the Hamiltonian over each interval owed to a model that depends
-        on time; zero for one that does not.
+    costate : numpy.ndarray, shape (N + 1, n)
+        Costate at every node: the solver's at the mesh points and the flown one
+        at nodes between them, each the middle of any jump there.
+    drift : numpy.ndarray, shape (N + 1,)
+        Change of the Hamiltonian from the start to each node owed to a model
+        that depends on time; zero for one that does not.
     """
     model = solution.problem.model
     n = model.state_dim
-    t, x, u = solution.t, solution.x, solution.u
-    mismatch = np.zeros((t.size - 1, n))
-    drift = np.zeros(t.size - 1)
-    for k in range(t.size - 1):
-        ta, tb = float(t[k]), float(t[k + 1])
-        tc = 0.5 * (ta + tb)
-        flow = _Adjoint(model, time_rate, ta, u[k], (u[k + 1] - u[k]) / (tb - ta))
-        z = np.concatenate([x[k], duals.costate_after[k], [0.0]])
-        z = propagate(flow, z, (ta, tc), rtol=rtol, atol=atol).x[-1]
-        for gradient, kicks in zip(gradients, duals.path_mid, strict=True):
-            if kicks[k] != 0.0:
-                z[n : 2 * n] -= kicks[k] * _evaluate(gradient, z[:n])
-        z = propagate(flow, z, (tc, tb), rtol=rtol, atol=atol).x[-1]
+    t, x = solution.t, solution.x
+    knots = solution.knot_index
+    costate = np.zeros((t.size, n))
+    costate[knots] = duals.costate
+    drift = np.zeros(t.size)
+    mismatch = np.zeros((knots.size - 1, n))
+    for k in range(knots.size - 1):
+        first, last = int(knots[k]), int(knots[k + 1])
+        flow = _Adjoint(model, time_rate, solution.interval_control(k))
+        # Where the flight pauses inside the interval: (time, node or None, kicks).
+        stops: list[tuple[float, int | None, list[float]]] = [
+            (float(t[i]), i, [float(m[i]) for m in duals.path]) for i in range(first + 1, last)
+        ]
+        if any(m.size for m in duals.path_mid):
+            middle = 0.5 * float(t[first] + t[last])
+            stops.append((middle, None, [float(m[k]) for m in duals.path_mid]))
+        z = np.concatenate([x[first], duals.costate_after[k], [drift[first]]])
+        now = float(t[first])
+        for time, node, kicks in sorted(stops, key=lambda stop: stop[0]):
+            z = propagate(flow, z, (now, time), rtol=rtol, atol=atol).x[-1]
+            before = z[n : 2 * n].copy()
+            for gradient, kick in zip(gradients, kicks, strict=True):
+                if kick != 0.0:
+                    z[n : 2 * n] -= kick * _evaluate(gradient, z[:n])
+            if node is not None:
+                costate[node] = 0.5 * (before + z[n : 2 * n])
+                drift[node] = z[-1]
+            now = time
+        z = propagate(flow, z, (now, float(t[last])), rtol=rtol, atol=atol).x[-1]
         mismatch[k] = z[n : 2 * n] - duals.costate_before[k + 1]
-        drift[k] = z[-1]
-    return mismatch, drift
+        drift[last] = z[-1]
+    return mismatch, costate, drift
 
 
 def _cost_unit(problem: Problem) -> tuple[float, str]:
@@ -469,7 +493,7 @@ def _prices(
     problem = solution.problem
     scales = problem.scales
     t, x, u = solution.t, solution.x, solution.u
-    N, n, m = t.size - 1, x.shape[1], u.shape[1]
+    n, m = x.shape[1], u.shape[1]
     half = n // 2
     factor, cost_unit = _cost_unit(problem)
     per_km = factor / float(units.length_to_km(1.0, scales))
@@ -498,17 +522,19 @@ def _prices(
         ]
 
     # --- Path constraints -------------------------------------------------------
-    # Nodes and interval midpoints in time order: node k is sample 2 k, the
-    # midpoint after it sample 2 k + 1.
-    when = np.empty(2 * N + 1)
-    when[0::2], when[1::2] = t, 0.5 * (t[:-1] + t[1:])
-    where = np.empty((2 * N + 1, n))
-    where[0::2], where[1::2] = x, _midpoint_states(solution)
+    # Every point where the solver imposed the path constraints, in time order:
+    # the nodes and, for Hermite-Simpson, the interval midpoints.
+    midpoints = any(m.size for m in duals.path_mid)
+    when, where = t, x
+    if midpoints:
+        when = np.concatenate([t, 0.5 * (t[:-1] + t[1:])])
+        where = np.vstack([x, _midpoint_states(solution)])
+    order = np.argsort(when, kind="stable")
+    when, where = when[order], where[order]
     for constraint, gradient, at_nodes, at_mid in zip(
         problem.path, path_gradients, duals.path, duals.path_mid, strict=True
     ):
-        multipliers = np.empty(2 * N + 1)
-        multipliers[0::2], multipliers[1::2] = at_nodes, at_mid
+        multipliers = (np.concatenate([at_nodes, at_mid]) if midpoints else at_nodes)[order]
         slack = _slack(constraint, where, multipliers)
         products.append(_product(multipliers, slack))
         reached = _reached(multipliers, slack)
@@ -553,22 +579,37 @@ def _prices(
                 prices.append(Price(name, "at the end", size * scale, f"{cost_unit} per {unit}"))
 
     # --- Thrust limits ----------------------------------------------------------
+    # At the control nodes and, for a polynomial control, on the coefficients
+    # that confine it between them.
     lower, upper = problem.control_lower, problem.control_upper
     axes = "xyz" if m == 3 else [str(i + 1) for i in range(m)]
-    slack_u = np.where(duals.control > 0.0, upper - u, u - lower)
-    limits = [
-        (f"Thrust limit, {axes[i]} axis", duals.control[:, i], slack_u[:, i]) for i in range(m)
-    ]
-    if duals.control_norm is not None and problem.control_norm_max is not None:
-        slack_norm = problem.control_norm_max - np.linalg.norm(u, axis=1)
-        limits.append(("Thrust limit, magnitude", duals.control_norm, slack_norm))
+    times, values, component, magnitude = t, u, duals.control, duals.control_norm
+    if duals.between is not None and duals.control_between is not None:
+        mesh = solution.knot_times
+        size = duals.between.size + 1
+        matrix = bernstein_matrix(size)[1:]
+        middle = (
+            0.5 * (mesh[:-1] + mesh[1:])[:, None] + 0.5 * np.diff(mesh)[:, None] * duals.between
+        )
+        inside = np.vstack([matrix @ solution.control_nodes(k)[1] for k in range(mesh.size - 1)])
+        order = np.argsort(np.concatenate([t, middle.ravel()]), kind="stable")
+        times = np.concatenate([t, middle.ravel()])[order]
+        values = np.vstack([u, inside])[order]
+        component = np.vstack([duals.control, duals.control_between])[order]
+        if magnitude is not None and duals.control_norm_between is not None:
+            magnitude = np.concatenate([magnitude, duals.control_norm_between])[order]
+    slack_u = np.where(component > 0.0, upper - values, values - lower)
+    limits = [(f"Thrust limit, {axes[i]} axis", component[:, i], slack_u[:, i]) for i in range(m)]
+    if magnitude is not None and problem.control_norm_max is not None:
+        slack_norm = problem.control_norm_max - np.linalg.norm(values, axis=1)
+        limits.append(("Thrust limit, magnitude", magnitude, slack_norm))
     for name, multipliers, slack in limits:
         products.append(_product(multipliers, slack))
         reached = _reached(multipliers, slack)
         prices.append(
             Price(
                 name,
-                _when(problem, t, reached, multipliers),
+                _when(problem, times, reached, multipliers),
                 float(np.abs(multipliers[reached]).sum()) * per_mms2,
                 f"{cost_unit} per mm/s^2",
             )
@@ -667,7 +708,6 @@ def pontryagin_report(
     half = n // 2
     t, x, u = solution.t, solution.x, solution.u
     N = t.size - 1
-    lam = duals.costate
 
     ts, xs, us = (ca.SX.sym(name, size) for name, size in (("t", 1), ("x", n), ("u", m)))
     rate = dynamics_function(model)(ts, xs, us)
@@ -679,7 +719,9 @@ def pontryagin_report(
     terminal_gradients = [_gradient(constraint, n) for constraint in problem.terminal]
 
     # --- Costate equation -------------------------------------------------------
-    mismatch, drift = _fly_costates(solution, duals, path_gradients, time_rate, rtol, atol)
+    mismatch, lam, accumulated = _fly_costates(
+        solution, duals, path_gradients, time_rate, rtol, atol
+    )
     both = np.abs(np.vstack([duals.costate_before, duals.costate_after])).max(axis=0)
     kind = np.concatenate([np.full(half, both[:half].max()), np.full(n - half, both[half:].max())])
     kind = np.where(kind > 0.0, kind, 1.0)
@@ -693,7 +735,6 @@ def pontryagin_report(
     size = float(terms.max()) if terms.max() > 0.0 else 1.0
     # With a time-dependent model the Hamiltonian changes at a known rate; take
     # that out before asking whether it is constant.
-    accumulated = np.concatenate([[0.0], np.cumsum(drift)])
     steady = hamiltonian - accumulated
     fuel_cost = problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V)
     expected = -duals.flight_time - (problem.time_tiebreak if fuel_cost else 0.0)

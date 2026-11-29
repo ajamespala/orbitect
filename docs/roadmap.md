@@ -112,7 +112,7 @@ The DIDO-like capability, open and checkable, plus real propulsion.
 
 - Thrust and mass: impulsive, finite burn, bang-bang, throttled; thrust, Isp and mass flow; power-limited electric propulsion.
 
-- [ ] Three transcriptions agree on MOONSET to within 1%
+- [ ] Three transcriptions agree on MOONSET to within 1% (two so far: Hermite-Simpson and Radau agree to 0.1%)
 
 - [x] Every Pontryagin check passes on MOONSET Part 1
 

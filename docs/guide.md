@@ -112,11 +112,34 @@ model. `problem.replace(...)` changes any setting on an existing problem.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `mesh` | 60 even intervals | Starting mesh; `guess.mesh` reuses a guess's own grid |
+| `method` | `"hermite_simpson"` | How the trajectory is turned into a finite problem. `"radau"` puts a higher-order polynomial on each interval; see below |
+| `degree` | 4 | For Radau: collocation points per mesh interval |
 | `mesh_tol` | 1e-9 | Every interval must match the propagator this closely |
 | `switch_resolution` | 0.001 | Thrust switches are narrowed to this fraction of the flight |
 | `max_refinements` | 10 | Refinement passes allowed |
 | `tol`, `max_iter` | 1e-8, 3000 | IPOPT's convergence tolerance and iteration limit |
 | `max_seconds` | none | Wall-clock limit on the whole solve. If it runs out, the result is marked as failed with the status `Maximum_WallTime_Exceeded` |
+
+### Two transcriptions
+
+A transcription turns the continuous problem into a finite one the solver can
+handle. There are two, and every check on this page works with both.
+
+| | Hermite-Simpson | Radau |
+| --- | --- | --- |
+| On each mesh interval | A cubic, checked against the dynamics at three points | A polynomial of the chosen degree, checked at that many points |
+| Error as intervals shrink | Fourth order | Order 2 × degree − 1: seventh for the default |
+| Thrust between nodes | A straight line | A polynomial, held within the thrust limits; it may jump at mesh points |
+| Suits | Anything; the default | Long smooth stretches, where it needs far fewer intervals |
+
+```python
+radau = solve(problem, scan.guess(scan.cheapest()), mesh=30, method="radau")
+print(feasibility_report(radau).passed, pontryagin_report(radau).passed)
+```
+
+Solving a problem both ways is a check in its own right. The two share the
+dynamics model and nothing else about how the trajectory is represented, so an
+answer they agree on does not depend on that choice.
 
 ### The check: `feasibility_report`
 

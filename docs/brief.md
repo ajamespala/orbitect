@@ -87,6 +87,9 @@ Phase 3:
 - The price of every limit, in engineering units: what loosening it by one unit would save.
 - MOONSET Part 1 passes every check, and so do Part 2 and the one-engine and free-start variants. The keepout sphere costs 0.0070 m/s per km of radius, confirmed by solving again with the sphere 100 km smaller and larger. One percent more thrust would save 3.1 m/s. The switching functions cross their thresholds exactly where the thrust switches.
 
+- Radau collocation as a second transcription, sharing the problem, the control representations, the costate mapping and both reports with Hermite-Simpson. Its accuracy is order 2K - 1 for K points per interval, confirmed on the CR3BP. The thrust polynomial is held within its limits between nodes through its Bernstein coefficients, so the feasibility report's thrust-limit row holds by construction, and intervals that hold a thrust switch are narrowed as for Hermite-Simpson. On MOONSET Part 1 it agrees with Hermite-Simpson to a few parts in a hundred thousand in cost and 0.1 percent in delta-v, on about a quarter of the mesh intervals.
+- Tried and left out: mesh points free to move onto thrust switches. When the solve converges it gives switch times to six digits, but it often settles on a wrong local optimum even from a near-perfect starting estimate. It needs a structural constraint or a seed from the switching functions before it can be relied on.
+
 Known limits of the report: the conditions are necessary, not sufficient; the Hamiltonian steps slightly at each thrust switch because thrust is linear between mesh nodes; and it needs dynamics that are linear in the control, which holds for thrust acceleration but will need extending for a model that carries mass.
 
 Phase 2:
@@ -114,4 +117,4 @@ Phase 1:
 - Two-body and J2 models conserve energy and angular momentum to 1e-12, and J2 nodal drift matches first-order theory.
 - Orbital elements, Kepler propagation and the Lambert solver match published textbook cases.
 
-Next in Phase 3: pseudospectral transcriptions (Legendre-Gauss-Lobatto and Radau, then Birkhoff) with their own costate maps feeding the same report, and thrust with mass.
+Next in Phase 3: a third transcription for the three-way agreement gate, and thrust with mass.

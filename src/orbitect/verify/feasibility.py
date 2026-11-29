@@ -30,7 +30,7 @@ from numpy.typing import NDArray
 from orbitect.core import units
 from orbitect.optimize.collocation import Solution
 from orbitect.optimize.problem import Constraint
-from orbitect.propagate.controlled import propagate_control
+from orbitect.propagate.controlled import propagate_pieces
 from orbitect.propagate.propagator import DEFAULT_ATOL, DEFAULT_RTOL
 
 __all__ = ["Check", "FeasibilityReport", "feasibility_report"]
@@ -80,9 +80,11 @@ class FeasibilityReport:
     x : numpy.ndarray
         The flown states, shape (k, n), nondimensional.
     position_error_km : numpy.ndarray
-        Distance between the flown and the solver's positions at each node, in km.
+        Distance between the flown and the solver's positions at each mesh point,
+        in km.
     velocity_error_ms : numpy.ndarray
-        Difference between the flown and the solver's velocities at each node, in m/s.
+        Difference between the flown and the solver's velocities at each mesh
+        point, in m/s.
     """
 
     checks: tuple[Check, ...]
@@ -167,10 +169,14 @@ def feasibility_report(
     # With a free point of departure the true start is wherever the propagator
     # puts the unpowered path at the solver's departure phase.
     origin = problem.start_state(solution.departure_phase)
-    t, x = propagate_control(
-        problem.model, origin, solution.t, solution.u, samples=samples, rtol=rtol, atol=atol
+    knots = solution.knot_index
+    pieces = [solution.interval_control(k) for k in range(knots.size - 1)]
+    t, x = propagate_pieces(
+        problem.model, origin, solution.knot_times, pieces, samples=samples, rtol=rtol, atol=atol
     )
     at_nodes = x[::samples]
+    solved = solution.x[knots]
+    component_margins, magnitude_margins = solution.control_margins()
     checks: list[Check] = []
 
     start = float(np.abs(solution.x[0] - origin).max())
@@ -181,9 +187,7 @@ def feasibility_report(
         label = f"{constraint.name}: margin at the end{_unit(constraint)}"
         checks.append(Check(label, _limit(constraint), margin, margin >= -constraint.tolerance))
 
-    control_margin = float(
-        np.minimum(solution.u - problem.control_lower, problem.control_upper - solution.u).min()
-    )
+    control_margin = float(component_margins.min())
     to_ms2 = 1e3 * float(units.accel_to_kms2(1.0, scales))
     checks.append(
         Check(
@@ -195,9 +199,7 @@ def feasibility_report(
     )
 
     if problem.control_norm_max is not None:
-        # The control is linear between nodes and the limit is a ball, so checking
-        # the nodes covers every instant.
-        size_margin = problem.control_norm_max - float(np.linalg.norm(solution.u, axis=1).max())
+        size_margin = float(magnitude_margins.min())
         checks.append(
             Check(
                 "Thrust magnitude: smallest margin [m/s^2]",
@@ -213,13 +215,11 @@ def feasibility_report(
         checks.append(Check(label, _limit(constraint), margin, margin >= -constraint.tolerance))
 
     position_error = np.asarray(
-        units.length_to_km(
-            np.linalg.norm(at_nodes[:, :half] - solution.x[:, :half], axis=1), scales
-        )
+        units.length_to_km(np.linalg.norm(at_nodes[:, :half] - solved[:, :half], axis=1), scales)
     )
     velocity_error = 1e3 * np.asarray(
         units.velocity_to_kms(
-            np.linalg.norm(at_nodes[:, half:] - solution.x[:, half:], axis=1), scales
+            np.linalg.norm(at_nodes[:, half:] - solved[:, half:], axis=1), scales
         )
     )
     position_limit = float(units.length_to_km(position_tol, scales))
