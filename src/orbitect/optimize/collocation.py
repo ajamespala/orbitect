@@ -201,6 +201,40 @@ class Solution:
         return total
 
     @property
+    def control_energy(self) -> float:
+        r"""Thrust energy :math:`\int \tfrac12 |u|^2\,dt`, nondimensional."""
+        a, b = self.u[:-1], self.u[1:]
+        # Exact for a control that is linear on each interval.
+        integrand = np.sum(a * a + a * b + b * b, axis=1) / 6.0
+        return float(np.sum(np.diff(self.t) * integrand))
+
+    @property
+    def control_energy_m2s3(self) -> float:
+        """Thrust energy, in m^2/s^3. Not a propellant measure for a chemical engine."""
+        scales = self.problem.scales
+        return self.control_energy * (1e3 * scales.AU_kms2) ** 2 * scales.TU_s
+
+    def measures(self) -> dict[str, float | str]:
+        """Every measure of this trajectory, in engineering units.
+
+        The same four numbers are reported whichever cost was minimized, so that
+        answers to the same problem under different costs can be compared.
+
+        Returns
+        -------
+        dict
+            ``minimized`` (the cost's plain-language name), ``delta_v_ms``,
+            ``per_axis_effort_ms``, ``thrust_energy_m2s3`` and ``flight_days``.
+        """
+        return {
+            "minimized": self.problem.cost.label,
+            "delta_v_ms": self.delta_v_ms,
+            "per_axis_effort_ms": self.control_l1_ms,
+            "thrust_energy_m2s3": self.control_energy_m2s3,
+            "flight_days": self.duration_days,
+        }
+
+    @property
     def delta_v_ms(self) -> float:
         """Delta-v (Euclidean norm of the control acceleration, integrated), in m/s."""
         return 1e3 * float(units.velocity_to_kms(self.delta_v, self.problem.scales))

@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any
 
@@ -67,6 +67,19 @@ class Cost(Enum):
 
     TIME = "time"
     r"""Elapsed time :math:`t_f - t_0`."""
+
+    @property
+    def label(self) -> str:
+        """Plain-language name of the cost, for results and menus."""
+        return _COST_LABELS[self]
+
+
+_COST_LABELS = {
+    Cost.L1_CONTROL: "Per-axis thrust effort",
+    Cost.CONTROL_ENERGY: "Thrust energy",
+    Cost.DELTA_V: "Delta-v",
+    Cost.TIME: "Flight time",
+}
 
 
 @dataclass(frozen=True)
@@ -199,7 +212,8 @@ class Problem:
     x0 : array_like, shape (n,)
         Fixed initial state.
     cost : Cost
-        What to minimize.
+        What to minimize. The choice is the user's: it should match how the
+        vehicle spends propellant, or the question being asked.
     control_lower, control_upper : array_like, shape (m,)
         Bounds on each control component.
     control_norm_max : float, optional
@@ -282,6 +296,16 @@ class Problem:
                     f"x0 violates the path constraint {constraint.name!r} "
                     f"(margin {worst:.3g} {constraint.margin_unit})".rstrip()
                 )
+
+    def with_cost(self, cost: Cost) -> Problem:
+        """Return the same problem with a different quantity to minimize.
+
+        Everything else is kept: the vehicle's limits, the constraints and the
+        start. Solving a problem under several costs shows what each choice trades
+        away; :meth:`orbitect.optimize.collocation.Solution.measures` reports every
+        measure for each answer, whichever one was minimized.
+        """
+        return replace(self, cost=cost)
 
     def start_state(self, phase: float = 0.0) -> NDArray[np.float64]:
         """State on the unpowered path through ``x0``, ``phase`` time units from it.
