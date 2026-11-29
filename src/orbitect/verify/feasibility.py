@@ -35,7 +35,8 @@ from orbitect.propagate.propagator import DEFAULT_ATOL, DEFAULT_RTOL
 
 __all__ = ["Check", "FeasibilityReport", "feasibility_report"]
 
-# IPOPT relaxes variable bounds by 1e-8 (relative) by default.
+# IPOPT relaxes variable bounds by 1e-8 (relative) by default, so a control "on"
+# its bound can sit a hair outside it. Allow ten times that, nondimensional.
 _BOUND_TOL = 1e-7
 
 
@@ -115,6 +116,11 @@ class FeasibilityReport:
         return "\n".join([lines[0], rule, *lines[1:], rule, verdict])
 
 
+def _unit(constraint: Constraint) -> str:
+    """Return the constraint's margin unit in brackets, or nothing if it has none."""
+    return f" [{constraint.margin_unit}]" if constraint.margin_unit else ""
+
+
 def _limit(constraint: Constraint) -> str:
     """Return the pass limit of a constraint's margin: zero less its tolerance."""
     return f">= {-constraint.tolerance:.2g}" if constraint.tolerance > 0.0 else ">= 0"
@@ -164,24 +170,25 @@ def feasibility_report(
 
     for constraint in problem.terminal:
         margin = float(constraint.margin(x[-1]))
-        label = f"{constraint.name}: margin at the end [{constraint.margin_unit}]"
+        label = f"{constraint.name}: margin at the end{_unit(constraint)}"
         checks.append(Check(label, _limit(constraint), margin, margin >= -constraint.tolerance))
 
     control_margin = float(
         np.minimum(solution.u - problem.control_lower, problem.control_upper - solution.u).min()
     )
+    to_ms2 = 1e3 * float(units.accel_to_kms2(1.0, scales))
     checks.append(
         Check(
             "Control bounds: smallest margin [m/s^2]",
-            ">= 0",
-            1e3 * float(units.accel_to_kms2(control_margin, scales)),
+            f">= {-_BOUND_TOL * to_ms2:.2g}",
+            control_margin * to_ms2,
             control_margin >= -_BOUND_TOL,
         )
     )
 
     for constraint in problem.path:
         margin = float(constraint.margin(x).min())
-        label = f"{constraint.name}: smallest margin [{constraint.margin_unit}]"
+        label = f"{constraint.name}: smallest margin{_unit(constraint)}"
         checks.append(Check(label, _limit(constraint), margin, margin >= -constraint.tolerance))
 
     position_error = np.asarray(

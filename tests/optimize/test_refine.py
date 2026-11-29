@@ -207,6 +207,34 @@ def test_solve_refines_a_constraint_broken_between_nodes() -> None:
     assert sol.tf == pytest.approx(2.5, abs=1e-4)
 
 
+def test_solve_retries_a_failed_warm_start_from_a_cold_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Make every warm-started solve report failure. The refinement must then fall
+    # back to a cold start from the same point and still finish.
+    from orbitect.optimize import refine
+
+    calls: list[bool] = []
+
+    def flaky(*args: object, warm_start: bool = False, **kwargs: object) -> Solution:
+        calls.append(warm_start)
+        result = solve_on_mesh(*args, warm_start=warm_start, **kwargs)  # type: ignore[arg-type]
+        if warm_start:
+            return Solution(
+                result.problem, result.t, result.x, result.u, result.cost, False, "forced", 0
+            )
+        return result
+
+    monkeypatch.setattr(refine, "solve_on_mesh", flaky)
+    p = rest_to_rest(Cost.L1_CONTROL, (3.0, 3.0))
+    sol = solve(p, Guess(*rest_to_rest_guess(3.0)), mesh=30)
+    assert sol.success and sol.status != "forced"
+    assert abs(sol.cost - (3.0 - math.sqrt(5.0))) < 1e-5
+    # First solve cold, then each refinement tried warm and retried cold.
+    assert calls[0] is False and calls[1:3] == [True, False]
+    assert calls[1::2] == [True] * (len(calls) // 2)
+
+
 def test_solve_returns_a_failed_solve_without_refining() -> None:
     p = rest_to_rest(Cost.CONTROL_ENERGY, (1.0, 1.0))  # infeasible: needs |u| > 1
     calls: list[int] = []

@@ -1,14 +1,15 @@
-"""MOONSET Part 1 re-solved with open solvers: the Phase 2 gate."""
+"""MOONSET re-solved with open solvers: the Phase 2 gates."""
 
 import numpy as np
 import pytest
 
 from orbitect.core import units
 from orbitect.core.systems import EARTH_MOON
+from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import propellant_mass
-from orbitect.optimize import Cost, Solution, burn_coast_guess, solve
+from orbitect.optimize import Cost, Solution, burn_coast_guess, coast_guess, solve
 from orbitect.orbits.catalog import load_orbit
-from orbitect.verify.benchmarks import MOONSET_PART1, moonset_problem
+from orbitect.verify.benchmarks import MOONSET_PART1, MOONSET_PART2, moonset_problem
 from orbitect.verify.feasibility import FeasibilityReport, feasibility_report
 
 from tolerances import THESIS_5SIG_RTOL
@@ -102,3 +103,69 @@ def test_propellant_matches_the_thesis(solution: Solution) -> None:
     assert propellant_mass(solution.delta_v_ms, 1000.0, 3000.0) == pytest.approx(
         MOONSET_PART1.propellant_kg, rel=0.01
     )
+
+
+# --- Part 2: close the L2 corridor behind the spacecraft ---------------------------
+
+PART2_WINDOW_DAYS = (45.0, 51.0)
+
+
+@pytest.fixture(scope="module")
+def closed(solution: Solution) -> Solution:
+    # The corridor-closing burn is cheaper the later it happens, so the problem
+    # needs a flight-time window to have an answer. 45 to 51 days selects the
+    # thesis's solution, which closes the corridor near day 47. Start from Part 1
+    # coasted on into the window.
+    low, high = PART2_WINDOW_DAYS
+    problem = moonset_problem(close_corridor=True, min_days=low, max_days=high)
+    return solve(problem, coast_guess(solution, 48.0 * DAY))
+
+
+def test_part2_jacobi_target_matches_thesis_table_4_4() -> None:
+    p = moonset_problem(close_corridor=True)
+    assert [c.name for c in p.terminal] == [
+        "Final distance from barycenter",
+        "Final Jacobi constant",
+    ]
+    # C_min = C(L2) + 0.001, quoted to 16 digits.
+    assert p.terminal[1].lower == pytest.approx(3.173160460968528, rel=1e-14)
+    # The halo starts well below it: the corridor is open on departure.
+    assert p.terminal[1].value(p.x0) == pytest.approx(3.0512, abs=1e-4)
+    assert [c.name for c in moonset_problem().terminal] == ["Final distance from barycenter"]
+
+
+def test_gate_part2_delta_v_within_5_percent_of_the_thesis(closed: Solution) -> None:
+    assert closed.success, closed.status
+    assert closed.delta_v_ms == pytest.approx(MOONSET_PART2.delta_v_ms, rel=0.05)
+    assert closed.delta_v_ms == pytest.approx(MOONSET_PART2.delta_v_ms, rel=0.01)
+    assert closed.cost == pytest.approx(MOONSET_PART2.cost, rel=0.01)
+    assert closed.cost <= MOONSET_PART2.cost
+
+
+def test_gate_part2_flown_trajectory_closes_the_corridor(closed: Solution) -> None:
+    report = feasibility_report(closed)
+    assert report.passed, str(report)
+    assert report["Final Jacobi constant"].passed
+    # The flown end state really is above L2's Jacobi constant.
+    cr = CR3BP(EARTH_MOON.mu)
+    c_l2 = float(cr.jacobi_constant([*cr.lagrange_points()[1], 0.0, 0.0, 0.0]))
+    assert float(cr.jacobi_constant(report.x[-1])) > c_l2 + 0.99e-3
+    assert report["Average position error"].value <= MOONSET_PART2.average_position_error_km
+    assert report["Endpoint position error"].value <= MOONSET_PART2.endpoint_position_error_km
+
+
+def test_part2_adds_one_late_burn_to_part1(solution: Solution, closed: Solution) -> None:
+    # Thesis Figure 4.14: the same departure burn, then a short burn on +y near
+    # day 47 that slows the spacecraft in the rotating frame and raises its
+    # Jacobi constant.
+    a_max = closed.problem.control_upper[0]
+    days = np.asarray(units.time_to_days(closed.t))
+    burning = np.any(np.abs(closed.u) > 1e-3 * a_max, axis=1)
+    early, late = burning & (days < 10.0), burning & (days >= 10.0)
+    assert days[early].max() < 3.0
+    assert days[late].min() > 45.0 and days[late].max() < 49.0
+    assert np.abs(closed.u[late][:, [0, 2]]).max() < 1e-3 * a_max
+    assert np.all(closed.u[late, 1] > 0.0)
+    # Closing the corridor costs a few percent more than leaving it open.
+    extra = closed.cost - solution.cost
+    assert 0.015 < extra < 0.025

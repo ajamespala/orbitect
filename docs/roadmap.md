@@ -94,7 +94,7 @@ One way to pose a problem, several ways to solve it, and a report that says whet
 
 - [x] Re-propagated position error at or below the thesis's 51 km average
 
-- [ ] Part 2 corridor-closing case re-solved (thesis: 283.7 m/s)
+- [x] Part 2 corridor-closing case re-solved (thesis: 283.7 m/s)
 
 ### Phase 3 · Pontryagin checks, pseudospectral methods and mass (~60 h)
 

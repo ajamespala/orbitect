@@ -18,12 +18,12 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orbitect.models.thrust import OpenLoop
-from orbitect.optimize.collocation import Guess
+from orbitect.optimize.collocation import Guess, Solution
 from orbitect.optimize.problem import Cost, Problem
 from orbitect.propagate.controlled import propagate_control
 from orbitect.propagate.propagator import PropagationError, Trajectory, propagate
 
-__all__ = ["GuessError", "burn_coast_guess"]
+__all__ = ["GuessError", "burn_coast_guess", "coast_guess"]
 
 
 class GuessError(RuntimeError):
@@ -166,4 +166,38 @@ def burn_coast_guess(
     )
     controls = np.where((times <= switch)[:, None], control, 0.0)
     _, states = propagate_control(problem.model, problem.x0, times, controls)
+    return Guess(times, states, controls)
+
+
+def coast_guess(solution: Solution, tf: float, *, points: int = 60) -> Guess:
+    """Extend a solution with an unpowered coast, as a guess for a longer flight.
+
+    Useful when a harder problem is a known one plus something that happens
+    later: solve the known one, coast on, and start the harder solve from there.
+
+    Parameters
+    ----------
+    solution : Solution
+        A solved trajectory.
+    tf : float
+        Time to coast to, nondimensional; later than the solution's final time.
+    points : int
+        Number of times added along the coast.
+
+    Returns
+    -------
+    Guess
+        The solution's control followed by zero control, with the states flown
+        through the propagator from the problem's initial state.
+    """
+    if not tf > solution.tf:
+        raise ValueError(f"tf must be later than the solution's final time {solution.tf!r}")
+    if points < 1:
+        raise ValueError(f"points must be at least 1, got {points}")
+    # Any control still on at the end of the solution is cut over a sliver of time.
+    sliver = 1e-6 * (tf - solution.tf)
+    coast = np.linspace(solution.tf + sliver, tf, points)
+    times = np.concatenate([solution.t, coast])
+    controls = np.vstack([solution.u, np.zeros((points, solution.u.shape[1]))])
+    _, states = propagate_control(solution.problem.model, solution.problem.x0, times, controls)
     return Guess(times, states, controls)

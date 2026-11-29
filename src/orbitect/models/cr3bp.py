@@ -94,6 +94,11 @@ def _equations(
     return vx, vy, vz, ox + 2.0 * vy, oy - 2.0 * vx, oz
 
 
+def _jacobi(px: Any, py: Any, pz: Any, vx: Any, vy: Any, vz: Any, mu: float) -> Any:
+    """Jacobi constant, written on scalar components."""
+    return 2.0 * _omega(px, py, pz, mu) - (vx * vx + vy * vy + vz * vz)
+
+
 def _rhs(x: Any, mu: float) -> tuple[Any, Any, Any, Any, Any, Any]:
     """First-order right-hand side for a state with components ``x[..., i]``."""
     px, py, pz, vx, vy, vz = (x[..., i] for i in range(6))
@@ -212,8 +217,8 @@ def jacobi_constant(x: ArrayLike, mu: float) -> NDArray[np.float64]:
         Jacobi constant, nondimensional (LU^2/TU^2).
     """
     arr = _as_array(x, 6)
-    v2 = np.sum(arr[..., 3:] ** 2, axis=-1)
-    return np.asarray(2.0 * pseudo_potential(arr[..., :3], mu) - v2)
+    px, py, pz, vx, vy, vz = (arr[..., i] for i in range(6))
+    return np.asarray(_jacobi(px, py, pz, vx, vy, vz, mu))
 
 
 def lagrange_points(mu: float) -> NDArray[np.float64]:
@@ -292,6 +297,15 @@ class CR3BP:
     def jacobi_constant(self, x: ArrayLike) -> NDArray[np.float64]:
         """Jacobi constant of rotating-frame states; see :func:`jacobi_constant`."""
         return jacobi_constant(x, self.mu)
+
+    def jacobi_expression(self, x: Sequence[Any]) -> Any:
+        """Jacobi constant on scalar components, for use in constraints.
+
+        The same expression :meth:`jacobi_constant` evaluates on arrays; it also
+        evaluates on CasADi symbols.
+        """
+        px, py, pz, vx, vy, vz = x
+        return _jacobi(px, py, pz, vx, vy, vz, self.mu)
 
     def lagrange_points(self) -> NDArray[np.float64]:
         """Positions of the five Lagrange points; see :func:`lagrange_points`."""

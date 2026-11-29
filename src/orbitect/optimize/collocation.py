@@ -228,6 +228,7 @@ def solve_on_mesh(
     tol: float = 1e-8,
     max_iter: int = 3000,
     verbose: bool = False,
+    warm_start: bool = False,
 ) -> Solution:
     """Solve a problem by Hermite-Simpson collocation on a fixed mesh.
 
@@ -247,6 +248,10 @@ def solve_on_mesh(
         Iteration limit.
     verbose : bool
         Print IPOPT's iteration log.
+    warm_start : bool
+        Set when the guess is already close to a solution, such as the solution on
+        a coarser mesh. The solver then starts near it instead of first pushing
+        every variable away from its bounds.
 
     Returns
     -------
@@ -357,6 +362,24 @@ def solve_on_mesh(
         "ipopt.print_level": 5 if verbose else 0,
         "ipopt.sb": "yes",
     }
+    # IPOPT's default starting barrier parameter, 0.1, suits costs of order 100.
+    # These problems are nondimensional with costs of order one, and at 0.1 the
+    # barrier outweighs the cost: the first iterations fling the controls off
+    # their bounds and away from the guess. Starting two orders lower keeps the
+    # iterates near the guess; a warm start goes lower still and keeps the guess
+    # on its bounds.
+    if warm_start:
+        options |= {
+            "ipopt.warm_start_init_point": "yes",
+            "ipopt.mu_init": 1e-4,
+            "ipopt.warm_start_bound_push": 1e-8,
+            "ipopt.warm_start_bound_frac": 1e-8,
+            "ipopt.warm_start_slack_bound_push": 1e-8,
+            "ipopt.warm_start_slack_bound_frac": 1e-8,
+            "ipopt.warm_start_mult_bound_push": 1e-8,
+        }
+    else:
+        options["ipopt.mu_init"] = 1e-3
     try:
         solver = ca.nlpsol("collocation", "ipopt", {"x": w, "f": J, "g": ca.vertcat(*g)}, options)
         result = solver(x0=w0, lbx=lbw, ubx=ubw, lbg=np.concatenate(lbg), ubg=np.concatenate(ubg))

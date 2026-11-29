@@ -226,6 +226,19 @@ def test_solution_restarts_a_solve_on_a_finer_mesh() -> None:
     assert fine.cost <= coarse.cost + 1e-7  # a finer mesh resolves the switches better
 
 
+def test_warm_start_reaches_the_same_answer_from_a_nearby_solution() -> None:
+    # Re-solving on a finer mesh from the coarse solution, warm or cold, gives the
+    # same optimum; the warm start begins close to it rather than pushing every
+    # control off its bound first.
+    p = rest_to_rest(Cost.L1_CONTROL, (3.0, 3.0))
+    coarse = solve_on_mesh(p, Guess(*rest_to_rest_guess(3.0)), mesh=30)
+    warm = solve_on_mesh(p, coarse.as_guess(), mesh=120, warm_start=True)
+    cold = solve_on_mesh(p, coarse.as_guess(), mesh=120)
+    assert warm.success and cold.success
+    assert warm.cost == pytest.approx(cold.cost, abs=1e-6)
+    np.testing.assert_allclose(warm.x, cold.x, atol=1e-4)
+
+
 def test_mesh_and_guess_are_validated() -> None:
     p = rest_to_rest(Cost.CONTROL_ENERGY, (1.0, 1.0))
     guess = Guess(*rest_to_rest_guess(1.0))

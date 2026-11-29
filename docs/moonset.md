@@ -66,17 +66,17 @@ The feasibility report keeps only the starting state and the thrust history, fli
 them through the propagator with the same dynamics model and checks the result:
 
 ```text
-Test                                                     Desired        Value  Status
--------------------------------------------------------------------------------------
-Initial state error                                            0            0  pass
-Final distance from barycenter: margin at the end [km]  >= -0.39       1.3027  pass
-Control bounds: smallest margin [m/s^2]                     >= 0  6.94254e-11  pass
-Lunar keepout: smallest margin [km]                     >= -0.39    -0.339138  pass
-Average position error [km]                                <= 39    0.0201609  pass
-Average velocity error [m/s]                            <= 0.102  5.77834e-05  pass
-Endpoint position error [km]                               <= 39    0.0689676  pass
-Endpoint velocity error [m/s]                           <= 0.102   0.00017631  pass
--------------------------------------------------------------------------------------
+Test                                                        Desired         Value  Status
+-----------------------------------------------------------------------------------------
+Initial state error                                               0             0  pass
+Final distance from barycenter: margin at the end [km]     >= -0.39      0.485675  pass
+Control bounds: smallest margin [m/s^2]                 >= -2.7e-10  -4.22459e-12  pass
+Lunar keepout: smallest margin [km]                        >= -0.39     -0.339591  pass
+Average position error [km]                                   <= 39     0.0201604  pass
+Average velocity error [m/s]                               <= 0.102   5.77819e-05  pass
+Endpoint position error [km]                                  <= 39      0.068966  pass
+Endpoint velocity error [m/s]                              <= 0.102   0.000176305  pass
+-----------------------------------------------------------------------------------------
 PASS: the trajectory can be flown
 ```
 
@@ -85,10 +85,66 @@ keepout sphere with no margin to spare. The check allows 0.39 km (one millionth 
 the Earth-Moon distance) for integration error; the flown path dips 0.34 km inside
 a 62,112 km sphere between mesh nodes.
 
+## Part 2: closing the door behind it
+
+Part 1 leaves through the L2 corridor, and nothing stops the spacecraft from
+drifting back in the same way. Part 2 adds one requirement: the final Jacobi
+constant must exceed that of L2 by 0.001. Above that value the zero-velocity
+surfaces seal the corridor, so in this model an unpowered spacecraft cannot return.
+
+```python
+from orbitect.core import units
+from orbitect.optimize import coast_guess
+
+closing = moonset_problem(close_corridor=True, min_days=45, max_days=51)
+start = coast_guess(solution, float(units.days_to_nd(48)))  # Part 1, coasted on
+closed = solve(closing, start)
+
+print(f"{closed.delta_v_ms:.1f} m/s in {closed.duration_days:.0f} days")
+print(feasibility_report(closed).passed)
+```
+
+The answer keeps the Part 1 departure burn and adds a short burn along $+y$
+around day 47, against the spacecraft's motion in the rotating frame.
+
+| | Thesis (DIDO) | Orbitect (IPOPT) | Difference |
+| --- | --- | --- | --- |
+| Delta-v | 283.7 m/s | 282.5 m/s | -0.4% |
+| Minimized cost (nondimensional) | 0.3509 | 0.3504 | -0.2% |
+| Closing burn | near day 47, on $+y$ | days 47.2 to 47.5, on $+y$ | |
+| Flown position error, average | 102.2 km | 0.02 km | |
+| Flown position error, endpoint | 234.1 km | 0.06 km | |
+
+Every row of the feasibility report passes, including the final Jacobi constant on
+the flown trajectory.
+
+### Why the flight-time window matters
+
+Raising the Jacobi constant costs less the faster the spacecraft is moving in the
+rotating frame, and that speed grows with distance. So the later the closing burn,
+the cheaper it is, and without a limit on flight time Part 2 has no minimum. With
+a cost counted per axis, the burn is also cheapest when the motion lines up with an
+axis, which happens about every seven days as the spacecraft circles in the
+rotating frame. The result is a staircase of local optima:
+
+| Closing burn | Axis | Minimized cost | Delta-v |
+| --- | --- | --- | --- |
+| day 40 | $-x$ | 0.3528 | 284.8 m/s |
+| day 47 | $+y$ | 0.3504 | 282.5 m/s |
+| day 54 | $+x$ | 0.3489 | 281.2 m/s |
+| day 62 | $-y$ | 0.3479 | 279.7 m/s |
+| day 84 | $+x$ | 0.3470 | 277.5 m/s |
+
+The thesis solution is the day 47 step. The benchmark selects it by asking for a
+flight of 45 to 51 days. Which step a mission should fly is a trade between
+propellant and how long the spacecraft stays under watch.
+
 ## Notes on the thesis formulation
 
 - The thesis writes the keepout constraint as radius < squared distance (Eq. 3.5).
   Distance ≥ radius is used here, which matches the thesis figures.
+- The thesis writes the Jacobi constant with half the centrifugal term (Eq. 4.20).
+  The standard form, which its Eq. 4.22 and its numbers use, is used here.
 - 264.7 m/s is the Euclidean delta-v of the solution, not the minimized quantity.
   The minimized per-axis effort is 0.3317 nondimensional, or 337.5 m/s.
 - With a bound on each axis, two axes firing together give 1.41 times the
