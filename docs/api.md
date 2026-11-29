@@ -56,6 +56,18 @@
 .. automodule:: orbitect.models.thrust
 ```
 
+## Optimal control problems
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.problem
+```
+
+## Direct collocation
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.collocation
+```
+
 ## Symbolic dynamics
 
 ```{eval-rst}

@@ -23,6 +23,8 @@ use yet.
 - `orbitect.models.two_body`: two-body and J2 models for Earth orbits, on the same model interface.
 - `orbitect.models.thrust`: a control acceleration added to any model, and open-loop flight of a control history.
 - `orbitect.optimize.symbolic`: the same model equations as CasADi functions, so the optimizer and the propagator share one set of dynamics.
+- `orbitect.optimize.problem`: how a trajectory problem is posed: dynamics, bounded controls, path and terminal constraints, cost and free final time.
+- `orbitect.optimize.collocation`: Hermite-Simpson direct collocation solved with IPOPT through CasADi.
 - `orbitect.orbits.elements` and `orbitect.orbits.kepler`: orbital elements, analytic Kepler propagation and a Lambert solver.
 - `orbitect.verify.propagation`: reversibility, conserved-quantity drift, periodicity and stability checks.
 
