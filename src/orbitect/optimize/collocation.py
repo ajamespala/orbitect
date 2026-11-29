@@ -18,9 +18,17 @@ The control is piecewise linear between nodes. Its bounds therefore hold at ever
 instant, not just at the nodes, and :meth:`Solution.control` is exactly the control
 the solver optimized, so it can be flown through the propagator as a check.
 
-The per-axis L1 cost :math:`\int \sum |u_i|\,dt` is not differentiable at zero. It
-is posed in the standard smooth form: :math:`u = p - n` with :math:`p, n \ge 0`,
-minimizing :math:`\int \sum (p_i + n_i)\,dt`.
+Two costs are not differentiable where the control is zero, and each is posed in
+a standard smooth form:
+
+* The per-axis L1 cost :math:`\int \sum |u_i|\,dt`: :math:`u = p - q` with
+  :math:`p, q \ge 0`, minimizing :math:`\int \sum (p_i + q_i)\,dt`.
+* The delta-v cost :math:`\int |u|\,dt`: :math:`u = \Gamma d` with a throttle
+  :math:`\Gamma \ge 0` and a unit direction :math:`d`, minimizing
+  :math:`\int \Gamma\,dt`. Between nodes the control is still linear, so where the
+  direction turns within an interval the solver's cost slightly exceeds the
+  delta-v of the control it returns; the gap shrinks with the square of the
+  interval length.
 
 A converged solve is a local optimum of the discretized problem. Whether it can be
 flown is a separate question, answered by :mod:`orbitect.verify.feasibility`.
@@ -31,7 +39,9 @@ Own Direct Collocation", SIAM Review 59(4), 2017.
 
 from __future__ import annotations
 
+import itertools
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import casadi as ca
@@ -39,8 +49,10 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orbitect.core import units
+from orbitect.models.thrust import OpenLoop
 from orbitect.optimize.problem import Constraint, Cost, Problem
 from orbitect.optimize.symbolic import dynamics_function, split
+from orbitect.propagate.propagator import propagate
 
 __all__ = ["Guess", "Solution", "SolverError", "solve_on_mesh", "uniform_mesh"]
 
@@ -69,11 +81,15 @@ class Guess:
         States at those times, shape (k, n).
     u : numpy.ndarray
         Controls at those times, shape (k, m).
+    phase : float
+        For a problem with a departure window: where on the unpowered path the
+        guess starts, in time units from the problem's ``x0``.
     """
 
     t: NDArray[np.float64]
     x: NDArray[np.float64]
     u: NDArray[np.float64]
+    phase: float = 0.0
 
     def __post_init__(self) -> None:
         t = np.array(self.t, dtype=np.float64)
@@ -111,6 +127,10 @@ class Solution:
         IPOPT's return status.
     iterations : int
         IPOPT iterations used.
+    departure_phase : float
+        For a problem with a departure window: where on the unpowered path through
+        the problem's ``x0`` the trajectory starts, in time units from ``x0``.
+        Zero otherwise.
     """
 
     problem: Problem
@@ -121,6 +141,7 @@ class Solution:
     success: bool
     status: str
     iterations: int
+    departure_phase: float = 0.0
 
     @property
     def tf(self) -> float:
@@ -150,7 +171,7 @@ class Solution:
 
     def as_guess(self) -> Guess:
         """Return this solution as a starting point for another solve, such as on a finer mesh."""
-        return Guess(self.t, self.x, self.u)
+        return Guess(self.t, self.x, self.u, self.departure_phase)
 
     @property
     def control_l1(self) -> float:
@@ -190,6 +211,11 @@ class Solution:
         return 1e3 * float(units.velocity_to_kms(self.control_l1, self.problem.scales))
 
     @property
+    def departure_phase_days(self) -> float:
+        """Departure point as days along the unpowered path from the problem's ``x0``."""
+        return float(units.time_to_days(self.departure_phase, self.problem.scales))
+
+    @property
     def duration_days(self) -> float:
         """Flight time in days."""
         return float(units.time_to_days(self.t[-1] - self.t[0], self.problem.scales))
@@ -216,8 +242,164 @@ def _constraint_function(constraint: Constraint, n: int) -> ca.Function:
     return ca.Function("g", [x], [constraint.function(split(x))])
 
 
+def _departure_table(problem: Problem) -> ca.Function:
+    """Spline of the unpowered path through ``x0`` over the departure window.
+
+    The propagator supplies the states. The grid follows its own step sizes, so it
+    is dense where the path changes quickly, with each step cut in eight to make
+    the cubic spline as accurate as the propagation.
+    """
+    assert problem.departure_window is not None
+    coast = OpenLoop(problem.model, lambda t: np.zeros(problem.model.control_dim))
+    phases = [np.zeros(1)]
+    states = [np.array(problem.x0)[None, :]]
+    # The table reaches a little past each end of the window: the solver may
+    # evaluate a hair outside its bounds, where a spline has nothing to offer.
+    early, late = problem.departure_window
+    pad = 1e-3 * (late - early)
+    for end in (early - pad, late + pad):
+        span = (problem.t0, problem.t0 + end)
+        steps = propagate(coast, problem.x0, span).t
+        grid = np.concatenate(
+            [np.linspace(a, b, 8, endpoint=False) for a, b in itertools.pairwise(steps)]
+            + [steps[-1:]]
+        )
+        leg = propagate(coast, problem.x0, span, t_eval=grid)
+        phases.append(leg.t[1:] - problem.t0)
+        states.append(leg.x[1:])
+    order = np.argsort(np.concatenate(phases))
+    grid = np.concatenate(phases)[order]
+    values = np.concatenate(states)[order]
+    return ca.interpolant("departure", "bspline", [grid.tolist()], values.ravel().tolist())
+
+
 def _row(values: NDArray[np.float64]) -> ca.DM:
     return ca.DM(values.tolist()).T
+
+
+@dataclass
+class _Controls:
+    """How the control at the nodes is represented in the nonlinear program."""
+
+    U: ca.MX  # the control at the nodes, m x (N + 1), as an expression
+    variables: list[ca.MX]
+    lower: list[NDArray[np.float64]]
+    upper: list[NDArray[np.float64]]
+    initial: Callable[[NDArray[np.float64]], list[NDArray[np.float64]]]
+    decode: Callable[[NDArray[np.float64]], NDArray[np.float64]]
+    effort: ca.MX | None  # integrand of a cost that is linear in the unknowns
+    g: list[ca.MX]
+    lbg: list[NDArray[np.float64]]
+    ubg: list[NDArray[np.float64]]
+
+
+def _direct_controls(problem: Problem, N: int) -> _Controls:
+    """Use the control components themselves as unknowns."""
+    m = problem.model.control_dim
+    U = ca.MX.sym("U", m, N + 1)
+    return _Controls(
+        U=U,
+        variables=[ca.vec(U)],
+        lower=[np.tile(problem.control_lower, N + 1)],
+        upper=[np.tile(problem.control_upper, N + 1)],
+        initial=lambda u: [u.ravel()],
+        decode=lambda values: values.reshape(N + 1, m),
+        effort=None,
+        g=[],
+        lbg=[],
+        ubg=[],
+    )
+
+
+def _split_controls(problem: Problem, N: int) -> _Controls:
+    """Split each component into positive and negative parts, for the L1 cost."""
+    m = problem.model.control_dim
+    P = ca.MX.sym("P", m, N + 1)
+    Q = ca.MX.sym("Q", m, N + 1)
+    zeros = np.zeros((N + 1) * m)
+
+    def decode(values: NDArray[np.float64]) -> NDArray[np.float64]:
+        p, q = values.reshape(2, N + 1, m)
+        return np.asarray(p - q)
+
+    return _Controls(
+        U=P - Q,
+        variables=[ca.vec(P), ca.vec(Q)],
+        lower=[zeros, zeros],
+        upper=[np.tile(problem.control_upper, N + 1), np.tile(-problem.control_lower, N + 1)],
+        initial=lambda u: [np.maximum(u, 0.0).ravel(), np.maximum(-u, 0.0).ravel()],
+        decode=decode,
+        effort=ca.sum1(P + Q),
+        g=[],
+        lbg=[],
+        ubg=[],
+    )
+
+
+def _throttle_controls(problem: Problem, N: int) -> _Controls:
+    """Use a throttle and a unit direction as unknowns, for the delta-v cost."""
+    m = problem.model.control_dim
+    lower, upper = problem.control_lower, problem.control_upper
+    corner = float(np.linalg.norm(np.maximum(np.abs(lower), np.abs(upper))))
+    limit = corner if problem.control_norm_max is None else min(problem.control_norm_max, corner)
+    G = ca.MX.sym("G", 1, N + 1)
+    D = ca.MX.sym("D", m, N + 1)
+    U = D * ca.repmat(G, m, 1)
+    g = [ca.sum1(D * D).T]
+    lbg = [np.ones(N + 1)]
+    ubg = [np.ones(N + 1)]
+    if np.any(lower > -limit) or np.any(upper < limit):
+        # The component bounds cut into the ball of radius `limit`.
+        g.append(ca.vec(U))
+        lbg.append(np.tile(lower, N + 1))
+        ubg.append(np.tile(upper, N + 1))
+
+    def initial(u: NDArray[np.float64]) -> list[NDArray[np.float64]]:
+        size = np.minimum(np.linalg.norm(u, axis=1), limit)
+        burning = np.flatnonzero(size > 1e-9 * limit)
+        direction = np.zeros_like(u)
+        direction[:, 0] = 1.0
+        if burning.size:
+            # Where the guess coasts, borrow the direction of the nearest burn.
+            nearest = burning[np.abs(np.arange(u.shape[0])[:, None] - burning).argmin(axis=1)]
+            direction = u[nearest] / np.linalg.norm(u[nearest], axis=1, keepdims=True)
+        return [size, direction.ravel()]
+
+    def decode(values: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.asarray(values[: N + 1, None] * values[N + 1 :].reshape(N + 1, m))
+
+    return _Controls(
+        U=U,
+        variables=[ca.vec(G), ca.vec(D)],
+        # The direction needs no bounds of its own: the unit-length constraint
+        # confines it. Bounds at +-1 would coincide with that constraint whenever
+        # the direction lies along an axis, which stalls an interior-point solver.
+        lower=[np.zeros(N + 1), np.full((N + 1) * m, -np.inf)],
+        upper=[np.full(N + 1, limit), np.full((N + 1) * m, np.inf)],
+        initial=initial,
+        decode=decode,
+        effort=G,
+        g=g,
+        lbg=lbg,
+        ubg=ubg,
+    )
+
+
+def _controls(problem: Problem, N: int) -> _Controls:
+    """Choose the control representation that makes the problem's cost smooth."""
+    m = problem.model.control_dim
+    if problem.cost is Cost.DELTA_V and m > 1:
+        return _throttle_controls(problem, N)
+    if problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V):
+        # With one control component the magnitude is the absolute value.
+        controls = _split_controls(problem, N)
+    else:
+        controls = _direct_controls(problem, N)
+    if problem.control_norm_max is not None:
+        controls.g.append(ca.sum1(controls.U * controls.U).T)
+        controls.lbg.append(np.zeros(N + 1))
+        controls.ubg.append(np.full(N + 1, problem.control_norm_max**2))
+    return controls
 
 
 def solve_on_mesh(
@@ -265,24 +447,19 @@ def solve_on_mesh(
         raise ValueError(f"guess must have {n} state and {m} control columns")
     t0 = problem.t0
     lower, upper = problem.control_lower, problem.control_upper
-    split_control = problem.cost is Cost.L1_CONTROL
 
     # --- Unknowns ---------------------------------------------------------------
     X = ca.MX.sym("X", n, N + 1)
     T = ca.MX.sym("T")  # flight time, tf - t0
-    if split_control:
-        P = ca.MX.sym("P", m, N + 1)
-        Q = ca.MX.sym("Q", m, N + 1)
-        U = P - Q
-        controls = [ca.vec(P), ca.vec(Q)]
-    else:
-        U = ca.MX.sym("U", m, N + 1)
-        controls = [ca.vec(U)]
-    w = ca.vertcat(ca.vec(X), *controls, T)
+    controls = _controls(problem, N)
+    U = controls.U
+    window = problem.departure_window
+    phase = ca.MX.sym("phase") if window is not None else ca.MX(0.0)
+    w = ca.vertcat(ca.vec(X), *controls.variables, T, *([phase] if window is not None else []))
 
     # --- Dynamics defects -------------------------------------------------------
     f = dynamics_function(problem.model)
-    t_nodes = t0 + _row(tau) * T
+    t_nodes = t0 + phase + _row(tau) * T
     h = _row(np.diff(tau)) * T
     H = ca.repmat(h, n, 1)
     F = f.map(N + 1)(t_nodes, X, U)
@@ -292,27 +469,38 @@ def solve_on_mesh(
     Fc = f.map(N)(0.5 * (t_nodes[:, :-1] + t_nodes[:, 1:]), Xc, Uc)
     defects = Xb - Xa - H / 6.0 * (Fa + 4.0 * Fc + Fb)
 
-    g = [ca.vec(defects)]
-    lbg = [np.zeros(n * N)]
-    ubg = [np.zeros(n * N)]
+    g = [ca.vec(defects), *controls.g]
+    lbg = [np.zeros(n * N), *controls.lbg]
+    ubg = [np.zeros(n * N), *controls.ubg]
+
+    # --- Free point of departure ------------------------------------------------
+    if window is not None:
+        g.append(X[:, 0] - _departure_table(problem)(phase))
+        lbg.append(np.zeros(n))
+        ubg.append(np.zeros(n))
 
     # --- Path and terminal constraints ------------------------------------------
-    # Path constraints are imposed at every node after the first (the fixed start
-    # was checked when the problem was built) and at every interval midpoint.
+    # Path constraints are imposed at every interval midpoint and at every node
+    # after the first. A fixed start was checked when the problem was built; a
+    # free one is constrained here like any other node.
     for constraint in problem.path:
         fn = _constraint_function(constraint, n)
         g += [fn.map(N)(Xb).T, fn.map(N)(Xc).T]
         lbg.append(np.full(2 * N, constraint.lower))
         ubg.append(np.full(2 * N, constraint.upper))
+        if window is not None:
+            g.append(fn(X[:, 0]))
+            lbg.append(np.array([constraint.lower]))
+            ubg.append(np.array([constraint.upper]))
     for constraint in problem.terminal:
         g.append(_constraint_function(constraint, n)(X[:, N]))
         lbg.append(np.array([constraint.lower]))
         ubg.append(np.array([constraint.upper]))
 
     # --- Cost -------------------------------------------------------------------
-    if problem.cost is Cost.L1_CONTROL:
-        # The integrand is linear on each interval, so the trapezoid rule is exact.
-        effort = ca.sum1(P + Q)
+    if controls.effort is not None:
+        # The integrand is linear in the unknowns on each interval: trapezoid rule.
+        effort = controls.effort
         J = ca.sum2(h * 0.5 * (effort[:, :-1] + effort[:, 1:]))
     elif problem.cost is Cost.CONTROL_ENERGY:
         # The integrand is quadratic on each interval, so Simpson's rule is exact.
@@ -324,38 +512,35 @@ def solve_on_mesh(
     # --- Bounds -----------------------------------------------------------------
     lbx = np.full((N + 1, n), -np.inf)
     ubx = np.full((N + 1, n), np.inf)
-    lbx[0] = ubx[0] = problem.x0
+    if window is None:
+        lbx[0] = ubx[0] = problem.x0
     if problem.xf is not None:
         fixed = ~np.isnan(problem.xf)
         lbx[N, fixed] = ubx[N, fixed] = problem.xf[fixed]
-    if split_control:
-        zeros = np.zeros((N + 1, m))
-        control_lb = [zeros.ravel(), zeros.ravel()]
-        control_ub = [np.tile(upper, N + 1), np.tile(-lower, N + 1)]
-    else:
-        control_lb = [np.tile(lower, N + 1)]
-        control_ub = [np.tile(upper, N + 1)]
     T_lo, T_hi = problem.tf_bounds[0] - t0, problem.tf_bounds[1] - t0
-    lbw = np.concatenate([lbx.ravel(), *control_lb, [T_lo]])
-    ubw = np.concatenate([ubx.ravel(), *control_ub, [T_hi]])
+    tail_lo, tail_hi = (
+        ([T_lo], [T_hi]) if window is None else ([T_lo, window[0]], [T_hi, window[1]])
+    )
+    lbw = np.concatenate([lbx.ravel(), *controls.lower, tail_lo])
+    ubw = np.concatenate([ubx.ravel(), *controls.upper, tail_hi])
 
     # --- Starting point ---------------------------------------------------------
     s = (guess.t - guess.t[0]) / (guess.t[-1] - guess.t[0])
     x_init = np.column_stack([np.interp(tau, s, guess.x[:, j]) for j in range(n)])
     u_init = np.column_stack([np.interp(tau, s, guess.u[:, j]) for j in range(m)])
     u_init = np.clip(u_init, lower, upper)
-    x_init[0] = problem.x0
-    T_init = float(np.clip(guess.t[-1] - t0, T_lo, T_hi))
-    control_init = (
-        [np.maximum(u_init, 0.0).ravel(), np.maximum(-u_init, 0.0).ravel()]
-        if split_control
-        else [u_init.ravel()]
-    )
-    w0 = np.concatenate([x_init.ravel(), *control_init, [T_init]])
+    T_init = float(np.clip(guess.t[-1] - guess.t[0], T_lo, T_hi))
+    if window is None:
+        x_init[0] = problem.x0
+        tail_init = [T_init]
+    else:
+        tail_init = [T_init, float(np.clip(guess.phase, *window))]
+    w0 = np.concatenate([x_init.ravel(), *controls.initial(u_init), tail_init])
 
     # --- Solve ------------------------------------------------------------------
     options = {
-        "expand": True,
+        # Expanding to scalar operations is faster, but a spline cannot be expanded.
+        "expand": window is None,
         "print_time": False,
         "ipopt.tol": tol,
         "ipopt.max_iter": max_iter,
@@ -389,21 +574,19 @@ def solve_on_mesh(
 
     values = np.array(result["x"]).ravel()
     x_sol = values[: n * (N + 1)].reshape(N + 1, n)
-    rest = values[n * (N + 1) : -1]
-    if split_control:
-        p_sol, q_sol = rest.reshape(2, N + 1, m)
-        u_sol = p_sol - q_sol
-    else:
-        u_sol = rest.reshape(N + 1, m)
-    flight_time = float(values[-1])
+    tail = 1 if window is None else 2
+    u_sol = controls.decode(values[n * (N + 1) : -tail])
+    flight_time = float(values[-tail])
+    start_phase = 0.0 if window is None else float(values[-1])
     cost = float(result["f"])
     return Solution(
         problem=problem,
-        t=t0 + tau * flight_time,
+        t=t0 + start_phase + tau * flight_time,
         x=x_sol,
         u=u_sol,
         cost=cost,
         success=stats["return_status"] in _SUCCESS and math.isfinite(cost),
         status=str(stats["return_status"]),
         iterations=int(stats["iter_count"]),
+        departure_phase=start_phase,
     )

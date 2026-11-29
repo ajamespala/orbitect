@@ -10,7 +10,8 @@ A :class:`Problem` asks for the state history :math:`x(t)`, the control history
 subject to
 
 * the dynamics :math:`\dot x = f(t, x, u)` of a shared model,
-* control bounds :math:`u_{lo} \le u \le u_{hi}`,
+* control bounds :math:`u_{lo} \le u \le u_{hi}` on each component and,
+  optionally, :math:`|u| \le u_{max}` on the magnitude,
 * path constraints :math:`g_{lo} \le g(x) \le g_{hi}` at every instant,
 * a fixed initial state, and terminal constraints or a fixed final state.
 
@@ -36,6 +37,9 @@ from numpy.typing import ArrayLike, NDArray
 
 from orbitect.core.systems import EARTH_MOON, UnitScales
 from orbitect.models.base import ControlledModel
+from orbitect.models.thrust import OpenLoop
+from orbitect.propagate.controlled import propagate_control
+from orbitect.propagate.propagator import propagate
 
 __all__ = ["Constraint", "Cost", "Problem", "outside_sphere"]
 
@@ -52,6 +56,14 @@ class Cost(Enum):
 
     CONTROL_ENERGY = "control_energy"
     r"""Control energy :math:`\int \tfrac12 u \cdot u\, dt`. Smooth and well behaved."""
+
+    DELTA_V = "delta_v"
+    r"""Delta-v :math:`\int |u|\, dt`, with :math:`|u|` the Euclidean magnitude.
+
+    Propellant for a vehicle with one engine that can be pointed in any direction.
+    Unlike the per-axis cost it does not depend on how the axes are oriented. The
+    optimal control is bang-off-bang in magnitude, with a freely turning direction.
+    """
 
     TIME = "time"
     r"""Elapsed time :math:`t_f - t_0`."""
@@ -190,6 +202,15 @@ class Problem:
         What to minimize.
     control_lower, control_upper : array_like, shape (m,)
         Bounds on each control component.
+    control_norm_max : float, optional
+        Bound on the Euclidean magnitude of the control, for a single engine that
+        can point anywhere. It applies together with the component bounds.
+    departure_window : tuple of float, optional
+        Lets the trajectory start anywhere on the unpowered path through ``x0``
+        instead of at ``x0`` itself: at any time between the two values, measured
+        from ``x0`` (negative is before it). For a periodic orbit this frees the
+        point of departure. Path constraints apply from the moment of departure,
+        and ``tf_bounds`` then limit the flight time after it.
     tf_bounds : tuple of float
         Lowest and highest allowed final time. Equal values fix the final time.
     path : sequence of Constraint
@@ -215,6 +236,8 @@ class Problem:
     xf: NDArray[np.float64] | None = None
     t0: float = 0.0
     scales: UnitScales = EARTH_MOON
+    control_norm_max: float | None = None
+    departure_window: tuple[float, float] | None = None
 
     def __post_init__(self) -> None:
         n, m = self.model.state_dim, self.model.control_dim
@@ -225,8 +248,14 @@ class Problem:
             raise ValueError("x0 and the control bounds must be finite")
         if np.any(lower > upper):
             raise ValueError("control_lower must not exceed control_upper")
-        if self.cost is Cost.L1_CONTROL and np.any((lower > 0.0) | (upper < 0.0)):
-            raise ValueError("the L1 cost needs control bounds that include zero")
+        if self.cost in (Cost.L1_CONTROL, Cost.DELTA_V) and np.any((lower > 0.0) | (upper < 0.0)):
+            raise ValueError("the L1 and delta-v costs need control bounds that include zero")
+        if self.control_norm_max is not None and not (
+            math.isfinite(self.control_norm_max) and self.control_norm_max > 0.0
+        ):
+            raise ValueError(
+                f"control_norm_max must be finite and positive, got {self.control_norm_max!r}"
+            )
         lo, hi = (float(v) for v in self.tf_bounds)
         if not self.t0 < lo <= hi < math.inf:
             raise ValueError(f"tf_bounds must satisfy t0 < low <= high < inf, got {(lo, hi)}")
@@ -238,6 +267,14 @@ class Problem:
         object.__setattr__(self, "terminal", tuple(self.terminal))
         if self.xf is not None:
             object.__setattr__(self, "xf", _read_only(self.xf, (n,), "xf"))
+        if self.departure_window is not None:
+            early, late = (float(v) for v in self.departure_window)
+            if not (early <= 0.0 <= late and early < late):
+                raise ValueError(
+                    f"departure_window must satisfy low <= 0 <= high with low < high, "
+                    f"got {(early, late)}"
+                )
+            object.__setattr__(self, "departure_window", (early, late))
         for constraint in self.path:
             worst = float(constraint.margin(x0))
             if worst < 0.0:
@@ -245,3 +282,19 @@ class Problem:
                     f"x0 violates the path constraint {constraint.name!r} "
                     f"(margin {worst:.3g} {constraint.margin_unit})".rstrip()
                 )
+
+    def start_state(self, phase: float = 0.0) -> NDArray[np.float64]:
+        """State on the unpowered path through ``x0``, ``phase`` time units from it.
+
+        Computed with the propagator. Phase zero is ``x0`` itself.
+        """
+        if phase == 0.0:
+            return np.array(self.x0)
+        times = np.array([self.t0, self.t0 + phase])
+        coast = np.zeros((2, self.model.control_dim))
+        if phase < 0.0:
+            # The propagator's control history runs forward in time, so fly the
+            # unpowered model backward directly.
+            flown = propagate(OpenLoop(self.model, lambda t: coast[0]), self.x0, tuple(times))
+            return np.array(flown.x[-1])
+        return np.array(propagate_control(self.model, self.x0, times, coast)[1][-1])

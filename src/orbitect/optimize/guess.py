@@ -46,9 +46,14 @@ def _candidates(
         control = np.array(combo)
         if not np.any(control):
             continue
+        size = float(np.linalg.norm(control))
+        if problem.control_norm_max is not None and size > problem.control_norm_max:
+            control = control * (problem.control_norm_max / size)
         for duration in durations:
             if problem.cost is Cost.L1_CONTROL:
                 cost = float(np.abs(control).sum() * duration)
+            elif problem.cost is Cost.DELTA_V:
+                cost = float(np.linalg.norm(control) * duration)
             elif problem.cost is Cost.CONTROL_ENERGY:
                 cost = float(0.5 * control @ control * duration)
             else:
@@ -199,5 +204,5 @@ def coast_guess(solution: Solution, tf: float, *, points: int = 60) -> Guess:
     coast = np.linspace(solution.tf + sliver, tf, points)
     times = np.concatenate([solution.t, coast])
     controls = np.vstack([solution.u, np.zeros((points, solution.u.shape[1]))])
-    _, states = propagate_control(solution.problem.model, solution.problem.x0, times, controls)
-    return Guess(times, states, controls)
+    _, states = propagate_control(solution.problem.model, solution.x[0], times, controls)
+    return Guess(times, states, controls, solution.departure_phase)

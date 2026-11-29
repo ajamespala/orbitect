@@ -17,7 +17,7 @@ from orbitect.optimize import (
 )
 from orbitect.propagate import propagate_control
 
-from toy_models import DoubleIntegrator
+from toy_models import DoubleIntegrator, PlanarIntegrator
 
 REACH = Constraint("reach", lambda x: x[0], lower=1.0)
 
@@ -94,6 +94,28 @@ def test_failure_and_bad_input_are_reported() -> None:
     for bad in ([0.0, 1.0], [20.0]):
         with pytest.raises(ValueError, match="burn durations"):
             burn_coast_guess(reach_problem(), bad)
+
+
+def test_candidates_respect_a_thrust_magnitude_limit() -> None:
+    # Reach x + y >= 1.5 in the plane with |u| <= 1. The cheapest way per unit of
+    # delta-v is the diagonal, which the per-axis levels give as (1, 1), magnitude
+    # 1.41. It must be scaled back to magnitude 1.
+    goal = Constraint("reach", lambda x: x[0] + x[1], lower=1.5)
+    problem = Problem(
+        model=PlanarIntegrator(),
+        x0=np.zeros(4),
+        cost=Cost.DELTA_V,
+        control_lower=[-1.0, -1.0],
+        control_upper=[1.0, 1.0],
+        control_norm_max=1.0,
+        tf_bounds=(0.5, 10.0),
+        terminal=[goal],
+    )
+    guess = burn_coast_guess(problem, [0.2, 0.4])
+    size = np.linalg.norm(guess.u, axis=1)
+    assert size.max() == pytest.approx(1.0, rel=1e-12)
+    np.testing.assert_allclose(guess.u[0], [math.sqrt(0.5), math.sqrt(0.5)], rtol=1e-12)
+    assert goal.margin(guess.x[-1]) == pytest.approx(0.0, abs=1e-4)
 
 
 def test_coast_guess_extends_a_solution_with_a_ballistic_arc() -> None:

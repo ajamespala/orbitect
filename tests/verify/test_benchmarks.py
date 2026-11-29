@@ -1,5 +1,7 @@
 """MOONSET re-solved with open solvers: the Phase 2 gates."""
 
+import math
+
 import numpy as np
 import pytest
 
@@ -169,3 +171,91 @@ def test_part2_adds_one_late_burn_to_part1(solution: Solution, closed: Solution)
     # Closing the corridor costs a few percent more than leaving it open.
     extra = closed.cost - solution.cost
     assert 0.015 < extra < 0.025
+
+
+# --- Beyond the thesis: one engine, and a free point of departure ------------------
+#
+# These are new results, not reproductions, so the numbers asserted are this
+# project's own, to 1 percent. Flights are capped at 50 days, like the thesis's.
+
+CAP_DAYS = 50.0
+
+
+@pytest.fixture(scope="module")
+def free_start(solution: Solution) -> Solution:
+    problem = moonset_problem(max_days=CAP_DAYS, free_departure=True)
+    return solve(problem, solution.as_guess())
+
+
+@pytest.fixture(scope="module")
+def one_engine(free_start: Solution) -> Solution:
+    problem = moonset_problem(max_days=CAP_DAYS, free_departure=True, single_thruster=True)
+    return solve(problem, free_start.as_guess())
+
+
+def test_departure_window_is_the_part_of_the_halo_outside_the_keepout_sphere() -> None:
+    p = moonset_problem(free_departure=True)
+    assert p.departure_window is not None
+    early, late = (float(units.time_to_days(v)) for v in p.departure_window)
+    # The halo is symmetric about apolune and leaves the sphere 1.31 days either side.
+    assert late == pytest.approx(1.3144, abs=1e-4)
+    assert early == pytest.approx(-late, abs=1e-6)
+    keepout = p.path[0]
+    for phase in p.departure_window:
+        assert keepout.margin(p.start_state(phase)) == pytest.approx(0.0, abs=1e-3)  # km
+    # Without the sphere the whole orbit is open: half a period either side.
+    whole = moonset_problem(free_departure=True, keepout_km=None).departure_window
+    assert whole is not None
+    assert whole[1] == pytest.approx(0.5 * load_orbit("halo_l2_southern").period, rel=1e-14)
+    assert moonset_problem().departure_window is None
+
+
+def test_a_free_start_leaves_early_and_costs_much_less(
+    solution: Solution, free_start: Solution
+) -> None:
+    assert free_start.success, free_start.status
+    assert feasibility_report(free_start).passed
+    # Same vehicle and cost as the thesis; only the starting point is freed.
+    assert free_start.cost == pytest.approx(0.1561, rel=0.01)
+    assert free_start.delta_v_ms == pytest.approx(157.4, rel=0.01)
+    assert free_start.delta_v_ms < 0.65 * solution.delta_v_ms
+    # It leaves as early as the keepout sphere allows, 1.31 days before apolune,
+    # on the sphere and still climbing away from the Moon.
+    window = free_start.problem.departure_window
+    assert window is not None
+    assert free_start.departure_phase == pytest.approx(window[0], abs=1e-6)
+    start = free_start.x[0]
+    assert free_start.problem.path[0].margin(start) == pytest.approx(0.0, abs=0.5)  # km
+    from_moon = start[:3] - np.array([1.0 - EARTH_MOON.mu, 0.0, 0.0])
+    assert from_moon @ start[3:] > 0.0
+
+
+def test_a_single_one_newton_engine_works_from_a_free_start(one_engine: Solution) -> None:
+    # From the fixed apolune start the solver finds no trajectory for this
+    # vehicle; with the start freed it does.
+    assert one_engine.success, one_engine.status
+    report = feasibility_report(one_engine)
+    assert report.passed, str(report)
+    assert report["Thrust magnitude"].passed
+    a_max = one_engine.problem.control_norm_max
+    assert a_max == pytest.approx(3.7637e-1, rel=THESIS_5SIG_RTOL)
+    assert np.linalg.norm(one_engine.u, axis=1).max() <= a_max * (1.0 + 1e-7)
+    assert one_engine.delta_v_ms == pytest.approx(135.9, rel=0.01)
+    # The solver's cost is the delta-v, up to how the direction turns between nodes.
+    assert one_engine.cost * EARTH_MOON.VU_kms * 1e3 == pytest.approx(
+        one_engine.delta_v_ms, rel=1e-3
+    )
+
+
+def test_one_engine_at_equal_peak_thrust_beats_the_per_axis_answer(solution: Solution) -> None:
+    # The thesis solution thrusts at 1.41 times a_max while two axes fire. One
+    # engine allowed that same peak, minimizing delta-v from the same fixed start,
+    # needs about 229 m/s where the per-axis solution spends 265.
+    problem = moonset_problem(
+        max_days=CAP_DAYS, single_thruster=True, a_max_ms2=math.sqrt(2.0) * 1e-3
+    )
+    sol = solve(problem, solution.as_guess())
+    assert sol.success, sol.status
+    assert feasibility_report(sol).passed
+    assert sol.delta_v_ms == pytest.approx(228.9, rel=0.01)
+    assert sol.delta_v_ms < 0.9 * solution.delta_v_ms

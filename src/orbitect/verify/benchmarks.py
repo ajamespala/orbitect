@@ -27,6 +27,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import NDArray
 
 from orbitect.core import units
 from orbitect.core.systems import EARTH_MOON
@@ -34,6 +35,7 @@ from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import AccelerationControl
 from orbitect.optimize.problem import Constraint, Cost, Problem, outside_sphere
 from orbitect.orbits.catalog import load_orbit
+from orbitect.propagate.propagator import propagate
 
 __all__ = ["MOONSET_PART1", "MOONSET_PART2", "MoonsetReference", "moonset_problem"]
 
@@ -96,6 +98,8 @@ def moonset_problem(
     max_days: float = 120.0,
     close_corridor: bool = False,
     corridor_margin: float = 1e-3,
+    single_thruster: bool = False,
+    free_departure: bool = False,
 ) -> Problem:
     """Build the MOONSET disposal problem: Part 1, or Part 2 with ``close_corridor``.
 
@@ -116,6 +120,16 @@ def moonset_problem(
     corridor_margin : float
         How far above L2's Jacobi constant the final value must be, nondimensional.
         The thesis uses 0.001.
+
+    single_thruster : bool
+        Model one engine that can point anywhere: ``a_max_ms2`` bounds the
+        magnitude of the acceleration and the cost is the delta-v. The default is
+        the thesis's form, with ``a_max_ms2`` on each axis and a per-axis cost.
+
+    free_departure : bool
+        Let the trajectory leave the halo at any point instead of at apolune. With
+        a keepout sphere the choice is limited to the stretch of the orbit around
+        apolune that lies outside it; without one it is the whole orbit.
 
     Returns
     -------
@@ -154,12 +168,29 @@ def moonset_problem(
                 tolerance=1e-6,
             )
         )
+    window = None
+    if free_departure:
+        half = 0.5 * orbit.period
+        window = (-half, half)
+        if path:
+            # The halo is outside the keepout sphere only near apolune. Find where
+            # it crosses the sphere on each side.
+            def clearance(t: float, x: NDArray[np.float64]) -> float:
+                return float(path[0].margin(x))
+
+            clearance.terminal = True  # type: ignore[attr-defined]
+            crossings = [
+                propagate(cr3bp, orbit.x0, (0.0, end), events=[clearance]).t[-1] for end in window
+            ]
+            window = (float(crossings[0]), float(crossings[1]))
     return Problem(
         model=AccelerationControl(cr3bp),
         x0=orbit.x0,
-        cost=Cost.L1_CONTROL,
+        cost=Cost.DELTA_V if single_thruster else Cost.L1_CONTROL,
         control_lower=-a_max * np.ones(3),
         control_upper=a_max * np.ones(3),
+        control_norm_max=a_max if single_thruster else None,
+        departure_window=window,
         tf_bounds=(
             float(units.days_to_nd(min_days, system)),
             float(units.days_to_nd(max_days, system)),
