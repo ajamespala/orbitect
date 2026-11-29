@@ -6,7 +6,7 @@ The usual path is: build a :class:`Problem`, look for cheap trajectories with
 :func:`orbitect.verify.feasibility.feasibility_report`.
 """
 
-from orbitect.optimize.collocation import Guess, Solution, SolverError, solve_on_mesh
+from orbitect.optimize.collocation import Duals, Guess, Solution, SolverError, solve_on_mesh
 from orbitect.optimize.guess import GuessError, burn_coast_guess, coast_guess
 from orbitect.optimize.problem import (
     Constraint,
@@ -23,6 +23,7 @@ __all__ = [
     "BurnScan",
     "Constraint",
     "Cost",
+    "Duals",
     "Guess",
     "GuessError",
     "Problem",
