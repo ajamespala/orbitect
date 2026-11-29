@@ -9,8 +9,23 @@ CasADi and IPOPT reproduces the MOONSET disposal benchmark to 0.2 percent (265.2
 against the published 264.7 m/s), and its corridor-closing variant to 0.4 percent.
 Both results pass an independent re-propagation check. Beyond the published cases,
 it solves the same disposal for a single steerable engine and with a free point of
-departure, which cuts the delta-v from 265 to 136 m/s. Phase 1, core dynamics, is complete and validated against JPL. Nothing here
-is ready for use yet.
+departure, which cuts the delta-v from 265 to 136 m/s. A first 3D viewer lets you
+pick a start orbit and a destination and see a checked trajectory. Phase 1, core
+dynamics, is complete and validated against JPL. Nothing here is ready for use yet.
+
+![The viewer after solving the MOONSET disposal](docs/images/viewer.png)
+
+## Try the viewer
+
+```sh
+pip install -e ".[web]"
+orbitect-web
+```
+
+Open <http://127.0.0.1:8000>, choose a start orbit and a destination, and press
+Find trajectory. You get delta-v in m/s, propellant in kg, flight time in days and
+a pass or fail badge backed by an independent re-propagation. Details are in
+[docs/viewer.md](docs/viewer.md).
 
 ## What's here
 
@@ -34,6 +49,8 @@ is ready for use yet.
 - `orbitect.verify.benchmarks`: the MOONSET disposal problem and its published results.
 - `orbitect.orbits.elements` and `orbitect.orbits.kepler`: orbital elements, analytic Kepler propagation and a Lambert solver.
 - `orbitect.verify.propagation`: reversibility, conserved-quantity drift, periodicity and stability checks.
+- `orbitect.apps.missions`: a start orbit, a destination and a vehicle in plain terms, solved and checked in one call.
+- `orbitect.apps.web`: the 3D viewer and the small web API behind it, started with `orbitect-web`.
 
 ```python
 from orbitect.core.frames import Frame, State
@@ -52,10 +69,12 @@ s.to_frame(Frame.INERTIAL)
 Requires Python 3.12 or newer.
 
 ```sh
-pip install -e ".[dev,docs]"
+pip install -e ".[dev,docs,web]"
 pytest
 ruff check . && ruff format --check . && mypy
 sphinx-build -W -b html docs docs/_build/html
+npm test                    # the viewer's JavaScript, needs Node 20 or newer
+node tests/web/e2e.mjs      # the viewer in a real browser, needs Playwright
 ```
 
 Documentation: <https://ajamespala.github.io/orbitect/>

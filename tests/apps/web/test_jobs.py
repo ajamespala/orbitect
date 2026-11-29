@@ -39,10 +39,10 @@ def test_job_runs_to_done_with_a_solve_document(queue: JobQueue, stub: StubSolve
     assert done["result"]["summary"]["passed"] is True
     assert done["elapsed_s"] >= 0.0
     assert done["progress"] == {
-        "stage": "optimize",
-        "message": "Optimizing the departure: 265.2 m/s",
-        "delta_v_ms": 265.2,
-        "nodes": 61,
+        "stage": "verify",
+        "message": "Flying it through the propagator to check",
+        "delta_v_ms": None,
+        "nodes": None,
     }
     assert stub.time_limits == [42.0]
     assert queue.get(job.id) is job and queue.get("nope") is None
@@ -55,7 +55,13 @@ def test_job_reports_queued_then_running(queue: JobQueue, stub: StubSolver) -> N
     assert stub.started.wait(timeout=10.0)
     running, waiting = queue.document(first), queue.document(second)
     assert running["status"] == "running" and running["result"] is None
-    assert running["progress"]["stage"] == "optimize" and running["elapsed_s"] >= 0.0
+    assert running["progress"] == {
+        "stage": "optimize",
+        "message": "Optimizing the departure: 265.2 m/s",
+        "delta_v_ms": 265.2,
+        "nodes": 61,
+    }
+    assert running["elapsed_s"] >= 0.0
     # One at a time: the second has not started.
     assert waiting["status"] == "queued" and waiting["elapsed_s"] is None
     assert stub.calls == [Mission()]
@@ -113,3 +119,17 @@ def test_old_finished_jobs_are_dropped(queue: JobQueue) -> None:
     # max_kept is 2: the oldest finished job is gone, the newer two remain.
     assert queue.get(jobs[0].id) is None
     assert queue.get(jobs[1].id) is jobs[1] and queue.get(jobs[2].id) is jobs[2]
+
+
+def test_closing_abandons_the_running_solve(queue: JobQueue, stub: StubSolver) -> None:
+    stub.gate.clear()
+    running = queue.submit(Mission())
+    waiting = queue.submit(Mission(max_days=60.0))
+    assert stub.started.wait(timeout=10.0)
+    queue.close()
+    stub.gate.set()
+    stopped = wait_for(running, queue)
+    assert stopped["status"] == "failed" and stopped["error"]["code"] == "stopped"
+    # The one that never started stays queued and is never run.
+    assert queue.document(waiting)["status"] == "queued"
+    assert stub.calls == [Mission()]

@@ -1,0 +1,379 @@
+// Wiring: the form poses a mission, the API solves it, the panel and the 3D view show it.
+
+import { createApi } from "./api.js";
+import { formatElapsed, formatLimit, formatMeasured, formatNumber, splitUnit } from "./format.js";
+import { Viewer } from "./scene.js";
+import { burnIntervals, burnTime } from "./track.js";
+
+const $ = (id) => document.getElementById(id);
+const REVEAL_SECONDS = 3.2;
+const PLAY_SECONDS = 14;
+const VEHICLE_FIELDS = ["mass_kg", "thrust_n", "exhaust_velocity_ms"];
+const OPTION_FIELDS = ["keepout_km", "max_days"];
+const PLAY_ICON = "M4 2.5v11l9-5.5z";
+const PAUSE_ICON = "M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z";
+
+const api = createApi();
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const form = $("mission");
+
+const state = {
+  options: null,
+  solve: null, // the orbitect.solve/1 document on show
+  pending: null, // AbortController of the solve being waited for
+  orbitRequest: 0,
+  time: 0,
+  playing: false,
+  revealing: false,
+};
+
+let viewer = null;
+try {
+  viewer = new Viewer($("view"), $("labels"), { reducedMotion });
+} catch (cause) {
+  console.error(cause);
+  showError("This browser could not start the 3D view. The numbers still work.");
+}
+
+// --- Form ------------------------------------------------------------------------------
+
+function fillSelect(select, entries, chosen) {
+  select.replaceChildren(
+    ...entries.map(({ id, label }) => {
+      const option = new Option(label, id);
+      option.selected = id === chosen;
+      return option;
+    }),
+  );
+}
+
+function applyDefaults() {
+  const { defaults } = state.options;
+  $("start").value = defaults.start;
+  $("destination").value = defaults.destination;
+  for (const name of VEHICLE_FIELDS) $(name).value = defaults.vehicle[name];
+  for (const name of OPTION_FIELDS) $(name).value = defaults.options[name];
+}
+
+function describeChoices() {
+  const start = state.options.starts.find((entry) => entry.id === $("start").value);
+  const destination = state.options.destinations.find(
+    (entry) => entry.id === $("destination").value,
+  );
+  $("start-hint").textContent = start ? start.description : "";
+  $("destination-hint").textContent = destination ? destination.description : "";
+}
+
+function readMission() {
+  const number = (name) => Number($(name).value);
+  return {
+    start: $("start").value,
+    destination: $("destination").value,
+    vehicle: Object.fromEntries(VEHICLE_FIELDS.map((name) => [name, number(name)])),
+    options: Object.fromEntries(OPTION_FIELDS.map((name) => [name, number(name)])),
+  };
+}
+
+function showError(message) {
+  $("error").textContent = message;
+  $("error").hidden = !message;
+}
+
+function showStatus(message) {
+  $("status").textContent = message;
+  $("status").hidden = !message;
+}
+
+// --- Scene that follows the form ---------------------------------------------------------
+
+function moonCenter() {
+  return state.options.system.bodies.find((body) => body.name === "Moon").position_km;
+}
+
+function drawKeepout() {
+  if (!viewer) return;
+  const radius = Number($("keepout_km").value);
+  viewer.setKeepout(moonCenter(), Number.isFinite(radius) ? radius : 0);
+}
+
+async function drawStartOrbit({ refit }) {
+  if (!viewer) return;
+  const request = ++state.orbitRequest;
+  try {
+    const orbit = await api.orbit($("start").value);
+    if (request !== state.orbitRequest) return; // a newer choice has taken over
+    viewer.setStartOrbit(orbit);
+    if (refit) viewer.fit("system", { animate: refit === "animate" });
+  } catch (error) {
+    if (request === state.orbitRequest) showError(error.message);
+  }
+}
+
+/** Anything on screen from an earlier solve no longer matches the form: clear it. */
+function clearResult() {
+  if (state.pending) state.pending.abort();
+  state.pending = null;
+  state.solve = null;
+  state.playing = false;
+  state.revealing = false;
+  $("result").hidden = true;
+  $("timeline").hidden = true;
+  $("fit-flight").disabled = true;
+  $("solve").disabled = false;
+  showStatus("");
+  showError("");
+  if (viewer) {
+    viewer.setTrajectory(null);
+    viewer.setTarget(0, "");
+    viewer.setInsets({ bottom: 0 });
+  }
+}
+
+// --- Result ------------------------------------------------------------------------------
+
+function showResult(solve) {
+  const { summary, report, solver, request, control } = solve;
+  $("badge").className = `badge ${summary.passed ? "pass" : "fail"}`;
+  $("badge-mark").textContent = summary.passed ? "PASS" : "FAIL";
+  $("verdict").textContent = summary.verdict;
+  $("delta-v").textContent = formatNumber(summary.delta_v_ms, 1);
+  $("propellant").textContent = formatNumber(summary.propellant_kg, 1);
+  $("duration").textContent = formatNumber(summary.duration_days, 1);
+
+  const burns = burnIntervals(control.t_days, control.acceleration_ms2, control.limit_ms2);
+  const count = burns.length === 1 ? "one burn" : `${burns.length} burns`;
+  $("burn-summary").textContent =
+    `Thrusting for ${formatNumber(burnTime(burns), 1)} of ${formatNumber(summary.duration_days, 1)} days, ` +
+    `in ${count}. Propellant is for a ${formatNumber(request.vehicle.mass_kg, 0)} kg spacecraft ` +
+    `with ${formatNumber(request.vehicle.exhaust_velocity_ms, 0)} m/s exhaust velocity.`;
+
+  const failed = report.checks.filter((check) => !check.passed).length;
+  $("checks-summary").textContent = failed
+    ? `See the ${report.checks.length} checks (${failed} failed)`
+    : `See the ${report.checks.length} checks behind this`;
+  $("checks").open = failed > 0;
+  $("check-rows").replaceChildren(
+    ...report.checks.map((check) => {
+      const { label, unit } = splitUnit(check.name);
+      const item = document.createElement("li");
+      item.className = check.passed ? "pass" : "fail";
+      const span = (className, text) => {
+        const element = document.createElement("span");
+        element.className = className;
+        element.textContent = text;
+        return element;
+      };
+      const tail = unit ? ` ${unit}` : "";
+      item.append(
+        span("name", label),
+        span("mark", check.passed ? "Pass" : "Fail"),
+        span(
+          "detail",
+          `Measured ${formatMeasured(check.value)}${tail}; needs ${formatLimit(check.desired)}${tail}`,
+        ),
+      );
+      return item;
+    }),
+  );
+  $("solver-line").textContent =
+    `${solver.method} · ${formatNumber(solver.nodes, 0)} points · ` +
+    `${solver.converged ? "converged" : `stopped: ${solver.status}`}`;
+  $("result").hidden = false;
+  $("result").scrollIntoView({ block: "nearest", behavior: reducedMotion ? "auto" : "smooth" });
+
+  // Timeline: burns as blocks along the scrubber.
+  const end = summary.duration_days;
+  $("time").max = end;
+  $("burns").replaceChildren(
+    ...burns.map(([from, to]) => {
+      const block = document.createElement("i");
+      block.style.left = `${(100 * from) / end}%`;
+      block.style.width = `${(100 * (to - from)) / end}%`;
+      return block;
+    }),
+  );
+  $("timeline").hidden = false;
+  $("fit-flight").disabled = false;
+
+  if (viewer) {
+    viewer.setInsets({ bottom: window.innerHeight - $("timeline").getBoundingClientRect().top });
+    viewer.setTarget(
+      solve.scene.target.radius_km,
+      `${formatNumber(solve.scene.target.radius_km / 1e6, 1)} million km`,
+    );
+    viewer.setTrajectory(solve);
+    viewer.fit("flight");
+  }
+  // Watch it appear: the path draws itself from the start, then waits at the end.
+  if (reducedMotion) {
+    setTime(end);
+  } else {
+    state.revealing = true;
+    setTime(0);
+    if (viewer) viewer.setReveal(0);
+  }
+}
+
+function setTime(tDays) {
+  const end = state.solve ? state.solve.summary.duration_days : 0;
+  state.time = Math.min(end, Math.max(0, tDays));
+  $("time").value = state.time;
+  const burning = viewer ? viewer.setTime(state.time) : false;
+  const clock = $("clock");
+  clock.replaceChildren();
+  const day = document.createElement("b");
+  day.textContent = `Day ${formatNumber(state.time, 1)}`;
+  const phase = document.createElement("span");
+  phase.className = burning ? "burning" : "";
+  phase.textContent = burning ? "thrusting" : "coasting";
+  clock.append(day, ` of ${formatNumber(end, 1)} · `, phase);
+}
+
+function setPlaying(playing) {
+  state.playing = playing;
+  $("play-icon").setAttribute("d", playing ? PAUSE_ICON : PLAY_ICON);
+  $("play").setAttribute("aria-label", playing ? "Pause the flight" : "Play the flight");
+}
+
+function tick(dt) {
+  if (!state.solve) return;
+  const end = state.solve.summary.duration_days;
+  if (state.revealing) {
+    const next = state.time + (dt * end) / REVEAL_SECONDS;
+    setTime(next);
+    viewer.setReveal(state.time);
+    if (next >= end) {
+      state.revealing = false;
+      viewer.setReveal(end);
+    }
+  } else if (state.playing) {
+    const next = state.time + (dt * end) / PLAY_SECONDS;
+    setTime(next);
+    if (next >= end) setPlaying(false);
+  }
+}
+
+function stopReveal() {
+  if (!state.revealing) return;
+  state.revealing = false;
+  if (viewer) viewer.setReveal(Infinity);
+}
+
+// --- Solve -------------------------------------------------------------------------------
+
+async function solve() {
+  clearResult();
+  if (!form.reportValidity()) return;
+  const pending = new AbortController();
+  state.pending = pending;
+  $("solve").disabled = true;
+  showStatus("Sending the mission to the solver");
+  const started = performance.now();
+  try {
+    const result = await api.solve(readMission(), {
+      signal: pending.signal,
+      onUpdate: (job) => {
+        const seconds = formatElapsed((performance.now() - started) / 1000);
+        const message = job.progress ? job.progress.message : "Waiting for the solver";
+        showStatus(`${message} · ${seconds}`);
+      },
+    });
+    if (state.pending !== pending) return;
+    state.pending = null;
+    state.solve = result;
+    showStatus("");
+    $("solve").disabled = false;
+    showResult(result);
+  } catch (error) {
+    if (error.name === "AbortError" || state.pending !== pending) return;
+    state.pending = null;
+    showStatus("");
+    $("solve").disabled = false;
+    showError(error.message);
+  }
+}
+
+// --- Start up ------------------------------------------------------------------------------
+
+function measurePanel() {
+  if (!viewer) return;
+  const panel = $("panel").getBoundingClientRect();
+  // Docked at the side on wide screens, a sheet along the bottom on narrow ones.
+  const side = panel.width < window.innerWidth * 0.7;
+  viewer.setInsets({
+    left: side ? panel.right : 0,
+    bottom: side ? viewer.insets.bottom : window.innerHeight - panel.top,
+  });
+}
+
+async function start() {
+  try {
+    state.options = await api.options();
+  } catch (error) {
+    showError(error.message);
+    $("solve").disabled = true;
+    return;
+  }
+  const { options } = state;
+  fillSelect($("start"), options.starts, options.defaults.start);
+  fillSelect($("destination"), options.destinations, options.defaults.destination);
+  $("keepout_km").min = options.limits.keepout_km.min;
+  $("max_days").min = options.limits.max_days.min;
+  $("max_days").max = options.limits.max_days.max;
+  applyDefaults();
+  describeChoices();
+  if (viewer) {
+    viewer.setSystem(options.system);
+    viewer.onTick = tick;
+    measurePanel();
+  }
+  drawKeepout();
+  await drawStartOrbit({ refit: "jump" });
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    solve();
+  });
+  form.addEventListener("input", (event) => {
+    clearResult();
+    describeChoices();
+    if (event.target.id === "start") drawStartOrbit({ refit: "animate" });
+    if (event.target.id === "keepout_km") drawKeepout();
+  });
+  $("reset").addEventListener("click", () => {
+    const startBefore = $("start").value;
+    applyDefaults();
+    clearResult();
+    describeChoices();
+    drawKeepout();
+    if ($("start").value !== startBefore) drawStartOrbit({ refit: "animate" });
+  });
+
+  $("play").addEventListener("click", () => {
+    stopReveal();
+    const end = state.solve.summary.duration_days;
+    if (!state.playing && state.time >= end) setTime(0);
+    setPlaying(!state.playing);
+  });
+  $("time").addEventListener("input", () => {
+    stopReveal();
+    setPlaying(false);
+    setTime(Number($("time").value));
+  });
+
+  const frames = { rotating: $("frame-rotating"), inertial: $("frame-inertial") };
+  for (const [mode, button] of Object.entries(frames)) {
+    button.addEventListener("click", () => {
+      for (const [other, element] of Object.entries(frames)) {
+        element.setAttribute("aria-pressed", String(other === mode));
+      }
+      if (viewer) viewer.setFrame(mode);
+    });
+  }
+  $("fit-system").addEventListener("click", () => viewer && viewer.fit("system"));
+  $("fit-flight").addEventListener("click", () => viewer && viewer.fit("flight"));
+  window.addEventListener("resize", measurePanel);
+  document.documentElement.dataset.ready = "true";
+}
+
+start();

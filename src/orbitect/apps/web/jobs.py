@@ -49,6 +49,10 @@ class QueueFullError(RuntimeError):
     """Too many solves are already waiting."""
 
 
+class _StoppedError(Exception):
+    """Raised inside a solve to abandon it when the queue closes."""
+
+
 @dataclass
 class Job:
     """One solve and where it stands.
@@ -129,6 +133,7 @@ class JobQueue:
         self._max_kept = max_kept
         self._jobs: OrderedDict[str, Job] = OrderedDict()
         self._lock = threading.Lock()
+        self._closed = threading.Event()
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orbitect-solve")
 
     def submit(self, mission: Mission) -> Job:
@@ -162,7 +167,12 @@ class JobQueue:
             return job.document()
 
     def close(self) -> None:
-        """Stop accepting work and drop solves that have not started."""
+        """Stop accepting work, drop queued solves and abandon the running one.
+
+        The running solve stops at its next progress update, so shutting down does
+        not wait out a long solve.
+        """
+        self._closed.set()
         self._worker.shutdown(wait=False, cancel_futures=True)
 
     def _forget_old(self) -> None:
@@ -172,6 +182,8 @@ class JobQueue:
 
     def _run(self, job: Job) -> None:
         def progress(update: Progress) -> None:
+            if self._closed.is_set():
+                raise _StoppedError
             with self._lock:
                 job.progress = update
 
@@ -184,6 +196,11 @@ class JobQueue:
             result = solve_document(solved)
         except MissionError as failure:
             error = {"code": failure.code, "message": failure.message}
+        except _StoppedError:
+            error = {
+                "code": "stopped",
+                "message": "The server shut down before the solve finished.",
+            }
         except Exception:
             _LOG.exception("solve %s stopped unexpectedly", job.id)
             error = {

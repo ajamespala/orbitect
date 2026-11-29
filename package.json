@@ -1,0 +1,9 @@
+{
+  "name": "orbitect-viewer-tests",
+  "private": true,
+  "type": "module",
+  "description": "Runs the viewer's JavaScript unit tests. The viewer itself has no build step and no npm dependencies.",
+  "scripts": {
+    "test": "node --test tests/web/*.test.mjs"
+  }
+}

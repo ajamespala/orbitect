@@ -1,0 +1,474 @@
+// The 3D view: Earth, Moon, start orbit, keep-out zone and the trajectory.
+//
+// Scene units are thousands of km, with z up as in the rotating frame. Everything
+// that sits still in the rotating frame lives in one group. In the "stars held
+// still" view that group is turned by the frame angle at the current time, and
+// the trajectory is redrawn point by point in the inertial frame.
+
+import * as THREE from "three";
+
+import { Line2 } from "../vendor/three/Line2.js";
+import { LineGeometry } from "../vendor/three/LineGeometry.js";
+import { LineMaterial } from "../vendor/three/LineMaterial.js";
+import { OrbitControls } from "../vendor/three/OrbitControls.js";
+import { frameAngle, pathToInertial } from "./frames.js";
+import { bracket, interpolate, levelsAt } from "./track.js";
+
+const KM = 1e-3;
+const BURNING_ABOVE = 0.01;
+
+const COLOR = {
+  background: 0x0a0d13,
+  earth: 0x4f8fe6,
+  moon: 0xc9ccd3,
+  orbit: 0x45d0c1,
+  burn: 0xffb347,
+  coast: 0xa9c9ff,
+  zone: 0xff7a7a,
+  guide: 0x5c6677,
+  craft: 0xffffff,
+};
+
+// Looking from the -y side and above, so the Moon is to the right of the Earth.
+const VIEW_DIRECTION = new THREE.Vector3(-0.12, -0.78, 0.61).normalize();
+
+const flat = (rows) => {
+  const out = new Float32Array(rows.length * 3);
+  rows.forEach(([x, y, z], i) => out.set([x * KM, y * KM, z * KM], 3 * i));
+  return out;
+};
+
+const easeInOut = (f) => (f < 0.5 ? 4 * f * f * f : 1 - (-2 * f + 2) ** 3 / 2);
+
+function dotTexture() {
+  const size = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#fff";
+  context.beginPath();
+  context.arc(size / 2, size / 2, size / 2 - 2, 0, 2 * Math.PI);
+  context.fill();
+  return new THREE.CanvasTexture(canvas);
+}
+
+function dispose(object) {
+  object.traverse((node) => {
+    if (node.geometry) node.geometry.dispose();
+    if (node.material) node.material.dispose();
+  });
+  object.removeFromParent();
+}
+
+export class Viewer {
+  constructor(canvas, labelLayer, { reducedMotion = false } = {}) {
+    this.canvas = canvas;
+    this.labelLayer = labelLayer;
+    this.reducedMotion = reducedMotion;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setClearColor(COLOR.background);
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(36, 1, 1, 1e5);
+    this.camera.up.set(0, 0, 1);
+    this.camera.position.set(140, -620, 480);
+
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.09;
+    this.controls.minDistance = 3;
+    this.controls.maxDistance = 40000;
+    this.controls.target.set(190, 0, 0);
+    this.controls.addEventListener("start", () => {
+      this.flight = null;
+    });
+
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x1a2030, 1.1));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+    sun.position.set(-1, -0.6, 0.5);
+    this.scene.add(sun);
+
+    this.rotating = new THREE.Group();
+    this.scene.add(this.rotating);
+    this.dot = dotTexture();
+    this.labels = [];
+    this.insets = { left: 0, right: 0, top: 0, bottom: 0 };
+    this.mode = "rotating";
+    this.time = 0;
+    this.rate = 0;
+    this.bodies = {};
+    this.neighborhood = null;
+    this.startOrbit = null;
+    this.keepout = null;
+    this.target = null;
+    this.track = null;
+    this.flight = null;
+    this.onTick = null;
+    this.lastFrame = performance.now();
+
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    this.resize();
+    this.renderer.setAnimationLoop((now) => this.frame(now));
+  }
+
+  // --- Building blocks ---------------------------------------------------------------
+
+  makeDot(color, pixels) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0], 3));
+    const material = new THREE.PointsMaterial({
+      color,
+      map: this.dot,
+      size: pixels,
+      sizeAttenuation: false,
+      transparent: true,
+      alphaTest: 0.3,
+      depthTest: false,
+    });
+    const points = new THREE.Points(geometry, material);
+    points.renderOrder = 10;
+    points.frustumCulled = false;
+    return points;
+  }
+
+  makeCircle(radius, color, opacity, axis = "z") {
+    const points = [];
+    for (let i = 0; i < 256; i += 1) {
+      const a = (i / 256) * 2 * Math.PI;
+      const c = radius * Math.cos(a);
+      const s = radius * Math.sin(a);
+      points.push(axis === "z" ? [c, s, 0] : axis === "y" ? [c, 0, s] : [0, c, s]);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(points.flat(), 3));
+    const material = new THREE.LineBasicMaterial({ color, transparent: true, opacity });
+    return new THREE.LineLoop(geometry, material);
+  }
+
+  makeLine(positions, { color, width, colors = null, opacity = 1 }) {
+    const geometry = new LineGeometry();
+    geometry.setPositions(positions);
+    if (colors) geometry.setColors(colors);
+    const material = new LineMaterial({
+      color: colors ? 0xffffff : color,
+      linewidth: width,
+      vertexColors: Boolean(colors),
+      transparent: opacity < 1,
+      opacity,
+    });
+    const line = new Line2(geometry, material);
+    line.frustumCulled = false;
+    return line;
+  }
+
+  addLabel(text, anchor, kind, hideBelow = 0) {
+    const element = document.createElement("div");
+    element.className = `label ${kind}`;
+    element.textContent = text;
+    this.labelLayer.append(element);
+    const label = { element, anchor, hideBelow };
+    this.labels.push(label);
+    return label;
+  }
+
+  removeLabel(label) {
+    if (!label) return;
+    label.element.remove();
+    this.labels = this.labels.filter((other) => other !== label);
+  }
+
+  // --- What is shown -------------------------------------------------------------------
+
+  /** Draw the system from an orbitect.options/1 "system" block. */
+  setSystem(system) {
+    this.rate = system.rotation_rate_rad_per_day;
+    const colors = { Earth: COLOR.earth, Moon: COLOR.moon };
+    for (const body of system.bodies) {
+      const group = new THREE.Group();
+      group.position.fromArray(body.position_km.map((v) => v * KM));
+      const sphere = new THREE.Mesh(
+        new THREE.SphereGeometry(body.radius_km * KM, 48, 24),
+        new THREE.MeshStandardMaterial({ color: colors[body.name], roughness: 0.9 }),
+      );
+      // The sphere's poles lie along its y-axis; stand them up along z.
+      sphere.rotation.x = Math.PI / 2;
+      // A dot of fixed size on screen stands in for the body when it is too small to see.
+      const dot = this.makeDot(colors[body.name], body.name === "Earth" ? 7 : 5);
+      group.add(sphere, dot);
+      group.userData = { dot, radius: body.radius_km * KM };
+      this.rotating.add(group);
+      this.bodies[body.name] = group;
+      this.addLabel(body.name, group, "body", body.name === "Moon" ? 46 : 0);
+    }
+    this.neighborhood = new THREE.Box3();
+    for (const point of system.lagrange_points) {
+      const dot = this.makeDot(COLOR.guide, 4);
+      dot.position.fromArray(point.position_km.map((v) => v * KM));
+      this.rotating.add(dot);
+      this.addLabel(point.name, dot, "point", 220);
+      // L1 and L2, either side of the Moon, belong in the opening view.
+      if (point.name === "L1" || point.name === "L2") this.neighborhood.expandByPoint(dot.position);
+    }
+    // The Moon's path around the barycenter: a circle in either frame.
+    const moonPath = this.makeCircle(this.bodies.Moon.position.x, COLOR.guide, 0.35);
+    this.scene.add(moonPath);
+  }
+
+  /** Draw a start orbit from an orbitect.orbit/1 document, or clear it with null. */
+  setStartOrbit(orbit) {
+    if (this.startOrbit) {
+      this.removeLabel(this.startOrbit.label);
+      dispose(this.startOrbit.group);
+      this.startOrbit = null;
+    }
+    if (!orbit) return;
+    const group = new THREE.Group();
+    const positions = flat(orbit.position_km);
+    group.add(this.makeLine(positions, { color: COLOR.orbit, width: 1.6, opacity: 0.9 }));
+    const start = this.makeDot(COLOR.orbit, 7);
+    start.position.fromArray(positions.slice(0, 3));
+    group.add(start);
+    this.rotating.add(group);
+    const box = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(positions, 3));
+    this.startOrbit = { group, box, label: this.addLabel("Start", start, "start", 150) };
+  }
+
+  /** Draw the keep-out zone around a center, both in km. */
+  setKeepout(centerKm, radiusKm) {
+    if (this.keepout) {
+      this.removeLabel(this.keepout.label);
+      dispose(this.keepout.group);
+      this.keepout = null;
+    }
+    if (!(radiusKm > 0)) return;
+    const radius = radiusKm * KM;
+    const group = new THREE.Group();
+    group.position.fromArray(centerKm.map((v) => v * KM));
+    const shell = new THREE.Mesh(
+      new THREE.SphereGeometry(radius, 48, 24),
+      new THREE.MeshBasicMaterial({
+        color: COLOR.zone,
+        transparent: true,
+        opacity: 0.045,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    group.add(shell);
+    for (const axis of ["x", "y", "z"]) group.add(this.makeCircle(radius, COLOR.zone, 0.22, axis));
+    const top = new THREE.Object3D();
+    top.position.set(0, 0, radius);
+    group.add(top);
+    this.rotating.add(group);
+    const box = new THREE.Box3().setFromCenterAndSize(
+      group.position,
+      new THREE.Vector3(2 * radius, 2 * radius, 2 * radius),
+    );
+    this.keepout = { group, box, label: this.addLabel("Keep-out zone", top, "zone", 320) };
+  }
+
+  /** Draw the distance that counts as arrived, in km from the barycenter. */
+  setTarget(radiusKm, text) {
+    if (this.target) {
+      this.removeLabel(this.target.label);
+      dispose(this.target.group);
+      this.target = null;
+    }
+    if (!(radiusKm > 0)) return;
+    const group = new THREE.Group();
+    group.add(this.makeCircle(radiusKm * KM, COLOR.guide, 0.5));
+    const anchor = new THREE.Object3D();
+    anchor.position.set(0, -radiusKm * KM, 0);
+    group.add(anchor);
+    this.scene.add(group);
+    this.target = { group, label: this.addLabel(text, anchor, "point") };
+  }
+
+  /** Draw a solved trajectory from an orbitect.solve/1 document, or clear it with null. */
+  setTrajectory(solve) {
+    if (this.track) {
+      dispose(this.track.rotating);
+      dispose(this.track.inertial);
+      dispose(this.track.craft);
+      this.track = null;
+    }
+    this.time = 0;
+    this.applyFrame();
+    if (!solve) return;
+    const { t_days: times, position_km: positions } = solve.trajectory;
+    const control = solve.control;
+    const levels = levelsAt(control.t_days, control.acceleration_ms2, control.limit_ms2, times);
+    const burn = new THREE.Color(COLOR.burn);
+    const coast = new THREE.Color(COLOR.coast);
+    const colors = new Float32Array(times.length * 3);
+    levels.forEach((level, i) => (level > BURNING_ABOVE ? burn : coast).toArray(colors, 3 * i));
+
+    const style = { width: 2.6, colors };
+    const rotating = this.makeLine(flat(positions), style);
+    const inertial = this.makeLine(flat(pathToInertial(positions, times, this.rate)), style);
+    this.rotating.add(rotating);
+    this.scene.add(inertial);
+    const craft = this.makeDot(COLOR.craft, 11);
+    craft.renderOrder = 11;
+    this.rotating.add(craft);
+    const box = new THREE.Box3().setFromBufferAttribute(rotating.geometry.attributes.instanceStart);
+    this.track = { times, positions, control, rotating, inertial, craft, box };
+    this.applyFrame();
+    this.setReveal(times[times.length - 1]);
+    this.setTime(0);
+  }
+
+  /** Show the trajectory up to a time, in days; the rest stays hidden. */
+  setReveal(tDays) {
+    if (!this.track) return;
+    const { times, rotating, inertial } = this.track;
+    const segments = times.length - 1;
+    const end = times[segments];
+    const count = tDays >= end ? segments : tDays <= 0 ? 0 : bracket(times, tDays) + 1;
+    rotating.geometry.instanceCount = count;
+    inertial.geometry.instanceCount = count;
+  }
+
+  /** Move the spacecraft to a time, in days. Returns whether it is thrusting then. */
+  setTime(tDays) {
+    this.time = tDays;
+    if (!this.track) return false;
+    const { times, positions, control, craft } = this.track;
+    craft.position.fromArray(interpolate(times, positions, tDays).map((v) => v * KM));
+    const u = interpolate(control.t_days, control.acceleration_ms2, tDays);
+    const burning = Math.hypot(...u) / control.limit_ms2 > BURNING_ABOVE;
+    craft.material.color.set(burning ? COLOR.burn : COLOR.craft);
+    craft.material.size = burning ? 13 : 11;
+    this.applyFrame();
+    return burning;
+  }
+
+  /** Choose what stays still: "rotating" (the Moon) or "inertial" (the stars). */
+  setFrame(mode) {
+    this.mode = mode;
+    this.applyFrame();
+  }
+
+  applyFrame() {
+    const inertial = this.mode === "inertial";
+    this.rotating.rotation.z = inertial ? frameAngle(this.time, this.rate) : 0;
+    if (this.track) {
+      this.track.rotating.visible = !inertial;
+      this.track.inertial.visible = inertial;
+    }
+  }
+
+  // --- Camera ----------------------------------------------------------------------------
+
+  /** Screen space covered by panels, in CSS pixels, so views center in what is left. */
+  setInsets(insets) {
+    this.insets = { ...this.insets, ...insets };
+    this.resize();
+  }
+
+  /** Frame the Earth, the Moon and the start orbit ("system") or the whole flight. */
+  fit(what, { animate = true } = {}) {
+    const box = new THREE.Box3();
+    for (const body of Object.values(this.bodies)) box.expandByPoint(body.position);
+    if (this.neighborhood) box.union(this.neighborhood);
+    if (this.startOrbit) box.union(this.startOrbit.box);
+    if (this.keepout) box.union(this.keepout.box);
+    if (what === "flight" && this.track) box.union(this.track.box);
+    const sphere = box.getBoundingSphere(new THREE.Sphere());
+    // The flight is drawn about the barycenter in either frame, so center it there.
+    if (what === "flight") {
+      sphere.radius += sphere.center.length();
+      sphere.center.set(0, 0, 0);
+    }
+    const { clientWidth: width, clientHeight: height } = this.canvas;
+    const free = {
+      width: Math.max(120, width - this.insets.left - this.insets.right),
+      height: Math.max(120, height - this.insets.top - this.insets.bottom),
+    };
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const halfAngle = Math.atan(tanHalf * Math.min(free.height, free.width) / height);
+    const distance = (sphere.radius * 1.04) / Math.sin(halfAngle);
+    const goal = {
+      target: sphere.center.clone(),
+      position: sphere.center.clone().addScaledVector(VIEW_DIRECTION, distance),
+    };
+    if (!animate || this.reducedMotion) {
+      this.camera.position.copy(goal.position);
+      this.controls.target.copy(goal.target);
+      this.flight = null;
+      return;
+    }
+    this.flight = {
+      from: { position: this.camera.position.clone(), target: this.controls.target.clone() },
+      to: goal,
+      started: performance.now(),
+      duration: 1100,
+    };
+  }
+
+  resize() {
+    const { clientWidth: width, clientHeight: height } = this.canvas;
+    if (!width || !height) return;
+    this.renderer.setSize(width, height, false);
+    this.camera.aspect = width / height;
+    // Shift the optical center into the middle of the space the panels leave free.
+    const { left, right, top, bottom } = this.insets;
+    this.camera.setViewOffset(width, height, -(left - right) / 2, -(top - bottom) / 2, width, height);
+    this.camera.updateProjectionMatrix();
+  }
+
+  // --- Each frame ------------------------------------------------------------------------
+
+  frame(now) {
+    const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
+    this.lastFrame = now;
+    if (this.onTick) this.onTick(dt);
+    if (this.flight) {
+      const { from, to, started, duration } = this.flight;
+      const f = Math.min(1, (now - started) / duration);
+      const e = easeInOut(f);
+      this.camera.position.lerpVectors(from.position, to.position, e);
+      this.controls.target.lerpVectors(from.target, to.target, e);
+      if (f >= 1) this.flight = null;
+    }
+    this.controls.update();
+    // Keep depth precision as the view goes from a lunar orbit to millions of km.
+    const distance = this.camera.position.distanceTo(this.controls.target);
+    this.camera.near = Math.max(0.05, distance * 0.002);
+    this.camera.far = distance * 40 + 20000;
+    this.camera.updateProjectionMatrix();
+    const pixelsPerUnit =
+      this.canvas.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+    for (const body of Object.values(this.bodies)) {
+      const away = this.camera.position.distanceTo(body.getWorldPosition(new THREE.Vector3()));
+      const radiusPixels = (body.userData.radius / away) * pixelsPerUnit;
+      body.userData.dot.visible = radiusPixels < 0.5 * body.userData.dot.material.size;
+    }
+    this.renderer.render(this.scene, this.camera);
+    this.placeLabels();
+  }
+
+  placeLabels() {
+    const { clientWidth: width, clientHeight: height } = this.canvas;
+    const project = (anchor) => {
+      const v = anchor.getWorldPosition(new THREE.Vector3()).project(this.camera);
+      return { x: (v.x * 0.5 + 0.5) * width, y: (-v.y * 0.5 + 0.5) * height, z: v.z };
+    };
+    // How far apart the Earth and the Moon are on screen decides which labels fit.
+    let separation = Infinity;
+    if (this.bodies.Earth && this.bodies.Moon) {
+      const a = project(this.bodies.Earth);
+      const b = project(this.bodies.Moon);
+      separation = Math.hypot(a.x - b.x, a.y - b.y);
+    }
+    for (const { element, anchor, hideBelow } of this.labels) {
+      const p = project(anchor);
+      const shown = p.z > -1 && p.z < 1 && separation >= hideBelow;
+      element.style.visibility = shown ? "visible" : "hidden";
+      if (shown) {
+        element.style.transform = `translate(${p.x.toFixed(1)}px, ${(p.y - 6).toFixed(1)}px)`;
+      }
+    }
+  }
+}

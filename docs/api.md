@@ -133,3 +133,23 @@
 ```{eval-rst}
 .. automodule:: orbitect.verify.benchmarks
 ```
+
+## Missions
+
+```{eval-rst}
+.. automodule:: orbitect.apps.missions
+```
+
+## JSON documents
+
+```{eval-rst}
+.. automodule:: orbitect.apps.documents
+```
+
+## Web API
+
+```{eval-rst}
+.. automodule:: orbitect.apps.web.server
+
+.. automodule:: orbitect.apps.web.jobs
+```

@@ -1,0 +1,50 @@
+// Numbers as a person reads them: grouped thousands, fixed decimals, no surprises.
+
+const DASH = "–";
+const SUPERSCRIPT = { "-": "⁻", 0: "⁰", 1: "¹", 2: "²", 3: "³", 4: "⁴", 5: "⁵", 6: "⁶", 7: "⁷", 8: "⁸", 9: "⁹" };
+
+const superscript = (integer) => [...String(integer)].map((c) => SUPERSCRIPT[c]).join("");
+
+/** Format a number with a fixed count of decimals and grouped thousands. */
+export function formatNumber(value, decimals = 1) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return DASH;
+  // Avoid "-0.0" for tiny negative values that round to zero.
+  const rounded = Number(value.toFixed(decimals));
+  return new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  }).format(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+/** Format a measured value from a check: four significant figures, plain where possible. */
+export function formatMeasured(value) {
+  if (value === null || value === undefined || !Number.isFinite(value)) return DASH;
+  if (value === 0) return "0";
+  const size = Math.abs(value);
+  if (size >= 1e6 || size < 1e-3) {
+    const [mantissa, exponent] = value.toExponential(2).split("e");
+    return `${Number(mantissa)} × 10${superscript(Number(exponent))}`;
+  }
+  return new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4 }).format(value);
+}
+
+/** Split a check name such as "Lunar keepout: smallest margin [km]" into label and unit. */
+export function splitUnit(name) {
+  const match = /^(.*?)\s*\[([^\]]+)\]\s*$/.exec(name);
+  if (!match) return { label: name, unit: "" };
+  return { label: match[1], unit: match[2].replace(/\^(\d)/g, (_, d) => SUPERSCRIPT[d]) };
+}
+
+/** Rewrite a limit such as ">= -2.7e-10" as "at least -2.7 × 10⁻¹⁰". */
+export function formatLimit(desired) {
+  const match = /^(<=|>=)\s*(\S+)$/.exec(desired.trim());
+  if (!match || !Number.isFinite(Number(match[2]))) return desired;
+  return `${match[1] === "<=" ? "at most" : "at least"} ${formatMeasured(Number(match[2]))}`;
+}
+
+/** Seconds as "7 s" or "1 min 12 s". */
+export function formatElapsed(seconds) {
+  const whole = Math.max(0, Math.floor(seconds));
+  if (whole < 60) return `${whole} s`;
+  return `${Math.floor(whole / 60)} min ${whole % 60} s`;
+}

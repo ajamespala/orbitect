@@ -5,7 +5,8 @@ spacecraft trajectories anywhere inside the Moon's orbit, with three-body dynami
 at the core. The name is a placeholder.
 
 The project is in Phase 2: the optimal control engine. It already reproduces the
-[MOONSET benchmark](moonset.md) with open solvers.
+[MOONSET benchmark](moonset.md) with open solvers, and a first [3D viewer](viewer.md)
+lets you pick a start orbit and a destination and see a checked trajectory.
 
 ## Quick start
 
@@ -29,5 +30,6 @@ s.to_frame(Frame.INERTIAL)  # same physical state, inertial frame
 conventions
 orbits
 moonset
+viewer
 api
 ```

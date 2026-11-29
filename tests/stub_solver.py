@@ -34,6 +34,8 @@ class StubSolver:
             progress(Progress("optimize", "Optimizing the departure: 265.2 m/s", 265.2, 61))
         self.started.set()
         assert self.gate.wait(timeout=30.0), "test never released the solver"
+        if progress is not None:
+            progress(Progress("verify", "Flying it through the propagator to check"))
         if mission.max_days == 13.0:
             raise NoTrajectoryError("stub")
         if mission.max_days == 17.0:

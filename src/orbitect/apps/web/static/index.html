@@ -1,1 +1,139 @@
-<!doctype html><title>Orbitect</title>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Orbitect</title>
+    <meta name="description" content="Pick a start orbit and a destination near the Moon and see a checked trajectory in 3D." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0d13'/%3E%3Cellipse cx='16' cy='16' rx='11' ry='5' fill='none' stroke='%2345d0c1' stroke-width='2' transform='rotate(-28 16 16)'/%3E%3Ccircle cx='16' cy='16' r='3.4' fill='%23e8ebf1'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="css/style.css" />
+    <script type="importmap">
+      { "imports": { "three": "./vendor/three/three.module.min.js" } }
+    </script>
+  </head>
+  <body>
+    <canvas id="view" aria-label="3D view of the Earth, the Moon, the start orbit and the trajectory"></canvas>
+    <div id="labels" aria-hidden="true"></div>
+
+    <main class="panel" id="panel">
+      <header class="brand">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <ellipse cx="16" cy="16" rx="12" ry="5.2" fill="none" stroke="currentColor" stroke-width="1.8" transform="rotate(-28 16 16)" />
+          <circle cx="16" cy="16" r="3.4" fill="#e8ebf1" />
+        </svg>
+        <div>
+          <h1>Orbitect</h1>
+          <p>Trajectory design inside the Moon's orbit</p>
+        </div>
+      </header>
+
+      <form id="mission" novalidate>
+        <div class="field">
+          <label for="start">Start orbit</label>
+          <select id="start" name="start" aria-describedby="start-hint"></select>
+          <p class="hint" id="start-hint"></p>
+        </div>
+        <div class="field">
+          <label for="destination">Destination</label>
+          <select id="destination" name="destination" aria-describedby="destination-hint"></select>
+          <p class="hint" id="destination-hint"></p>
+        </div>
+
+        <details class="advanced" id="advanced">
+          <summary>Advanced settings</summary>
+          <div class="grid">
+            <div class="field">
+              <label for="mass_kg">Spacecraft mass</label>
+              <div class="unit"><input id="mass_kg" name="mass_kg" type="number" inputmode="decimal" step="any" min="0" required /><span>kg</span></div>
+            </div>
+            <div class="field">
+              <label for="thrust_n">Thrust</label>
+              <div class="unit"><input id="thrust_n" name="thrust_n" type="number" inputmode="decimal" step="any" min="0" required /><span>N</span></div>
+            </div>
+            <div class="field">
+              <label for="exhaust_velocity_ms">Exhaust velocity</label>
+              <div class="unit"><input id="exhaust_velocity_ms" name="exhaust_velocity_ms" type="number" inputmode="decimal" step="any" min="0" required /><span>m/s</span></div>
+            </div>
+            <div class="field">
+              <label for="max_days">Longest flight</label>
+              <div class="unit"><input id="max_days" name="max_days" type="number" inputmode="decimal" step="any" required /><span>days</span></div>
+            </div>
+            <div class="field wide">
+              <label for="keepout_km">Keep-out zone around the Moon</label>
+              <div class="unit"><input id="keepout_km" name="keepout_km" type="number" inputmode="decimal" step="any" required /><span>km</span></div>
+            </div>
+          </div>
+          <p class="hint">Thrust is available along each axis. Exhaust velocity only sets how much propellant the delta-v costs.</p>
+          <button type="button" class="link" id="reset">Reset to defaults</button>
+        </details>
+
+        <button type="submit" class="primary" id="solve">Find trajectory</button>
+        <p class="status" id="status" role="status" aria-live="polite" hidden></p>
+        <p class="error" id="error" role="alert" hidden></p>
+      </form>
+
+      <section class="result" id="result" aria-labelledby="result-title" hidden>
+        <h2 id="result-title">Result</h2>
+        <div class="badge" id="badge">
+          <span class="mark" id="badge-mark"></span>
+          <span class="verdict" id="verdict"></span>
+        </div>
+        <dl class="metrics">
+          <div>
+            <dt>Delta-v</dt>
+            <dd><span id="delta-v"></span><small>m/s</small></dd>
+          </div>
+          <div>
+            <dt>Propellant</dt>
+            <dd><span id="propellant"></span><small>kg</small></dd>
+          </div>
+          <div>
+            <dt>Flight time</dt>
+            <dd><span id="duration"></span><small>days</small></dd>
+          </div>
+        </dl>
+        <p class="hint" id="burn-summary"></p>
+        <details class="checks" id="checks">
+          <summary id="checks-summary"></summary>
+          <p class="hint">
+            The thrust plan was flown through the propagator, separately from the optimizer,
+            and the flown path was checked against every requirement.
+          </p>
+          <ul class="check-list" id="check-rows"></ul>
+          <p class="fine" id="solver-line"></p>
+        </details>
+      </section>
+    </main>
+
+    <aside class="viewbar" id="viewbar" aria-label="View">
+      <div class="segmented" role="group" aria-label="What stays still in the view">
+        <button type="button" id="frame-rotating" aria-pressed="true" title="Rotating frame: the view turns with the Moon">Moon held still</button>
+        <button type="button" id="frame-inertial" aria-pressed="false" title="Inertial frame: the view is fixed to the stars">Stars held still</button>
+      </div>
+      <div class="segmented" role="group" aria-label="Zoom to">
+        <button type="button" id="fit-system">Earth and Moon</button>
+        <button type="button" id="fit-flight" disabled>Whole flight</button>
+      </div>
+      <ul class="legend" aria-label="Legend">
+        <li><i class="line burn"></i>Thrusting</li>
+        <li><i class="line coast"></i>Coasting</li>
+        <li><i class="line orbit"></i>Start orbit</li>
+        <li><i class="zone"></i>Keep-out zone</li>
+      </ul>
+    </aside>
+
+    <footer class="timeline" id="timeline" hidden>
+      <button type="button" class="play" id="play" aria-label="Play the flight">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path id="play-icon" d="M4 2.5v11l9-5.5z" /></svg>
+      </button>
+      <div class="scrub">
+        <div class="burns" id="burns" aria-hidden="true"></div>
+        <input type="range" id="time" min="0" max="1" step="any" value="0" aria-label="Time in the flight, days" />
+      </div>
+      <output class="clock" id="clock" for="time"></output>
+    </footer>
+
+    <noscript>This viewer needs JavaScript.</noscript>
+    <script type="module" src="js/main.js"></script>
+  </body>
+</html>

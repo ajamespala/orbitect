@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  formatElapsed,
+  formatLimit,
+  formatMeasured,
+  formatNumber,
+  splitUnit,
+} from "../../src/orbitect/apps/web/static/js/format.js";
+
+test("formatNumber groups thousands and fixes the decimals", () => {
+  assert.equal(formatNumber(265.2431), "265.2");
+  assert.equal(formatNumber(84.55, 1), "84.5"); // binary 84.55 is just below the half
+  assert.equal(formatNumber(1500000, 0), "1,500,000");
+  assert.equal(formatNumber(62112, 0), "62,112");
+  assert.equal(formatNumber(42.849, 2), "42.85");
+});
+
+test("formatNumber never shows a negative zero or a non-number", () => {
+  assert.equal(formatNumber(-0.04, 1), "0.0");
+  assert.equal(formatNumber(NaN), "–");
+  assert.equal(formatNumber(null), "–");
+  assert.equal(formatNumber(undefined), "–");
+  assert.equal(formatNumber(Infinity), "–");
+});
+
+test("formatMeasured keeps four significant figures", () => {
+  assert.equal(formatMeasured(0.485675), "0.4857");
+  assert.equal(formatMeasured(-0.339591), "-0.3396");
+  assert.equal(formatMeasured(0.0201604), "0.02016");
+  assert.equal(formatMeasured(1234.5678), "1,235");
+  assert.equal(formatMeasured(0), "0");
+  assert.equal(formatMeasured(null), "–");
+});
+
+test("formatMeasured switches to powers of ten for very small and very large values", () => {
+  assert.equal(formatMeasured(-4.22459e-12), "-4.22 × 10⁻¹²");
+  assert.equal(formatMeasured(5.77819e-5), "5.78 × 10⁻⁵");
+  assert.equal(formatMeasured(2.71086e7), "2.71 × 10⁷");
+  assert.equal(formatMeasured(1e-9), "1 × 10⁻⁹");
+});
+
+test("splitUnit separates a trailing unit in brackets", () => {
+  assert.deepEqual(splitUnit("Lunar keepout: smallest margin [km]"), {
+    label: "Lunar keepout: smallest margin",
+    unit: "km",
+  });
+  assert.deepEqual(splitUnit("Control bounds: smallest margin [m/s^2]"), {
+    label: "Control bounds: smallest margin",
+    unit: "m/s²",
+  });
+  assert.deepEqual(splitUnit("Initial state error"), { label: "Initial state error", unit: "" });
+});
+
+test("formatElapsed reads as seconds, then minutes and seconds", () => {
+  assert.equal(formatElapsed(0.4), "0 s");
+  assert.equal(formatElapsed(7.9), "7 s");
+  assert.equal(formatElapsed(72), "1 min 12 s");
+  assert.equal(formatElapsed(-3), "0 s");
+});
+
+test("formatLimit says a bound in words", () => {
+  assert.equal(formatLimit(">= -0.39"), "at least -0.39");
+  assert.equal(formatLimit("<= 39"), "at most 39");
+  assert.equal(formatLimit("<= 1e-09"), "at most 1 × 10⁻⁹");
+  assert.equal(formatLimit(">= -2.7e-10"), "at least -2.7 × 10⁻¹⁰");
+  assert.equal(formatLimit(">= 0"), "at least 0");
+  // Anything it does not recognize is passed through untouched.
+  assert.equal(formatLimit("0"), "0");
+  assert.equal(formatLimit("between 1 and 2"), "between 1 and 2");
+});

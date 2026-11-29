@@ -76,7 +76,7 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 ## Status
 
 As of Nov 29, 2026. Phases 0 and 1 are done. Phase 2 is in progress: the engine is
-built and all three of its gates are closed. The visual front end remains.
+built, all three of its gates are closed, and the first visual front end is in.
 
 Phase 2 so far:
 
@@ -90,7 +90,7 @@ Phase 2 so far:
 
 - Delta-v cost and a limit on thrust magnitude, for a vehicle with one engine that can point anywhere, and a free point of departure along the starting orbit. On MOONSET Part 1 with flights capped at 50 days: freeing the start cuts the thesis problem from 265.2 to 157.4 m/s; one engine at the thesis solution's peak thrust needs 228.9 m/s from apolune; a single 1 N engine finds no trajectory from apolune but needs 135.9 m/s from a free start.
 
-Still open in Phase 2: the first visual front end.
+- First visual front end: a 3D Earth-Moon viewer in the browser (three.js) over a small local web API (FastAPI) that runs the solves. Pick a start orbit and a destination and get delta-v in m/s, propellant in kg, flight time in days and a pass or fail badge from the feasibility report. Two destinations so far, both from MOONSET and posed from any shipped orbit: leave the Earth-Moon system, and leave with the L2 corridor sealed. Seven of the nine shipped orbits solve; the two that pass inside the keep-out zone do not yet. Details are on the [viewer page](viewer.md).
 
 Phase 1:
 
@@ -102,4 +102,4 @@ Phase 1:
 - Two-body and J2 models conserve energy and angular momentum to 1e-12, and J2 nodal drift matches first-order theory.
 - Orbital elements, Kepler propagation and the Lambert solver match published textbook cases.
 
-Next: the first visual front end, once its technology is chosen.
+Next: Phase 3, the Pontryagin checks and pseudospectral methods. For the viewer: one steerable engine and a free point of departure, and a decision on public hosting.
