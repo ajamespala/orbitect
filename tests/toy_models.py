@@ -72,3 +72,23 @@ class Oscillator:
 
     def equations(self, t: Any, x: Sequence[Any], u: Sequence[Any]) -> tuple[Any, ...]:
         return x[1], -x[0] + u[0]
+
+
+@dataclass(frozen=True)
+class StiffeningSpring:
+    """A spring that stiffens with time, with a force on the mass: x'' = -(1 + t / 2) x + u.
+
+    Its equations depend on time explicitly, so its Hamiltonian is not constant.
+    """
+
+    state_dim: int = 2
+    control_dim: int = 1
+
+    def rhs(self, t: float, x: np.ndarray, u: np.ndarray) -> np.ndarray:
+        return np.array([x[1], -(1.0 + 0.5 * t) * x[0] + u[0]])
+
+    def jacobians(self, t: float, x: np.ndarray, u: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        return np.array([[0.0, 1.0], [-(1.0 + 0.5 * t), 0.0]]), np.array([[0.0], [1.0]])
+
+    def equations(self, t: Any, x: Sequence[Any], u: Sequence[Any]) -> tuple[Any, ...]:
+        return x[1], -(1.0 + 0.5 * t) * x[0] + u[0]
