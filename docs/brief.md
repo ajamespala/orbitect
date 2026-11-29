@@ -24,10 +24,13 @@ An open-source, user-friendly toolkit for designing, optimizing and verifying sp
 
 The optimal control engine is proven when open solvers reproduce the MOONSET result: a minimum-propellant disposal from a southern L2 halo orbit (Gateway-like) out through the L2 corridor.
 
-- **Start:** southern L2 halo, JPL catalog state x0 = 1.0175, z0 = -0.1788, vy0 = -0.0932 (nondimensional), period 6.4328 days, Jacobi constant 3.0512.
-- **Vehicle:** 1 N on 1,000 kg (a_max = 0.001 m/s^2), mass-agnostic acceleration control, per-axis L1 cost.
-- **Constraints:** 62,112 km lunar keepout sphere; final radius at least 1.5e6 km; free final time and free departure point on the orbit.
-- **Targets:** 264.7 m/s (single burn near apolune, about 45 days out). Closing the corridor with a final Jacobi constraint: 283.7 m/s. A two-body escape-velocity endpoint: about 780 m/s.
+- **Start:** southern L2 halo, JPL catalog state x0 = 1.0175, z0 = -0.1788, vy0 = -0.0932 (nondimensional), period 6.4328 days, Jacobi constant 3.0512. This state is the orbit's apolune, and the trajectory starts there. It may coast before burning, but only for 1.3 days: after that the halo itself enters the keepout sphere.
+- **Vehicle:** 1 N on 1,000 kg (a_max = 0.001 m/s^2), mass-agnostic acceleration control, bounded on each rotating-frame axis.
+- **Cost:** per-axis control effort, the integral of |ux| + |uy| + |uz|. This is what was minimized. The delta-v quoted below is the Euclidean one, the integral of the acceleration's magnitude, evaluated on that solution afterward.
+- **Constraints:** 62,112 km lunar keepout sphere for the whole flight; final distance from the barycenter at least 1.5e6 km; free final time.
+- **Targets, Part 1:** minimized cost 0.3317 nondimensional (337.5 m/s); delta-v 264.7 m/s (one burn at the start, about 44 days out).
+- **Targets, Part 2:** closing the corridor with a final Jacobi constraint: minimized cost 0.3509; delta-v 283.7 m/s. The closing burn is cheaper the later it happens, so this case needs a flight-time window; 45 to 51 days selects the published solution, which burns near day 47.
+- **Other cases:** a two-body escape-velocity endpoint, about 780 m/s. Not re-solved yet.
 - **Known issues:** the published hand-derived adjoint equations contain errors. Never copy them; adjoints come from the model's Jacobian in code.
 
 ## Stages (about 550 hours)
