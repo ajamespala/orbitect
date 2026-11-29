@@ -347,7 +347,16 @@ class Problem:
         away; :meth:`orbitect.optimize.collocation.Solution.measures` reports every
         measure for each answer, whichever one was minimized.
         """
-        return replace(self, cost=cost)
+        return self.replace(cost=cost)
+
+    def replace(self, **changes: Any) -> Problem:
+        """Return a copy of the problem with some settings changed.
+
+        Any field can be given: ``problem.replace(tf_bounds=(low, high))`` changes
+        the allowed flight time, ``problem.replace(time_tiebreak=0.0)`` removes the
+        price on time. The copy is validated like a new problem.
+        """
+        return replace(self, **changes)
 
     def start_state(self, phase: float = 0.0) -> NDArray[np.float64]:
         """State on the unpowered path through ``x0``, ``phase`` time units from it.

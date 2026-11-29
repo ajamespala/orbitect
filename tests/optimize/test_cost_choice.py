@@ -72,6 +72,18 @@ def test_with_cost_changes_only_the_cost() -> None:
         lopsided.with_cost(Cost.DELTA_V)
 
 
+def test_replace_changes_any_setting_and_validates_the_result() -> None:
+    p = move(Cost.DELTA_V)
+    longer = p.replace(tf_bounds=(2.0, 6.0), time_tiebreak=0.0)
+    assert longer.tf_bounds == (2.0, 6.0) and longer.time_tiebreak == 0.0
+    assert p.tf_bounds == (3.0, 3.0) and p.time_tiebreak == 1e-3  # the original is untouched
+    assert longer.cost is p.cost and longer.model is p.model
+    with pytest.raises(ValueError, match="tf_bounds"):
+        p.replace(tf_bounds=(5.0, 2.0))
+    with pytest.raises(TypeError):
+        p.replace(flight_time=3.0)
+
+
 def test_thrust_energy_is_exact_for_a_piecewise_linear_control() -> None:
     # u rises 0 to 1 over [0, 1]: half the integral of s^2 is 1/6. Then it falls
     # 1 to -1 over [1, 3]: half the integral of (1 - s)^2 over two units is 1/3.

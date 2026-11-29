@@ -37,7 +37,7 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 
 0. **Foundations (~6 h, done):** repo, CI, docs site, unit and frame conventions.
 1. **Core dynamics and validation (~25 h, done):** CR3BP, two-body, J2, propagator with STM, JPL catalog, differential corrector, Lambert.
-2. **Optimal control engine (~40 h, in progress):** problem spec, shooting, direct collocation on CasADi/IPOPT, feasibility reports, MOONSET re-solve within 5 percent; first visual front end.
+2. **Optimal control engine (~40 h, engine done, front end in progress):** problem spec, shooting, burn scan, direct collocation on CasADi/IPOPT, feasibility reports, MOONSET re-solve within 5 percent; first visual front end.
 3. **Pontryagin checks and pseudospectral (~60 h):** costates from multipliers, automatic Pontryagin report, LGL/Radau/Birkhoff, indirect with homotopy, thrust and mass.
 4. **Orbit families and structures (~60 h):** continuation, bifurcations, invariant manifolds, Poincaré maps, heteroclinic connections, Hill regions.
 5. **Higher fidelity (~70 h):** bicircular four-body, SPICE ephemeris n-body, lunar gravity, SRP, time scales including lunar time, GMAT cross-check.
@@ -52,7 +52,7 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 - Dynamics: CR3BP, two-body, J2, bicircular four-body, full ephemeris n-body, lunar harmonics, SRP.
 - Verification on everything: reversibility, Jacobi drift, periodicity, feasibility re-propagation, automatic Pontryagin checks, mesh convergence, benchmarks.
 - Thrust: impulsive, finite burn, bang-bang, throttled, electric with power limits; delta-v mass-agnostic and mass-changing.
-- Solvers: shooting, collocation, pseudospectral, Birkhoff, indirect, global search, DDP, SCP, neural warm starts, a learned trajectory finder, a custom solver.
+- Solvers: burn scan, shooting, collocation, pseudospectral, Birkhoff, indirect, global search, DDP, SCP, neural warm starts, a learned trajectory finder, a custom solver.
 - Advanced n-body: manifolds, Poincaré maps, resonant orbits and flybys, quasi-periodic tori, ballistic lunar transfers, regularization, Lagrangian coherent structures.
 
 ## Decisions
@@ -75,20 +75,22 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 
 ## Status
 
-As of Nov 29, 2026. Phases 0 and 1 are done. Phase 2 is in progress: the engine is
-built and all three of its gates are closed. The visual front end remains.
+As of Nov 29, 2026. Phases 0 and 1 are done. The Phase 2 engine is done and all
+three of its gates are closed; the visual front end is being built separately.
 
-Phase 2 so far:
+Phase 2:
 
 - One dynamics model shared by the propagator and the optimizer: each model's equations are written once and evaluated on numbers and on CasADi symbols, with automatic Jacobians tested against the analytic ones.
-- Problem spec: controls bounded per axis or in magnitude, path and terminal constraints, free final time, a free point of departure, and per-axis L1, delta-v, control-energy and minimum-time costs.
-- Hermite-Simpson direct collocation on CasADi and IPOPT, with mesh refinement driven by the propagator, and burn-then-coast shooting for starting guesses.
+- Problem spec with every choice a named setting: thrust limits per axis or in magnitude, path and terminal constraints, flight-time limits, a free point of departure, and a choice of cost (delta-v, per-axis effort, thrust energy, flight time). The surfaces of the Earth and the Moon are off limits by default.
+- Hermite-Simpson direct collocation on CasADi and IPOPT, with mesh refinement driven by the propagator.
+- Starting points from burn-then-coast shooting and from a burn scan, which flies one short burn at many places to find cheap trajectories, trade delta-v against flight time and seed the optimizer.
 - Feasibility report: the control is re-flown through the propagator and every constraint gets a pass or fail.
 - MOONSET Part 1 re-solved: 264.6 m/s against the thesis's 264.7 m/s, minimized cost 0.3311 against 0.3317 (0.2 percent), every constraint met, flown position error 0.02 km on average against the thesis's 51 km. Details are on the [MOONSET page](moonset.md).
-
 - MOONSET Part 2 re-solved: 282.7 m/s against the thesis's 283.7 m/s (0.4 percent), with the final Jacobi constant met on the flown trajectory. The cost depends on the allowed flight time, because the corridor-closing burn gets cheaper the later it happens; the benchmark uses a 45 to 51 day window, which selects the thesis's solution.
+- Beyond the thesis, with flights capped at 50 days: freeing the start cuts the thesis problem from 264.6 to 156.9 m/s; one engine at the thesis solution's peak thrust needs 229.0 m/s from apolune; a single 1 N engine finds no trajectory from apolune but needs 135.9 m/s from a free start.
+- Without the keepout sphere and with months allowed, the burn scan finds disposals for 0.5 m/s. The published no-keepout answer of 229.2 m/s is a local optimum.
 
-- Delta-v cost and a limit on thrust magnitude, for a vehicle with one engine that can point anywhere, and a free point of departure along the starting orbit. On MOONSET Part 1 with flights capped at 50 days: freeing the start cuts the thesis problem from 264.6 to 156.9 m/s; one engine at the thesis solution's peak thrust needs 229.0 m/s from apolune; a single 1 N engine finds no trajectory from apolune but needs 135.9 m/s from a free start.
+Known limits: every solve is local; seeds for long, low-energy flights do not yet converge in the optimizer; single-engine solves are the slowest and least robust; the model has no Sun.
 
 Still open in Phase 2: the first visual front end.
 
@@ -102,4 +104,4 @@ Phase 1:
 - Two-body and J2 models conserve energy and angular momentum to 1e-12, and J2 nodal drift matches first-order theory.
 - Orbital elements, Kepler propagation and the Lambert solver match published textbook cases.
 
-Next: the first visual front end.
+Next: Phase 3, costates and the Pontryagin report, and the first visual front end.

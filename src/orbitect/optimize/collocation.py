@@ -102,6 +102,17 @@ class Guess:
         for name, arr in (("t", t), ("x", x), ("u", u)):
             object.__setattr__(self, name, arr)
 
+    @property
+    def mesh(self) -> NDArray[np.float64]:
+        """The guess's own times as mesh fractions from 0 to 1.
+
+        Pass it as the mesh to solve on the grid the guess was made on, which
+        matters when that grid is already dense where the motion is fast.
+        """
+        fractions = (self.t - self.t[0]) / (self.t[-1] - self.t[0])
+        fractions[0], fractions[-1] = 0.0, 1.0
+        return np.asarray(fractions)
+
 
 @dataclass(frozen=True)
 class Solution:
