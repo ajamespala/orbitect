@@ -91,7 +91,7 @@ Phase 2:
 - Without the keepout sphere and with months allowed, the burn scan finds disposals for 0.5 m/s. The published no-keepout answer of 229.2 m/s is a local optimum.
 - First visual front end: a 3D Earth-Moon viewer in the browser (three.js) over a small web API (FastAPI) that runs the solves. Pick a start orbit and a destination and get delta-v in m/s, propellant in kg, flight time in days and a pass or fail badge from the feasibility report. Two destinations so far, both from MOONSET and posed from any shipped orbit: leave the Earth-Moon system, and leave with the L2 corridor sealed. Seven of the nine shipped orbits solve. Live solves run locally; a static demo with precomputed answers is published with the docs. Results carry a list of reports, so the Phase 3 optimality report slots in beside the feasibility report. Details are on the [viewer page](viewer.md).
 
-Known limits: every solve is local; seeds for long, low-energy flights do not yet converge in the optimizer; single-engine solves are the slowest and least robust, so the viewer does not offer them yet; the model has no Sun.
+Known limits: every solve is local; seeds for long, low-energy flights do not yet converge in the optimizer (parked as an open problem in the roadmap, to revisit as later phases add methods); single-engine solves are the slowest and least robust, so the viewer does not offer them yet; the model has no Sun.
 
 Phase 1:
 
