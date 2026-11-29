@@ -24,6 +24,26 @@
 .. automodule:: orbitect.models.cr3bp
 ```
 
+## Two-body and J2 models
+
+```{eval-rst}
+.. automodule:: orbitect.core.bodies
+
+.. automodule:: orbitect.models.two_body
+```
+
+## Orbital elements
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.elements
+```
+
+## Kepler propagation and Lambert's problem
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.kepler
+```
+
 ## Model interface
 
 ```{eval-rst}

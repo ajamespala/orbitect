@@ -33,8 +33,8 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 ## Stages (about 550 hours)
 
 0. **Foundations (~6 h, done):** repo, CI, docs site, unit and frame conventions.
-1. **Core dynamics and validation (~25 h, next):** CR3BP, two-body, J2, propagator with STM, JPL catalog, differential corrector, Lambert.
-2. **Optimal control engine (~40 h):** problem spec, shooting, direct collocation on CasADi/IPOPT, feasibility reports, MOONSET re-solve within 5 percent; first visual front end.
+1. **Core dynamics and validation (~25 h, done):** CR3BP, two-body, J2, propagator with STM, JPL catalog, differential corrector, Lambert.
+2. **Optimal control engine (~40 h, next):** problem spec, shooting, direct collocation on CasADi/IPOPT, feasibility reports, MOONSET re-solve within 5 percent; first visual front end.
 3. **Pontryagin checks and pseudospectral (~60 h):** costates from multipliers, automatic Pontryagin report, LGL/Radau/Birkhoff, indirect with homotopy, thrust and mass.
 4. **Orbit families and structures (~60 h):** continuation, bifurcations, invariant manifolds, Poincaré maps, heteroclinic connections, Hill regions.
 5. **Higher fidelity (~70 h):** bicircular four-body, SPICE ephemeris n-body, lunar gravity, SRP, time scales including lunar time, GMAT cross-check.
@@ -72,12 +72,14 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 
 ## Status
 
-As of Nov 29, 2026. Phase 0 is done. Phase 1 is in progress, with both of its CR3BP gates closed:
+As of Nov 29, 2026. Phases 0 and 1 are done; every Phase 1 gate in the roadmap is closed.
 
 - CR3BP model with an analytic Jacobian checked against complex-step and finite differences.
 - Propagator for any model, with the state transition matrix and events.
 - Nine named Earth-Moon orbits from JPL's catalog, and a downloader for any catalog family.
 - All seven validation orbits reproduce JPL's Jacobi constant to 1e-14 and stability index to 1e-7.
 - The differential corrector recovers every symmetric orbit from 7-digit seeds in one or two iterations.
+- Two-body and J2 models conserve energy and angular momentum to 1e-12, and J2 nodal drift matches first-order theory.
+- Orbital elements, Kepler propagation and the Lambert solver match published textbook cases.
 
-Left in Phase 1: two-body and J2 models, and a Lambert solver.
+Next: Phase 2, the optimal control engine and the MOONSET re-solve.

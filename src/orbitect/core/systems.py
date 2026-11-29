@@ -10,8 +10,33 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Protocol
 
-__all__ = ["EARTH_MOON", "System"]
+__all__ = ["EARTH_MOON", "System", "UnitScales"]
+
+
+class UnitScales(Protocol):
+    """Anything that defines a length, time, velocity and acceleration unit."""
+
+    @property
+    def LU_km(self) -> float:
+        """Length unit, in km."""
+        ...
+
+    @property
+    def TU_s(self) -> float:
+        """Time unit, in s."""
+        ...
+
+    @property
+    def VU_kms(self) -> float:
+        """Velocity unit, in km/s."""
+        ...
+
+    @property
+    def AU_kms2(self) -> float:
+        """Acceleration unit, in km/s^2."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
