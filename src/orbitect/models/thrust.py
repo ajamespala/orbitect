@@ -16,6 +16,7 @@ turns it back into a plain :class:`~orbitect.models.base.Model` for the propagat
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -25,7 +26,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from orbitect.models.base import ControlledModel, SymbolicModel
 
-__all__ = ["AccelerationControl", "OpenLoop"]
+__all__ = ["AccelerationControl", "OpenLoop", "propellant_mass"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,3 +127,29 @@ class OpenLoop:
     def jacobian(self, t: float, x: NDArray[np.float64]) -> NDArray[np.float64]:
         """Jacobian ``df/dx`` at time ``t`` under ``control(t)``."""
         return self.model.jacobians(t, x, self.control(t))[0]
+
+
+def propellant_mass(dv_ms: float, m0_kg: float, ve_ms: float) -> float:
+    r"""Propellant needed for a delta-v, from the rocket equation.
+
+    .. math::
+
+        m_p = m_0 \left( 1 - e^{-\Delta v / v_e} \right)
+
+    Parameters
+    ----------
+    dv_ms : float
+        Delta-v, in m/s.
+    m0_kg : float
+        Mass before the maneuver, in kg.
+    ve_ms : float
+        Exhaust velocity (specific impulse times standard gravity), in m/s.
+
+    Returns
+    -------
+    float
+        Propellant mass, in kg.
+    """
+    if dv_ms < 0.0 or m0_kg <= 0.0 or ve_ms <= 0.0:
+        raise ValueError("dv_ms must not be negative; m0_kg and ve_ms must be positive")
+    return m0_kg * -math.expm1(-dv_ms / ve_ms)
