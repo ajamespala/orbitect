@@ -227,6 +227,33 @@ Make it usable by people who will never read the code.
 
 - [ ] At least one peer-reviewed paper submitted
 
+## Open problems
+
+Known gaps that are parked, each with the phases that may close it. They are revisited as those phases land, not scheduled on their own.
+
+### Refining long, low-energy seeds
+
+The burn scan finds disposals from the L2 halo for as little as 0.5 m/s by flying months of unpowered three-body motion. Handed one of these as a starting guess, the collocation solver runs out of iterations without settling. The scanned trajectory stays valid and flyable; what is missing is its locally optimal version.
+
+What is known so far:
+
+- The seed is not at fault. A 5 m/s, 56-day seed satisfies the solver's discretized equations to 1e-10 before the first iteration, and the solver walks away from it.
+- The flights are very sensitive. On that seed a change at the burn grows about 200,000 times by arrival, so 1 mm/s moves the end point about 1,600 km.
+- Sensitivity alone does not explain it. A 50 m/s, 42-day seed with one close lunar pass and a growth factor near 800 also fails, from a warm and a cold start.
+- The cause is not pinned down. The leading explanation is that IPOPT's steps have no size limit, and near a close lunar pass the linearized dynamics hold only for very small changes. Every solve that has converged stayed at least 62,000 km from the Moon.
+
+Candidates, in the order the roadmap reaches them:
+
+| Candidate | Phase | Why it might help |
+| --- | --- | --- |
+| Refine a scan candidate's own few numbers (burn time, direction, size, flight time) through the propagator | any | A handful of unknowns and exact dynamics on every trial |
+| Hold collocation near the seed with a penalty that is relaxed in stages | any | Keeps steps where the linearization holds |
+| Pseudospectral and Birkhoff transcriptions, multi-segment meshes, indirect shooting with homotopy | 3 | Better conditioning over long arcs; a smoothed problem to continue from |
+| Multiple shooting by revolution | 4 | Each segment grows errors far less than the whole flight |
+| Sequential convex programming, differential dynamic programming | 7 | Trust regions limit every step |
+
+The two seeds above are the test cases. The problem is closed when one of them is refined to a local optimum that passes the feasibility report.
+
 ## Advanced topics map
 
 Each topic lands in the first phase that has the tools it depends on. Manifolds, for example, wait for Phase 4 because they need the corrector, the STM and continuation.
