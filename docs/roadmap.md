@@ -114,7 +114,7 @@ The DIDO-like capability, open and checkable, plus real propulsion.
 
 - [ ] Three transcriptions agree on MOONSET to within 1%
 
-- [x] Every Pontryagin check rated Good on MOONSET Part 1
+- [x] Every Pontryagin check passes on MOONSET Part 1
 
 - [ ] Mass-changing MOONSET solved (DIDO would not converge on it in the thesis)
 
