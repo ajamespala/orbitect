@@ -40,7 +40,9 @@ class StubSolver:
             raise NoTrajectoryError("stub")
         if mission.max_days == 17.0:
             raise ZeroDivisionError("stub bug")
-        return MissionResult(mission, self.result.solution, self.result.report)
+        return MissionResult(
+            mission, self.result.solution, self.result.report, self.result.optimality
+        )
 
 
 def finds_nothing(mission: Mission, **_: object) -> MissionResult:

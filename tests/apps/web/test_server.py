@@ -177,7 +177,9 @@ def test_real_solve_end_to_end_reproduces_moonset() -> None:
     summary = done["result"]["summary"]
     # MOONSET Part 1: 264.7 m/s in the thesis, 264.6 m/s here.
     assert summary["delta_v_ms"] == pytest.approx(264.7, rel=0.01)
-    assert summary["passed"] is True and summary["verdict"] == "The trajectory can be flown"
+    assert summary["passed"] is True
+    assert summary["verdict"] == "The trajectory can be flown and is a local optimum"
     assert done["progress"]["stage"] == "verify"
     reports = done["result"]["reports"]
+    assert [report["id"] for report in reports] == ["feasibility", "optimality"]
     assert all(check["passed"] for report in reports for check in report["checks"])

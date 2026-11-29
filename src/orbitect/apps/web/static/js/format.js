@@ -28,11 +28,16 @@ export function formatMeasured(value) {
   return new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4 }).format(value);
 }
 
+/** Write a unit's powers as superscripts: "mm/s^2" becomes "mm/s²". */
+export function formatUnit(unit) {
+  return unit.replace(/\^(-?\d+)/g, (_, power) => superscript(power));
+}
+
 /** Split a check name such as "Lunar keepout: smallest margin [km]" into label and unit. */
 export function splitUnit(name) {
   const match = /^(.*?)\s*\[([^\]]+)\]\s*$/.exec(name);
   if (!match) return { label: name, unit: "" };
-  return { label: match[1], unit: match[2].replace(/\^(\d)/g, (_, d) => SUPERSCRIPT[d]) };
+  return { label: match[1], unit: formatUnit(match[2]) };
 }
 
 /** Rewrite a limit such as ">= -2.7e-10" as "at least -2.7 × 10⁻¹⁰". */

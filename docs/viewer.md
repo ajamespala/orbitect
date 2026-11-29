@@ -44,11 +44,17 @@ Nothing is loaded from other sites: three.js is bundled with the package.
 ## What you get
 
 - **Delta-v** in m/s, **propellant** in kg and **flight time** in days.
-- **A pass or fail badge.** The thrust plan is flown through the propagator,
-  separately from the optimizer, and the flown path is checked against every
-  requirement. The checks behind the badge are one click away, grouped into
-  reports that each answer one question. Today there is one, "Can it be flown?".
-  The optimality report of Phase 3 will sit beside it.
+- **A pass or fail badge**, backed by two reports that each answer one question,
+  with the checks behind them one click away:
+  - *Can it be flown?* The thrust plan is flown through the propagator,
+    separately from the optimizer, and the flown path is checked against every
+    requirement.
+  - *Is it a local optimum?* The solver's multipliers are turned into costates
+    and tested against Pontryagin's conditions. Passing means small changes
+    cannot improve the answer; a different, better trajectory may still exist.
+- **What each limit costs.** For every limit in the problem, how much the flight
+  would save for each unit it were loosened. The MOONSET keep-out zone costs
+  0.7 m/s per 100 km of radius; a limit the flight never reaches costs nothing.
 - **Every measure of the flight**: delta-v, per-axis thrust effort, thrust energy
   and flight time, whichever one was minimized.
 - **The trajectory**, drawn amber where the engine is on and blue where it coasts,
@@ -61,7 +67,7 @@ Nothing is loaded from other sites: three.js is bundled with the package.
 ![Close to the Moon on day 2 of the flight: the burn, in amber, carries the spacecraft over the Moon and around the edge of the keep-out zone](images/viewer_departure.png)
 
 The default mission is MOONSET Part 1 and gives the benchmark's answer: 264.6 m/s,
-84.4 kg and 42.5 days, with every check passed. Letting the solver choose where to
+84.4 kg and 42.5 days, with every check in both reports passed. Letting the solver choose where to
 leave the orbit brings it down to 156.9 m/s. Seven of the nine start orbits solve,
 in 10 seconds to 2 minutes. The low lunar orbit and the butterfly orbit pass inside the
 default keep-out zone, and the engine does not yet find a way out for them; the
@@ -135,7 +141,7 @@ Positions are measured from the Earth-Moon barycenter.
     "duration_days": 42.5,
     "departure_days": 0.0,
     "passed": true,
-    "verdict": "The trajectory can be flown"
+    "verdict": "The trajectory can be flown and is a local optimum"
   },
   "measures": {
     "minimized": "Per-axis thrust effort",
@@ -168,7 +174,20 @@ Positions are measured from the Earth-Moon barycenter.
       "checks": [
         {"name": "Lunar keepout: smallest margin [km]", "desired": ">= -0.39", "value": -0.34, "passed": true}
       ]
+    },
+    {
+      "id": "optimality",
+      "title": "Is it a local optimum?",
+      "method": "The solver's multipliers were turned into costates ...",
+      "passed": true,
+      "checks": [
+        {"name": "Thrust law: largest gap to the best allowed control", "desired": "<= 1e-02", "value": 4.0e-07, "passed": true}
+      ]
     }
+  ],
+  "prices": [
+    {"name": "Lunar keepout", "active": "day 4.30", "value": 0.006986, "unit": "m/s per km"},
+    {"name": "Earth surface", "active": "no", "value": 0.0, "unit": "m/s per km"}
   ],
   "scene": {
     "frame": "rotating",
@@ -188,9 +207,10 @@ Positions are measured from the Earth-Moon barycenter.
 
 The arrays are shortened here. The trajectory is the flown one from the
 feasibility report, with a few points between each pair of mesh nodes. The control
-is given at the mesh nodes and is linear in between. `reports` is a list so that
-further checks, starting with the optimality report, can be added without changing
-the format; `summary.passed` is true only if every report passes.
+is given at the mesh nodes and is linear in between. `reports` is a list, so a
+further check can be added without changing the format, and `summary.passed` is
+true only if every report passes. `prices` come from the Pontryagin report; a
+price's `active` says in words when the flight is on that limit.
 
 ## The demo
 
@@ -231,5 +251,7 @@ an exported demo.
 - Thrust is limited along each axis and the per-axis effort is minimized, as in
   the MOONSET problem. One steerable engine and the choice of cost are in the
   engine but not yet in the viewer: those solves take minutes and fail more often.
-- Answers are local optima. The [guide](guide.md) explains how far to trust one.
+- Answers are local optima, and the second report says so honestly: it cannot
+  rule out a better trajectory elsewhere. The [guide](guide.md) explains how far
+  to trust an answer.
 - Orbit-to-orbit transfers are not offered yet.

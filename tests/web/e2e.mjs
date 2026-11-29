@@ -114,20 +114,42 @@ try {
     const days = Number(await text("#duration"));
     assert.ok(days > 40 && days < 46, `flight time ${days} days`);
     assert.equal(await text("#badge-mark"), "PASS");
-    assert.equal(await text("#verdict"), "The trajectory can be flown");
+    assert.equal(await text("#verdict"), "The trajectory can be flown and is a local optimum");
     assert.match(await text("#burn-summary"), /in one burn/);
     assert.ok(await page.isEnabled("#solve"));
   });
 
-  await step("the report behind the badge lists every check, all passed", async () => {
-    assert.equal(await page.locator("#reports .report").count(), 1);
-    assert.match(await text("#reports .report summary"), /Can it be flown\?.*checks.*Pass/);
-    await page.click("#reports .report summary");
-    const rows = await page.locator("#reports .check-list li").count();
-    assert.ok(rows >= 8, `only ${rows} checks`);
-    assert.equal(await page.locator("#reports .check-list li.pass").count(), rows);
-    assert.match(await text("#reports"), /Lunar keepout: smallest margin/);
-    assert.match(await text("#reports"), /flown through the propagator/);
+  await step("two reports sit behind the badge, each with its checks, all passed", async () => {
+    assert.equal(await page.locator("#reports .report").count(), 2);
+    const flown = page.locator('#reports .report[data-report="feasibility"]');
+    assert.match(await flown.locator("summary").textContent(), /Can it be flown\?.*checks.*Pass/);
+    await flown.locator("summary").click();
+    const rows = await flown.locator(".check-list li").count();
+    assert.ok(rows >= 8, `only ${rows} feasibility checks`);
+    assert.equal(await flown.locator(".check-list li.pass").count(), rows);
+    assert.match(await flown.textContent(), /Lunar keepout: smallest margin/);
+    assert.match(await flown.textContent(), /flown through the propagator/);
+    await flown.locator("summary").click();
+
+    const optimum = page.locator('#reports .report[data-report="optimality"]');
+    assert.match(await optimum.locator("summary").textContent(), /Is it a local optimum\?.*Pass/);
+    await optimum.locator("summary").click();
+    assert.match(await optimum.textContent(), /Thrust law/);
+    assert.match(await optimum.textContent(), /better trajectory may still exist/);
+    assert.equal(await optimum.locator(".check-list li.fail").count(), 0);
+    await optimum.locator("summary").click();
+  });
+
+  await step("the price of each limit is listed", async () => {
+    await page.click("#prices summary");
+    const keepout = page.locator("#price-rows li", { hasText: "Lunar keepout" });
+    // MOONSET page: the keep-out zone costs 0.0070 m/s per km of radius.
+    assert.match(await keepout.textContent(), /0\.00(69|70)\d* m\/s per km/);
+    assert.match(await keepout.textContent(), /On the limit: day 4\./);
+    const earth = page.locator("#price-rows li", { hasText: "Earth surface" });
+    assert.match(await earth.textContent(), /Not reached/);
+    assert.match(await text("#price-rows"), /mm\/s²/);
+    await page.click("#prices summary");
   });
 
   await step("every measure of the flight is one click away", async () => {

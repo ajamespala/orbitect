@@ -7,7 +7,9 @@ that into an optimal control problem, solves it and checks the answer:
 1. burn-then-coast shooting finds a first trajectory that gets there;
 2. collocation with mesh refinement turns it into a local optimum;
 3. the feasibility report flies the thrust history through the propagator and
-   gives every constraint a pass or fail.
+   gives every constraint a pass or fail;
+4. the Pontryagin report tests the answer against the conditions for a local
+   optimum and prices every limit in the problem.
 
 With ``free_departure`` a further solve, started from the first answer, lets the
 trajectory leave from the best point on the orbit instead of its catalog state.
@@ -54,6 +56,7 @@ from orbitect.optimize.problem import Problem
 from orbitect.orbits.catalog import PeriodicOrbit, list_orbits, load_orbit
 from orbitect.verify.benchmarks import moonset_problem
 from orbitect.verify.feasibility import FeasibilityReport, feasibility_report
+from orbitect.verify.pontryagin import PontryaginReport, pontryagin_report
 
 __all__ = [
     "DESTINATIONS",
@@ -351,12 +354,17 @@ class MissionResult:
     solution : Solution
         The converged collocation solution.
     report : FeasibilityReport
-        The flown trajectory and its checks.
+        The flown trajectory and its checks: can it be flown?
+    optimality : PontryaginReport or None
+        The solution checked against Pontryagin's necessary conditions, with the
+        price of every limit: is it a local optimum? None if that check could not
+        be made.
     """
 
     mission: Mission
     solution: Solution
     report: FeasibilityReport
+    optimality: PontryaginReport | None = None
 
     @property
     def delta_v_ms(self) -> float:
@@ -383,16 +391,30 @@ class MissionResult:
         return self.solution.departure_phase_days
 
     @property
-    def passed(self) -> bool:
-        """True if the flown trajectory passed every check."""
+    def feasible(self) -> bool:
+        """True if the solver converged and the flown trajectory passed every check."""
         return self.solution.success and self.report.passed
+
+    @property
+    def locally_optimal(self) -> bool | None:
+        """True if Pontryagin's conditions are met; None if they were not checked."""
+        return None if self.optimality is None else self.optimality.passed
+
+    @property
+    def passed(self) -> bool:
+        """True if every report passed: it can be flown, and is a local optimum."""
+        return self.feasible and self.locally_optimal is not False
 
     @property
     def verdict(self) -> str:
         """The outcome in plain words."""
-        if self.passed:
+        if not self.feasible:
+            return "The trajectory did not pass its feasibility checks"
+        if self.locally_optimal is None:
             return "The trajectory can be flown"
-        return "The trajectory did not pass its checks"
+        if self.locally_optimal:
+            return "The trajectory can be flown and is a local optimum"
+        return "The trajectory can be flown, but is not shown to be a local optimum"
 
 
 def _sealing_guess(departure: Solution, sealed: Problem) -> Guess:
@@ -429,7 +451,7 @@ def fly(
     Returns
     -------
     MissionResult
-        A local optimum with its feasibility report. Check ``passed``.
+        The answer with its feasibility and Pontryagin reports. Check ``passed``.
 
     Raises
     ------
@@ -487,4 +509,11 @@ def fly(
         sealed = mission.problem(close_corridor=True)
         solution = optimize(sealed, _sealing_guess(solution, sealed), "Sealing the way back")
     tell(Progress("verify", "Flying it through the propagator to check"))
-    return MissionResult(mission, solution, feasibility_report(solution))
+    report = feasibility_report(solution)
+    tell(Progress("verify", "Checking it against the conditions for a local optimum"))
+    try:
+        optimality = pontryagin_report(solution)
+    except ValueError:
+        # No multipliers to work from: the answer stands on its feasibility alone.
+        optimality = None
+    return MissionResult(mission, solution, report, optimality)

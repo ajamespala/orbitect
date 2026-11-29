@@ -602,6 +602,16 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
+.check-list .price {
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.check-list .free .name,
+.check-list .free .price {
+  color: var(--faint);
+}
+
 .check-list .pass .mark {
   color: var(--pass);
 }

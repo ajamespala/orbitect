@@ -100,7 +100,8 @@ try {
     const deltaV = Number(await text("#delta-v"));
     assert.ok(Math.abs(deltaV - 264.7) / 264.7 < 0.01, `delta-v ${deltaV} m/s`);
     assert.equal(await text("#badge-mark"), "PASS");
-    assert.equal(await page.locator("#reports .report.pass").count(), 1);
+    assert.equal(await page.locator("#reports .report.pass").count(), 2);
+    assert.ok(await page.isVisible("#prices"));
     assert.ok(await page.isVisible("#timeline"));
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true });

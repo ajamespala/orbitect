@@ -1,7 +1,14 @@
 // Wiring: the form poses a mission, the API solves it, the panel and the 3D view show it.
 
 import { createApi, createStaticApi } from "./api.js";
-import { formatElapsed, formatLimit, formatMeasured, formatNumber, splitUnit } from "./format.js";
+import {
+  formatElapsed,
+  formatLimit,
+  formatMeasured,
+  formatNumber,
+  formatUnit,
+  splitUnit,
+} from "./format.js";
 import { Viewer } from "./scene.js";
 import { burnIntervals, burnTime } from "./track.js";
 
@@ -182,7 +189,7 @@ function reportElement(report) {
 }
 
 function showResult(solve) {
-  const { summary, reports, measures, solver, request, control } = solve;
+  const { summary, reports, prices, measures, solver, request, control } = solve;
   $("badge").className = `badge ${summary.passed ? "pass" : "fail"}`;
   $("badge-mark").textContent = summary.passed ? "PASS" : "FAIL";
   $("verdict").textContent = summary.verdict;
@@ -204,6 +211,19 @@ function showResult(solve) {
     `with ${formatNumber(request.vehicle.exhaust_velocity_ms, 0)} m/s exhaust velocity.`;
 
   $("reports").replaceChildren(...reports.map(reportElement));
+  $("prices").hidden = prices.length === 0;
+  $("price-rows").replaceChildren(
+    ...prices.map((price) => {
+      const reached = price.value > 0;
+      const item = element("li", reached ? "priced" : "free");
+      item.append(
+        element("span", "name", price.name),
+        element("span", "price", `${formatMeasured(price.value)} ${formatUnit(price.unit)}`),
+        element("span", "detail", reached ? `On the limit: ${price.active}` : "Not reached"),
+      );
+      return item;
+    }),
+  );
   $("measure-rows").replaceChildren(
     ...[
       ["Minimized", measures.minimized, ""],

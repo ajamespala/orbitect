@@ -22,14 +22,16 @@ by the propagator, which is what the feasibility report checks. The control is
 given at the solver's mesh nodes and is linear in between.
 
 Checks come as a list of reports, each a question with a pass or fail answer and
-the rows behind it. Today there is one, the feasibility report. The optimality
-report of Phase 3 will be a second entry in the same list, and a result passes
-only if every report does.
+the rows behind it: the feasibility report (can it be flown?) and the Pontryagin
+report (is it a local optimum?). A result passes only if every report does.
+``prices`` lists what each limit in the problem costs: the saving per unit it is
+loosened.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import asdict
 from typing import Any
 
@@ -52,7 +54,8 @@ from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
 from orbitect.orbits.catalog import list_orbits, load_orbit
 from orbitect.propagate.propagator import propagate
-from orbitect.verify.feasibility import FeasibilityReport
+from orbitect.verify.feasibility import Check, FeasibilityReport
+from orbitect.verify.pontryagin import PontryaginReport
 
 __all__ = [
     "OPTIONS_SCHEMA",
@@ -214,6 +217,18 @@ def orbit_document(name: str, *, points: int = 361) -> dict[str, Any]:
     }
 
 
+def _check_rows(checks: Sequence[Check]) -> list[dict[str, Any]]:
+    return [
+        {
+            "name": check.name,
+            "desired": check.desired,
+            "value": _number(check.value),
+            "passed": check.passed,
+        }
+        for check in checks
+    ]
+
+
 def _feasibility_document(report: FeasibilityReport) -> dict[str, Any]:
     """Return the feasibility report as one entry of a solve document's reports."""
     return {
@@ -224,15 +239,22 @@ def _feasibility_document(report: FeasibilityReport) -> dict[str, Any]:
             "optimizer, and the flown path was checked against every requirement."
         ),
         "passed": report.passed,
-        "checks": [
-            {
-                "name": check.name,
-                "desired": check.desired,
-                "value": _number(check.value),
-                "passed": check.passed,
-            }
-            for check in report.checks
-        ],
+        "checks": _check_rows(report.checks),
+    }
+
+
+def _optimality_document(report: PontryaginReport) -> dict[str, Any]:
+    """Return the Pontryagin report as one entry of a solve document's reports."""
+    return {
+        "id": "optimality",
+        "title": "Is it a local optimum?",
+        "method": (
+            "The solver's multipliers were turned into costates and tested against "
+            "Pontryagin's conditions. Passing means small changes cannot improve the "
+            "answer; a different, better trajectory may still exist."
+        ),
+        "passed": report.passed,
+        "checks": _check_rows(report.checks),
     }
 
 
@@ -249,8 +271,9 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
     dict
         Headline numbers under ``summary``; every measure of the trajectory under
         ``measures``; the flown trajectory and the thrust history; the checks
-        under ``reports``; the shapes a viewer should draw under ``scene``; and
-        the solver's own account under ``solver``.
+        under ``reports`` and the price of each limit under ``prices``; the shapes
+        a viewer should draw under ``scene``; and the solver's own account under
+        ``solver``.
     """
     mission, solution, report = result.mission, result.solution, result.report
     problem = solution.problem
@@ -290,7 +313,14 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "limit_ms2": mission.vehicle.acceleration_ms2,
             "limit_type": "per_axis",
         },
-        "reports": [_feasibility_document(report)],
+        "reports": [
+            _feasibility_document(report),
+            *([] if result.optimality is None else [_optimality_document(result.optimality)]),
+        ],
+        "prices": [
+            {"name": price.name, "active": price.active, "value": price.value, "unit": price.unit}
+            for price in (() if result.optimality is None else result.optimality.prices)
+        ],
         "scene": {
             "frame": _FRAME,
             "keepout": {

@@ -157,7 +157,7 @@ def test_solve_summary_has_the_headline_numbers(document: dict, result: MissionR
         "duration_days": result.duration_days,
         "departure_days": 0.0,
         "passed": True,
-        "verdict": "The trajectory can be flown",
+        "verdict": "The trajectory can be flown and is a local optimum",
     }
     # MOONSET Part 1: 264.6 m/s, 84.4 kg of propellant, 42.5 days (MOONSET page).
     assert summary["delta_v_ms"] == pytest.approx(264.6, abs=0.3)
@@ -200,8 +200,8 @@ def test_solve_control_is_the_thrust_history_in_ms2(document: dict, result: Miss
 
 
 def test_solve_reports_carry_the_feasibility_report(document: dict, result: MissionResult) -> None:
-    # A list, so the optimality report can join it without changing the format.
-    assert [report["id"] for report in document["reports"]] == ["feasibility"]
+    # A list: each report is a question with its own answer.
+    assert [report["id"] for report in document["reports"]] == ["feasibility", "optimality"]
     report = document["reports"][0]
     assert report["title"] == "Can it be flown?" and report["passed"] is True
     assert "flown through the propagator" in report["method"]
@@ -216,6 +216,44 @@ def test_solve_reports_carry_the_feasibility_report(document: dict, result: Miss
     # The surfaces of the Earth and the Moon are checked along with the keep-out zone.
     names = " ".join(c["name"] for c in report["checks"])
     assert "Lunar keepout" in names and "Earth surface" in names
+
+
+def test_solve_reports_carry_the_pontryagin_report(document: dict, result: MissionResult) -> None:
+    report = document["reports"][1]
+    assert report["title"] == "Is it a local optimum?" and report["passed"] is True
+    assert "Pontryagin's conditions" in report["method"]
+    assert "better trajectory may still exist" in report["method"]
+    assert result.optimality is not None
+    assert [c["name"] for c in report["checks"]] == [c.name for c in result.optimality.checks]
+    assert all(c["passed"] for c in report["checks"])
+    assert any(c["name"].startswith("Thrust law") for c in report["checks"])
+
+
+def test_solve_prices_say_what_each_limit_costs(document: dict, result: MissionResult) -> None:
+    assert result.optimality is not None
+    prices = {price["name"]: price for price in document["prices"]}
+    assert list(prices) == [price.name for price in result.optimality.prices]
+    # MOONSET page: 0.0070 m/s per km of keepout radius, touched once near day 4.
+    keepout = prices["Lunar keepout"]
+    assert keepout["unit"] == "m/s per km" and keepout["active"].startswith("day 4.")
+    assert keepout["value"] == pytest.approx(0.0070, abs=2e-4)
+    # A limit the flight never reaches costs nothing.
+    assert prices["Earth surface"] == {
+        "name": "Earth surface",
+        "active": "no",
+        "value": 0.0,
+        "unit": "m/s per km",
+    }
+    assert all(price["value"] >= 0.0 for price in prices.values())
+
+
+def test_a_result_without_the_optimality_check_has_one_report(result: MissionResult) -> None:
+    from dataclasses import replace
+
+    document = strict_json(solve_document(replace(result, optimality=None)))
+    assert [report["id"] for report in document["reports"]] == ["feasibility"]
+    assert document["prices"] == []
+    assert document["summary"]["verdict"] == "The trajectory can be flown"
 
 
 def test_solve_measures_report_every_measure(document: dict, result: MissionResult) -> None:

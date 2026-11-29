@@ -6,6 +6,7 @@ import {
   formatLimit,
   formatMeasured,
   formatNumber,
+  formatUnit,
   splitUnit,
 } from "../../src/orbitect/apps/web/static/js/format.js";
 
@@ -69,4 +70,11 @@ test("formatLimit says a bound in words", () => {
   // Anything it does not recognize is passed through untouched.
   assert.equal(formatLimit("0"), "0");
   assert.equal(formatLimit("between 1 and 2"), "between 1 and 2");
+});
+
+test("formatUnit writes powers as superscripts", () => {
+  assert.equal(formatUnit("m/s per mm/s^2"), "m/s per mm/s²");
+  assert.equal(formatUnit("m^2/s^3"), "m²/s³");
+  assert.equal(formatUnit("s^-1"), "s⁻¹");
+  assert.equal(formatUnit("m/s per km"), "m/s per km");
 });

@@ -130,7 +130,9 @@ def test_every_shipped_orbit_has_a_distinct_label() -> None:
 
 
 def test_default_mission_reproduces_moonset_part_1(result: MissionResult) -> None:
-    assert result.passed and result.verdict == "The trajectory can be flown"
+    assert result.passed
+    assert result.verdict == "The trajectory can be flown and is a local optimum"
+    assert result.feasible and result.locally_optimal is True
     assert result.delta_v_ms == pytest.approx(MOONSET_PART1.delta_v_ms, rel=0.01)
     assert result.propellant_kg == pytest.approx(MOONSET_PART1.propellant_kg, rel=0.01)
     assert 40.0 < result.duration_days < 46.0
@@ -143,10 +145,52 @@ def test_propellant_follows_the_vehicle(result: MissionResult) -> None:
     assert result.propellant_kg == pytest.approx(expected, rel=1e-12)
 
 
+def test_result_carries_the_pontryagin_report_and_prices(result: MissionResult) -> None:
+    optimality = result.optimality
+    assert optimality is not None and optimality.passed, str(optimality)
+    assert optimality["Thrust law"].passed and optimality["Costate equation"].passed
+    # MOONSET page: the keepout sphere costs 0.0070 m/s per km of radius.
+    keepout = optimality.price("Lunar keepout")
+    assert keepout.unit == "m/s per km" and keepout.value == pytest.approx(0.0070, abs=2e-4)
+    assert optimality.price("Earth surface").value == 0.0
+
+
+def test_verdict_separates_flyable_from_optimal(result: MissionResult) -> None:
+    from dataclasses import replace
+
+    from orbitect.verify.feasibility import Check
+
+    # Feasible, but one Pontryagin check fails: flyable, not shown to be optimal.
+    bad_row = Check("Thrust law", "<= 1e-02", 0.5, False)
+    doubtful = replace(
+        result,
+        optimality=replace(result.optimality, checks=(bad_row,)),  # type: ignore[type-var]
+    )
+    assert doubtful.feasible and doubtful.locally_optimal is False and not doubtful.passed
+    assert doubtful.verdict == (
+        "The trajectory can be flown, but is not shown to be a local optimum"
+    )
+    # No optimality check at all: the answer stands on feasibility alone.
+    unchecked = replace(result, optimality=None)
+    assert unchecked.passed and unchecked.locally_optimal is None
+    assert unchecked.verdict == "The trajectory can be flown"
+    # Not feasible: nothing else matters.
+    broken = replace(
+        result, report=replace(result.report, checks=(Check("Broken", "<= 1", 2.0, False),))
+    )
+    assert not broken.feasible and not broken.passed
+    assert broken.verdict == "The trajectory did not pass its feasibility checks"
+
+
 def test_progress_tells_the_story_in_order(updates: list[Progress], result: MissionResult) -> None:
     stages = [update.stage for update in updates]
-    assert stages[0] == "guess" and stages[-1] == "verify"
-    assert stages[1:-1] == ["optimize"] * (len(stages) - 2)
+    # One search, the optimization passes, then the two checks.
+    assert stages[0] == "guess" and stages[-2:] == ["verify", "verify"]
+    assert stages[1:-2] == ["optimize"] * (len(stages) - 3)
+    assert [update.message for update in updates[-2:]] == [
+        "Flying it through the propagator to check",
+        "Checking it against the conditions for a local optimum",
+    ]
     refinements = [update for update in updates if update.nodes is not None]
     assert len(refinements) >= 2
     assert refinements[-1].delta_v_ms == pytest.approx(result.delta_v_ms)
