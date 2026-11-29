@@ -13,7 +13,7 @@ checked.
 | Dynamics | Earth-Moon CR3BP, rotating frame |
 | Start | apolune of the southern L2 halo from JPL's catalog (period 6.43 days) |
 | Control | acceleration on each axis, at most 0.001 m/s² (1 N on 1,000 kg) |
-| Keepout | stay at least 62,112 km from the Moon |
+| Keepout | stay at least 62,112 km from the Moon, and off the Earth's surface |
 | End | at least 1.5 million km from the Earth-Moon barycenter, at any time |
 | Cost | per-axis control effort, the integral of $\lvert u_x\rvert + \lvert u_y\rvert + \lvert u_z\rvert$ |
 
@@ -49,16 +49,17 @@ grazes the keepout sphere and spirals out.
 
 | | Thesis (DIDO) | Orbitect (IPOPT) | Difference |
 | --- | --- | --- | --- |
-| Delta-v | 264.7 m/s | 265.2 m/s | +0.2% |
+| Delta-v | 264.7 m/s | 264.6 m/s | -0.04% |
 | Minimized cost (nondimensional) | 0.3317 | 0.3311 | -0.2% |
-| Flight time | about 44 days | 42.8 days | |
-| Propellant, 1,000 kg at 3,000 m/s | 84.4 kg | 84.6 kg | |
+| Flight time | about 44 days | 42.5 days | |
+| Propellant, 1,000 kg at 3,000 m/s | 84.4 kg | 84.4 kg | |
 | Flown position error, average | 51.2 km | 0.02 km | |
-| Flown position error, endpoint | 131.7 km | 0.07 km | |
+| Flown position error, endpoint | 131.7 km | 0.06 km | |
 
 The delta-v is the Euclidean one, the integral of the thrust acceleration's
-magnitude. The cost is what both solvers minimize. The flight time is not pinned
-down by the problem, since coasting is free.
+magnitude. The cost is what both solvers minimize. Coasting is free, so the
+problem itself does not say when the flight ends; a small price on flight time
+(`time_tiebreak`) makes the solver stop as soon as the goal is reached.
 
 ## Is it flyable?
 
@@ -68,22 +69,24 @@ them through the propagator with the same dynamics model and checks the result:
 ```text
 Test                                                        Desired         Value  Status
 -----------------------------------------------------------------------------------------
-Initial state error                                               0             0  pass
-Final distance from barycenter: margin at the end [km]     >= -0.39      0.485675  pass
-Control bounds: smallest margin [m/s^2]                 >= -2.7e-10  -4.22459e-12  pass
-Lunar keepout: smallest margin [km]                        >= -0.39     -0.339591  pass
-Average position error [km]                                   <= 39     0.0201604  pass
-Average velocity error [m/s]                               <= 0.102   5.77819e-05  pass
-Endpoint position error [km]                                  <= 39      0.068966  pass
-Endpoint velocity error [m/s]                              <= 0.102   0.000176305  pass
+Initial state error                                        <= 1e-09             0  pass
+Final distance from barycenter: margin at the end [km]     >= -0.39     0.0638644  pass
+Control bounds: smallest margin [m/s^2]                 >= -2.7e-10  -4.52651e-12  pass
+Lunar keepout: smallest margin [km]                        >= -0.39     -0.332012  pass
+Earth surface: smallest margin [km]                        >= -0.39        400882  pass
+Average position error [km]                                   <= 39     0.0183584  pass
+Average velocity error [m/s]                               <= 0.102   5.28415e-05  pass
+Endpoint position error [km]                                  <= 39     0.0621463  pass
+Endpoint velocity error [m/s]                              <= 0.102   0.000158945  pass
 -----------------------------------------------------------------------------------------
 PASS: the trajectory can be flown
 ```
 
 An optimal trajectory rides its active constraints, so the flown path touches the
 keepout sphere with no margin to spare. The check allows 0.39 km (one millionth of
-the Earth-Moon distance) for integration error; the flown path dips 0.34 km inside
-a 62,112 km sphere between mesh nodes.
+the Earth-Moon distance) for integration error; the flown path dips 0.33 km inside
+a 62,112 km sphere between mesh nodes. The surfaces of the Earth and the Moon are
+off limits in every problem; here the keepout sphere already covers the Moon.
 
 ## Part 2: closing the door behind it
 
@@ -109,11 +112,11 @@ around day 47, against the spacecraft's motion in the rotating frame.
 
 | | Thesis (DIDO) | Orbitect (IPOPT) | Difference |
 | --- | --- | --- | --- |
-| Delta-v | 283.7 m/s | 282.5 m/s | -0.4% |
+| Delta-v | 283.7 m/s | 282.7 m/s | -0.4% |
 | Minimized cost (nondimensional) | 0.3509 | 0.3504 | -0.2% |
-| Closing burn | near day 47, on $+y$ | days 47.2 to 47.5, on $+y$ | |
-| Flown position error, average | 102.2 km | 0.02 km | |
-| Flown position error, endpoint | 234.1 km | 0.06 km | |
+| Closing burn | near day 47, on $+y$ | near day 47, on $+y$ | |
+| Flown position error, average | 102.2 km | 0.03 km | |
+| Flown position error, endpoint | 234.1 km | 0.08 km | |
 
 Every row of the feasibility report passes, including the final Jacobi constant on
 the flown trajectory.
@@ -125,7 +128,8 @@ rotating frame, and that speed grows with distance. So the later the closing bur
 the cheaper it is, and without a limit on flight time Part 2 has no minimum. With
 a cost counted per axis, the burn is also cheapest when the motion lines up with an
 axis, which happens about every seven days as the spacecraft circles in the
-rotating frame. The result is a staircase of local optima:
+rotating frame. The result is a staircase of local optima (computed with no price
+on flight time):
 
 | Closing burn | Axis | Minimized cost | Delta-v |
 | --- | --- | --- | --- |
@@ -142,7 +146,7 @@ propellant and how long the spacecraft stays under watch.
 The steps come from the per-axis cost, not from the physics. With one engine and
 the Euclidean delta-v (see the next section) they disappear: the closing burn goes
 at the very end of whatever flight time is allowed, pointing straight against the
-velocity, and its cost falls smoothly.
+velocity, and its cost falls smoothly (again with no price on flight time).
 
 | Flight ends by | Closing burn, one engine at 0.00141 m/s² |
 | --- | --- |
@@ -183,10 +187,9 @@ All flights below are limited to 50 days and pass the feasibility report.
 
 | Vehicle | Thrust limit | Start | Delta-v |
 | --- | --- | --- | --- |
-| Thruster per axis (thesis problem) | 0.001 m/s² on each axis | apolune | 265.2 m/s |
-| Thruster per axis | 0.001 m/s² on each axis | free | 157.4 m/s |
-| One engine | 0.00141 m/s² | apolune | 228.9 m/s |
-| One engine | 0.00141 m/s² | free | 125.2 m/s |
+| Thruster per axis (thesis problem) | 0.001 m/s² on each axis | apolune | 264.6 m/s |
+| Thruster per axis | 0.001 m/s² on each axis | free | 156.9 m/s |
+| One engine | 0.00141 m/s² | apolune | 229.0 m/s |
 | One engine, 1 N on 1,000 kg | 0.001 m/s² | apolune | none found |
 | One engine, 1 N on 1,000 kg | 0.001 m/s² | free | 135.9 m/s |
 
@@ -199,14 +202,93 @@ Three things stand out.
   to fall back.
 - **The published trajectory is not the cheapest in delta-v.** One engine allowed
   the same peak thrust the thesis solution uses (1.41 times the per-axis limit),
-  from the same start, needs 228.9 m/s. Minimizing the per-axis cost gives a
-  trajectory whose delta-v is 265.2 m/s.
+  from the same start, needs 229.0 m/s. Minimizing the per-axis cost gives a
+  trajectory whose delta-v is 264.6 m/s.
 - **A single 1 N engine cannot do it from apolune.** The Moon's pull there is
   0.98 mm/s², about equal to the engine's 1.0 mm/s². The solver finds no
   trajectory that stays out of the keepout sphere, and neither does a search over
   2,250 constant-direction burns. Solutions exist down to about 1.1 mm/s² (301
   m/s). This is evidence, not proof. From a free start the same engine needs only
   135.9 m/s.
+
+## Choosing what to minimize
+
+What counts as the best trajectory depends on what is being minimized, and that is
+the user's choice. Any problem can be solved under any of these costs:
+
+| Cost | What it measures | When it is the right one |
+| --- | --- | --- |
+| `Cost.DELTA_V` | Delta-v, the integral of the thrust acceleration's magnitude | One engine that can point anywhere: this is its propellant |
+| `Cost.L1_CONTROL` | Per-axis effort, the integral of $\lvert u_x\rvert + \lvert u_y\rvert + \lvert u_z\rvert$ | A separate thruster on each axis |
+| `Cost.CONTROL_ENERGY` | Thrust energy, the integral of half the acceleration squared | Gentle, smooth thrust; power-limited electric propulsion; a first solve of a hard problem |
+| `Cost.TIME` | Flight time | Getting there as fast as possible |
+
+`with_cost` re-poses a problem under another cost, and `measures` reports every
+measure of an answer whichever one was minimized:
+
+```python
+from orbitect.optimize import Cost
+
+fuel = moonset_problem(max_days=50)
+gentle = solve(fuel.with_cost(Cost.CONTROL_ENERGY), solution.as_guess())
+print(gentle.measures())
+```
+
+The single 1 N engine with a free start, flights limited to 50 days, under each
+cost. Every answer passes the feasibility report, and each is best only on the
+measure it minimized:
+
+| Minimized | Delta-v | Per-axis effort | Thrust energy | Flight time |
+| --- | --- | --- | --- | --- |
+| Delta-v | **135.9 m/s** | 210.4 m/s | 0.068 m²/s³ | 38 days |
+| Per-axis effort | 158.7 m/s | **158.9 m/s** | 0.079 m²/s³ | 39 days |
+| Thrust energy | 181.7 m/s | 267.5 m/s | **0.046 m²/s³** | 50 days |
+| Flight time | 1,460 m/s | 2,195 m/s | 0.730 m²/s³ | **16.9 days** |
+
+Minimizing energy throttles the engine instead of running it flat out: it never
+exceeds 89 percent of full thrust, burns for longer, and spends a third more
+delta-v than the delta-v optimum. Minimizing time runs the engine at full thrust
+all the way. Propellant mass will join this list when the model carries the
+spacecraft's mass.
+
+## A far cheaper way out
+
+Every answer above leaves at once, fighting the Moon's pull, because the keepout
+sphere leaves no alternative: the halo itself passes inside the sphere on every
+revolution, so the spacecraft cannot stay on it.
+
+Without the sphere there is a different kind of answer. The halo is slightly
+unstable, and its Jacobi constant (3.051) is already below L2's (3.172), so the L2
+corridor is open before any burn. A small push grows over several revolutions
+until the spacecraft drifts out on its own. A [burn scan](guide.md) finds these:
+one burn along or against the velocity at 16 points around the orbit, then a coast
+of up to 150 days, staying off the Moon and the Earth.
+
+| Burn | Arrives at 1.5 million km |
+| --- | --- |
+| 0.5 m/s | day 94 |
+| 1 m/s | day 93 |
+| 2 m/s | day 79 |
+| 5 m/s | day 56 |
+| 10 m/s | day 55 |
+| 20 m/s | day 53 |
+| 50 m/s | day 42 |
+
+Of 224 candidates, 52 arrive, 39 hit the Moon and the rest are still inside after
+150 days. The 0.5 m/s burn lasts 8 minutes at the thesis vehicle's thrust and has
+been flown at the propagator's tightest tolerance.
+
+That trajectory obeys every rule of the thesis's no-keepout case, whose published
+answer is 229.2 m/s (cost 0.2426). Its cost is 0.0005, and it never comes within
+460 km of the Moon's surface. A flyable trajectory is an upper bound on the
+optimum, so the published answer is a local optimum of the direct-exit kind,
+nearly 500 times above what the problem allows.
+
+Three cautions. These burns are scanned, not optimized, and the optimizer does not
+yet converge when started from them. They rely on weeks of instability, so they
+need navigation to match: at each burn size only about a quarter of the points
+tried escape outward. And they reach 1.5 million km once; whether they stay away
+is a separate question.
 
 ## Notes on the thesis formulation
 
@@ -219,5 +301,9 @@ Three things stand out.
 - With a bound on each axis, two axes firing together give 1.41 times the
   single-axis acceleration. The published solution does this for its first 1.4
   days. The section above solves the one-engine problem.
-- Every result here is a local optimum. Whether cheaper disposals exist is a
-  question for the global search in a later phase.
+- Every optimized result here is a local optimum. The burn scan shows that far
+  cheaper disposals exist once the keepout sphere is removed and more time is
+  allowed.
+- The thesis reports that looser thrust limits gave higher costs (its Table 3.4).
+  A looser limit can only lower the true minimum, so those answers are local
+  optima as well.

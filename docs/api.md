@@ -74,6 +74,12 @@
 .. automodule:: orbitect.optimize.guess
 ```
 
+## Burn scan
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.scan
+```
+
 ## Mesh refinement
 
 ```{eval-rst}

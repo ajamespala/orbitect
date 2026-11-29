@@ -30,10 +30,11 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orbitect.core import units
+from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import AccelerationControl
-from orbitect.optimize.problem import Constraint, Cost, Problem, outside_sphere
+from orbitect.optimize.problem import Constraint, Cost, Problem, outside_sphere, surface_floors
 from orbitect.orbits.catalog import PeriodicOrbit, load_orbit
 from orbitect.propagate.propagator import propagate
 
@@ -101,6 +102,7 @@ def moonset_problem(
     corridor_margin: float = 1e-3,
     single_thruster: bool = False,
     free_departure: bool = False,
+    cost: Cost | None = None,
 ) -> Problem:
     """Build the MOONSET disposal problem: Part 1, or Part 2 with ``close_corridor``.
 
@@ -113,7 +115,9 @@ def moonset_problem(
     a_max_ms2 : float
         Largest control acceleration on each axis, in m/s^2.
     keepout_km : float or None
-        Radius of the keepout sphere around the Moon, in km. None removes it.
+        Radius of the keepout sphere around the Moon, in km. None removes it,
+        leaving only the Moon's own surface as the limit. The Earth's surface is
+        always off limits.
     final_radius_km : float
         Distance from the Earth-Moon barycenter that counts as disposed, in km.
         The default is the Hill radius of the Earth-Moon system about the Sun.
@@ -135,6 +139,9 @@ def moonset_problem(
         Let the trajectory leave the halo at any point instead of at apolune. With
         a keepout sphere the choice is limited to the stretch of the orbit around
         apolune that lies outside it; without one it is the whole orbit.
+    cost : Cost, optional
+        What to minimize. Defaults to the per-axis effort, or to the delta-v with
+        ``single_thruster``. Any cost can be combined with either vehicle.
 
     Returns
     -------
@@ -154,7 +161,15 @@ def moonset_problem(
         raise ValueError(f"orbit must belong to the {system.name} system")
     a_max = float(units.accel_to_nd(a_max_ms2 * 1e-3, system))
     path: list[Constraint] = []
-    if keepout_km is not None:
+    earth_floor, moon_floor = surface_floors(system, EARTH, MOON)
+    if keepout_km is None:
+        path.append(moon_floor)
+    elif keepout_km < MOON.radius_km:
+        raise ValueError(
+            f"keepout_km must be at least the Moon's radius, {MOON.radius_km} km, "
+            f"got {keepout_km!r}"
+        )
+    else:
         path.append(
             outside_sphere(
                 "Lunar keepout",
@@ -163,6 +178,7 @@ def moonset_problem(
                 scales=system,
             )
         )
+    path.append(earth_floor)
     disposed = outside_sphere(
         "Final distance from barycenter",
         [0.0, 0.0, 0.0],
@@ -186,7 +202,7 @@ def moonset_problem(
     if free_departure:
         half = 0.5 * orbit.period
         window = (-half, half)
-        if path:
+        if keepout_km is not None:
             # The halo is outside the keepout sphere only near apolune. Find where
             # it crosses the sphere on each side.
             def clearance(t: float, x: NDArray[np.float64]) -> float:
@@ -200,7 +216,7 @@ def moonset_problem(
     return Problem(
         model=AccelerationControl(cr3bp),
         x0=orbit.x0,
-        cost=Cost.DELTA_V if single_thruster else Cost.L1_CONTROL,
+        cost=cost or (Cost.DELTA_V if single_thruster else Cost.L1_CONTROL),
         control_lower=-a_max * np.ones(3),
         control_upper=a_max * np.ones(3),
         control_norm_max=a_max if single_thruster else None,

@@ -102,6 +102,17 @@ class Guess:
         for name, arr in (("t", t), ("x", x), ("u", u)):
             object.__setattr__(self, name, arr)
 
+    @property
+    def mesh(self) -> NDArray[np.float64]:
+        """The guess's own times as mesh fractions from 0 to 1.
+
+        Pass it as the mesh to solve on the grid the guess was made on, which
+        matters when that grid is already dense where the motion is fast.
+        """
+        fractions = (self.t - self.t[0]) / (self.t[-1] - self.t[0])
+        fractions[0], fractions[-1] = 0.0, 1.0
+        return np.asarray(fractions)
+
 
 @dataclass(frozen=True)
 class Solution:
@@ -199,6 +210,40 @@ class Solution:
             speed = np.linalg.norm(a[:, None, :] + s[:, :, None] * d[:, None, :], axis=-1)
             total += float(np.sum(h * (hi - lo) * (speed @ _GL_WEIGHTS)))
         return total
+
+    @property
+    def control_energy(self) -> float:
+        r"""Thrust energy :math:`\int \tfrac12 |u|^2\,dt`, nondimensional."""
+        a, b = self.u[:-1], self.u[1:]
+        # Exact for a control that is linear on each interval.
+        integrand = np.sum(a * a + a * b + b * b, axis=1) / 6.0
+        return float(np.sum(np.diff(self.t) * integrand))
+
+    @property
+    def control_energy_m2s3(self) -> float:
+        """Thrust energy, in m^2/s^3. Not a propellant measure for a chemical engine."""
+        scales = self.problem.scales
+        return self.control_energy * (1e3 * scales.AU_kms2) ** 2 * scales.TU_s
+
+    def measures(self) -> dict[str, float | str]:
+        """Every measure of this trajectory, in engineering units.
+
+        The same four numbers are reported whichever cost was minimized, so that
+        answers to the same problem under different costs can be compared.
+
+        Returns
+        -------
+        dict
+            ``minimized`` (the cost's plain-language name), ``delta_v_ms``,
+            ``per_axis_effort_ms``, ``thrust_energy_m2s3`` and ``flight_days``.
+        """
+        return {
+            "minimized": self.problem.cost.label,
+            "delta_v_ms": self.delta_v_ms,
+            "per_axis_effort_ms": self.control_l1_ms,
+            "thrust_energy_m2s3": self.control_energy_m2s3,
+            "flight_days": self.duration_days,
+        }
 
     @property
     def delta_v_ms(self) -> float:
@@ -508,6 +553,11 @@ def solve_on_mesh(
         J = ca.sum2(h / 6.0 * (energy[:, :-1] + 2.0 * ca.sum1(Uc * Uc) + energy[:, 1:]))
     else:
         J = T
+    # Prefer the shorter of two equally cheap trajectories; see Problem.time_tiebreak.
+    # Only the fuel costs need it: their trajectories end in a coast.
+    fuel_cost = problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V)
+    tiebreak = problem.time_tiebreak if fuel_cost else 0.0
+    objective = J + tiebreak * T
 
     # --- Bounds -----------------------------------------------------------------
     lbx = np.full((N + 1, n), -np.inf)
@@ -566,7 +616,8 @@ def solve_on_mesh(
     else:
         options["ipopt.mu_init"] = 1e-3
     try:
-        solver = ca.nlpsol("collocation", "ipopt", {"x": w, "f": J, "g": ca.vertcat(*g)}, options)
+        nlp = {"x": w, "f": objective, "g": ca.vertcat(*g)}
+        solver = ca.nlpsol("collocation", "ipopt", nlp, options)
         result = solver(x0=w0, lbx=lbw, ubx=ubw, lbg=np.concatenate(lbg), ubg=np.concatenate(ubg))
     except RuntimeError as error:
         raise SolverError(str(error)) from error
@@ -578,7 +629,7 @@ def solve_on_mesh(
     u_sol = controls.decode(values[n * (N + 1) : -tail])
     flight_time = float(values[-tail])
     start_phase = 0.0 if window is None else float(values[-1])
-    cost = float(result["f"])
+    cost = float(result["f"]) - tiebreak * flight_time
     return Solution(
         problem=problem,
         t=t0 + start_phase + tau * flight_time,

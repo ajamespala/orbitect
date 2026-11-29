@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-__all__ = ["EARTH", "Body"]
+__all__ = ["EARTH", "MOON", "Body"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,3 +67,12 @@ EARTH = Body(
     j2=1.08262668e-3,
 )
 """Earth with WGS 84 and EGM96 values."""
+
+MOON = Body(
+    name="Moon",
+    mu_km3s2=4902.800118,
+    radius_km=1737.4,
+    j2=2.033e-4,
+)
+"""The Moon: gravitational parameter from JPL's DE440 ephemeris, IAU mean radius,
+and the second zonal harmonic to four figures."""

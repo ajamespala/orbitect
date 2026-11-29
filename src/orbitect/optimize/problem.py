@@ -28,20 +28,21 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from orbitect.core.systems import EARTH_MOON, UnitScales
+from orbitect.core.bodies import Body
+from orbitect.core.systems import EARTH_MOON, System, UnitScales
 from orbitect.models.base import ControlledModel
 from orbitect.models.thrust import OpenLoop
 from orbitect.propagate.controlled import propagate_control
 from orbitect.propagate.propagator import propagate
 
-__all__ = ["Constraint", "Cost", "Problem", "outside_sphere"]
+__all__ = ["Constraint", "Cost", "Problem", "outside_sphere", "surface_floors"]
 
 
 class Cost(Enum):
@@ -67,6 +68,19 @@ class Cost(Enum):
 
     TIME = "time"
     r"""Elapsed time :math:`t_f - t_0`."""
+
+    @property
+    def label(self) -> str:
+        """Plain-language name of the cost, for results and menus."""
+        return _COST_LABELS[self]
+
+
+_COST_LABELS = {
+    Cost.L1_CONTROL: "Per-axis thrust effort",
+    Cost.CONTROL_ENERGY: "Thrust energy",
+    Cost.DELTA_V: "Delta-v",
+    Cost.TIME: "Flight time",
+}
 
 
 @dataclass(frozen=True)
@@ -180,6 +194,34 @@ def outside_sphere(
     )
 
 
+def surface_floors(system: System, primary: Body, secondary: Body) -> tuple[Constraint, ...]:
+    """Build the constraints that keep a trajectory out of a system's two bodies.
+
+    Use them as path constraints in any three-body problem. Besides ruling out an
+    impact, they keep the solver away from the centers of the bodies, where the
+    equations of motion are singular and a search can stall.
+
+    Parameters
+    ----------
+    system : System
+        The three-body system, which places the bodies on the rotating x-axis.
+    primary, secondary : Body
+        The larger and the smaller body; their radii set the floors.
+
+    Returns
+    -------
+    tuple of Constraint
+        One per body, named after it, larger body first. Margins are altitudes
+        above the surface, in km.
+    """
+    return tuple(
+        outside_sphere(
+            f"{body.name} surface", [x, 0.0, 0.0], body.radius_km / system.LU_km, scales=system
+        )
+        for body, x in ((primary, system.x_primary), (secondary, system.x_secondary))
+    )
+
+
 def _read_only(value: ArrayLike, shape: tuple[int, ...], label: str) -> NDArray[np.float64]:
     arr = np.array(value, dtype=np.float64)
     if arr.shape != shape:
@@ -199,12 +241,21 @@ class Problem:
     x0 : array_like, shape (n,)
         Fixed initial state.
     cost : Cost
-        What to minimize.
+        What to minimize. The choice is the user's: it should match how the
+        vehicle spends propellant, or the question being asked.
     control_lower, control_upper : array_like, shape (m,)
         Bounds on each control component.
     control_norm_max : float, optional
         Bound on the Euclidean magnitude of the control, for a single engine that
         can point anywhere. It applies together with the component bounds.
+    time_tiebreak : float
+        A small price on flight time, in cost units per time unit, added to what
+        the solver minimizes when the cost is the delta-v or the per-axis effort.
+        Those trajectories end in a coast, and coasting on costs nothing, so
+        without a price the final time is arbitrary and the solver wanders. With
+        it, the flight ends as soon as the goal is reached. The reported cost
+        leaves it out. The default lets the solver spend about 0.2 m/s to arrive
+        a day sooner in the Earth-Moon system; zero turns it off.
     departure_window : tuple of float, optional
         Lets the trajectory start anywhere on the unpowered path through ``x0``
         instead of at ``x0`` itself: at any time between the two values, measured
@@ -238,6 +289,7 @@ class Problem:
     scales: UnitScales = EARTH_MOON
     control_norm_max: float | None = None
     departure_window: tuple[float, float] | None = None
+    time_tiebreak: float = 1e-3
 
     def __post_init__(self) -> None:
         n, m = self.model.state_dim, self.model.control_dim
@@ -267,6 +319,10 @@ class Problem:
         object.__setattr__(self, "terminal", tuple(self.terminal))
         if self.xf is not None:
             object.__setattr__(self, "xf", _read_only(self.xf, (n,), "xf"))
+        if not (math.isfinite(self.time_tiebreak) and self.time_tiebreak >= 0.0):
+            raise ValueError(
+                f"time_tiebreak must be finite and not negative, got {self.time_tiebreak!r}"
+            )
         if self.departure_window is not None:
             early, late = (float(v) for v in self.departure_window)
             if not (early <= 0.0 <= late and early < late):
@@ -282,6 +338,25 @@ class Problem:
                     f"x0 violates the path constraint {constraint.name!r} "
                     f"(margin {worst:.3g} {constraint.margin_unit})".rstrip()
                 )
+
+    def with_cost(self, cost: Cost) -> Problem:
+        """Return the same problem with a different quantity to minimize.
+
+        Everything else is kept: the vehicle's limits, the constraints and the
+        start. Solving a problem under several costs shows what each choice trades
+        away; :meth:`orbitect.optimize.collocation.Solution.measures` reports every
+        measure for each answer, whichever one was minimized.
+        """
+        return self.replace(cost=cost)
+
+    def replace(self, **changes: Any) -> Problem:
+        """Return a copy of the problem with some settings changed.
+
+        Any field can be given: ``problem.replace(tf_bounds=(low, high))`` changes
+        the allowed flight time, ``problem.replace(time_tiebreak=0.0)`` removes the
+        price on time. The copy is validated like a new problem.
+        """
+        return replace(self, **changes)
 
     def start_state(self, phase: float = 0.0) -> NDArray[np.float64]:
         """State on the unpowered path through ``x0``, ``phase`` time units from it.

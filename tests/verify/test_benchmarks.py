@@ -45,7 +45,14 @@ def test_problem_parameters_match_thesis_table_3_1() -> None:
     assert p.cost is Cost.L1_CONTROL and p.xf is None
     # The start, at apolune, is outside the keepout sphere by about 8,500 km.
     assert keepout.margin(p.x0) == pytest.approx(70_622.0 - 62_112.0, abs=5.0)
-    assert moonset_problem(keepout_km=None).path == ()
+    # Both bodies' surfaces are off limits by default. With no keepout sphere the
+    # Moon's own surface takes its place.
+    assert [c.name for c in p.path] == ["Lunar keepout", "Earth surface"]
+    bare = moonset_problem(keepout_km=None)
+    assert [c.name for c in bare.path] == ["Moon surface", "Earth surface"]
+    assert bare.path[0].margin(p.x0) == pytest.approx(70_622.0 - 1737.4, abs=5.0)
+    with pytest.raises(ValueError, match="Moon's radius"):
+        moonset_problem(keepout_km=1000.0)
 
 
 def test_any_orbit_can_be_the_start() -> None:
@@ -57,7 +64,8 @@ def test_any_orbit_can_be_the_start() -> None:
     thesis = moonset_problem()
     np.testing.assert_array_equal(by_name.control_upper, thesis.control_upper)
     assert by_name.tf_bounds == thesis.tf_bounds
-    assert [c.name for c in by_name.path] == ["Lunar keepout"]
+    assert [c.name for c in by_name.path] == [c.name for c in thesis.path]
+    assert by_name.path[0].name == "Lunar keepout"
     # A free departure covers the whole orbit when it never enters the sphere.
     window = moonset_problem(orbit=dro, free_departure=True).departure_window
     assert window == pytest.approx((-0.5 * dro.period, 0.5 * dro.period), rel=1e-12)
@@ -67,7 +75,9 @@ def test_start_inside_the_keepout_sphere_is_refused() -> None:
     # The low lunar orbit lies about 31,000 km from the Moon, inside the sphere.
     with pytest.raises(ValueError, match="Lunar keepout"):
         moonset_problem(orbit="low_prograde_eastern")
-    assert moonset_problem(orbit="low_prograde_eastern", keepout_km=None).path == ()
+    # Without the sphere only the surfaces of the Moon and the Earth are off limits.
+    open_path = moonset_problem(orbit="low_prograde_eastern", keepout_km=None).path
+    assert [c.name for c in open_path] == ["Moon surface", "Earth surface"]
     with pytest.raises(KeyError, match="unknown orbit"):
         moonset_problem(orbit="no_such_orbit")
 
@@ -91,6 +101,7 @@ def test_gate_every_constraint_met_on_the_flown_trajectory(report: FeasibilityRe
         "Final distance from barycenter: margin at the end [km]",
         "Control bounds: smallest margin [m/s^2]",
         "Lunar keepout: smallest margin [km]",
+        "Earth surface: smallest margin [km]",
         "Average position error [km]",
         "Average velocity error [m/s]",
         "Endpoint position error [km]",
@@ -119,6 +130,8 @@ def test_solution_has_the_thesis_structure(solution: Solution) -> None:
     assert np.all(solution.u[:, 0] > -1e-3 * a_max)
     assert np.all(solution.u[:, 2] < 1e-3 * a_max)
     assert 40.0 < solution.duration_days < 46.0
+    # The flight ends as it reaches 1.5 million km, not somewhere beyond.
+    assert solution.problem.terminal[0].margin(solution.x[-1]) < 1.0  # km
     # Bang-off-bang: nearly every node is at a bound or at zero.
     level = np.abs(solution.u) / a_max
     assert np.mean((level < 1e-3) | (level > 1.0 - 1e-3)) > 0.97
@@ -195,6 +208,24 @@ def test_part2_adds_one_late_burn_to_part1(solution: Solution, closed: Solution)
     # Closing the corridor costs a few percent more than leaving it open.
     extra = closed.cost - solution.cost
     assert 0.015 < extra < 0.025
+
+
+# --- A different cost on the same problem -------------------------------------------
+
+
+def test_minimizing_thrust_energy_trades_delta_v_for_a_gentler_burn(solution: Solution) -> None:
+    # The thesis problem with the cost switched to thrust energy, flights capped
+    # at 50 days. The answer must beat the thesis solution on energy and cannot
+    # beat it on the per-axis effort that solution minimized.
+    problem = moonset_problem(max_days=50.0, cost=Cost.CONTROL_ENERGY)
+    gentle = solve(problem, solution.as_guess())
+    assert gentle.success, gentle.status
+    assert feasibility_report(gentle).passed
+    assert gentle.control_energy < 0.9 * solution.control_energy
+    assert gentle.control_l1 > solution.control_l1
+    assert gentle.measures()["minimized"] == "Thrust energy"
+    assert gentle.control_energy_m2s3 == pytest.approx(0.1373, rel=0.01)
+    assert gentle.delta_v_ms == pytest.approx(272.2, rel=0.01)
 
 
 # --- Beyond the thesis: one engine, and a free point of departure ------------------

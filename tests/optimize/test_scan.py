@@ -1,0 +1,300 @@
+"""The burn scan: one burn at many places, flown through the propagator."""
+
+import math
+
+import numpy as np
+import pytest
+
+from orbitect.core import units
+from orbitect.core.systems import EARTH_MOON
+from orbitect.optimize import (
+    Constraint,
+    Cost,
+    Problem,
+    ScanError,
+    scan_burns,
+    solve,
+)
+from orbitect.optimize.scan import _RAMP
+from orbitect.propagate import propagate_control
+from orbitect.verify.benchmarks import moonset_problem
+from orbitect.verify.feasibility import feasibility_report
+
+from toy_models import DoubleIntegrator, Oscillator, PlanarIntegrator
+
+REACH = Constraint("reach", lambda x: x[0], lower=1.0)
+
+
+def drift_problem(**overrides: object) -> Problem:
+    """Drifting right at speed 0.2 from x = 0; the goal is x >= 1. |u| <= 1."""
+    settings: dict = {
+        "model": DoubleIntegrator(),
+        "x0": [0.0, 0.2],
+        "cost": Cost.DELTA_V,
+        "control_lower": [-1.0],
+        "control_upper": [1.0],
+        "tf_bounds": (0.5, 4.0),
+        "terminal": [REACH],
+    }
+    return Problem(**(settings | overrides))
+
+
+def arrival_time(wait: float, dv: float, speed: float = 0.2) -> float:
+    """When the drifting mass reaches x = 1 after a burn of size dv along its motion.
+
+    The thrust ramps up, holds at 1 and ramps down symmetrically, so the burn acts
+    like an instant push at its midpoint for the purpose of where the mass ends up.
+    """
+    burn = dv / (1.0 - _RAMP)
+    middle = wait + burn / 2.0
+    return middle + (1.0 - speed * middle) / (speed + dv)
+
+
+# --- What a scan reports -----------------------------------------------------------
+
+
+def test_scan_finds_which_burns_arrive_and_when() -> None:
+    # Without a burn the mass needs 5 time units, and only 4 are allowed. A push
+    # along its motion gets it there sooner; a push against it never does.
+    scan = scan_burns(drift_problem(), delta_vs=[0.05, 0.1, 0.4], waits=[0.0, 1.0])
+    assert len(scan.candidates) == 2 * 2 * 3  # waits x (along, against) x sizes
+    assert scan.max_flight_time == 4.0
+    for c in scan.candidates:
+        forward = c.direction[0] > 0.0
+        assert c.thrust == 1.0
+        assert c.burn_time == pytest.approx(c.delta_v / (1.0 - _RAMP), rel=1e-15)
+        if forward and arrival_time(c.wait, c.delta_v) <= 4.0:
+            assert c.reached and c.outcome == "reached"
+            assert c.flight_time == pytest.approx(arrival_time(c.wait, c.delta_v), abs=1e-8)
+        else:
+            assert not c.reached and c.outcome == "timeout"
+            assert c.flight_time == pytest.approx(4.0, abs=1e-12)
+    # 0.05 from the start arrives at 4.01, just too late; from t = 1 it is later still.
+    assert [c.delta_v for c in scan.arrivals()] == [0.1, 0.1, 0.4, 0.4]
+    assert all(c.direction[0] > 0.0 for c in scan.arrivals())
+
+
+def test_cheapest_and_frontier_trade_delta_v_for_time() -> None:
+    scan = scan_burns(drift_problem(), delta_vs=[0.1, 0.2, 0.4], waits=[0.0, 1.0])
+    cheapest = scan.cheapest()
+    assert (cheapest.delta_v, cheapest.wait) == (0.1, 0.0)  # smallest burn, earliest start
+    # Asking for a faster arrival costs more.
+    quick = scan.cheapest(max_flight_time=2.5)
+    assert quick.delta_v == 0.4 and quick.flight_time <= 2.5
+    with pytest.raises(ScanError, match="no candidate"):
+        scan.cheapest(max_flight_time=0.5)
+    # Along the frontier each step up in delta-v buys a shorter flight.
+    frontier = scan.frontier()
+    assert [c.delta_v for c in frontier] == [0.1, 0.2, 0.4]
+    times = [c.flight_time for c in frontier]
+    assert times == sorted(times, reverse=True)
+    assert all(c.wait == 0.0 for c in frontier)  # burning later is never better here
+
+
+def test_a_broken_path_constraint_is_named() -> None:
+    limit = Constraint("speed limit", lambda x: x[1], lower=-math.inf, upper=0.5)
+    scan = scan_burns(drift_problem(path=[limit]), delta_vs=[0.2, 0.4], waits=[0.0])
+    by_size = {(c.delta_v, c.direction[0] > 0.0): c for c in scan.candidates}
+    assert by_size[(0.2, True)].reached  # tops out at 0.4
+    over = by_size[(0.4, True)]  # would reach 0.6
+    assert not over.reached and over.outcome == "speed limit"
+    # It stopped when the speed crossed the limit, partway through the burn.
+    assert over.flight_time < over.burn_time
+
+
+def test_results_come_in_engineering_units_and_as_a_table() -> None:
+    scan = scan_burns(drift_problem(), delta_vs=[0.1, 0.4], waits=[0.0, 1.0])
+    rows = scan.rows()
+    assert [row["outcome"] for row in rows] == ["reached"] * len(scan.arrivals())
+    first, c = rows[0], scan.cheapest()
+    assert first["delta_v_ms"] == pytest.approx(0.1 * EARTH_MOON.VU_kms * 1e3, rel=1e-12)
+    assert first["flight_days"] == pytest.approx(float(units.time_to_days(c.flight_time)))
+    assert first["burn_start_days"] == 0.0 and first["direction"] == (1.0,)
+    assert first["burn_hours"] == pytest.approx(24.0 * float(units.time_to_days(c.burn_time)))
+    assert len(scan.rows(scan.candidates)) == len(scan.candidates)
+    text = str(scan).splitlines()
+    assert text[0] == f"{len(scan.arrivals())} of {len(scan.candidates)} candidates reach the goal"
+    assert text[1].split() == ["delta-v", "[m/s]", "burn", "starts", "[d]", "arrives", "[d]"]
+    assert len(text) == 2 + len(scan.frontier())
+
+
+# --- Where and how hard it burns ---------------------------------------------------
+
+
+def test_burning_where_the_motion_is_fastest_is_what_works() -> None:
+    # A unit spring circling at amplitude 1 must reach amplitude 1.2. A push adds
+    # energy at the rate force times speed, so it works as the mass passes through
+    # the middle (a quarter turn after the start) and not at the ends of its swing.
+    goal = Constraint("amplitude", lambda x: x[0] * x[0] + x[1] * x[1], lower=1.2**2)
+    problem = Problem(
+        model=Oscillator(),
+        x0=[1.0, 0.0],
+        cost=Cost.DELTA_V,
+        control_lower=[-1.0],
+        control_upper=[1.0],
+        tf_bounds=(0.1, 7.0),
+        terminal=[goal],
+    )
+    waits = [0.3, math.pi / 2 - 0.125, math.pi, 3 * math.pi / 2 - 0.125]
+    scan = scan_burns(problem, delta_vs=[0.1, 0.25], waits=waits)
+    reached = {(round(c.wait, 3), c.delta_v) for c in scan.arrivals()}
+    # Only the larger burn, and only around the two passes through the middle.
+    assert reached == {(round(waits[1], 3), 0.25), (round(waits[3], 3), 0.25)}
+    # A burn of 0.1 cannot do it anywhere: it adds at most 0.1 x 1.1 of energy.
+    assert not any(c.reached for c in scan.candidates if c.delta_v == 0.1)
+    # At the turning point the mass is at rest, so there is no velocity to burn along.
+    at_rest = scan_burns(problem, delta_vs=[0.25], waits=[0.0])
+    assert at_rest.candidates == ()
+    # Explicit directions work there, and still do not reach the goal.
+    pushed = scan_burns(problem, delta_vs=[0.25], waits=[0.0], directions=[[1.0], [-1.0]])
+    assert len(pushed.candidates) == 2 and not pushed.arrivals()
+
+
+def test_thrust_is_the_most_the_limits_allow_in_each_direction() -> None:
+    goal = Constraint("reach", lambda x: x[0] + x[1], lower=1.0)
+    settings: dict = {
+        "model": PlanarIntegrator(),
+        "x0": np.zeros(4),
+        "cost": Cost.DELTA_V,
+        "control_lower": [-1.0, -0.5],
+        "control_upper": [1.0, 2.0],
+        "tf_bounds": (0.5, 20.0),
+        "terminal": [goal],
+    }
+    directions = [[1.0, 0.0], [1.0, 1.0], [0.0, -3.0]]
+    boxed = scan_burns(Problem(**settings), [0.2], [0.0], directions=directions)
+    # Along x the limit is 1. On the diagonal the x limit binds first: 1.41. Down y: 0.5.
+    assert [c.thrust for c in boxed.candidates] == pytest.approx([1.0, math.sqrt(2.0), 0.5])
+    np.testing.assert_allclose(boxed.candidates[1].direction, [math.sqrt(0.5)] * 2)
+    np.testing.assert_allclose(boxed.candidates[1].control, [1.0, 1.0])
+    # One engine limited to magnitude 0.8 gives 0.8 everywhere it is allowed.
+    single = scan_burns(
+        Problem(**settings, control_norm_max=0.8), [0.2], [0.0], directions=directions
+    )
+    assert [c.thrust for c in single.candidates] == pytest.approx([0.8, 0.8, 0.5])
+
+
+def test_a_departure_window_moves_the_start_instead_of_coasting() -> None:
+    # With a window the trajectory begins at the burn, so the flight is shorter by
+    # the wait, and waits outside the window are refused.
+    fixed = scan_burns(drift_problem(), [0.4], [1.0])
+    free = scan_burns(drift_problem(departure_window=(-1.0, 2.0)), [0.4], [1.0, -1.0])
+    by_wait = {c.wait: c for c in free.arrivals()}
+    assert by_wait[1.0].flight_time == pytest.approx(fixed.cheapest().flight_time - 1.0, abs=1e-8)
+    # Starting one time unit earlier, from x = -0.2, takes a little longer.
+    assert by_wait[-1.0].flight_time > by_wait[1.0].flight_time
+    with pytest.raises(ValueError, match="departure window"):
+        scan_burns(drift_problem(departure_window=(-1.0, 2.0)), [0.4], [2.5])
+    with pytest.raises(ValueError, match="negative"):
+        scan_burns(drift_problem(), [0.4], [-0.5])
+
+
+# --- Seeding the optimizer ---------------------------------------------------------
+
+
+def test_guess_reproduces_the_candidate_and_seeds_a_solve() -> None:
+    problem = drift_problem()
+    scan = scan_burns(problem, delta_vs=[0.1, 0.4], waits=[0.0, 1.0])
+    candidate = scan.cheapest(max_flight_time=2.5)
+    guess = scan.guess(candidate)
+    # The guess obeys the dynamics under its own piecewise-linear control...
+    _, flown = propagate_control(problem.model, problem.x0, guess.t, guess.u)
+    np.testing.assert_allclose(flown, guess.x, rtol=0, atol=1e-10)
+    # ...ends at the goal, at the time the scan reported...
+    assert guess.x[-1, 0] == pytest.approx(1.0, abs=1e-9)
+    assert guess.t[-1] == pytest.approx(candidate.flight_time, abs=1e-8)
+    # ...and delivers the candidate's delta-v within the thrust limit.
+    assert np.abs(guess.u).max() == pytest.approx(1.0, rel=1e-12)
+    assert np.trapezoid(np.abs(guess.u[:, 0]), guess.t) == pytest.approx(0.4, rel=1e-9)
+    assert guess.mesh[0] == 0.0 and guess.mesh[-1] == 1.0 and np.all(np.diff(guess.mesh) > 0)
+
+    # Started from it, the optimizer finds the cheapest way to arrive within 4: a
+    # full-thrust burn of length d at the very start, then a coast. The burn covers
+    # 0.2 d + d^2 / 2 and the coast (0.2 + d)(4 - d), which sum to 1 when
+    # d^2 - 8 d + 0.4 = 0, so d = 4 - sqrt(15.6).
+    d = 4.0 - math.sqrt(15.6)
+    sol = solve(problem, guess, mesh=guess.mesh)
+    assert sol.success, sol.status
+    assert sol.delta_v == pytest.approx(d, abs=1e-4)
+    # The scan's cheapest arrival is an upper bound on the optimum, as it must be.
+    assert sol.delta_v <= scan.cheapest().delta_v
+
+
+def test_guess_refuses_a_candidate_that_did_not_arrive() -> None:
+    scan = scan_burns(drift_problem(), delta_vs=[0.02], waits=[0.0])
+    late = scan.candidates[0]
+    assert not late.reached
+    with pytest.raises(ScanError, match="does not arrive"):
+        scan.guess(late)
+    with pytest.raises(ValueError, match="refine"):
+        scan.guess(late, refine=0)
+
+
+def test_inputs_are_validated() -> None:
+    p = drift_problem()
+    with pytest.raises(ValueError, match="terminal constraint"):
+        scan_burns(drift_problem(terminal=[]), [0.1], [0.0])
+    with pytest.raises(ValueError, match="fixed final state"):
+        scan_burns(drift_problem(xf=[1.0, 0.0]), [0.1], [0.0])
+    for bad in ([], [0.0], [-0.1]):
+        with pytest.raises(ValueError, match="delta_vs"):
+            scan_burns(p, bad, [0.0])
+    with pytest.raises(ValueError, match="max_flight_time"):
+        scan_burns(p, [0.1], [0.0], max_flight_time=0.0)
+    with pytest.raises(ValueError, match="directions"):
+        scan_burns(p, [0.1], [0.0], directions=[[1.0, 0.0]])
+    with pytest.raises(ValueError, match="directions"):
+        scan_burns(p, [0.1], [0.0], directions=[[0.0]])
+    with pytest.raises(ValueError, match="directions"):
+        scan_burns(p, [0.1], [0.0], directions="prograde")  # type: ignore[arg-type]
+
+
+# --- On the real model --------------------------------------------------------------
+
+
+def test_small_burns_leave_the_halo_when_given_time_and_no_keepout_sphere() -> None:
+    # The halo is slightly unstable and its Jacobi constant already leaves the L2
+    # corridor open, so a nudge of a few m/s is enough to drift out, provided the
+    # spacecraft may keep passing close to the Moon for a few more revolutions.
+    # With the 62,112 km keepout sphere those same burns all end at the sphere.
+    ms = float(units.velocity_to_nd(1e-3))
+    day = float(units.days_to_nd(1.0))
+    waits = np.array([2.01, 2.81, 3.22, 3.62]) * day
+    open_problem = moonset_problem(keepout_km=None, max_days=80.0)
+    scan = scan_burns(open_problem, delta_vs=np.array([5.0, 10.0]) * ms, waits=waits)
+    arrivals = scan.rows()
+    assert arrivals, str(scan)
+    assert min(row["delta_v_ms"] for row in arrivals) == pytest.approx(5.0)
+    assert all(40.0 < row["flight_days"] <= 80.0 for row in arrivals)
+    # Flown tightly, the cheapest still arrives, never touching the Moon or Earth.
+    guess = scan.guess(scan.cheapest())
+    assert all(np.all(c.margin(guess.x) > 0.0) for c in open_problem.path)
+    assert open_problem.terminal[0].margin(guess.x[-1]) == pytest.approx(0.0, abs=1.0)  # km
+    # Its cost is hundreds of times below the thesis's no-keepout answer of 0.2426.
+    cost = float(np.trapezoid(np.abs(guess.u).sum(axis=1), guess.t))
+    assert cost < 0.2426 / 40.0
+
+    walled = scan_burns(moonset_problem(max_days=80.0), np.array([5.0, 10.0]) * ms, waits[:1])
+    assert not walled.arrivals()
+    assert {c.outcome for c in walled.candidates} == {"Lunar keepout"}
+
+
+def test_scan_seeds_the_standard_moonset_solve() -> None:
+    # Scan a few burn directions from apolune, seed the optimizer with the
+    # cheapest arrival, and get the benchmark answer.
+    ms = float(units.velocity_to_nd(1e-3))
+    problem = moonset_problem(max_days=60.0)
+    scan = scan_burns(
+        problem,
+        delta_vs=np.array([250.0, 275.0, 300.0]) * ms,
+        waits=[0.0],
+        directions=[[1, 0, -1], [1, 0, 0], [0, 0, -1]],
+    )
+    seed = scan.cheapest()
+    np.testing.assert_allclose(seed.direction, [math.sqrt(0.5), 0.0, -math.sqrt(0.5)])
+    sol = solve(problem, scan.guess(seed))
+    assert sol.success, sol.status
+    assert feasibility_report(sol).passed
+    assert sol.cost == pytest.approx(0.3311, rel=0.01)
+    # The optimum can only improve on the unoptimized seed.
+    assert sol.control_l1 <= np.abs(seed.control).sum() * seed.delta_v / seed.thrust

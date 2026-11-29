@@ -1,26 +1,39 @@
 """Trajectory optimization: problems, transcriptions and solvers.
 
-The usual path is: build a :class:`Problem`, get a starting point from
+The usual path is: build a :class:`Problem`, look for cheap trajectories with
+:func:`scan_burns`, get a starting point from the scan or from
 :func:`burn_coast_guess`, call :func:`solve`, then check the answer with
 :func:`orbitect.verify.feasibility.feasibility_report`.
 """
 
 from orbitect.optimize.collocation import Guess, Solution, SolverError, solve_on_mesh
 from orbitect.optimize.guess import GuessError, burn_coast_guess, coast_guess
-from orbitect.optimize.problem import Constraint, Cost, Problem, outside_sphere
+from orbitect.optimize.problem import (
+    Constraint,
+    Cost,
+    Problem,
+    outside_sphere,
+    surface_floors,
+)
 from orbitect.optimize.refine import solve
+from orbitect.optimize.scan import BurnCandidate, BurnScan, ScanError, scan_burns
 
 __all__ = [
+    "BurnCandidate",
+    "BurnScan",
     "Constraint",
     "Cost",
     "Guess",
     "GuessError",
     "Problem",
+    "ScanError",
     "Solution",
     "SolverError",
     "burn_coast_guess",
     "coast_guess",
     "outside_sphere",
+    "scan_burns",
     "solve",
     "solve_on_mesh",
+    "surface_floors",
 ]
