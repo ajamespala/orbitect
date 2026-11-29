@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 
 from orbitect.core import units
-from orbitect.core.bodies import EARTH, Body
+from orbitect.core.bodies import EARTH, MOON, Body
+from orbitect.core.systems import EARTH_MOON
 
 from tolerances import ROUNDTRIP_RTOL
 
@@ -13,6 +14,15 @@ def test_earth_constants() -> None:
     assert EARTH.mu_km3s2 == 398600.4418
     assert EARTH.radius_km == 6378.137
     assert EARTH.j2 == 1.08262668e-3
+
+
+def test_moon_constants_agree_with_the_earth_moon_system() -> None:
+    assert MOON.radius_km == 1737.4
+    assert MOON.mu_km3s2 == 4902.800118
+    # The Moon's share of the total mass is the three-body mass ratio. The two
+    # sets of constants come from different sources and agree to seven figures.
+    ratio = MOON.mu_km3s2 / (EARTH.mu_km3s2 + MOON.mu_km3s2)
+    assert ratio == pytest.approx(EARTH_MOON.mu, rel=1e-6)
 
 
 def test_canonical_units_make_mu_one() -> None:

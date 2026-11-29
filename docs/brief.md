@@ -84,11 +84,11 @@ Phase 2 so far:
 - Problem spec: controls bounded per axis or in magnitude, path and terminal constraints, free final time, a free point of departure, and per-axis L1, delta-v, control-energy and minimum-time costs.
 - Hermite-Simpson direct collocation on CasADi and IPOPT, with mesh refinement driven by the propagator, and burn-then-coast shooting for starting guesses.
 - Feasibility report: the control is re-flown through the propagator and every constraint gets a pass or fail.
-- MOONSET Part 1 re-solved: 265.2 m/s against the thesis's 264.7 m/s (0.2 percent), minimized cost 0.3311 against 0.3317, every constraint met, flown position error 0.02 km on average against the thesis's 51 km. Details are on the [MOONSET page](moonset.md).
+- MOONSET Part 1 re-solved: 264.6 m/s against the thesis's 264.7 m/s, minimized cost 0.3311 against 0.3317 (0.2 percent), every constraint met, flown position error 0.02 km on average against the thesis's 51 km. Details are on the [MOONSET page](moonset.md).
 
-- MOONSET Part 2 re-solved: 282.5 m/s against the thesis's 283.7 m/s (0.4 percent), with the final Jacobi constant met on the flown trajectory. The cost depends on the allowed flight time, because the corridor-closing burn gets cheaper the later it happens; the benchmark uses a 45 to 51 day window, which selects the thesis's solution.
+- MOONSET Part 2 re-solved: 282.7 m/s against the thesis's 283.7 m/s (0.4 percent), with the final Jacobi constant met on the flown trajectory. The cost depends on the allowed flight time, because the corridor-closing burn gets cheaper the later it happens; the benchmark uses a 45 to 51 day window, which selects the thesis's solution.
 
-- Delta-v cost and a limit on thrust magnitude, for a vehicle with one engine that can point anywhere, and a free point of departure along the starting orbit. On MOONSET Part 1 with flights capped at 50 days: freeing the start cuts the thesis problem from 265.2 to 157.4 m/s; one engine at the thesis solution's peak thrust needs 228.9 m/s from apolune; a single 1 N engine finds no trajectory from apolune but needs 135.9 m/s from a free start.
+- Delta-v cost and a limit on thrust magnitude, for a vehicle with one engine that can point anywhere, and a free point of departure along the starting orbit. On MOONSET Part 1 with flights capped at 50 days: freeing the start cuts the thesis problem from 264.6 to 156.9 m/s; one engine at the thesis solution's peak thrust needs 229.0 m/s from apolune; a single 1 N engine finds no trajectory from apolune but needs 135.9 m/s from a free start.
 
 Still open in Phase 2: the first visual front end.
 

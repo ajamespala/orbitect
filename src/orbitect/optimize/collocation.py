@@ -542,6 +542,11 @@ def solve_on_mesh(
         J = ca.sum2(h / 6.0 * (energy[:, :-1] + 2.0 * ca.sum1(Uc * Uc) + energy[:, 1:]))
     else:
         J = T
+    # Prefer the shorter of two equally cheap trajectories; see Problem.time_tiebreak.
+    # Only the fuel costs need it: their trajectories end in a coast.
+    fuel_cost = problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V)
+    tiebreak = problem.time_tiebreak if fuel_cost else 0.0
+    objective = J + tiebreak * T
 
     # --- Bounds -----------------------------------------------------------------
     lbx = np.full((N + 1, n), -np.inf)
@@ -600,7 +605,8 @@ def solve_on_mesh(
     else:
         options["ipopt.mu_init"] = 1e-3
     try:
-        solver = ca.nlpsol("collocation", "ipopt", {"x": w, "f": J, "g": ca.vertcat(*g)}, options)
+        nlp = {"x": w, "f": objective, "g": ca.vertcat(*g)}
+        solver = ca.nlpsol("collocation", "ipopt", nlp, options)
         result = solver(x0=w0, lbx=lbw, ubx=ubw, lbg=np.concatenate(lbg), ubg=np.concatenate(ubg))
     except RuntimeError as error:
         raise SolverError(str(error)) from error
@@ -612,7 +618,7 @@ def solve_on_mesh(
     u_sol = controls.decode(values[n * (N + 1) : -tail])
     flight_time = float(values[-tail])
     start_phase = 0.0 if window is None else float(values[-1])
-    cost = float(result["f"])
+    cost = float(result["f"]) - tiebreak * flight_time
     return Solution(
         problem=problem,
         t=t0 + start_phase + tau * flight_time,
