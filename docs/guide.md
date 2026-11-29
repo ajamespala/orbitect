@@ -1,7 +1,7 @@
 # Designing a trajectory
 
 This page is the working guide to the optimizer: the steps, every setting you can
-change, and how far to trust the answer. The [MOONSET page](moonset.md) is the
+change, what each limit costs, and how far to trust the answer. The [MOONSET page](moonset.md) is the
 worked example.
 
 ## The steps
@@ -14,6 +14,8 @@ worked example.
    refined until it matches the propagator.
 4. **Verify.** Fly the answer's thrust history through the propagator and check
    every constraint.
+5. **Check optimality.** Test the answer against the conditions a best trajectory
+   must meet, and read off what each limit costs.
 
 ```python
 import numpy as np
@@ -22,6 +24,7 @@ from orbitect.core import units
 from orbitect.optimize import scan_burns, solve
 from orbitect.verify.benchmarks import moonset_problem
 from orbitect.verify.feasibility import feasibility_report
+from orbitect.verify.pontryagin import pontryagin_report
 
 day = float(units.days_to_nd(1.0))  # one day, in the model's time unit
 ms = float(units.velocity_to_nd(1e-3))  # one m/s, in the model's velocity unit
@@ -35,9 +38,11 @@ scan = scan_burns(
 )
 solution = solve(problem, scan.guess(scan.cheapest()))
 report = feasibility_report(solution)
+optimality = pontryagin_report(solution)
 
 print(solution.measures())
 print(report)
+print(optimality)
 ```
 
 ## Settings
@@ -120,6 +125,20 @@ model. `problem.replace(...)` changes any setting on an existing problem.
 | `samples` | 4 | Points checked inside each mesh interval |
 | Each constraint's `tolerance` | 1e-6 (0.39 km for Earth-Moon) | Violation still counted as met on the flown path |
 
+### The optimality check: `pontryagin_report`
+
+Each row of the report is measured as a fraction of the size of the quantities
+involved, and passes below its limit.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `costate_tol` | 1e-6 | Largest mismatch between the solver's costates and the costate equation flown across one mesh interval |
+| `hamiltonian_tol` | 0.01 | Largest drift of the Hamiltonian over the flight, and largest distance from its expected value |
+| `control_tol` | 0.01 | Largest gap between the Hamiltonian at the solver's thrust and at the best allowed thrust |
+| `transversality_tol` | 1e-6 | Largest mismatch in the conditions on the costate at the end and at a free start |
+| `complementarity_tol` | 1e-6 | Largest product of a price and the distance from its limit |
+| `rtol`, `atol` | 1e-11, 1e-13 | Integrator tolerances for the costate equation |
+
 ## Scanning for cheap trajectories
 
 A solver refines the kind of trajectory it is given. It does not discover a
@@ -156,14 +175,66 @@ drifts out. The scan gives three things:
 Scans apply to any problem with a goal region: escapes, arrivals at a target zone,
 or changes of energy. They are not limited to disposal.
 
+## Checking optimality
+
+A solver stops when it can no longer improve its own discretized problem. Whether
+that answer is a best trajectory of the real problem is a separate question, and
+Pontryagin's principle answers it. Along a best trajectory there is a costate: a
+price on each component of the state, saying how much the remaining cost would
+change if that component were nudged. The solver's multipliers supply the
+costate, and the report checks that it behaves as the theory requires.
+
+| Row | What it asks |
+| --- | --- |
+| Costate equation | Do the prices evolve as the dynamics say they must? Each mesh interval is flown by the propagator with the model's own Jacobian |
+| Hamiltonian: drift | Is the Hamiltonian, the running cost plus the priced rate of change of the state, constant over the flight? A model that depends on time changes it at a known rate, which is taken out first |
+| Hamiltonian: distance from the price of flight time | Does it have the value the flight-time limits imply? Zero for a free flight time with no price on it |
+| Thrust law | At every node, is the thrust the best allowed choice given the prices? |
+| Transversality | Do the prices at the end line up with the end conditions? With a free start, also at the start |
+| Complementarity | Does a limit carry a price only where the trajectory reaches it? |
+
+The report also returns the switching functions, `optimality.switching`. With a
+per-axis fuel cost an axis burns only while its switching function is outside
+-1 to 1. With a delta-v cost the engine burns only while their combined length
+exceeds 1, pointing against them. The [MOONSET page](moonset.md) plots them.
+
+Two limits to keep in mind. The thrust is linear between nodes and cannot switch
+instantly, so the Hamiltonian steps a little at each thrust switch; a smaller
+`switch_resolution` in `solve` shrinks the step. And the conditions are necessary,
+not sufficient: passing means no small change improves the trajectory.
+
+## What each limit costs
+
+Every limit in a problem has a price: how much the minimized quantity would drop
+if the limit were loosened by one unit. The second table of the report lists them
+in engineering units.
+
+```python
+print(optimality.price("Lunar keepout"))
+print(optimality.price("Thrust limit, x axis"))
+```
+
+| Limit | Price is per |
+| --- | --- |
+| Each path and terminal constraint | Unit of its margin, such as km |
+| Thrust limit on each axis, and on the magnitude | mm/s² |
+| Shortest and longest flight, earliest and latest departure | Day |
+| A fixed start or end | km of position and m/s of velocity, in the worst direction |
+
+A limit the trajectory does not reach has a price of zero: loosening it changes
+nothing. A large price marks the limit that shapes the answer, and the one worth
+questioning first. Prices are slopes, good for small changes; for a large change,
+solve again. They refer to what the solver minimized, which for the fuel costs
+includes the small price on flight time (`time_tiebreak`).
+
 ## How far to trust an answer
 
 - **The feasibility report says whether it can be flown.** It does not say whether
   it is the best.
+- **The Pontryagin report says whether it is a local optimum.** It cannot rule out
+  a better trajectory of a different kind.
 - **Every solve is local.** It returns the best trajectory near its starting
   point. Compare it with the scan's baseline, and try more than one start.
-- **Optimality checks** (costates and Pontryagin's conditions) come with Phase 3.
-  They confirm a local optimum; they cannot rule out a better one elsewhere.
 
 ## Known limits
 

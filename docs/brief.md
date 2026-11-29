@@ -77,6 +77,16 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 
 As of Nov 29, 2026. Phases 0 and 1 are done. The Phase 2 engine is done and all
 three of its gates are closed; the visual front end is being built separately.
+Phase 3 has started, and its Pontryagin gate is closed.
+
+Phase 3:
+
+- Costates from IPOPT's multipliers. The costate at a mesh node is the gradient of the solved program's Lagrangian beyond that node with respect to the node's state, computed by CasADi from the program itself. It matches closed-form costates, and matches the change in the optimal cost when a problem is solved again from a nudged start.
+- Automatic Pontryagin report for any problem: the costate equation flown through the propagator with the model's own Jacobian, the Hamiltonian's constancy and value, the thrust law against the best allowed control, transversality and complementarity, each with a pass or fail. It covers every cost, per-axis and magnitude thrust limits, path and terminal constraints, a free flight time, a free point of departure and models that depend on time.
+- The price of every limit, in engineering units: what loosening it by one unit would save.
+- MOONSET Part 1 passes every check, and so do Part 2 and the one-engine and free-start variants. The keepout sphere costs 0.0070 m/s per km of radius, confirmed by solving again with the sphere 100 km smaller and larger. One percent more thrust would save 3.1 m/s. The switching functions cross their thresholds exactly where the thrust switches.
+
+Known limits of the report: the conditions are necessary, not sufficient; the Hamiltonian steps slightly at each thrust switch because thrust is linear between mesh nodes; and it needs dynamics that are linear in the control, which holds for thrust acceleration but will need extending for a model that carries mass.
 
 Phase 2:
 
@@ -104,4 +114,4 @@ Phase 1:
 - Two-body and J2 models conserve energy and angular momentum to 1e-12, and J2 nodal drift matches first-order theory.
 - Orbital elements, Kepler propagation and the Lambert solver match published textbook cases.
 
-Next: Phase 3, costates and the Pontryagin report, and the first visual front end.
+Next in Phase 3: pseudospectral transcriptions (Legendre-Gauss-Lobatto and Radau, then Birkhoff) with their own costate maps feeding the same report, and thrust with mass. The first visual front end continues separately.
