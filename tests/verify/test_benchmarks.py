@@ -45,7 +45,14 @@ def test_problem_parameters_match_thesis_table_3_1() -> None:
     assert p.cost is Cost.L1_CONTROL and p.xf is None
     # The start, at apolune, is outside the keepout sphere by about 8,500 km.
     assert keepout.margin(p.x0) == pytest.approx(70_622.0 - 62_112.0, abs=5.0)
-    assert moonset_problem(keepout_km=None).path == ()
+    # Both bodies' surfaces are off limits by default. With no keepout sphere the
+    # Moon's own surface takes its place.
+    assert [c.name for c in p.path] == ["Lunar keepout", "Earth surface"]
+    bare = moonset_problem(keepout_km=None)
+    assert [c.name for c in bare.path] == ["Moon surface", "Earth surface"]
+    assert bare.path[0].margin(p.x0) == pytest.approx(70_622.0 - 1737.4, abs=5.0)
+    with pytest.raises(ValueError, match="Moon's radius"):
+        moonset_problem(keepout_km=1000.0)
 
 
 def test_gate_delta_v_within_5_percent_of_the_thesis(solution: Solution) -> None:
@@ -67,6 +74,7 @@ def test_gate_every_constraint_met_on_the_flown_trajectory(report: FeasibilityRe
         "Final distance from barycenter: margin at the end [km]",
         "Control bounds: smallest margin [m/s^2]",
         "Lunar keepout: smallest margin [km]",
+        "Earth surface: smallest margin [km]",
         "Average position error [km]",
         "Average velocity error [m/s]",
         "Endpoint position error [km]",
@@ -95,6 +103,8 @@ def test_solution_has_the_thesis_structure(solution: Solution) -> None:
     assert np.all(solution.u[:, 0] > -1e-3 * a_max)
     assert np.all(solution.u[:, 2] < 1e-3 * a_max)
     assert 40.0 < solution.duration_days < 46.0
+    # The flight ends as it reaches 1.5 million km, not somewhere beyond.
+    assert solution.problem.terminal[0].margin(solution.x[-1]) < 1.0  # km
     # Bang-off-bang: nearly every node is at a bound or at zero.
     level = np.abs(solution.u) / a_max
     assert np.mean((level < 1e-3) | (level > 1.0 - 1e-3)) > 0.97
