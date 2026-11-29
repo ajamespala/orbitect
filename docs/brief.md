@@ -90,7 +90,7 @@ Phase 2:
 - Beyond the thesis, with flights capped at 50 days: freeing the start cuts the thesis problem from 264.6 to 156.9 m/s; one engine at the thesis solution's peak thrust needs 229.0 m/s from apolune; a single 1 N engine finds no trajectory from apolune but needs 135.9 m/s from a free start.
 - Without the keepout sphere and with months allowed, the burn scan finds disposals for 0.5 m/s. The published no-keepout answer of 229.2 m/s is a local optimum.
 
-Known limits: every solve is local; seeds for long, low-energy flights do not yet converge in the optimizer; single-engine solves are the slowest and least robust; the model has no Sun.
+Known limits: every solve is local; seeds for long, low-energy flights do not yet converge in the optimizer (parked as an open problem in the roadmap, to revisit as later phases add methods); single-engine solves are the slowest and least robust; the model has no Sun.
 
 Still open in Phase 2: the first visual front end.
 

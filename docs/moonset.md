@@ -285,7 +285,8 @@ optimum, so the published answer is a local optimum of the direct-exit kind,
 nearly 500 times above what the problem allows.
 
 Three cautions. These burns are scanned, not optimized, and the optimizer does not
-yet converge when started from them. They rely on weeks of instability, so they
+yet converge when started from them (an [open problem](https://github.com/ajamespala/orbitect/blob/main/docs/roadmap.md#open-problems)
+left for later phases). They rely on weeks of instability, so they
 need navigation to match: at each burn size only about a quarter of the points
 tried escape outward. And they reach 1.5 million km once; whether they stay away
 is a separate question.

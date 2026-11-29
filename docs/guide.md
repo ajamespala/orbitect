@@ -168,7 +168,8 @@ or changes of energy. They are not limited to disposal.
 ## Known limits
 
 - Seeds for long, low-energy flights do not yet converge in the optimizer. The
-  scan finds and verifies them; refining them is open work.
+  scan finds and verifies them; refining them is parked as an
+  [open problem](https://github.com/ajamespala/orbitect/blob/main/docs/roadmap.md#open-problems) for the methods of later phases.
 - Solves for a single steerable engine are the slowest and least robust.
 - Without a keepout sphere, direct-exit solves can fail near the Moon, where the
   dynamics are stiff.
