@@ -61,6 +61,9 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 - Solver approach: pseudospectral and Birkhoff transcriptions, covector mapping and the Pontryagin report are built in-house on the open IPOPT engine through CasADi. A custom engine is a later research track.
 - Stack: Python 3.12+ (NumPy 2.5 requires it), NumPy and SciPy core, CasADi and IPOPT for optimization, JAX later, spiceypy for ephemerides.
 - One dynamics model shared by propagator, solvers and checks; Jacobians and adjoints from code, tested against finite differences.
+- Costate convention: the costate is the gradient of the remaining optimal cost with respect to the state; the Hamiltonian is the cost rate plus the costate times the state rate, and the optimal control minimizes it. Under it a per-axis thruster fires while its switching function is outside -1 to 1, and Lawden's primer vector is minus the velocity costate. Every transcription, the indirect solver and the front end use this one convention.
+- Price convention: the price of a limit is what the minimized quantity would drop by per unit the limit is loosened. It is never negative, and it refers to what the solver minimized, which for the two fuel costs includes the small price on flight time (`time_tiebreak`).
+- Transcriptions: Hermite-Simpson, Radau, then Birkhoff on Lobatto points as the third. A Lobatto transcription built on a differentiation matrix is skipped: that matrix is rank-deficient and its costates are noisy, and the Pontryagin report depends on costates.
 - Nondimensional units inside (JPL's Earth-Moon values), km, s and kg at the API edge; every state names its frame. Plain floats with explicit conversions, no units library in the numerics.
 - Mass-agnostic acceleration first, mass-changing thrust on demand. Cislunar first, but traditional orbits supported.
 - License: Apache-2.0, for its patent grant.
@@ -88,6 +91,8 @@ Phase 3:
 - MOONSET Part 1 passes every check, and so do Part 2 and the one-engine and free-start variants. The keepout sphere costs 0.0070 m/s per km of radius, confirmed by solving again with the sphere 100 km smaller and larger. One percent more thrust would save 3.1 m/s. The switching functions cross their thresholds exactly where the thrust switches.
 
 - Radau collocation as a second transcription, sharing the problem, the control representations, the costate mapping and both reports with Hermite-Simpson. Its accuracy is order 2K - 1 for K points per interval, confirmed on the CR3BP. The thrust polynomial is held within its limits between nodes through its Bernstein coefficients, so the feasibility report's thrust-limit row holds by construction, and intervals that hold a thrust switch are narrowed as for Hermite-Simpson. On MOONSET Part 1 it agrees with Hermite-Simpson to a few parts in a hundred thousand in cost and 0.1 percent in delta-v, on about a quarter of the mesh intervals.
+- Birkhoff collocation on Lobatto points as the third transcription. The state's rates of change are unknowns of their own, tied to the dynamics node by node and to the states through an integration matrix, so nothing is differentiated. Its accuracy is order 2K for degree K, confirmed on the CR3BP; at degree 2 it reproduces Hermite-Simpson; and a single interval of degree 100 solves to rounding level. Thrust limits are held between nodes as for Radau, up to degree 10.
+- The three transcriptions agree on MOONSET Part 1 to a few parts in a hundred thousand in cost and 0.1 percent in delta-v, and price the keepout sphere within half a percent of each other. That closes the Phase 3 agreement gate.
 - Tried and left out: mesh points free to move onto thrust switches. When the solve converges it gives switch times to six digits, but it often settles on a wrong local optimum even from a near-perfect starting estimate. It needs a structural constraint or a seed from the switching functions before it can be relied on.
 
 Known limits of the report: the conditions are necessary, not sufficient; the Hamiltonian steps slightly at each thrust switch because thrust is linear between mesh nodes; and it needs dynamics that are linear in the control, which holds for thrust acceleration but will need extending for a model that carries mass.
@@ -117,4 +122,4 @@ Phase 1:
 - Two-body and J2 models conserve energy and angular momentum to 1e-12, and J2 nodal drift matches first-order theory.
 - Orbital elements, Kepler propagation and the Lambert solver match published textbook cases.
 
-Next in Phase 3: a third transcription for the three-way agreement gate, and thrust with mass.
+Next in Phase 3: thrust with mass, which needs the Pontryagin report extended to dynamics that are not linear in the control, then indirect shooting.

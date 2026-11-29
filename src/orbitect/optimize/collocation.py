@@ -1,7 +1,7 @@
 r"""Direct collocation, solved with IPOPT through CasADi.
 
-Two transcriptions share one program: Hermite-Simpson, described first, and
-Radau collocation, described after it.
+Three transcriptions share one program: Hermite-Simpson, described first, then
+Radau collocation and Birkhoff collocation.
 
 Time is cut into intervals by a mesh :math:`0 = \tau_0 < \dots < \tau_N = 1` of
 fractions of the flight time. The unknowns are the state and control at every
@@ -54,6 +54,27 @@ needs far fewer intervals. The control has a value at each Radau point and is
 the polynomial through them; the end of an interval has no control of its own,
 so the control may jump from one interval to the next.
 
+Birkhoff collocation
+--------------------
+On each mesh interval the nodes are the :math:`K + 1` Legendre-Gauss-Lobatto
+points, which include both ends, and the state's rate of change at each node is
+an unknown of its own, :math:`v_j`. Two sets of equations tie them down: the
+rates equal the dynamics, node by node, and the states are the integral of the
+polynomial through the rates,
+
+.. math::
+
+    v_j = f(x_j, u_j), \qquad
+    x_i = x_0 + \tfrac{h}{2} \sum_j B_{ij}\, v_j ,
+
+with :math:`B` the integration matrix of :func:`birkhoff_matrix`. The error
+falls as :math:`h^{2K}`; with :math:`K = 2` the equations are Hermite-Simpson's.
+Nothing is differentiated, the dynamics appear one node at a time, and the
+entries of :math:`B` do not grow with :math:`K`, so a single interval of degree
+100 is as well behaved as many short ones. The control has a value at every
+node, is the polynomial through them on each interval, and is continuous across
+the mesh.
+
 Costates
 --------
 IPOPT returns a multiplier for every constraint and bound, and :class:`Duals` maps
@@ -69,9 +90,12 @@ CasADi computes both from the program that was solved, so no adjoint equation is
 written by hand. (To first order the multiplier of an interval's defect is minus
 the costate at its midpoint.)
 
-For Radau the same construction gives the costate at the mesh points.
+For Radau and Birkhoff the same construction gives the costate at the mesh
+points.
 
-References: D. Garg and others, "A unified framework for the numerical solution
+References: I. M. Ross, R. J. Proulx and C. F. Borges, "A universal Birkhoff
+pseudospectral method for solving boundary value problems", Applied Mathematics
+and Computation 454, 2023. D. Garg and others, "A unified framework for the numerical solution
 of optimal control problems using pseudospectral methods", Automatica 46, 2010.
 M. Kelly, "An Introduction to Trajectory Optimization: How to Do Your
 Own Direct Collocation", SIAM Review 59(4), 2017. W. Hager, "Runge-Kutta methods
@@ -104,6 +128,8 @@ __all__ = [
     "Solution",
     "SolverError",
     "bernstein_matrix",
+    "birkhoff_matrix",
+    "lobatto_points",
     "minimize_over_controls",
     "radau_matrices",
     "radau_points",
@@ -117,6 +143,11 @@ _GL_NODES = 0.5 * (_GL_NODES + 1.0)
 _GL_WEIGHTS = 0.5 * _GL_WEIGHTS
 
 _SUCCESS = ("Solve_Succeeded", "Solved_To_Acceptable_Level")
+
+# Above this degree the change from node values to Bernstein coefficients loses
+# too many digits to bound a control polynomial with, and the control is bounded
+# at its nodes only.
+_MAX_BERNSTEIN_DEGREE = 10
 
 TIMED_OUT = "Maximum_WallTime_Exceeded"
 """The status of a solution whose solve ran out of its ``max_seconds``."""
@@ -220,6 +251,9 @@ class Duals:
         nodes through its Bernstein coefficients (see :func:`bernstein_matrix`):
         the nominal position of each coefficient after the first, from -1 (the
         interval's start) to 1 (its end), shape (points,).
+    between_map : numpy.ndarray, optional
+        The matrix that takes the control at one interval's control nodes to
+        those coefficients, shape (points, control nodes per interval).
     control_between, control_norm_between : numpy.ndarray, optional
         Multipliers like ``control`` and ``control_norm`` for those coefficients,
         interval after interval, shapes (intervals * points, m) and
@@ -237,6 +271,7 @@ class Duals:
     flight_time: float
     departure: float
     between: NDArray[np.float64] | None = None
+    between_map: NDArray[np.float64] | None = None
     control_between: NDArray[np.float64] | None = None
     control_norm_between: NDArray[np.float64] | None = None
 
@@ -620,38 +655,94 @@ def radau_matrices(
     return points, weights, np.linalg.inv(differentiate[:, 1:])
 
 
-def bernstein_matrix(degree: int) -> NDArray[np.float64]:
-    r"""Matrix from a polynomial's values at the Radau points to its Bernstein coefficients.
+def lobatto_points(degree: int) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    r"""Legendre-Gauss-Lobatto points and weights on :math:`[-1, 1]`.
 
-    A polynomial of degree :math:`K - 1` on :math:`[-1, 1]` can be written
+    The points are -1, 1 and the roots of :math:`P_K'`, with :math:`P_K` the
+    Legendre polynomial of the given degree :math:`K`. The quadrature is exact
+    for polynomials up to degree :math:`2K - 1`.
+
+    Parameters
+    ----------
+    degree : int
+        Degree :math:`K`, at least 1. There are :math:`K + 1` points.
+
+    Returns
+    -------
+    points, weights : numpy.ndarray, shape (degree + 1,)
+    """
+    if degree < 1:
+        raise ValueError(f"degree must be at least 1, got {degree}")
+    legendre = np.polynomial.legendre.Legendre.basis(degree)
+    inside = np.sort(np.real(legendre.deriv().roots()))
+    points = np.concatenate([[-1.0], inside, [1.0]])
+    weights = 2.0 / (degree * (degree + 1) * legendre(points) ** 2)
+    return points, weights
+
+
+def birkhoff_matrix(degree: int) -> NDArray[np.float64]:
+    r"""Birkhoff integration matrix on the Lobatto points.
+
+    Given the rate of change of a state at the Lobatto points, the state itself
+    follows by integrating the polynomial through those rates:
 
     .. math::
 
-        p(s) = \sum_{i=0}^{K-1} c_i \binom{K-1}{i} z^i (1 - z)^{K-1-i},
+        x(s_i) = x(-1) + \sum_j B_{ij}\, \dot x(s_j), \qquad
+        B_{ij} = \int_{-1}^{s_i} \ell_j(s)\, ds,
+
+    with :math:`\ell_j` the Lagrange polynomials on the points. Its first row is
+    zero and its last row is the Lobatto quadrature weights. Unlike a matrix that
+    differentiates a polynomial, its entries stay of order one however many
+    points there are, which is what keeps a transcription built on it well
+    conditioned at high degree.
+
+    Returns
+    -------
+    numpy.ndarray, shape (degree + 1, degree + 1)
+    """
+    points, _ = lobatto_points(degree)
+    # Gauss quadrature that is exact for the degree of the Lagrange polynomials.
+    nodes, weights = np.polynomial.legendre.leggauss(degree // 2 + 1)
+    matrix = np.zeros((degree + 1, degree + 1))
+    for i, end in enumerate(points):
+        half = 0.5 * (end + 1.0)
+        matrix[i] = half * weights @ _lagrange_matrix(points, -1.0 + half * (nodes + 1.0))
+    return matrix
+
+
+def bernstein_matrix(points: ArrayLike) -> NDArray[np.float64]:
+    r"""Matrix from a polynomial's values at given points to its Bernstein coefficients.
+
+    The polynomial through values at :math:`K + 1` points on :math:`[-1, 1]` can
+    be written
+
+    .. math::
+
+        p(s) = \sum_{i=0}^{K} c_i \binom{K}{i} z^i (1 - z)^{K-i},
         \qquad z = \tfrac{1 + s}{2} .
 
     The basis functions are never negative and add up to one, so :math:`p` lies
     between the smallest and the largest :math:`c_i` everywhere on the interval,
     and a vector-valued :math:`p` stays inside any convex set that holds its
     coefficients. Bounding the coefficients therefore bounds the polynomial at
-    every instant, not just at the nodes. The first coefficient is :math:`p(-1)`
-    and the last is :math:`p(1)`.
+    every instant, not just at the points. The first coefficient is
+    :math:`p(-1)` and the last is :math:`p(1)`.
 
     Parameters
     ----------
-    degree : int
-        Number of Radau points :math:`K`.
+    points : array_like, shape (K + 1,)
+        Distinct points on :math:`[-1, 1]` where the polynomial's values are given.
 
     Returns
     -------
-    numpy.ndarray, shape (degree, degree)
+    numpy.ndarray, shape (K + 1, K + 1)
         Row ``i`` gives :math:`c_i` from the values at the points.
     """
-    points, _ = radau_points(degree)
-    z = 0.5 * (1.0 + points)
-    order = degree - 1
+    z = 0.5 * (1.0 + np.asarray(points, dtype=np.float64))
+    order = z.size - 1
     basis = np.array(
-        [math.comb(order, i) * z**i * (1.0 - z) ** (order - i) for i in range(degree)]
+        [math.comb(order, i) * z**i * (1.0 - z) ** (order - i) for i in range(order + 1)]
     ).T
     return np.asarray(np.linalg.inv(basis))
 
@@ -901,11 +992,21 @@ def _between_rows(
     count = sample.shape[1]
     weights = ca.DM(sample)
     rows = {}
+
+    def free(
+        low: NDArray[np.float64], high: NDArray[np.float64]
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        # A quantity pinned at its nodes is pinned between them already; saying
+        # so again would only add equations that repeat others.
+        pinned = low == high
+        return np.where(pinned, -np.inf, low), np.where(pinned, np.inf, high)
+
     for index, part in enumerate(controls.parts):
         size = part.shape[0]
         low, high = controls.lower[index][:size], controls.upper[index][:size]
         if np.all(np.isinf(low)) and np.all(np.isinf(high)):
             continue
+        low, high = free(low, high)
         rows[f"part {index}"] = (
             ca.vec(ca.mtimes(part, weights)),
             np.tile(low, count),
@@ -1057,13 +1158,19 @@ def solve_on_mesh(
         the dynamics converges far more reliably than a straight line.
     mesh : array_like or int
         Mesh fractions from 0 to 1, or a number of evenly spaced intervals.
-    method : {"hermite_simpson", "radau"}
+    method : {"hermite_simpson", "radau", "birkhoff"}
         The transcription. Hermite-Simpson puts a cubic on each mesh interval and
         is fourth-order accurate. Radau puts a polynomial of the given degree on
         each interval and is accurate to order ``2 * degree - 1``, so smooth
         stretches need far fewer intervals; its thrust may jump at mesh points.
+        Birkhoff collocates at Lobatto points with the state's rates of change
+        as unknowns of their own; it is accurate to order ``2 * degree`` and
+        stays well conditioned at high degree.
     degree : int
-        For Radau: collocation points per mesh interval, at least 2.
+        For Radau: collocation points per mesh interval. For Birkhoff: degree of
+        the control polynomial on each interval, which has one more node than
+        that. At least 2. Above 10 the control is held within its limits at its
+        nodes only, which suits thrust that stays clear of them.
     tol : float
         IPOPT convergence tolerance on the scaled optimality error.
     max_iter : int
@@ -1089,8 +1196,12 @@ def solve_on_mesh(
     n, m = problem.model.state_dim, problem.model.control_dim
     if guess.x.shape[1] != n or guess.u.shape[1] != m:
         raise ValueError(f"guess must have {n} state and {m} control columns")
-    if method not in ("hermite_simpson", "radau"):
-        raise ValueError(f"method must be 'hermite_simpson' or 'radau', got {method!r}")
+    if method not in ("hermite_simpson", "radau", "birkhoff"):
+        raise ValueError(
+            f"method must be 'hermite_simpson', 'radau' or 'birkhoff', got {method!r}"
+        )
+    if method != "hermite_simpson" and degree < 2:
+        raise ValueError(f"degree must be at least 2, got {degree}")
     t0 = problem.t0
     lower, upper = problem.control_lower, problem.control_upper
 
@@ -1098,12 +1209,13 @@ def solve_on_mesh(
     # State nodes as fractions of the flight, the nodes that bound mesh intervals,
     # and how many of the nodes carry a control.
     knots: NDArray[np.intp] | None
-    if method == "radau":
-        if degree < 2:
-            raise ValueError(f"degree must be at least 2, got {degree}")
-        points, _ = radau_points(degree)
+    if method in ("radau", "birkhoff"):
+        # Each interval holds `degree` nodes of its own and ends on the first
+        # node of the next. Radau's points stop short of the interval's end, and
+        # the last node carries no control. Lobatto's include both ends.
+        points = radau_points(degree)[0] if method == "radau" else lobatto_points(degree)[0][:-1]
         knots = np.arange(0, N * degree + 1, degree)
-        control_count = N * degree
+        control_count = N * degree + (method == "birkhoff")
         inside = tau[:-1, None] + np.diff(tau)[:, None] * 0.5 * (points + 1.0)
         fractions = np.append(inside.ravel(), 1.0)
     else:
@@ -1118,8 +1230,16 @@ def solve_on_mesh(
     U = controls.U
     window = problem.departure_window
     phase = ca.MX.sym("phase") if window is not None else ca.MX(0.0)
-    w = ca.vertcat(ca.vec(X), *controls.variables, T, *([phase] if window is not None else []))
-    # The trailing unknowns: flight time, and departure phase if any.
+    # Birkhoff's own unknowns: the state's rate of change at every node of every
+    # interval. A node shared by two intervals has one for each.
+    local = (np.arange(N)[:, None] * degree + np.arange(degree + 1)[None, :]).ravel()
+    V = ca.MX.sym("V", n, local.size if method == "birkhoff" else 0)
+    w = ca.vertcat(
+        ca.vec(X), *controls.variables, T, *([phase] if window is not None else []), ca.vec(V)
+    )
+    # After the states and controls come the flight time and, if there is one,
+    # the departure phase.
+    first_tail = n * (P + 1) + sum(variable.numel() for variable in controls.variables)
     tail = 1 if window is None else 2
 
     # --- Dynamics defects and cost ----------------------------------------------
@@ -1127,7 +1247,40 @@ def solve_on_mesh(
     t_nodes = t0 + phase + _row(fractions) * T
     Xb = X[:, 1:]
     Xc = None  # states at interval midpoints, where Hermite-Simpson also has them
-    if method == "radau":
+    dynamics = None  # Birkhoff's link between its rates and the model
+    if method == "birkhoff":
+        # The rates must equal the model's dynamics at their nodes, and on each
+        # interval the state at node i is the state at the interval's start plus
+        # the integral of the polynomial through the rates.
+        _, quadrature = lobatto_points(degree)
+        integration = birkhoff_matrix(degree)
+        pick = np.zeros((P + 1, local.size))
+        pick[local, np.arange(local.size)] = 1.0
+        select = ca.DM(pick)
+        F = f.map(local.size)(
+            ca.mtimes(t_nodes, select), ca.mtimes(X, select), ca.mtimes(U, select)
+        )
+        dynamics = V - F
+        start = np.zeros((P + 1, P))
+        start[np.repeat(knot_nodes[:-1], degree), np.arange(P)] = 1.0
+        accumulate = np.zeros((local.size, P))
+        node_weights = np.zeros(P + 1)
+        for k in range(N):
+            half_length = 0.5 * (tau[k + 1] - tau[k])
+            rates = slice(k * (degree + 1), (k + 1) * (degree + 1))
+            accumulate[rates, k * degree : (k + 1) * degree] = half_length * integration[1:].T
+            node_weights[k * degree : (k + 1) * degree + 1] += half_length * quadrature
+        defects = Xb - ca.mtimes(X, ca.DM(start)) - T * ca.mtimes(V, ca.DM(accumulate))
+        defect_owner = np.repeat(np.arange(P) // degree, n)
+        dynamics_owner = np.repeat(np.repeat(np.arange(N), degree + 1), n)
+        # Lobatto quadrature of the cost, interval by interval.
+        if controls.effort is not None:
+            J = T * ca.mtimes(controls.effort, ca.DM(node_weights))
+        elif problem.cost is Cost.CONTROL_ENERGY:
+            J = T * ca.mtimes(0.5 * ca.sum1(U * U), ca.DM(node_weights))
+        else:
+            J = T
+    elif method == "radau":
         # Every node but the last is a collocation point. On each interval the
         # state at point i + 1 is the state at the interval's start plus the
         # integral of the dynamics' interpolant, which is a fixed combination of
@@ -1178,16 +1331,26 @@ def solve_on_mesh(
 
     rows = _Rows()
     rows.add("defects", defects, 0.0, 0.0)
+    if dynamics is not None:
+        rows.add("dynamics", dynamics, 0.0, 0.0)
     for name, (expression, low, high) in controls.rows.items():
         rows.add(f"control {name}", expression, low, high)
-    between = None
-    if method == "radau":
+    between = between_map = None
+    if method != "hermite_simpson" and degree <= _MAX_BERNSTEIN_DEGREE:
         # Hold the control polynomial within its limits between the nodes too,
-        # through its Bernstein coefficients; see bernstein_matrix. The first
-        # coefficient is the value at the interval's first node, which is
-        # already bounded.
-        between = np.linspace(-1.0, 1.0, degree)[1:]
-        sample = np.asarray(np.kron(np.eye(N), bernstein_matrix(degree)[1:].T), dtype=np.float64)
+        # through its Bernstein coefficients; see bernstein_matrix. A coefficient
+        # that is the value at a control node is already bounded there: the
+        # first for Radau, the first and the last for Lobatto.
+        if method == "radau":
+            between_map = bernstein_matrix(radau_points(degree)[0])[1:]
+            between = np.linspace(-1.0, 1.0, degree)[1:]
+        else:
+            between_map = bernstein_matrix(lobatto_points(degree)[0])[1:-1]
+            between = np.linspace(-1.0, 1.0, degree + 1)[1:-1]
+        count, width = between_map.shape
+        sample = np.zeros((control_count, N * count))
+        for k in range(N):
+            sample[k * degree : k * degree + width, k * count : (k + 1) * count] = between_map.T
         between_rows = _between_rows(controls, sample)
         for name, (expression, low, high) in between_rows.items():
             rows.add(f"between {name}", expression, low, high)
@@ -1223,8 +1386,9 @@ def solve_on_mesh(
     tail_lo, tail_hi = (
         ([T_lo], [T_hi]) if window is None else ([T_lo, window[0]], [T_hi, window[1]])
     )
-    lbw = np.concatenate([lbx.ravel(), *controls.lower, tail_lo])
-    ubw = np.concatenate([ubx.ravel(), *controls.upper, tail_hi])
+    unbounded = np.full(V.numel(), np.inf)
+    lbw = np.concatenate([lbx.ravel(), *controls.lower, tail_lo, -unbounded])
+    ubw = np.concatenate([ubx.ravel(), *controls.upper, tail_hi, unbounded])
 
     # --- Starting point ---------------------------------------------------------
     s = (guess.t - guess.t[0]) / (guess.t[-1] - guess.t[0])
@@ -1238,7 +1402,14 @@ def solve_on_mesh(
         tail_init = [T_init]
     else:
         tail_init = [T_init, float(np.clip(guess.phase, *window))]
-    w0 = np.concatenate([x_init.ravel(), *controls.initial(u_init), tail_init])
+    rate_init = np.zeros(0)
+    if method == "birkhoff":
+        # Start the rates at the model's dynamics along the guess.
+        times = t0 + (0.0 if window is None else tail_init[1]) + fractions * T_init
+        rate_init = np.concatenate(
+            [problem.model.rhs(float(times[i]), x_init[i], u_init[i]) for i in local]
+        )
+    w0 = np.concatenate([x_init.ravel(), *controls.initial(u_init), tail_init, rate_init])
 
     # --- Solve ------------------------------------------------------------------
     options = {
@@ -1287,7 +1458,7 @@ def solve_on_mesh(
         values = np.array(result["x"]).ravel()
         lam_w = np.array(result["lam_x"]).ravel()
         lam_g = np.array(result["lam_g"]).ravel()
-        trailing = values[values.size - tail :]
+        trailing = values[first_tail : first_tail + tail]
 
         # --- Costates; see the module docstring ---------------------------------
         # The state at every mesh point sits between a past and a future part of
@@ -1300,6 +1471,8 @@ def solve_on_mesh(
         # transposed-Jacobian products give both.
         owner = np.full(rows.size, -2)
         owner[rows.blocks["defects"]] = defect_owner
+        if dynamics is not None:
+            owner[rows.blocks["dynamics"]] = dynamics_owner
         for index in range(len(problem.path)):
             if Xc is not None:
                 owner[rows.blocks[f"path {index} midpoints"]] = np.arange(N)
@@ -1337,10 +1510,10 @@ def solve_on_mesh(
         fixed = ~np.isnan(problem.xf)
         final_state[fixed] = lam_w[n * P : n * (P + 1)][fixed]
     x_sol = values[: n * (P + 1)].reshape(P + 1, n)
-    u_sol = controls.decode(values[n * (P + 1) : -tail])
+    u_sol = controls.decode(values[n * (P + 1) : first_tail])
     control_multipliers, norm_multipliers = controls.multipliers(
         u_sol,
-        lam_w[n * (P + 1) : -tail],
+        lam_w[n * (P + 1) : first_tail],
         {name: lam_g[rows.blocks[f"control {name}"]] for name in controls.rows},
     )
     if control_count == P:
@@ -1361,6 +1534,7 @@ def solve_on_mesh(
         )
     duals = Duals(
         between=between,
+        between_map=between_map,
         control_between=control_between,
         control_norm_between=norm_between,
         costate_before=costate_before,
@@ -1376,8 +1550,8 @@ def solve_on_mesh(
         control=control_multipliers,
         control_norm=norm_multipliers,
         final_state=final_state,
-        flight_time=float(lam_w[-tail]),
-        departure=0.0 if window is None else float(lam_w[lam_w.size - tail + 1]),
+        flight_time=float(lam_w[first_tail]),
+        departure=0.0 if window is None else float(lam_w[first_tail + 1]),
     )
 
     flight_time = float(trailing[0])
@@ -1395,5 +1569,5 @@ def solve_on_mesh(
         departure_phase=start_phase,
         duals=duals,
         knots=knots,
-        closed=knots is None,
+        closed=method != "radau",
     )

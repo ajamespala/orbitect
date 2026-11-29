@@ -250,10 +250,10 @@ def solve(
         solution.
     mesh : array_like or int
         First mesh: fractions from 0 to 1, or a number of even intervals.
-    method : {"hermite_simpson", "radau"}
+    method : {"hermite_simpson", "radau", "birkhoff"}
         The transcription; see :func:`orbitect.optimize.collocation.solve_on_mesh`.
     degree : int
-        For Radau: collocation points per mesh interval.
+        For Radau and Birkhoff: the degree of each interval's polynomial.
     mesh_tol : float
         Target for every interval's error against the propagator, nondimensional.
         Path constraints are refined to their own tolerances.
@@ -312,7 +312,7 @@ def solve(
             violations=violations,
             switches=switch_intervals(solution),
             switch_resolution=switch_resolution,
-            order=2 * degree if method == "radau" else 5,
+            order={"radau": 2 * degree, "birkhoff": 2 * degree + 1}.get(method, 5),
         )
         if refined.size == solution.mesh.size or remaining == 0:
             return solution
