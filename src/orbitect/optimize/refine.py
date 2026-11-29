@@ -32,7 +32,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from orbitect.optimize.collocation import Guess, Solution, solve_on_mesh
 from orbitect.optimize.problem import Problem
-from orbitect.propagate.controlled import propagate_control
+from orbitect.propagate.controlled import propagate_pieces
 from orbitect.propagate.propagator import DEFAULT_ATOL, DEFAULT_RTOL
 
 __all__ = ["inspect_intervals", "interval_errors", "refine_mesh", "solve", "switch_intervals"]
@@ -71,19 +71,21 @@ def inspect_intervals(
         constraint is met; above one where a violation exceeds its tolerance.
     """
     problem = solution.problem
-    errors = np.empty(solution.t.size - 1)
+    knots = solution.knot_index
+    mesh = solution.knot_times
+    errors = np.empty(knots.size - 1)
     violations = np.zeros(errors.size)
     for k in range(errors.size):
-        _, states = propagate_control(
+        _, states = propagate_pieces(
             problem.model,
-            solution.x[k],
-            solution.t[k : k + 2],
-            solution.u[k : k + 2],
+            solution.x[knots[k]],
+            mesh[k : k + 2],
+            [solution.interval_control(k)],
             samples=samples if problem.path else 1,
             rtol=rtol,
             atol=atol,
         )
-        errors[k] = np.abs(states[-1] - solution.x[k + 1]).max()
+        errors[k] = np.abs(states[-1] - solution.x[knots[k + 1]]).max()
         for constraint in problem.path:
             worst = -float(constraint.margin(states).min())
             if worst > 0.0:
@@ -106,10 +108,12 @@ def switch_intervals(solution: Solution) -> NDArray[np.bool_]:
     -------
     numpy.ndarray of bool, shape (N,)
         True where some control component changes by more than 5 percent of its
-        allowed range.
+        allowed range across the interval's control nodes.
     """
     span = solution.problem.control_upper - solution.problem.control_lower
-    change = np.abs(np.diff(solution.u, axis=0))
+    change = np.array(
+        [np.ptp(solution.control_nodes(k)[1], axis=0) for k in range(solution.knot_index.size - 1)]
+    )
     flags: NDArray[np.bool_] = np.any(change > _SWITCH_FRACTION * span, axis=1)
     return flags
 
@@ -123,6 +127,7 @@ def refine_mesh(
     switches: ArrayLike | None = None,
     switch_resolution: float = 0.0,
     max_pieces: int = 4,
+    order: int = 5,
 ) -> NDArray[np.float64]:
     """Subdivide the intervals of a mesh that need it.
 
@@ -144,6 +149,9 @@ def refine_mesh(
         interval is longer than this fraction of the flight time.
     max_pieces : int
         Most pieces one interval is cut into in a single pass.
+    order : int
+        Power of the interval length that the interval's error scales with: 5 for
+        Hermite-Simpson, twice the degree for Radau.
 
     Returns
     -------
@@ -159,7 +167,7 @@ def refine_mesh(
 
     pieces = np.ones(err.size, dtype=int)
     over = err > tol
-    pieces[over] = np.minimum(max_pieces, np.ceil((err[over] / tol) ** 0.2)).astype(int)
+    pieces[over] = np.minimum(max_pieces, np.ceil((err[over] / tol) ** (1.0 / order))).astype(int)
     pieces[over] = np.maximum(pieces[over], 2)
     if violations is not None:
         ratio = np.asarray(violations, dtype=np.float64)
@@ -187,6 +195,8 @@ def solve(
     guess: Guess,
     mesh: ArrayLike | int = 60,
     *,
+    method: str = "hermite_simpson",
+    degree: int = 4,
     mesh_tol: float = 1e-9,
     switch_resolution: float = 1e-3,
     max_refinements: int = 10,
@@ -206,6 +216,10 @@ def solve(
         solution.
     mesh : array_like or int
         First mesh: fractions from 0 to 1, or a number of even intervals.
+    method : {"hermite_simpson", "radau"}
+        The transcription; see :func:`orbitect.optimize.collocation.solve_on_mesh`.
+    degree : int
+        For Radau: collocation points per mesh interval.
     mesh_tol : float
         Target for every interval's error against the propagator, nondimensional.
         Path constraints are refined to their own tolerances.
@@ -227,7 +241,16 @@ def solve(
         previous solution, and retried once from a cold start if that fails. If a
         solve still fails it is returned at once with ``success`` False.
     """
-    solution = solve_on_mesh(problem, guess, mesh, tol=tol, max_iter=max_iter, verbose=verbose)
+    solution = solve_on_mesh(
+        problem,
+        guess,
+        mesh,
+        method=method,
+        degree=degree,
+        tol=tol,
+        max_iter=max_iter,
+        verbose=verbose,
+    )
     for remaining in range(max_refinements, -1, -1):
         if not solution.success:
             return solution
@@ -241,8 +264,9 @@ def solve(
             violations=violations,
             switches=switch_intervals(solution),
             switch_resolution=switch_resolution,
+            order=2 * degree if method == "radau" else 5,
         )
-        if refined.size == solution.t.size or remaining == 0:
+        if refined.size == solution.mesh.size or remaining == 0:
             return solution
         previous = solution.as_guess()
         for warm_start in (True, False):
@@ -255,6 +279,8 @@ def solve(
                 max_iter=max_iter,
                 verbose=verbose,
                 warm_start=warm_start,
+                method=method,
+                degree=degree,
             )
             if solution.success:
                 break

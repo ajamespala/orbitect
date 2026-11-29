@@ -1,4 +1,7 @@
-r"""Hermite-Simpson direct collocation, solved with IPOPT through CasADi.
+r"""Direct collocation, solved with IPOPT through CasADi.
+
+Two transcriptions share one program: Hermite-Simpson, described first, and
+Radau collocation, described after it.
 
 Time is cut into intervals by a mesh :math:`0 = \tau_0 < \dots < \tau_N = 1` of
 fractions of the flight time. The unknowns are the state and control at every
@@ -33,6 +36,24 @@ a standard smooth form:
 A converged solve is a local optimum of the discretized problem. Whether it can be
 flown is a separate question, answered by :mod:`orbitect.verify.feasibility`.
 
+Radau collocation
+-----------------
+On each mesh interval the state is a polynomial through its values at
+:math:`K` Legendre-Gauss-Radau points :math:`s_1 = -1 < \dots < s_K < 1` and at
+the interval's end, and it must obey the dynamics at the :math:`K` points:
+
+.. math::
+
+    x(s_{i+1}) = x(-1) + \tfrac{h}{2} \sum_j A_{ij}\, f(x_j, u_j), \qquad
+    J = \tfrac{h}{2} \sum_j w_j F(u_j),
+
+with :math:`A` the integration matrix and :math:`w` the quadrature weights of
+:func:`radau_matrices`. The error over an interval falls as
+:math:`h^{2K - 1}`, against :math:`h^4` for Hermite-Simpson, so a smooth stretch
+needs far fewer intervals. The control has a value at each Radau point and is
+the polynomial through them; the end of an interval has no control of its own,
+so the control may jump from one interval to the next.
+
 Costates
 --------
 IPOPT returns a multiplier for every constraint and bound, and :class:`Duals` maps
@@ -48,7 +69,11 @@ CasADi computes both from the program that was solved, so no adjoint equation is
 written by hand. (To first order the multiplier of an interval's defect is minus
 the costate at its midpoint.)
 
-References: M. Kelly, "An Introduction to Trajectory Optimization: How to Do Your
+For Radau the same construction gives the costate at the mesh points.
+
+References: D. Garg and others, "A unified framework for the numerical solution
+of optimal control problems using pseudospectral methods", Automatica 46, 2010.
+M. Kelly, "An Introduction to Trajectory Optimization: How to Do Your
 Own Direct Collocation", SIAM Review 59(4), 2017. W. Hager, "Runge-Kutta methods
 in optimal control and the transformed adjoint system", Numerische Mathematik
 87, 2000.
@@ -78,6 +103,8 @@ __all__ = [
     "Solution",
     "SolverError",
     "minimize_over_controls",
+    "radau_matrices",
+    "radau_points",
     "solve_on_mesh",
     "uniform_mesh",
 ]
@@ -221,7 +248,8 @@ class Solution:
     x : numpy.ndarray
         States at the nodes, shape (N + 1, n).
     u : numpy.ndarray
-        Controls at the nodes, shape (N + 1, m). The control is linear in between.
+        Controls at the nodes, shape (N + 1, m). What the control does between
+        nodes depends on the transcription; see ``knots`` and :meth:`control`.
     cost : float
         Value of the problem's cost.
     success : bool
@@ -239,6 +267,16 @@ class Solution:
     duals : Duals or None
         Costates and constraint multipliers, mapped from the solver's own. They
         are what :func:`orbitect.verify.pontryagin.pontryagin_report` checks.
+    knots : numpy.ndarray of int, optional
+        Indices of the nodes that bound the mesh intervals, first and last node
+        included. Within an interval the control is the polynomial through that
+        interval's control nodes. The default, every node, makes the control
+        linear between nodes, which is Hermite-Simpson's.
+    closed : bool
+        Whether an interval's last node is one of its control nodes. If so the
+        control is continuous across the mesh. If not, as with Radau points, the
+        polynomial through the earlier nodes is carried to the interval's end,
+        and the control may jump there.
     """
 
     problem: Problem
@@ -251,6 +289,8 @@ class Solution:
     iterations: int
     departure_phase: float = 0.0
     duals: Duals | None = None
+    knots: NDArray[np.intp] | None = None
+    closed: bool = True
 
     @property
     def tf(self) -> float:
@@ -258,12 +298,57 @@ class Solution:
         return float(self.t[-1])
 
     @property
+    def knot_index(self) -> NDArray[np.intp]:
+        """Indices of the nodes that bound the mesh intervals."""
+        return np.arange(self.t.size) if self.knots is None else np.asarray(self.knots)
+
+    @property
+    def knot_times(self) -> NDArray[np.float64]:
+        """Times of the mesh points, shape (number of intervals + 1,)."""
+        return np.asarray(self.t[self.knot_index])
+
+    @property
     def mesh(self) -> NDArray[np.float64]:
-        """Node times as fractions of the flight time, from 0 to 1."""
-        return np.asarray((self.t - self.t[0]) / (self.t[-1] - self.t[0]))
+        """Mesh points as fractions of the flight time, from 0 to 1."""
+        return np.asarray((self.knot_times - self.t[0]) / (self.t[-1] - self.t[0]))
+
+    def control_nodes(self, interval: int) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Return the times and values of the control nodes of one mesh interval."""
+        index = self.knot_index
+        last = index[interval + 1] + (1 if self.closed else 0)
+        return self.t[index[interval] : last], self.u[index[interval] : last]
+
+    def interval_control(self, interval: int) -> Callable[[float], NDArray[np.float64]]:
+        """Control on one mesh interval, as a function of time.
+
+        It is the polynomial through the interval's control nodes: a straight
+        line for Hermite-Simpson. This is the control the solver optimized, so it
+        is the one to fly through the propagator as a check.
+        """
+        nodes, values = self.control_nodes(interval)
+        if nodes.size == 1:
+            return lambda time: values[0]
+        if nodes.size == 2:
+            start, first = nodes[0], values[0]
+            slope = (values[1] - first) / (nodes[1] - start)
+            return lambda time: np.asarray(first + (time - start) * slope)
+        weights = _barycentric_weights(nodes)
+
+        def polynomial(time: float) -> NDArray[np.float64]:
+            gap = time - nodes
+            if np.any(gap == 0.0):
+                return np.asarray(values[int(np.argmin(np.abs(gap)))])
+            ratio = weights / gap
+            return np.asarray(ratio @ values / ratio.sum())
+
+        return polynomial
 
     def control(self, t: ArrayLike) -> NDArray[np.float64]:
-        """Control at times ``t``: linear between nodes, held at the ends.
+        """Control at times ``t``, held at its end values outside the flight.
+
+        Linear between nodes for Hermite-Simpson; in general the polynomial
+        through the control nodes of the mesh interval that holds each time. At a
+        mesh point where the control jumps, the value just after the jump.
 
         Parameters
         ----------
@@ -275,8 +360,32 @@ class Solution:
         numpy.ndarray, shape (..., m)
         """
         times = np.asarray(t, dtype=np.float64)
-        columns = [np.interp(times, self.t, self.u[:, j]) for j in range(self.u.shape[1])]
-        return np.stack(columns, axis=-1)
+        if self.knots is None:
+            columns = [np.interp(times, self.t, self.u[:, j]) for j in range(self.u.shape[1])]
+            return np.stack(columns, axis=-1)
+        flat = np.clip(times.ravel(), self.t[0], self.t[-1])
+        mesh = self.knot_times
+        interval = np.clip(np.searchsorted(mesh, flat, side="right") - 1, 0, mesh.size - 2)
+        out = np.empty((flat.size, self.u.shape[1]))
+        for k in np.unique(interval):
+            inside = interval == k
+            nodes, values = self.control_nodes(int(k))
+            out[inside] = _lagrange_matrix(nodes, flat[inside]) @ values
+        return out.reshape(*times.shape, self.u.shape[1])
+
+    def _integrate_control(
+        self, integrand: Callable[[NDArray[np.float64]], NDArray[np.float64]]
+    ) -> float:
+        """Integrate a function of the control over the flight, interval by interval."""
+        points, weights = np.polynomial.legendre.leggauss(16)
+        mesh = self.knot_times
+        total = 0.0
+        for k in range(mesh.size - 1):
+            half = 0.5 * (mesh[k + 1] - mesh[k])
+            nodes, values = self.control_nodes(k)
+            sampled = _lagrange_matrix(nodes, mesh[k] + half * (points + 1.0)) @ values
+            total += half * float(weights @ integrand(sampled))
+        return total
 
     def as_guess(self) -> Guess:
         """Return this solution as a starting point for another solve, such as on a finer mesh."""
@@ -285,6 +394,8 @@ class Solution:
     @property
     def control_l1(self) -> float:
         r"""Per-axis control effort :math:`\int \sum_i |u_i|\,dt`, nondimensional velocity."""
+        if self.knots is not None:
+            return self._integrate_control(lambda u: np.abs(u).sum(axis=1))
         a, b = np.abs(self.u[:-1]), np.abs(self.u[1:])
         same_sign = self.u[:-1] * self.u[1:] >= 0.0
         # A linear segment that crosses zero is two triangles, not a trapezoid.
@@ -295,6 +406,8 @@ class Solution:
     @property
     def delta_v(self) -> float:
         r"""Delta-v :math:`\int |u|\,dt` (Euclidean norm), nondimensional velocity."""
+        if self.knots is not None:
+            return self._integrate_control(lambda u: np.linalg.norm(u, axis=1))
         h = np.diff(self.t)
         a, d = self.u[:-1], self.u[1:] - self.u[:-1]
         # On an interval u = a + s d, so |u| is smooth except where u comes closest
@@ -312,6 +425,8 @@ class Solution:
     @property
     def control_energy(self) -> float:
         r"""Thrust energy :math:`\int \tfrac12 |u|^2\,dt`, nondimensional."""
+        if self.knots is not None:
+            return self._integrate_control(lambda u: 0.5 * np.sum(u * u, axis=1))
         a, b = self.u[:-1], self.u[1:]
         # Exact for a control that is linear on each interval.
         integrand = np.sum(a * a + a * b + b * b, axis=1) / 6.0
@@ -362,6 +477,92 @@ class Solution:
     def duration_days(self) -> float:
         """Flight time in days."""
         return float(units.time_to_days(self.t[-1] - self.t[0], self.problem.scales))
+
+
+def _barycentric_weights(nodes: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Weights of the barycentric form of the polynomial through values at ``nodes``."""
+    gaps = nodes[:, None] - nodes[None, :]
+    np.fill_diagonal(gaps, 1.0)
+    return np.asarray(1.0 / gaps.prod(axis=1))
+
+
+def _lagrange_matrix(
+    nodes: NDArray[np.float64], points: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Matrix taking values at ``nodes`` to the polynomial through them at ``points``.
+
+    Shape (points, nodes). One node gives a constant.
+    """
+    if nodes.size == 1:
+        return np.ones((points.size, 1))
+    gap = points[:, None] - nodes[None, :]
+    exact = gap == 0.0
+    ratio = _barycentric_weights(nodes) / np.where(exact, 1.0, gap)
+    matrix = ratio / ratio.sum(axis=1, keepdims=True)
+    # A point that sits on a node takes that node's value.
+    on_node = exact.any(axis=1)
+    matrix[on_node] = exact[on_node]
+    return np.asarray(matrix)
+
+
+def radau_points(degree: int) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    r"""Legendre-Gauss-Radau points and weights on :math:`[-1, 1)`.
+
+    The points are -1 and the roots of :math:`P_{K-1} + P_K`, with :math:`P` the
+    Legendre polynomials and :math:`K` the degree. The quadrature
+    :math:`\int_{-1}^{1} g \approx \sum_j w_j g(s_j)` is exact for polynomials
+    up to degree :math:`2K - 2`.
+
+    Parameters
+    ----------
+    degree : int
+        Number of points, at least 1.
+
+    Returns
+    -------
+    points, weights : numpy.ndarray, shape (degree,)
+    """
+    if degree < 1:
+        raise ValueError(f"degree must be at least 1, got {degree}")
+    series = np.zeros(degree + 1)
+    series[-2:] = 1.0
+    points = np.sort(np.real(np.polynomial.legendre.legroots(series)))
+    points[0] = -1.0
+    lower = np.polynomial.legendre.legval(points, np.eye(degree)[-1])  # P_{K-1}
+    weights = (1.0 - points) / (degree * lower) ** 2
+    return points, weights
+
+
+def radau_matrices(
+    degree: int,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    r"""Radau collocation on :math:`[-1, 1]`: points, weights and integration matrix.
+
+    The state is the polynomial through its values at the Radau points and at +1.
+    With :math:`D` the matrix that differentiates it at the Radau points, the
+    integration matrix is the inverse of :math:`D` without its first column:
+
+    .. math::
+
+        x(s_{i+1}) = x(-1) + \sum_j A_{ij}\, \dot x(s_j), \qquad s_{K+1} = 1 .
+
+    Its last row is the quadrature weights.
+
+    Returns
+    -------
+    points, weights : numpy.ndarray, shape (degree,)
+    integration : numpy.ndarray, shape (degree, degree)
+    """
+    points, weights = radau_points(degree)
+    support = np.append(points, 1.0)
+    bary = _barycentric_weights(support)
+    gap = points[:, None] - support[None, :]
+    on_node = np.arange(degree)
+    gap[on_node, on_node] = 1.0
+    differentiate = (bary[None, :] / bary[:degree, None]) / gap
+    differentiate[on_node, on_node] = 0.0
+    differentiate[on_node, on_node] = -differentiate.sum(axis=1)
+    return points, weights, np.linalg.inv(differentiate[:, 1:])
 
 
 def uniform_mesh(intervals: int) -> NDArray[np.float64]:
@@ -683,12 +884,14 @@ def solve_on_mesh(
     guess: Guess,
     mesh: ArrayLike | int = 50,
     *,
+    method: str = "hermite_simpson",
+    degree: int = 4,
     tol: float = 1e-8,
     max_iter: int = 3000,
     verbose: bool = False,
     warm_start: bool = False,
 ) -> Solution:
-    """Solve a problem by Hermite-Simpson collocation on a fixed mesh.
+    """Solve a problem by direct collocation on a fixed mesh.
 
     Parameters
     ----------
@@ -700,6 +903,13 @@ def solve_on_mesh(
         the dynamics converges far more reliably than a straight line.
     mesh : array_like or int
         Mesh fractions from 0 to 1, or a number of evenly spaced intervals.
+    method : {"hermite_simpson", "radau"}
+        The transcription. Hermite-Simpson puts a cubic on each mesh interval and
+        is fourth-order accurate. Radau puts a polynomial of the given degree on
+        each interval and is accurate to order ``2 * degree - 1``, so smooth
+        stretches need far fewer intervals; its thrust may jump at mesh points.
+    degree : int
+        For Radau: collocation points per mesh interval, at least 2.
     tol : float
         IPOPT convergence tolerance on the scaled optimality error.
     max_iter : int
@@ -717,33 +927,96 @@ def solve_on_mesh(
         Check ``success`` before using it.
     """
     tau = _mesh(mesh)
-    N = tau.size - 1
+    N = tau.size - 1  # mesh intervals
     n, m = problem.model.state_dim, problem.model.control_dim
     if guess.x.shape[1] != n or guess.u.shape[1] != m:
         raise ValueError(f"guess must have {n} state and {m} control columns")
+    if method not in ("hermite_simpson", "radau"):
+        raise ValueError(f"method must be 'hermite_simpson' or 'radau', got {method!r}")
     t0 = problem.t0
     lower, upper = problem.control_lower, problem.control_upper
 
+    # --- Nodes ------------------------------------------------------------------
+    # State nodes as fractions of the flight, the nodes that bound mesh intervals,
+    # and how many of the nodes carry a control.
+    knots: NDArray[np.intp] | None
+    if method == "radau":
+        if degree < 2:
+            raise ValueError(f"degree must be at least 2, got {degree}")
+        points, _ = radau_points(degree)
+        inside = tau[:-1, None] + np.diff(tau)[:, None] * 0.5 * (points + 1.0)
+        fractions = np.append(inside.ravel(), 1.0)
+        knots = np.arange(0, N * degree + 1, degree)
+        control_count = N * degree
+    else:
+        fractions, knots, control_count = tau, None, N + 1
+    P = fractions.size - 1  # index of the last node
+    knot_nodes = np.arange(P + 1) if knots is None else knots
+
     # --- Unknowns ---------------------------------------------------------------
-    X = ca.MX.sym("X", n, N + 1)
+    X = ca.MX.sym("X", n, P + 1)
     T = ca.MX.sym("T")  # flight time, tf - t0
-    controls = _controls(problem, N)
+    controls = _controls(problem, control_count - 1)
     U = controls.U
     window = problem.departure_window
     phase = ca.MX.sym("phase") if window is not None else ca.MX(0.0)
     w = ca.vertcat(ca.vec(X), *controls.variables, T, *([phase] if window is not None else []))
 
-    # --- Dynamics defects -------------------------------------------------------
+    # --- Dynamics defects and cost ----------------------------------------------
     f = dynamics_function(problem.model)
-    t_nodes = t0 + phase + _row(tau) * T
-    h = _row(np.diff(tau)) * T
-    H = ca.repmat(h, n, 1)
-    F = f.map(N + 1)(t_nodes, X, U)
-    Xa, Xb, Fa, Fb = X[:, :-1], X[:, 1:], F[:, :-1], F[:, 1:]
-    Xc = 0.5 * (Xa + Xb) + H / 8.0 * (Fa - Fb)
-    Uc = 0.5 * (U[:, :-1] + U[:, 1:])
-    Fc = f.map(N)(0.5 * (t_nodes[:, :-1] + t_nodes[:, 1:]), Xc, Uc)
-    defects = Xb - Xa - H / 6.0 * (Fa + 4.0 * Fc + Fb)
+    t_nodes = t0 + phase + _row(fractions) * T
+    Xb = X[:, 1:]
+    Xc = None  # states at interval midpoints, where Hermite-Simpson also has them
+    if method == "radau":
+        # Every node but the last is a collocation point. On each interval the
+        # state at point i + 1 is the state at the interval's start plus the
+        # integral of the dynamics' interpolant, which is a fixed combination of
+        # the dynamics at the interval's points.
+        _, quadrature, integration = radau_matrices(degree)
+        F = f.map(P)(t_nodes[:, :P], X[:, :P], U)
+        start = np.zeros((P + 1, P))
+        start[np.repeat(knot_nodes[:-1], degree), np.arange(P)] = 1.0
+        combine = np.zeros((P, P))
+        weights = np.zeros(P)
+        for k in range(N):
+            block = slice(k * degree, (k + 1) * degree)
+            half = 0.5 * (tau[k + 1] - tau[k])
+            combine[block, block] = half * integration.T
+            weights[block] = half * quadrature
+        defects = Xb - ca.mtimes(X, ca.DM(start)) - T * ca.mtimes(F, ca.DM(combine))
+        defect_owner = np.repeat(np.arange(P) // degree, n)
+        # Radau quadrature, exact for the polynomial integrands of each cost.
+        if controls.effort is not None:
+            J = T * ca.mtimes(controls.effort, ca.DM(weights))
+        elif problem.cost is Cost.CONTROL_ENERGY:
+            J = T * ca.mtimes(0.5 * ca.sum1(U * U), ca.DM(weights))
+        else:
+            J = T
+    else:
+        h = _row(np.diff(tau)) * T
+        H = ca.repmat(h, n, 1)
+        F = f.map(N + 1)(t_nodes, X, U)
+        Xa, Fa, Fb = X[:, :-1], F[:, :-1], F[:, 1:]
+        Xc = 0.5 * (Xa + Xb) + H / 8.0 * (Fa - Fb)
+        Uc = 0.5 * (U[:, :-1] + U[:, 1:])
+        Fc = f.map(N)(0.5 * (t_nodes[:, :-1] + t_nodes[:, 1:]), Xc, Uc)
+        defects = Xb - Xa - H / 6.0 * (Fa + 4.0 * Fc + Fb)
+        defect_owner = np.repeat(np.arange(N), n)
+        if controls.effort is not None:
+            # The integrand is linear in the unknowns on each interval: trapezoid rule.
+            effort = controls.effort
+            J = ca.sum2(h * 0.5 * (effort[:, :-1] + effort[:, 1:]))
+        elif problem.cost is Cost.CONTROL_ENERGY:
+            # The integrand is quadratic on each interval, so Simpson's rule is exact.
+            energy = 0.5 * ca.sum1(U * U)
+            J = ca.sum2(h / 6.0 * (energy[:, :-1] + 2.0 * ca.sum1(Uc * Uc) + energy[:, 1:]))
+        else:
+            J = T
+    # Prefer the shorter of two equally cheap trajectories; see Problem.time_tiebreak.
+    # Only the fuel costs need it: their trajectories end in a coast.
+    fuel_cost = problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V)
+    tiebreak = problem.time_tiebreak if fuel_cost else 0.0
+    objective = J + tiebreak * T
 
     rows = _Rows()
     rows.add("defects", defects, 0.0, 0.0)
@@ -755,44 +1028,28 @@ def solve_on_mesh(
         rows.add("departure", X[:, 0] - _departure_table(problem)(phase), 0.0, 0.0)
 
     # --- Path and terminal constraints ------------------------------------------
-    # Path constraints are imposed at every interval midpoint and at every node
-    # after the first. A fixed start was checked when the problem was built; a
-    # free one is constrained here like any other node.
+    # Path constraints are imposed at every node after the first and, with
+    # Hermite-Simpson, at every interval midpoint. A fixed start was checked when
+    # the problem was built; a free one is constrained here like any other node.
     for index, constraint in enumerate(problem.path):
         fn = _constraint_function(constraint, n)
-        rows.add(f"path {index} nodes", fn.map(N)(Xb), constraint.lower, constraint.upper)
-        rows.add(f"path {index} midpoints", fn.map(N)(Xc), constraint.lower, constraint.upper)
+        rows.add(f"path {index} nodes", fn.map(P)(Xb), constraint.lower, constraint.upper)
+        if Xc is not None:
+            rows.add(f"path {index} midpoints", fn.map(N)(Xc), constraint.lower, constraint.upper)
         if window is not None:
             rows.add(f"path {index} start", fn(X[:, 0]), constraint.lower, constraint.upper)
     for index, constraint in enumerate(problem.terminal):
         fn = _constraint_function(constraint, n)
-        rows.add(f"terminal {index}", fn(X[:, N]), constraint.lower, constraint.upper)
-
-    # --- Cost -------------------------------------------------------------------
-    if controls.effort is not None:
-        # The integrand is linear in the unknowns on each interval: trapezoid rule.
-        effort = controls.effort
-        J = ca.sum2(h * 0.5 * (effort[:, :-1] + effort[:, 1:]))
-    elif problem.cost is Cost.CONTROL_ENERGY:
-        # The integrand is quadratic on each interval, so Simpson's rule is exact.
-        energy = 0.5 * ca.sum1(U * U)
-        J = ca.sum2(h / 6.0 * (energy[:, :-1] + 2.0 * ca.sum1(Uc * Uc) + energy[:, 1:]))
-    else:
-        J = T
-    # Prefer the shorter of two equally cheap trajectories; see Problem.time_tiebreak.
-    # Only the fuel costs need it: their trajectories end in a coast.
-    fuel_cost = problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V)
-    tiebreak = problem.time_tiebreak if fuel_cost else 0.0
-    objective = J + tiebreak * T
+        rows.add(f"terminal {index}", fn(X[:, P]), constraint.lower, constraint.upper)
 
     # --- Bounds -----------------------------------------------------------------
-    lbx = np.full((N + 1, n), -np.inf)
-    ubx = np.full((N + 1, n), np.inf)
+    lbx = np.full((P + 1, n), -np.inf)
+    ubx = np.full((P + 1, n), np.inf)
     if window is None:
         lbx[0] = ubx[0] = problem.x0
     if problem.xf is not None:
         fixed = ~np.isnan(problem.xf)
-        lbx[N, fixed] = ubx[N, fixed] = problem.xf[fixed]
+        lbx[P, fixed] = ubx[P, fixed] = problem.xf[fixed]
     T_lo, T_hi = problem.tf_bounds[0] - t0, problem.tf_bounds[1] - t0
     tail_lo, tail_hi = (
         ([T_lo], [T_hi]) if window is None else ([T_lo, window[0]], [T_hi, window[1]])
@@ -802,8 +1059,9 @@ def solve_on_mesh(
 
     # --- Starting point ---------------------------------------------------------
     s = (guess.t - guess.t[0]) / (guess.t[-1] - guess.t[0])
-    x_init = np.column_stack([np.interp(tau, s, guess.x[:, j]) for j in range(n)])
-    u_init = np.column_stack([np.interp(tau, s, guess.u[:, j]) for j in range(m)])
+    at_controls = fractions[:control_count]
+    x_init = np.column_stack([np.interp(fractions, s, guess.x[:, j]) for j in range(n)])
+    u_init = np.column_stack([np.interp(at_controls, s, guess.u[:, j]) for j in range(m)])
     u_init = np.clip(u_init, lower, upper)
     T_init = float(np.clip(guess.t[-1] - guess.t[0], T_lo, T_hi))
     if window is None:
@@ -859,42 +1117,44 @@ def solve_on_mesh(
         tail = 1 if window is None else 2
 
         # --- Costates; see the module docstring ---------------------------------
-        # Every node's state sits between a past and a future part of the
-        # Lagrangian. The future of node k is interval k: its defects and its
-        # midpoint path constraints. Beyond the last node the future is the
-        # terminal constraints; before the first node the past is the departure
-        # condition. Neighboring parts alternate in parity, so the gradient of
-        # the even parts alone holds one side of every node, and the gradient of
-        # the odd parts the other. Two transposed-Jacobian products give both.
+        # The state at every mesh point sits between a past and a future part of
+        # the Lagrangian. The future of mesh point k is interval k: its defects
+        # and, with Hermite-Simpson, its midpoint path constraints. Beyond the
+        # last mesh point the future is the terminal constraints; before the
+        # first, the past is the departure condition. Neighboring parts alternate
+        # in parity, so the gradient of the even parts alone holds one side of
+        # every mesh point, and the gradient of the odd parts the other. Two
+        # transposed-Jacobian products give both.
         owner = np.full(rows.size, -2)
-        owner[rows.blocks["defects"]] = np.repeat(np.arange(N), n)
+        owner[rows.blocks["defects"]] = defect_owner
         for index in range(len(problem.path)):
-            owner[rows.blocks[f"path {index} midpoints"]] = np.arange(N)
+            if Xc is not None:
+                owner[rows.blocks[f"path {index} midpoints"]] = np.arange(N)
         for index in range(len(problem.terminal)):
             owner[rows.blocks[f"terminal {index}"]] = N
         if window is not None:
             owner[rows.blocks["departure"]] = -1
-        weights = ca.MX.sym("weights", rows.size)
+        row_weights = ca.MX.sym("weights", rows.size)
         pullback = ca.Function(
-            "pullback", [w, weights], [ca.jtimes(constraints, w, weights, True)]
+            "pullback", [w, row_weights], [ca.jtimes(constraints, w, row_weights, True)]
         )
         sides = []
         for parity in (0, 1):
             masked = np.where((owner > -2) & (owner % 2 == parity), lam_g, 0.0)
             gradient = np.array(pullback(values, masked)).ravel()
-            sides.append(gradient[: n * (N + 1)].reshape(N + 1, n))
+            sides.append(gradient[: n * (P + 1)].reshape(P + 1, n)[knot_nodes])
         even = (np.arange(N + 1) % 2 == 0)[:, None]
         costate_after = np.where(even, sides[0], sides[1])
         costate_before = -np.where(even, sides[1], sides[0])
         # A fixed start or end adds its own multipliers on that side.
         costate_before[0] -= lam_w[:n]
-        costate_after[N] += lam_w[n * N : n * (N + 1)]
+        costate_after[N] += lam_w[n * P : n * (P + 1)]
     except RuntimeError as error:
         raise SolverError(str(error)) from error
 
     path_nodes = []
     for index in range(len(problem.path)):
-        at_nodes = np.zeros(N + 1)
+        at_nodes = np.zeros(P + 1)
         at_nodes[1:] = lam_g[rows.blocks[f"path {index} nodes"]]
         if window is not None:
             at_nodes[0] = lam_g[rows.blocks[f"path {index} start"]][0]
@@ -902,20 +1162,30 @@ def solve_on_mesh(
     final_state = np.zeros(n)
     if problem.xf is not None:
         fixed = ~np.isnan(problem.xf)
-        final_state[fixed] = lam_w[n * N : n * (N + 1)][fixed]
-    x_sol = values[: n * (N + 1)].reshape(N + 1, n)
-    u_sol = controls.decode(values[n * (N + 1) : -tail])
+        final_state[fixed] = lam_w[n * P : n * (P + 1)][fixed]
+    x_sol = values[: n * (P + 1)].reshape(P + 1, n)
+    u_sol = controls.decode(values[n * (P + 1) : -tail])
     control_multipliers, norm_multipliers = controls.multipliers(
         u_sol,
-        lam_w[n * (N + 1) : -tail],
+        lam_w[n * (P + 1) : -tail],
         {name: lam_g[rows.blocks[f"control {name}"]] for name in controls.rows},
     )
+    if control_count == P:
+        # The last node carries no control of its own: give it the value the last
+        # interval's control polynomial takes there, and no multiplier.
+        last = slice(P - degree, P)
+        carry = _lagrange_matrix(fractions[last], fractions[P:]) @ u_sol[last]
+        u_sol = np.vstack([u_sol, carry])
+        control_multipliers = np.vstack([control_multipliers, np.zeros((1, m))])
+        if norm_multipliers is not None:
+            norm_multipliers = np.append(norm_multipliers, 0.0)
     duals = Duals(
         costate_before=costate_before,
         costate_after=costate_after,
         path=tuple(path_nodes),
         path_mid=tuple(
-            lam_g[rows.blocks[f"path {index} midpoints"]] for index in range(len(problem.path))
+            lam_g[rows.blocks[f"path {index} midpoints"]] if Xc is not None else np.zeros(0)
+            for index in range(len(problem.path))
         ),
         terminal=np.array(
             [lam_g[rows.blocks[f"terminal {index}"]][0] for index in range(len(problem.terminal))]
@@ -932,7 +1202,7 @@ def solve_on_mesh(
     cost = float(result["f"]) - tiebreak * flight_time
     return Solution(
         problem=problem,
-        t=t0 + start_phase + tau * flight_time,
+        t=t0 + start_phase + fractions * flight_time,
         x=x_sol,
         u=u_sol,
         cost=cost,
@@ -941,4 +1211,6 @@ def solve_on_mesh(
         iterations=int(stats["iter_count"]),
         departure_phase=start_phase,
         duals=duals,
+        knots=knots,
+        closed=knots is None,
     )
