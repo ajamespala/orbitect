@@ -50,6 +50,18 @@
 .. automodule:: orbitect.models.base
 ```
 
+## Thrust
+
+```{eval-rst}
+.. automodule:: orbitect.models.thrust
+```
+
+## Symbolic dynamics
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.symbolic
+```
+
 ## Propagation
 
 ```{eval-rst}
