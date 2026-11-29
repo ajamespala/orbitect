@@ -208,6 +208,46 @@ Three things stand out.
   m/s). This is evidence, not proof. From a free start the same engine needs only
   135.9 m/s.
 
+## Choosing what to minimize
+
+What counts as the best trajectory depends on what is being minimized, and that is
+the user's choice. Any problem can be solved under any of these costs:
+
+| Cost | What it measures | When it is the right one |
+| --- | --- | --- |
+| `Cost.DELTA_V` | Delta-v, the integral of the thrust acceleration's magnitude | One engine that can point anywhere: this is its propellant |
+| `Cost.L1_CONTROL` | Per-axis effort, the integral of $\lvert u_x\rvert + \lvert u_y\rvert + \lvert u_z\rvert$ | A separate thruster on each axis |
+| `Cost.CONTROL_ENERGY` | Thrust energy, the integral of half the acceleration squared | Gentle, smooth thrust; power-limited electric propulsion; a first solve of a hard problem |
+| `Cost.TIME` | Flight time | Getting there as fast as possible |
+
+`with_cost` re-poses a problem under another cost, and `measures` reports every
+measure of an answer whichever one was minimized:
+
+```python
+from orbitect.optimize import Cost
+
+fuel = moonset_problem(max_days=50)
+gentle = solve(fuel.with_cost(Cost.CONTROL_ENERGY), solution.as_guess())
+print(gentle.measures())
+```
+
+The single 1 N engine with a free start, flights limited to 50 days, under each
+cost. Every answer passes the feasibility report, and each is best only on the
+measure it minimized:
+
+| Minimized | Delta-v | Per-axis effort | Thrust energy | Flight time |
+| --- | --- | --- | --- | --- |
+| Delta-v | **135.9 m/s** | 210.9 m/s | 0.068 m²/s³ | 50 days |
+| Per-axis effort | 158.8 m/s | **158.9 m/s** | 0.079 m²/s³ | 39 days |
+| Thrust energy | 183.3 m/s | 269.7 m/s | **0.046 m²/s³** | 50 days |
+| Flight time | 1,460 m/s | 2,195 m/s | 0.730 m²/s³ | **16.9 days** |
+
+Minimizing energy throttles the engine instead of running it flat out: it never
+exceeds 89 percent of full thrust, burns for longer, and spends a third more
+delta-v than the delta-v optimum. Minimizing time runs the engine at full thrust
+all the way. Propellant mass will join this list when the model carries the
+spacecraft's mass.
+
 ## Notes on the thesis formulation
 
 - The thesis writes the keepout constraint as radius < squared distance (Eq. 3.5).

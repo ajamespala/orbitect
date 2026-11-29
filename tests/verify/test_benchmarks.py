@@ -173,6 +173,24 @@ def test_part2_adds_one_late_burn_to_part1(solution: Solution, closed: Solution)
     assert 0.015 < extra < 0.025
 
 
+# --- A different cost on the same problem -------------------------------------------
+
+
+def test_minimizing_thrust_energy_trades_delta_v_for_a_gentler_burn(solution: Solution) -> None:
+    # The thesis problem with the cost switched to thrust energy, flights capped
+    # at 50 days. The answer must beat the thesis solution on energy and cannot
+    # beat it on the per-axis effort that solution minimized.
+    problem = moonset_problem(max_days=50.0, cost=Cost.CONTROL_ENERGY)
+    gentle = solve(problem, solution.as_guess())
+    assert gentle.success, gentle.status
+    assert feasibility_report(gentle).passed
+    assert gentle.control_energy < 0.9 * solution.control_energy
+    assert gentle.control_l1 > solution.control_l1
+    assert gentle.measures()["minimized"] == "Thrust energy"
+    assert gentle.control_energy_m2s3 == pytest.approx(0.1373, rel=0.01)
+    assert gentle.delta_v_ms == pytest.approx(272.2, rel=0.01)
+
+
 # --- Beyond the thesis: one engine, and a free point of departure ------------------
 #
 # These are new results, not reproductions, so the numbers asserted are this

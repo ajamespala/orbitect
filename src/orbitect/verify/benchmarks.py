@@ -100,6 +100,7 @@ def moonset_problem(
     corridor_margin: float = 1e-3,
     single_thruster: bool = False,
     free_departure: bool = False,
+    cost: Cost | None = None,
 ) -> Problem:
     """Build the MOONSET disposal problem: Part 1, or Part 2 with ``close_corridor``.
 
@@ -130,6 +131,9 @@ def moonset_problem(
         Let the trajectory leave the halo at any point instead of at apolune. With
         a keepout sphere the choice is limited to the stretch of the orbit around
         apolune that lies outside it; without one it is the whole orbit.
+    cost : Cost, optional
+        What to minimize. Defaults to the per-axis effort, or to the delta-v with
+        ``single_thruster``. Any cost can be combined with either vehicle.
 
     Returns
     -------
@@ -186,7 +190,7 @@ def moonset_problem(
     return Problem(
         model=AccelerationControl(cr3bp),
         x0=orbit.x0,
-        cost=Cost.DELTA_V if single_thruster else Cost.L1_CONTROL,
+        cost=cost or (Cost.DELTA_V if single_thruster else Cost.L1_CONTROL),
         control_lower=-a_max * np.ones(3),
         control_upper=a_max * np.ones(3),
         control_norm_max=a_max if single_thruster else None,
