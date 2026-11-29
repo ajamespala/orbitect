@@ -4,9 +4,9 @@ An open-source Python toolkit for designing, optimizing and verifying spacecraft
 trajectories anywhere inside the Moon's orbit: LEO, GEO and cislunar space, with
 three-body dynamics at the core. The name is a placeholder.
 
-**Status:** Phase 1, core dynamics. The CR3BP model, propagator, orbit catalog and
-differential corrector are in place and validated against JPL; two-body tools and
-optimization come next. Nothing here is ready for
+**Status:** Phase 1, core dynamics, is complete: the CR3BP model, propagator, orbit
+catalog and corrector are validated against JPL, and the two-body tools against
+published cases. The optimal control engine comes next. Nothing here is ready for
 use yet.
 
 ## What's here
@@ -20,6 +20,8 @@ use yet.
 - `orbitect.orbits.catalog`: named starting orbits (Gateway's NRHO, a distant retrograde orbit, halos and more), each validated against JPL's Three-Body Periodic Orbits catalog.
 - `orbitect.orbits.jpl`: download any orbit family from JPL's catalog and pick a member by period, Jacobi constant or stability.
 - `orbitect.orbits.correct`: differential corrector that turns an approximate state into a periodic orbit.
+- `orbitect.models.two_body`: two-body and J2 models for Earth orbits, on the same model interface.
+- `orbitect.orbits.elements` and `orbitect.orbits.kepler`: orbital elements, analytic Kepler propagation and a Lambert solver.
 - `orbitect.verify.propagation`: reversibility, conserved-quantity drift, periodicity and stability checks.
 
 ```python

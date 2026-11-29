@@ -54,7 +54,7 @@ Set the conventions everything else inherits.
 
 - [ ] Docs site builds and publishes
 
-### Phase 1 · Core dynamics and validation (~25 h, next)
+### Phase 1 · Core dynamics and validation (~25 h, done)
 
 A trustworthy propagator and orbit library, validated against JPL's catalog.
 
@@ -72,11 +72,11 @@ A trustworthy propagator and orbit library, validated against JPL's catalog.
 
 - [x] Corrector recovers each symmetric orbit from 7-digit seeds in 2 to 3 iterations
 
-- [ ] Two-body and J2 models pass energy and angular-momentum checks
+- [x] Two-body and J2 models pass energy and angular-momentum checks
 
-- [ ] Lambert solver matches a published test case
+- [x] Lambert solver matches a published test case
 
-### Phase 2 · Optimal control engine and MOONSET re-solve (~40 h)
+### Phase 2 · Optimal control engine and MOONSET re-solve (~40 h, next)
 
 One way to pose a problem, several ways to solve it, and a report that says whether to trust the answer.
 
