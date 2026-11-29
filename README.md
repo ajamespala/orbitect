@@ -4,17 +4,36 @@ An open-source Python toolkit for designing, optimizing and verifying spacecraft
 trajectories anywhere inside the Moon's orbit: LEO, GEO and cislunar space, with
 three-body dynamics at the core. The name is a placeholder.
 
-**Status:** The Phase 2 optimal control engine is complete; its visual front end is
-under way. Direct collocation on CasADi and IPOPT reproduces the MOONSET disposal
-benchmark (264.6 m/s against the published 264.7 m/s) and its corridor-closing
-variant to 0.4 percent, and both pass an independent re-propagation check. Phase 3
-has begun: every solve now returns its costates, and an automatic Pontryagin report
-checks the answer against the conditions for a local optimum and prices each limit
-in the problem (the MOONSET keepout sphere costs 0.7 m/s per 100 km of radius). Beyond
-the published cases, the engine solves for a single steerable engine, a free point
-of departure and a choice of costs, and a burn scan finds disposals from the same
-orbit for under 1 m/s when given time. Phase 1, core dynamics, is complete and
-validated against JPL. Nothing here is ready for use yet.
+**Status:** The Phase 2 optimal control engine is complete, and a first 3D viewer
+sits on top of it. Direct collocation on CasADi and IPOPT reproduces the MOONSET
+disposal benchmark (264.6 m/s against the published 264.7 m/s) and its
+corridor-closing variant to 0.4 percent, and both pass an independent
+re-propagation check. Phase 3 has begun: every solve now returns its costates, and
+an automatic Pontryagin report checks the answer against the conditions for a local
+optimum and prices each limit in the problem (the MOONSET keepout sphere costs
+0.7 m/s per 100 km of radius). Beyond the published cases, the engine solves for a
+single steerable engine, a free point of departure and a choice of costs, and a
+burn scan finds disposals from the same orbit for under 1 m/s when given time.
+Phase 1, core dynamics, is complete and validated against JPL. Nothing here is
+ready for use yet.
+
+![The viewer after solving the MOONSET disposal](docs/images/viewer.png)
+
+## Try the viewer
+
+The [demo](https://ajamespala.github.io/orbitect/app/) runs in a browser with
+answers computed ahead of time. For live solves and your own settings:
+
+```sh
+pip install -e ".[web]"
+orbitect-web
+```
+
+Open <http://127.0.0.1:8000>, choose a start orbit and a destination, and press
+Find trajectory. You get delta-v in m/s, propellant in kg, flight time in days and
+a pass or fail badge backed by an independent re-propagation and by Pontryagin's
+conditions for a local optimum, with the price of every limit. Details are in
+[docs/viewer.md](docs/viewer.md).
 
 ## What's here
 
@@ -40,6 +59,8 @@ validated against JPL. Nothing here is ready for use yet.
 - `orbitect.verify.benchmarks`: the MOONSET disposal problem and its published results.
 - `orbitect.orbits.elements` and `orbitect.orbits.kepler`: orbital elements, analytic Kepler propagation and a Lambert solver.
 - `orbitect.verify.propagation`: reversibility, conserved-quantity drift, periodicity and stability checks.
+- `orbitect.apps.missions`: a start orbit, a destination and a vehicle in plain terms, solved and checked in one call.
+- `orbitect.apps.web`: the 3D viewer and the small web API behind it, started with `orbitect-web`, and an exporter that writes the viewer as a static demo with precomputed answers.
 
 ```python
 from orbitect.core.frames import Frame, State
@@ -58,10 +79,13 @@ s.to_frame(Frame.INERTIAL)
 Requires Python 3.12 or newer.
 
 ```sh
-pip install -e ".[dev,docs]"
+pip install -e ".[dev,docs,web]"
 pytest
 ruff check . && ruff format --check . && mypy
 sphinx-build -W -b html docs docs/_build/html
+npm test                    # the viewer's JavaScript, needs Node 20 or newer
+node tests/web/e2e.mjs      # the viewer in a real browser, needs Playwright
+node tests/web/e2e_demo.mjs # the static demo in a real browser
 ```
 
 Documentation: <https://ajamespala.github.io/orbitect/>

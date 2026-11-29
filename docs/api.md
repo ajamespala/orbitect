@@ -145,3 +145,30 @@
 ```{eval-rst}
 .. automodule:: orbitect.verify.benchmarks
 ```
+
+## Missions
+
+```{eval-rst}
+.. automodule:: orbitect.apps.missions
+```
+
+## JSON documents
+
+```{eval-rst}
+.. automodule:: orbitect.apps.documents
+```
+
+## Solve queue
+
+The web server itself, `orbitect.apps.web.server`, needs the `web` extra; its
+endpoints are described on the [viewer page](viewer.md).
+
+```{eval-rst}
+.. automodule:: orbitect.apps.web.jobs
+```
+
+## Static demo
+
+```{eval-rst}
+.. automodule:: orbitect.apps.web.demo
+```

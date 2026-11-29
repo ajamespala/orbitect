@@ -8,7 +8,7 @@ import pytest
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import AccelerationControl
-from orbitect.optimize.collocation import Guess, Solution, solve_on_mesh
+from orbitect.optimize.collocation import TIMED_OUT, Guess, Solution, solve_on_mesh
 from orbitect.optimize.problem import Constraint, Cost, Problem
 from orbitect.optimize.refine import (
     inspect_intervals,
@@ -233,6 +233,48 @@ def test_solve_retries_a_failed_warm_start_from_a_cold_start(
     # First solve cold, then each refinement tried warm and retried cold.
     assert calls[0] is False and calls[1:3] == [True, False]
     assert calls[1::2] == [True] * (len(calls) // 2)
+
+
+def test_time_limit_stops_a_fixed_mesh_solve() -> None:
+    p = rest_to_rest(Cost.L1_CONTROL, (3.0, 3.0))
+    guess = Guess(*rest_to_rest_guess(3.0))
+    # Far too short for even one iteration.
+    stopped = solve_on_mesh(p, guess, mesh=400, max_seconds=1e-6)
+    assert not stopped.success and stopped.status == TIMED_OUT
+    # With time to spare the same call converges, and no limit is the default.
+    assert solve_on_mesh(p, guess, mesh=400, max_seconds=60.0).success
+    for bad in (0.0, -1.0):
+        with pytest.raises(ValueError, match="max_seconds must be positive"):
+            solve_on_mesh(p, guess, mesh=10, max_seconds=bad)
+
+
+def test_time_limit_covers_the_refinements(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Let the first solve finish, then run the clock out before the refinement:
+    # the answer so far is on a mesh that still needed refining, so it is not
+    # returned as a success.
+    from orbitect.optimize import refine
+
+    clock = {"now": 0.0}
+    limits: list[float | None] = []
+
+    def timed(*args: object, max_seconds: float | None = None, **kwargs: object) -> Solution:
+        limits.append(max_seconds)
+        result = solve_on_mesh(*args, **kwargs)  # type: ignore[arg-type]
+        clock["now"] += 7.0
+        return result
+
+    monkeypatch.setattr(refine, "solve_on_mesh", timed)
+    monkeypatch.setattr(refine.time, "monotonic", lambda: clock["now"])
+    p = rest_to_rest(Cost.L1_CONTROL, (3.0, 3.0))
+    guess = Guess(*rest_to_rest_guess(3.0))
+    sol = solve(p, guess, mesh=30, max_seconds=10.0)
+    assert not sol.success and sol.status == TIMED_OUT
+    # Each solve was handed what was left of the limit: 10 s, then 3 s, then none.
+    assert limits == [10.0, 3.0]
+    # Without a limit nothing is passed down and the solve finishes.
+    limits.clear()
+    assert solve(p, guess, mesh=30).success
+    assert set(limits) == {None}
 
 
 def test_solve_returns_a_failed_solve_without_refining() -> None:

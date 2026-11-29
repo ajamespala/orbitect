@@ -25,12 +25,14 @@ so a violation :math:`v` calls for :math:`\lceil (v / \text{tol})^{1/2} \rceil`.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
+from dataclasses import replace
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from orbitect.optimize.collocation import Guess, Solution, solve_on_mesh
+from orbitect.optimize.collocation import TIMED_OUT, Guess, Solution, solve_on_mesh
 from orbitect.optimize.problem import Problem
 from orbitect.propagate.controlled import propagate_control
 from orbitect.propagate.propagator import DEFAULT_ATOL, DEFAULT_RTOL
@@ -192,6 +194,7 @@ def solve(
     max_refinements: int = 10,
     tol: float = 1e-8,
     max_iter: int = 3000,
+    max_seconds: float | None = None,
     verbose: bool = False,
     callback: Callable[[Solution, float], None] | None = None,
 ) -> Solution:
@@ -216,6 +219,10 @@ def solve(
         Most refinement passes after the first solve.
     tol, max_iter, verbose
         IPOPT settings; see :func:`orbitect.optimize.collocation.solve_on_mesh`.
+    max_seconds : float, optional
+        Wall-clock limit on the whole solve, refinements included, in seconds. If
+        it runs out before the mesh is accurate, the result has ``success`` False
+        and the status ``"Maximum_WallTime_Exceeded"``. No limit by default.
     callback : callable, optional
         Called after each successful solve with the solution and its largest
         interval error.
@@ -227,7 +234,18 @@ def solve(
         previous solution, and retried once from a cold start if that fails. If a
         solve still fails it is returned at once with ``success`` False.
     """
-    solution = solve_on_mesh(problem, guess, mesh, tol=tol, max_iter=max_iter, verbose=verbose)
+    started = time.monotonic()
+
+    def left() -> float | None:
+        """Seconds left of the limit, or None if there is none."""
+        return None if max_seconds is None else max_seconds - (time.monotonic() - started)
+
+    def out_of_time(latest: Solution) -> Solution:
+        return replace(latest, success=False, status=TIMED_OUT)
+
+    solution = solve_on_mesh(
+        problem, guess, mesh, tol=tol, max_iter=max_iter, max_seconds=left(), verbose=verbose
+    )
     for remaining in range(max_refinements, -1, -1):
         if not solution.success:
             return solution
@@ -247,15 +265,20 @@ def solve(
         previous = solution.as_guess()
         for warm_start in (True, False):
             # A warm start can stall where a cold start from the same point does not.
+            seconds = left()
+            if seconds is not None and seconds <= 0.0:
+                # The mesh still needed refining, so the answer so far is not one.
+                return out_of_time(solution)
             solution = solve_on_mesh(
                 problem,
                 previous,
                 refined,
                 tol=tol,
                 max_iter=max_iter,
+                max_seconds=seconds,
                 verbose=verbose,
                 warm_start=warm_start,
             )
-            if solution.success:
+            if solution.success or solution.status == TIMED_OUT:
                 break
     raise AssertionError("unreachable")  # pragma: no cover

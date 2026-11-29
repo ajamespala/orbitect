@@ -37,7 +37,7 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 
 0. **Foundations (~6 h, done):** repo, CI, docs site, unit and frame conventions.
 1. **Core dynamics and validation (~25 h, done):** CR3BP, two-body, J2, propagator with STM, JPL catalog, differential corrector, Lambert.
-2. **Optimal control engine (~40 h, engine done, front end in progress):** problem spec, shooting, burn scan, direct collocation on CasADi/IPOPT, feasibility reports, MOONSET re-solve within 5 percent; first visual front end.
+2. **Optimal control engine (~40 h, done):** problem spec, shooting, burn scan, direct collocation on CasADi/IPOPT, feasibility reports, MOONSET re-solve within 5 percent; first visual front end.
 3. **Pontryagin checks and pseudospectral (~60 h):** costates from multipliers, automatic Pontryagin report, LGL/Radau/Birkhoff, indirect with homotopy, thrust and mass.
 4. **Orbit families and structures (~60 h):** continuation, bifurcations, invariant manifolds, Poincaré maps, heteroclinic connections, Hill regions.
 5. **Higher fidelity (~70 h):** bicircular four-body, SPICE ephemeris n-body, lunar gravity, SRP, time scales including lunar time, GMAT cross-check.
@@ -67,6 +67,7 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 - Public repo; docs (Sphinx with MyST Markdown and Furo) publish to GitHub Pages from main.
 - GMAT is called through its Python interface as an optional engine and cross-check, never forked.
 - Front end: a three.js viewer with a small Python backend that runs solves, built in its own thread of work.
+- Viewer hosting: a static demo with precomputed answers on GitHub Pages for now; a hosted solver that runs live solves comes in a later phase.
 - `orbitect` is a placeholder name until the final one is chosen.
 
 ## Open decisions
@@ -75,9 +76,9 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 
 ## Status
 
-As of Nov 29, 2026. Phases 0 and 1 are done. The Phase 2 engine is done and all
-three of its gates are closed; the visual front end is being built separately.
-Phase 3 has started, and its Pontryagin gate is closed.
+As of Nov 29, 2026. Phases 0, 1 and 2 are done: the Phase 2 engine with all three
+of its gates closed, and the first visual front end. Phase 3 has started, and its
+Pontryagin gate is closed.
 
 Phase 3:
 
@@ -99,10 +100,9 @@ Phase 2:
 - MOONSET Part 2 re-solved: 282.7 m/s against the thesis's 283.7 m/s (0.4 percent), with the final Jacobi constant met on the flown trajectory. The cost depends on the allowed flight time, because the corridor-closing burn gets cheaper the later it happens; the benchmark uses a 45 to 51 day window, which selects the thesis's solution.
 - Beyond the thesis, with flights capped at 50 days: freeing the start cuts the thesis problem from 264.6 to 156.9 m/s; one engine at the thesis solution's peak thrust needs 229.0 m/s from apolune; a single 1 N engine finds no trajectory from apolune but needs 135.9 m/s from a free start.
 - Without the keepout sphere and with months allowed, the burn scan finds disposals for 0.5 m/s. The published no-keepout answer of 229.2 m/s is a local optimum.
+- First visual front end: a 3D Earth-Moon viewer in the browser (three.js) over a small web API (FastAPI) that runs the solves. Pick a start orbit and a destination and get delta-v in m/s, propellant in kg, flight time in days and a pass or fail badge. Two destinations so far, both from MOONSET and posed from any shipped orbit: leave the Earth-Moon system, and leave with the L2 corridor sealed. Seven of the nine shipped orbits solve. Live solves run locally; a static demo with precomputed answers is published with the docs. Each result shows two reports, the feasibility report and the Pontryagin report, and what each limit costs. Details are on the [viewer page](viewer.md).
 
-Known limits: every solve is local; seeds for long, low-energy flights do not yet converge in the optimizer (parked as an open problem in the roadmap, to revisit as later phases add methods); single-engine solves are the slowest and least robust; the model has no Sun.
-
-Still open in Phase 2: the first visual front end.
+Known limits: every solve is local; seeds for long, low-energy flights do not yet converge in the optimizer (parked as an open problem in the roadmap, to revisit as later phases add methods); single-engine solves are the slowest and least robust, so the viewer does not offer them yet; the model has no Sun.
 
 Phase 1:
 
@@ -114,4 +114,4 @@ Phase 1:
 - Two-body and J2 models conserve energy and angular momentum to 1e-12, and J2 nodal drift matches first-order theory.
 - Orbital elements, Kepler propagation and the Lambert solver match published textbook cases.
 
-Next in Phase 3: pseudospectral transcriptions (Legendre-Gauss-Lobatto and Radau, then Birkhoff) with their own costate maps feeding the same report, and thrust with mass. The first visual front end continues separately.
+Next in Phase 3: pseudospectral transcriptions (Legendre-Gauss-Lobatto and Radau, then Birkhoff) with their own costate maps feeding the same report, and thrust with mass.
