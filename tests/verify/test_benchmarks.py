@@ -1,4 +1,4 @@
-"""MOONSET re-solved with open solvers: the Phase 2 gates."""
+"""MOONSET re-solved with open solvers: the Phase 2 gates and the Phase 3 optimality gate."""
 
 import math
 
@@ -13,10 +13,12 @@ from orbitect.optimize import Cost, Solution, burn_coast_guess, coast_guess, sol
 from orbitect.orbits.catalog import load_orbit
 from orbitect.verify.benchmarks import MOONSET_PART1, MOONSET_PART2, moonset_problem
 from orbitect.verify.feasibility import FeasibilityReport, feasibility_report
+from orbitect.verify.pontryagin import PontryaginReport, pontryagin_report
 
 from tolerances import THESIS_5SIG_RTOL
 
 DAY = float(units.days_to_nd(1.0))
+MS = 1e3 * float(units.velocity_to_kms(1.0))
 
 
 @pytest.fixture(scope="module")
@@ -144,6 +146,102 @@ def test_propellant_matches_the_thesis(solution: Solution) -> None:
     )
 
 
+# --- Phase 3 gate: Part 1 meets Pontryagin's conditions ----------------------------
+
+
+@pytest.fixture(scope="module")
+def optimality(solution: Solution) -> PontryaginReport:
+    return pontryagin_report(solution)
+
+
+def test_gate_every_pontryagin_check_passes_on_part1(
+    solution: Solution, optimality: PontryaginReport
+) -> None:
+    assert optimality.passed, str(optimality)
+    assert [check.name for check in optimality.checks] == [
+        "Costate equation: largest mismatch over an interval",
+        "Hamiltonian: drift over the flight",
+        "Hamiltonian: distance from the price of flight time",
+        "Thrust law: largest gap to the best allowed control",
+        "Transversality: costate at the end",
+        "Complementarity: largest price times distance from its limit",
+    ]
+    # Each row with room to spare: the costates follow the CR3BP's costate
+    # equation to a few parts in a hundred million per interval, and the control
+    # is the Hamiltonian's minimizer to one part in a million.
+    assert optimality["Costate equation"].value < 1e-7
+    assert optimality["Thrust law"].value < 1e-5
+    # The Hamiltonian steps at each thrust switch by an amount set by the width of
+    # the mesh interval the switch takes; this is the largest of the rows.
+    assert optimality["Hamiltonian: drift"].value < 5e-3
+    # The final time is free and inside its limits, so the Hamiltonian should
+    # equal minus the small price on flight time.
+    assert optimality.hamiltonian_expected == pytest.approx(
+        -solution.problem.time_tiebreak, abs=1e-8
+    )
+
+
+def test_part1_thrust_follows_its_switching_functions(
+    solution: Solution, optimality: PontryaginReport
+) -> None:
+    # Per-axis fuel cost: an axis burns only while its switching function is
+    # outside -1 to 1, against its sign. x burns positive, z negative, y never.
+    a_max = solution.problem.control_upper[0]
+    q = optimality.switching
+    on = np.abs(solution.u) > 0.5 * a_max
+    assert np.all(q[on[:, 0], 0] < -1.0) and np.all(q[on[:, 2], 2] > 1.0)
+    assert not on[:, 1].any() and np.abs(q[:, 1]).max() < 0.6
+    off = np.abs(solution.u) < 1e-3 * a_max
+    assert np.abs(q[off]).max() < 1.0
+    # The primer vector starts well above the threshold: the burn is not marginal.
+    assert q[0, 0] == pytest.approx(-3.23, abs=0.02)
+    assert q[0, 2] == pytest.approx(2.41, abs=0.02)
+
+
+def test_part1_prices(optimality: PontryaginReport) -> None:
+    # The trajectory grazes the keepout sphere once, near day 4.3, and that graze
+    # is what the keepout costs: 0.7 m/s per 100 km of radius.
+    keepout = optimality.price("Lunar keepout")
+    assert keepout.active == "day 4.30"
+    assert keepout.unit == "m/s per km"
+    assert keepout.value == pytest.approx(0.00699, rel=0.02)
+    # It never comes near the Earth, so that limit is free.
+    earth = optimality.price("Earth surface")
+    assert (earth.active, earth.value) == ("no", 0.0)
+    # Asking for a greater final distance costs almost nothing: 9 m/s per million km.
+    final = optimality.price("Final distance")
+    assert final.active == "at the end"
+    assert final.value == pytest.approx(9.0e-6, rel=0.02)
+    # Thrust is what the answer is short of. Both burning axes are on their limits.
+    x, y, z = (optimality.price(f"Thrust limit, {axis} axis") for axis in "xyz")
+    assert x.active == "days 0.00 to 2.44" and z.active == "days 0.00 to 1.42"
+    assert x.value == pytest.approx(232.0, rel=0.02)
+    assert z.value == pytest.approx(78.0, rel=0.02)
+    assert (y.active, y.value) == ("no", 0.0)
+    # A velocity error at the start costs four times its size; the flight time is
+    # free and inside its limits.
+    assert optimality.price("Start velocity").value == pytest.approx(4.04, rel=0.02)
+    assert optimality.price("Start position").value == pytest.approx(0.0213, rel=0.02)
+    assert optimality.price("Shortest flight").value == 0.0
+    assert optimality.price("Longest flight").value == 0.0
+
+
+def test_part1_keepout_price_predicts_the_re_solved_cost(
+    solution: Solution, optimality: PontryaginReport
+) -> None:
+    # Solve again with the keepout sphere 100 km smaller and 100 km larger. The
+    # change in what the solver minimized (the cost plus the small price on flight
+    # time) per km is the keepout's price.
+    def minimized(keepout_km: float) -> float:
+        again = solve(moonset_problem(keepout_km=keepout_km), solution.as_guess())
+        assert again.success, again.status
+        price_on_time = again.problem.time_tiebreak * (again.t[-1] - again.t[0])
+        return float((again.cost + price_on_time) * MS)
+
+    slope = (minimized(62112.0 + 100.0) - minimized(62112.0 - 100.0)) / 200.0
+    assert optimality.price("Lunar keepout").value == pytest.approx(slope, rel=0.01)
+
+
 # --- Part 2: close the L2 corridor behind the spacecraft ---------------------------
 
 PART2_WINDOW_DAYS = (45.0, 51.0)
@@ -191,6 +289,21 @@ def test_gate_part2_flown_trajectory_closes_the_corridor(closed: Solution) -> No
     assert float(cr.jacobi_constant(report.x[-1])) > c_l2 + 0.99e-3
     assert report["Average position error"].value <= MOONSET_PART2.average_position_error_km
     assert report["Endpoint position error"].value <= MOONSET_PART2.endpoint_position_error_km
+
+
+def test_part2_meets_pontryagins_conditions_and_prices_the_corridor(closed: Solution) -> None:
+    report = pontryagin_report(closed)
+    assert report.passed, str(report)
+    # Closing the corridor is an end condition on the Jacobi constant, and it has
+    # a price per unit of that constant. The flight-time window does not bind.
+    jacobi = report.price("Final Jacobi constant")
+    assert (jacobi.active, jacobi.unit) == ("at the end", "m/s per unit")
+    assert jacobi.value > 0.0
+    assert report.price("Longest flight").value == 0.0
+    # The late burn is on +y, where that axis's switching function dips below -1.
+    days = np.asarray(units.time_to_days(closed.t))
+    late = (days > 46.0) & (closed.u[:, 1] > 0.5 * closed.problem.control_upper[1])
+    assert late.any() and np.all(report.switching[late, 1] < -1.0)
 
 
 def test_part2_adds_one_late_burn_to_part1(solution: Solution, closed: Solution) -> None:
@@ -283,6 +396,36 @@ def test_a_free_start_leaves_early_and_costs_much_less(
     assert free_start.problem.path[0].margin(start) == pytest.approx(0.0, abs=0.5)  # km
     from_moon = start[:3] - np.array([1.0 - EARTH_MOON.mu, 0.0, 0.0])
     assert from_moon @ start[3:] > 0.0
+
+
+def test_a_free_start_is_priced_by_the_edge_of_its_window(free_start: Solution) -> None:
+    # Leaving earlier still would be cheaper: the window's early edge, where the
+    # halo crosses the keepout sphere, is what stops it. The report prices it.
+    report = pontryagin_report(free_start)
+    assert report.passed, str(report)
+    assert report["Transversality: point of departure"].passed
+    early = report.price("Earliest departure")
+    assert early.active == "yes" and early.unit == "m/s per day"
+    assert early.value > 10.0
+    assert report.price("Latest departure").value == 0.0
+
+
+def test_one_engine_from_a_free_start_meets_pontryagins_conditions(one_engine: Solution) -> None:
+    # Delta-v cost with a limit on the thrust's magnitude: the engine burns while
+    # the primer vector is longer than 1, and points along it.
+    report = pontryagin_report(one_engine)
+    assert report.passed, str(report)
+    size = np.linalg.norm(one_engine.u, axis=1)
+    a_max = one_engine.problem.control_norm_max
+    assert a_max is not None
+    burning = size > 0.5 * a_max
+    primer = -report.switching
+    assert np.all(np.linalg.norm(primer[burning], axis=1) > 1.0)
+    cosine = np.sum(primer[burning] * one_engine.u[burning], axis=1) / (
+        np.linalg.norm(primer[burning], axis=1) * size[burning]
+    )
+    np.testing.assert_allclose(cosine, 1.0, atol=1e-4)
+    assert report.price("Thrust limit, magnitude").value > 0.0
 
 
 def test_a_single_one_newton_engine_works_from_a_free_start(one_engine: Solution) -> None:

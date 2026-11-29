@@ -77,7 +77,17 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 ## Status
 
 As of Nov 29, 2026. Phases 0, 1 and 2 are done: the Phase 2 engine with all three
-of its gates closed, and the first visual front end. Phase 3 is starting.
+of its gates closed, and the first visual front end. Phase 3 has started, and its
+Pontryagin gate is closed.
+
+Phase 3:
+
+- Costates from IPOPT's multipliers. The costate at a mesh node is the gradient of the solved program's Lagrangian beyond that node with respect to the node's state, computed by CasADi from the program itself. It matches closed-form costates, and matches the change in the optimal cost when a problem is solved again from a nudged start.
+- Automatic Pontryagin report for any problem: the costate equation flown through the propagator with the model's own Jacobian, the Hamiltonian's constancy and value, the thrust law against the best allowed control, transversality and complementarity, each with a pass or fail. It covers every cost, per-axis and magnitude thrust limits, path and terminal constraints, a free flight time, a free point of departure and models that depend on time.
+- The price of every limit, in engineering units: what loosening it by one unit would save.
+- MOONSET Part 1 passes every check, and so do Part 2 and the one-engine and free-start variants. The keepout sphere costs 0.0070 m/s per km of radius, confirmed by solving again with the sphere 100 km smaller and larger. One percent more thrust would save 3.1 m/s. The switching functions cross their thresholds exactly where the thrust switches.
+
+Known limits of the report: the conditions are necessary, not sufficient; the Hamiltonian steps slightly at each thrust switch because thrust is linear between mesh nodes; and it needs dynamics that are linear in the control, which holds for thrust acceleration but will need extending for a model that carries mass.
 
 Phase 2:
 
@@ -90,7 +100,7 @@ Phase 2:
 - MOONSET Part 2 re-solved: 282.7 m/s against the thesis's 283.7 m/s (0.4 percent), with the final Jacobi constant met on the flown trajectory. The cost depends on the allowed flight time, because the corridor-closing burn gets cheaper the later it happens; the benchmark uses a 45 to 51 day window, which selects the thesis's solution.
 - Beyond the thesis, with flights capped at 50 days: freeing the start cuts the thesis problem from 264.6 to 156.9 m/s; one engine at the thesis solution's peak thrust needs 229.0 m/s from apolune; a single 1 N engine finds no trajectory from apolune but needs 135.9 m/s from a free start.
 - Without the keepout sphere and with months allowed, the burn scan finds disposals for 0.5 m/s. The published no-keepout answer of 229.2 m/s is a local optimum.
-- First visual front end: a 3D Earth-Moon viewer in the browser (three.js) over a small web API (FastAPI) that runs the solves. Pick a start orbit and a destination and get delta-v in m/s, propellant in kg, flight time in days and a pass or fail badge from the feasibility report. Two destinations so far, both from MOONSET and posed from any shipped orbit: leave the Earth-Moon system, and leave with the L2 corridor sealed. Seven of the nine shipped orbits solve. Live solves run locally; a static demo with precomputed answers is published with the docs. Results carry a list of reports, so the Phase 3 optimality report slots in beside the feasibility report. Details are on the [viewer page](viewer.md).
+- First visual front end: a 3D Earth-Moon viewer in the browser (three.js) over a small web API (FastAPI) that runs the solves. Pick a start orbit and a destination and get delta-v in m/s, propellant in kg, flight time in days and a pass or fail badge. Two destinations so far, both from MOONSET and posed from any shipped orbit: leave the Earth-Moon system, and leave with the L2 corridor sealed. Seven of the nine shipped orbits solve. Live solves run locally; a static demo with precomputed answers is published with the docs. Each result shows two reports, the feasibility report and the Pontryagin report, and what each limit costs. Details are on the [viewer page](viewer.md).
 
 Known limits: every solve is local; seeds for long, low-energy flights do not yet converge in the optimizer (parked as an open problem in the roadmap, to revisit as later phases add methods); single-engine solves are the slowest and least robust, so the viewer does not offer them yet; the model has no Sun.
 
@@ -104,4 +114,4 @@ Phase 1:
 - Two-body and J2 models conserve energy and angular momentum to 1e-12, and J2 nodal drift matches first-order theory.
 - Orbital elements, Kepler propagation and the Lambert solver match published textbook cases.
 
-Next: Phase 3, costates and the Pontryagin report, shown in the viewer beside the feasibility report.
+Next in Phase 3: pseudospectral transcriptions (Legendre-Gauss-Lobatto and Radau, then Birkhoff) with their own costate maps feeding the same report, and thrust with mass.

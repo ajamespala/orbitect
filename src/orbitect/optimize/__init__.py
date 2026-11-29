@@ -8,6 +8,7 @@ The usual path is: build a :class:`Problem`, look for cheap trajectories with
 
 from orbitect.optimize.collocation import (
     TIMED_OUT,
+    Duals,
     Guess,
     Solution,
     SolverError,
@@ -30,6 +31,7 @@ __all__ = [
     "BurnScan",
     "Constraint",
     "Cost",
+    "Duals",
     "Guess",
     "GuessError",
     "Problem",

@@ -134,6 +134,12 @@
 .. automodule:: orbitect.verify.feasibility
 ```
 
+## Pontryagin report
+
+```{eval-rst}
+.. automodule:: orbitect.verify.pontryagin
+```
+
 ## Benchmarks
 
 ```{eval-rst}

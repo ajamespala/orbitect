@@ -33,8 +33,25 @@ a standard smooth form:
 A converged solve is a local optimum of the discretized problem. Whether it can be
 flown is a separate question, answered by :mod:`orbitect.verify.feasibility`.
 
-Reference: M. Kelly, "An Introduction to Trajectory Optimization: How to Do Your
-Own Direct Collocation", SIAM Review 59(4), 2017.
+Costates
+--------
+IPOPT returns a multiplier for every constraint and bound, and :class:`Duals` maps
+them back to the continuous problem. The costate :math:`\lambda(t)` is the
+gradient of the remaining optimal cost with respect to the state at time
+:math:`t`. For the discretized problem that gradient is exact: write the
+Lagrangian of the nonlinear program as a sum over intervals, and the costate at a
+node is the gradient with respect to that node's state of the part that belongs
+to the interval after it. Equally, it is minus the gradient of the part that
+belongs to the interval before it; the two differ only by the multiplier of a
+path constraint active at the node, which is the jump the theory predicts.
+CasADi computes both from the program that was solved, so no adjoint equation is
+written by hand. (To first order the multiplier of an interval's defect is minus
+the costate at its midpoint.)
+
+References: M. Kelly, "An Introduction to Trajectory Optimization: How to Do Your
+Own Direct Collocation", SIAM Review 59(4), 2017. W. Hager, "Runge-Kutta methods
+in optimal control and the transformed adjoint system", Numerische Mathematik
+87, 2000.
 """
 
 from __future__ import annotations
@@ -43,6 +60,7 @@ import itertools
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import casadi as ca
 import numpy as np
@@ -54,7 +72,16 @@ from orbitect.optimize.problem import Constraint, Cost, Problem
 from orbitect.optimize.symbolic import dynamics_function, split
 from orbitect.propagate.propagator import propagate
 
-__all__ = ["TIMED_OUT", "Guess", "Solution", "SolverError", "solve_on_mesh", "uniform_mesh"]
+__all__ = [
+    "TIMED_OUT",
+    "Duals",
+    "Guess",
+    "Solution",
+    "SolverError",
+    "minimize_over_controls",
+    "solve_on_mesh",
+    "uniform_mesh",
+]
 
 # 5-point Gauss-Legendre rule on [0, 1], for integrals along one mesh interval.
 _GL_NODES, _GL_WEIGHTS = np.polynomial.legendre.leggauss(5)
@@ -118,6 +145,74 @@ class Guess:
 
 
 @dataclass(frozen=True)
+class Duals:
+    r"""Costates and multipliers of a solution, in nondimensional units.
+
+    Everything here is a sensitivity of the quantity the solver minimized: the
+    problem's cost plus, for the fuel costs, the small price on flight time
+    (:attr:`Problem.time_tiebreak <orbitect.optimize.problem.Problem>`).
+
+    The costate :math:`\lambda(t)` is the gradient of the remaining optimal cost
+    with respect to the state at time :math:`t`. With the Hamiltonian
+    :math:`H = F + \lambda^T f` it obeys :math:`\dot\lambda = -\partial H /
+    \partial x`, and the optimal control minimizes :math:`H`.
+
+    A multiplier is positive where an upper bound is active and negative where a
+    lower bound is; its magnitude is what the minimized quantity would drop by per
+    unit that bound were loosened, at that one node. Summed over the nodes it is
+    the saving from loosening the bound for the whole flight.
+
+    Attributes
+    ----------
+    costate_before, costate_after : numpy.ndarray
+        Costate just before and just after each node, shape (N + 1, n). The two
+        differ only at a node where a path constraint is active, by that
+        constraint's multiplier times its gradient: the jump the theory predicts
+        where a trajectory touches a limit on its state.
+    path : tuple of numpy.ndarray
+        For each path constraint, its multipliers at the nodes, shape (N + 1,).
+    path_mid : tuple of numpy.ndarray
+        For each path constraint, its multipliers at the interval midpoints,
+        shape (N,).
+    terminal : numpy.ndarray
+        Multiplier of each terminal constraint, shape (number of constraints,).
+    control : numpy.ndarray
+        Multipliers of the bounds on each control component, shape (N + 1, m).
+    control_norm : numpy.ndarray or None
+        Multipliers of the limit on the control's magnitude, per unit of
+        magnitude, shape (N + 1,); never negative. None if there is no limit.
+    final_state : numpy.ndarray
+        Multipliers of a fixed final state, shape (n,); zero for free components.
+    flight_time : float
+        Multiplier of the limits on flight time.
+    departure : float
+        Multiplier of the limits of the departure window; zero without one.
+    """
+
+    costate_before: NDArray[np.float64]
+    costate_after: NDArray[np.float64]
+    path: tuple[NDArray[np.float64], ...]
+    path_mid: tuple[NDArray[np.float64], ...]
+    terminal: NDArray[np.float64]
+    control: NDArray[np.float64]
+    control_norm: NDArray[np.float64] | None
+    final_state: NDArray[np.float64]
+    flight_time: float
+    departure: float
+
+    @property
+    def costate(self) -> NDArray[np.float64]:
+        """Costate at every node, shape (N + 1, n): the middle of any jump there.
+
+        Along a stretch where the trajectory rides a path constraint, the solver's
+        multipliers act as a kick at every node, and the costate zigzags about
+        the smooth costate of the continuous problem. The middle of each jump is
+        the estimate of that smooth value.
+        """
+        return np.asarray(0.5 * (self.costate_before + self.costate_after))
+
+
+@dataclass(frozen=True)
 class Solution:
     """Result of a collocation solve, in the problem's nondimensional units.
 
@@ -145,6 +240,9 @@ class Solution:
         For a problem with a departure window: where on the unpowered path through
         the problem's ``x0`` the trajectory starts, in time units from ``x0``.
         Zero otherwise.
+    duals : Duals or None
+        Costates and constraint multipliers, mapped from the solver's own. They
+        are what :func:`orbitect.verify.pontryagin.pontryagin_report` checks.
     """
 
     problem: Problem
@@ -156,6 +254,7 @@ class Solution:
     status: str
     iterations: int
     departure_phase: float = 0.0
+    duals: Duals | None = None
 
     @property
     def tf(self) -> float:
@@ -336,9 +435,25 @@ class _Controls:
     initial: Callable[[NDArray[np.float64]], list[NDArray[np.float64]]]
     decode: Callable[[NDArray[np.float64]], NDArray[np.float64]]
     effort: ca.MX | None  # integrand of a cost that is linear in the unknowns
-    g: list[ca.MX]
-    lbg: list[NDArray[np.float64]]
-    ubg: list[NDArray[np.float64]]
+    # Constraints the representation needs, by name: (expression, lower, upper).
+    rows: dict[str, tuple[ca.MX, NDArray[np.float64], NDArray[np.float64]]]
+    # Maps the control at the nodes and the multipliers of `variables` and of
+    # `rows` to the multipliers of the problem's own limits: the component bounds,
+    # shape (N + 1, m), and the magnitude limit per unit of magnitude, shape
+    # (N + 1,), or None if the problem has none.
+    multipliers: Callable[
+        [NDArray[np.float64], NDArray[np.float64], dict[str, NDArray[np.float64]]],
+        tuple[NDArray[np.float64], NDArray[np.float64] | None],
+    ]
+
+
+def _norm_multipliers(
+    problem: Problem, rows: dict[str, NDArray[np.float64]]
+) -> NDArray[np.float64] | None:
+    """Multipliers of ``|u|^2 <= r^2`` restated per unit of ``|u|``: d(r^2)/dr = 2 r."""
+    if problem.control_norm_max is None:
+        return None
+    return np.asarray(2.0 * problem.control_norm_max * np.maximum(rows["norm"], 0.0))
 
 
 def _direct_controls(problem: Problem, N: int) -> _Controls:
@@ -353,9 +468,11 @@ def _direct_controls(problem: Problem, N: int) -> _Controls:
         initial=lambda u: [u.ravel()],
         decode=lambda values: values.reshape(N + 1, m),
         effort=None,
-        g=[],
-        lbg=[],
-        ubg=[],
+        rows={},
+        multipliers=lambda u, variables, rows: (
+            variables.reshape(N + 1, m),
+            _norm_multipliers(problem, rows),
+        ),
     )
 
 
@@ -370,6 +487,17 @@ def _split_controls(problem: Problem, N: int) -> _Controls:
         p, q = values.reshape(2, N + 1, m)
         return np.asarray(p - q)
 
+    def multipliers(
+        u: NDArray[np.float64],
+        variables: NDArray[np.float64],
+        rows: dict[str, NDArray[np.float64]],
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64] | None]:
+        # P at its upper bound is u at its upper bound; Q at its upper bound is u
+        # at its lower. Multipliers of P >= 0 and Q >= 0 belong to the split, not
+        # to the problem.
+        p, q = np.maximum(variables.reshape(2, N + 1, m), 0.0)
+        return np.asarray(p - q), _norm_multipliers(problem, rows)
+
     return _Controls(
         U=P - Q,
         variables=[ca.vec(P), ca.vec(Q)],
@@ -378,9 +506,8 @@ def _split_controls(problem: Problem, N: int) -> _Controls:
         initial=lambda u: [np.maximum(u, 0.0).ravel(), np.maximum(-u, 0.0).ravel()],
         decode=decode,
         effort=ca.sum1(P + Q),
-        g=[],
-        lbg=[],
-        ubg=[],
+        rows={},
+        multipliers=multipliers,
     )
 
 
@@ -393,14 +520,10 @@ def _throttle_controls(problem: Problem, N: int) -> _Controls:
     G = ca.MX.sym("G", 1, N + 1)
     D = ca.MX.sym("D", m, N + 1)
     U = D * ca.repmat(G, m, 1)
-    g = [ca.sum1(D * D).T]
-    lbg = [np.ones(N + 1)]
-    ubg = [np.ones(N + 1)]
+    rows = {"direction": (ca.sum1(D * D).T, np.ones(N + 1), np.ones(N + 1))}
     if np.any(lower > -limit) or np.any(upper < limit):
         # The component bounds cut into the ball of radius `limit`.
-        g.append(ca.vec(U))
-        lbg.append(np.tile(lower, N + 1))
-        ubg.append(np.tile(upper, N + 1))
+        rows["box"] = (ca.vec(U), np.tile(lower, N + 1), np.tile(upper, N + 1))
 
     def initial(u: NDArray[np.float64]) -> list[NDArray[np.float64]]:
         size = np.minimum(np.linalg.norm(u, axis=1), limit)
@@ -416,6 +539,25 @@ def _throttle_controls(problem: Problem, N: int) -> _Controls:
     def decode(values: NDArray[np.float64]) -> NDArray[np.float64]:
         return np.asarray(values[: N + 1, None] * values[N + 1 :].reshape(N + 1, m))
 
+    def multipliers(
+        u: NDArray[np.float64],
+        variables: NDArray[np.float64],
+        rows: dict[str, NDArray[np.float64]],
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64] | None]:
+        box = rows["box"].reshape(N + 1, m) if "box" in rows else np.zeros((N + 1, m))
+        throttle = np.maximum(variables[: N + 1], 0.0)
+        if problem.control_norm_max is not None and problem.control_norm_max <= corner:
+            # The throttle's upper bound is the problem's magnitude limit.
+            return box, throttle
+        # The throttle's upper bound is the far corner of the box, which the
+        # control reaches only with every component on a bound. It moves with
+        # each of those bounds in proportion to that component's share of the
+        # magnitude, so its multiplier belongs to them in the same shares.
+        size = np.linalg.norm(u, axis=1)
+        share = u / np.where(size > 0.0, size, 1.0)[:, None]
+        box = box + throttle[:, None] * share
+        return box, None if problem.control_norm_max is None else np.zeros(N + 1)
+
     return _Controls(
         U=U,
         variables=[ca.vec(G), ca.vec(D)],
@@ -427,9 +569,8 @@ def _throttle_controls(problem: Problem, N: int) -> _Controls:
         initial=initial,
         decode=decode,
         effort=G,
-        g=g,
-        lbg=lbg,
-        ubg=ubg,
+        rows=rows,
+        multipliers=multipliers,
     )
 
 
@@ -444,10 +585,101 @@ def _controls(problem: Problem, N: int) -> _Controls:
     else:
         controls = _direct_controls(problem, N)
     if problem.control_norm_max is not None:
-        controls.g.append(ca.sum1(controls.U * controls.U).T)
-        controls.lbg.append(np.zeros(N + 1))
-        controls.ubg.append(np.full(N + 1, problem.control_norm_max**2))
+        controls.rows["norm"] = (
+            ca.sum1(controls.U * controls.U).T,
+            np.zeros(N + 1),
+            np.full(N + 1, problem.control_norm_max**2),
+        )
     return controls
+
+
+def minimize_over_controls(
+    problem: Problem, q: ArrayLike, start: ArrayLike
+) -> NDArray[np.float64]:
+    r"""Minimize :math:`F(u) + q \cdot u` over a problem's allowed controls.
+
+    :math:`F` is the integrand of the problem's cost. The controls are represented
+    exactly as in the transcription, so the allowed set is the one the solver
+    used. The program is convex in the control, and IPOPT solves it once for each
+    row of ``q``.
+
+    Parameters
+    ----------
+    problem : Problem
+        Supplies the cost and the control limits.
+    q : array_like, shape (k, m)
+        One linear term per row, nondimensional.
+    start : array_like, shape (k, m)
+        Starting control for each row. For the delta-v cost it should be nonzero
+        wherever thrust might pay, because zero thrust has no direction to improve.
+
+    Returns
+    -------
+    numpy.ndarray, shape (k,)
+        The minimum for each row.
+    """
+    m = problem.model.control_dim
+    linear = np.asarray(q, dtype=np.float64).reshape(-1, m)
+    begin = np.asarray(start, dtype=np.float64).reshape(-1, m)
+    controls = _controls(problem, 0)
+    U = controls.U
+    if controls.effort is not None:
+        cost = controls.effort
+    elif problem.cost is Cost.CONTROL_ENERGY:
+        cost = 0.5 * ca.sumsqr(U)
+    else:
+        cost = ca.MX(1.0)
+    weight = ca.MX.sym("q", m)
+    rows = _Rows()
+    for name, (expression, low, high) in controls.rows.items():
+        rows.add(name, expression, low, high)
+    program: dict[str, Any] = {
+        "x": ca.vertcat(*controls.variables),
+        "p": weight,
+        "f": cost + ca.dot(weight, U),
+    }
+    bounds: dict[str, NDArray[np.float64]] = {
+        "lbx": np.concatenate(controls.lower),
+        "ubx": np.concatenate(controls.upper),
+    }
+    if rows.size:
+        program["g"] = ca.vertcat(*rows.expressions)
+        bounds |= {"lbg": np.concatenate(rows.lower), "ubg": np.concatenate(rows.upper)}
+    options: dict[str, Any] = {
+        "print_time": False,
+        "ipopt.print_level": 0,
+        "ipopt.sb": "yes",
+        "ipopt.tol": 1e-10,
+    }
+    try:
+        solver = ca.nlpsol("controls", "ipopt", program, options)
+        values = [
+            float(solver(x0=np.concatenate(controls.initial(u0[None, :])), p=row, **bounds)["f"])
+            for row, u0 in zip(linear, begin, strict=True)
+        ]
+    except RuntimeError as error:
+        raise SolverError(str(error)) from error
+    return np.array(values)
+
+
+class _Rows:
+    """The constraints of the nonlinear program, as named blocks of rows."""
+
+    def __init__(self) -> None:
+        self.expressions: list[ca.MX] = []
+        self.lower: list[NDArray[np.float64]] = []
+        self.upper: list[NDArray[np.float64]] = []
+        self.blocks: dict[str, slice] = {}
+        self.size = 0
+
+    def add(self, name: str, expression: ca.MX, lower: ArrayLike, upper: ArrayLike) -> None:
+        """Append a block ``lower <= expression <= upper``; bounds broadcast to its size."""
+        count = expression.numel()
+        self.expressions.append(ca.vec(expression))
+        self.lower.append(np.broadcast_to(np.asarray(lower, dtype=np.float64), count))
+        self.upper.append(np.broadcast_to(np.asarray(upper, dtype=np.float64), count))
+        self.blocks[name] = slice(self.size, self.size + count)
+        self.size += count
 
 
 def solve_on_mesh(
@@ -522,33 +754,28 @@ def solve_on_mesh(
     Fc = f.map(N)(0.5 * (t_nodes[:, :-1] + t_nodes[:, 1:]), Xc, Uc)
     defects = Xb - Xa - H / 6.0 * (Fa + 4.0 * Fc + Fb)
 
-    g = [ca.vec(defects), *controls.g]
-    lbg = [np.zeros(n * N), *controls.lbg]
-    ubg = [np.zeros(n * N), *controls.ubg]
+    rows = _Rows()
+    rows.add("defects", defects, 0.0, 0.0)
+    for name, (expression, low, high) in controls.rows.items():
+        rows.add(f"control {name}", expression, low, high)
 
     # --- Free point of departure ------------------------------------------------
     if window is not None:
-        g.append(X[:, 0] - _departure_table(problem)(phase))
-        lbg.append(np.zeros(n))
-        ubg.append(np.zeros(n))
+        rows.add("departure", X[:, 0] - _departure_table(problem)(phase), 0.0, 0.0)
 
     # --- Path and terminal constraints ------------------------------------------
     # Path constraints are imposed at every interval midpoint and at every node
     # after the first. A fixed start was checked when the problem was built; a
     # free one is constrained here like any other node.
-    for constraint in problem.path:
+    for index, constraint in enumerate(problem.path):
         fn = _constraint_function(constraint, n)
-        g += [fn.map(N)(Xb).T, fn.map(N)(Xc).T]
-        lbg.append(np.full(2 * N, constraint.lower))
-        ubg.append(np.full(2 * N, constraint.upper))
+        rows.add(f"path {index} nodes", fn.map(N)(Xb), constraint.lower, constraint.upper)
+        rows.add(f"path {index} midpoints", fn.map(N)(Xc), constraint.lower, constraint.upper)
         if window is not None:
-            g.append(fn(X[:, 0]))
-            lbg.append(np.array([constraint.lower]))
-            ubg.append(np.array([constraint.upper]))
-    for constraint in problem.terminal:
-        g.append(_constraint_function(constraint, n)(X[:, N]))
-        lbg.append(np.array([constraint.lower]))
-        ubg.append(np.array([constraint.upper]))
+            rows.add(f"path {index} start", fn(X[:, 0]), constraint.lower, constraint.upper)
+    for index, constraint in enumerate(problem.terminal):
+        fn = _constraint_function(constraint, n)
+        rows.add(f"terminal {index}", fn(X[:, N]), constraint.lower, constraint.upper)
 
     # --- Cost -------------------------------------------------------------------
     if controls.effort is not None:
@@ -628,17 +855,91 @@ def solve_on_mesh(
             raise ValueError(f"max_seconds must be positive, got {max_seconds!r}")
         options["ipopt.max_wall_time"] = float(max_seconds)
     try:
-        nlp = {"x": w, "f": objective, "g": ca.vertcat(*g)}
+        constraints = ca.vertcat(*rows.expressions)
+        nlp = {"x": w, "f": objective, "g": constraints}
         solver = ca.nlpsol("collocation", "ipopt", nlp, options)
-        result = solver(x0=w0, lbx=lbw, ubx=ubw, lbg=np.concatenate(lbg), ubg=np.concatenate(ubg))
+        result = solver(
+            x0=w0,
+            lbx=lbw,
+            ubx=ubw,
+            lbg=np.concatenate(rows.lower),
+            ubg=np.concatenate(rows.upper),
+        )
+        stats = solver.stats()
+        values = np.array(result["x"]).ravel()
+        lam_w = np.array(result["lam_x"]).ravel()
+        lam_g = np.array(result["lam_g"]).ravel()
+        tail = 1 if window is None else 2
+
+        # --- Costates; see the module docstring ---------------------------------
+        # Every node's state sits between a past and a future part of the
+        # Lagrangian. The future of node k is interval k: its defects and its
+        # midpoint path constraints. Beyond the last node the future is the
+        # terminal constraints; before the first node the past is the departure
+        # condition. Neighboring parts alternate in parity, so the gradient of
+        # the even parts alone holds one side of every node, and the gradient of
+        # the odd parts the other. Two transposed-Jacobian products give both.
+        owner = np.full(rows.size, -2)
+        owner[rows.blocks["defects"]] = np.repeat(np.arange(N), n)
+        for index in range(len(problem.path)):
+            owner[rows.blocks[f"path {index} midpoints"]] = np.arange(N)
+        for index in range(len(problem.terminal)):
+            owner[rows.blocks[f"terminal {index}"]] = N
+        if window is not None:
+            owner[rows.blocks["departure"]] = -1
+        weights = ca.MX.sym("weights", rows.size)
+        pullback = ca.Function(
+            "pullback", [w, weights], [ca.jtimes(constraints, w, weights, True)]
+        )
+        sides = []
+        for parity in (0, 1):
+            masked = np.where((owner > -2) & (owner % 2 == parity), lam_g, 0.0)
+            gradient = np.array(pullback(values, masked)).ravel()
+            sides.append(gradient[: n * (N + 1)].reshape(N + 1, n))
+        even = (np.arange(N + 1) % 2 == 0)[:, None]
+        costate_after = np.where(even, sides[0], sides[1])
+        costate_before = -np.where(even, sides[1], sides[0])
+        # A fixed start or end adds its own multipliers on that side.
+        costate_before[0] -= lam_w[:n]
+        costate_after[N] += lam_w[n * N : n * (N + 1)]
     except RuntimeError as error:
         raise SolverError(str(error)) from error
-    stats = solver.stats()
 
-    values = np.array(result["x"]).ravel()
+    path_nodes = []
+    for index in range(len(problem.path)):
+        at_nodes = np.zeros(N + 1)
+        at_nodes[1:] = lam_g[rows.blocks[f"path {index} nodes"]]
+        if window is not None:
+            at_nodes[0] = lam_g[rows.blocks[f"path {index} start"]][0]
+        path_nodes.append(at_nodes)
+    final_state = np.zeros(n)
+    if problem.xf is not None:
+        fixed = ~np.isnan(problem.xf)
+        final_state[fixed] = lam_w[n * N : n * (N + 1)][fixed]
     x_sol = values[: n * (N + 1)].reshape(N + 1, n)
-    tail = 1 if window is None else 2
     u_sol = controls.decode(values[n * (N + 1) : -tail])
+    control_multipliers, norm_multipliers = controls.multipliers(
+        u_sol,
+        lam_w[n * (N + 1) : -tail],
+        {name: lam_g[rows.blocks[f"control {name}"]] for name in controls.rows},
+    )
+    duals = Duals(
+        costate_before=costate_before,
+        costate_after=costate_after,
+        path=tuple(path_nodes),
+        path_mid=tuple(
+            lam_g[rows.blocks[f"path {index} midpoints"]] for index in range(len(problem.path))
+        ),
+        terminal=np.array(
+            [lam_g[rows.blocks[f"terminal {index}"]][0] for index in range(len(problem.terminal))]
+        ),
+        control=control_multipliers,
+        control_norm=norm_multipliers,
+        final_state=final_state,
+        flight_time=float(lam_w[-tail]),
+        departure=0.0 if window is None else float(lam_w[-1]),
+    )
+
     flight_time = float(values[-tail])
     start_phase = 0.0 if window is None else float(values[-1])
     cost = float(result["f"]) - tiebreak * flight_time
@@ -652,4 +953,5 @@ def solve_on_mesh(
         status=str(stats["return_status"]),
         iterations=int(stats["iter_count"]),
         departure_phase=start_phase,
+        duals=duals,
     )
