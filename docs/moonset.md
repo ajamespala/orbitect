@@ -88,6 +88,83 @@ the Earth-Moon distance) for integration error; the flown path dips 0.33 km insi
 a 62,112 km sphere between mesh nodes. The surfaces of the Earth and the Moon are
 off limits in every problem; here the keepout sphere already covers the Moon.
 
+## Is it optimal?
+
+Flyable is not the same as best. The Pontryagin report takes the solver's
+multipliers, turns them into costates (prices on the state), and checks them
+against the conditions an optimal trajectory must meet. The costate equation is
+flown through the propagator with the model's own Jacobian.
+
+```python
+from orbitect.verify.pontryagin import pontryagin_report
+
+optimality = pontryagin_report(solution)
+print(optimality)
+```
+
+```text
+Test                                                           Desired     Value  Status
+----------------------------------------------------------------------------------------
+Costate equation: largest mismatch over an interval           <= 1e-06  1.47e-08  pass
+Hamiltonian: drift over the flight                            <= 1e-02   0.00214  pass
+Hamiltonian: distance from the price of flight time           <= 1e-02  7.33e-05  pass
+Thrust law: largest gap to the best allowed control           <= 1e-02  4.04e-07  pass
+Transversality: costate at the end                            <= 1e-06  2.06e-15  pass
+Complementarity: largest price times distance from its limit  <= 1e-06  4.69e-08  pass
+----------------------------------------------------------------------------------------
+PASS: the trajectory meets Pontryagin's conditions for a local optimum
+
+What each limit costs: the saving per unit it is loosened
+Limit                           On the limit                      Price
+-----------------------------------------------------------------------
+Start position (fixed)          at the start         0.02128 m/s per km
+Start velocity (fixed)          at the start           4.04 m/s per m/s
+Lunar keepout                   day 4.30            0.006986 m/s per km
+Earth surface                   no                         0 m/s per km
+Final distance from barycenter  at the end         9.012e-06 m/s per km
+Thrust limit, x axis            days 0.00 to 2.44  232.2 m/s per mm/s^2
+Thrust limit, y axis            no                     0 m/s per mm/s^2
+Thrust limit, z axis            days 0.00 to 1.42  77.87 m/s per mm/s^2
+Shortest flight                 no                        0 m/s per day
+Longest flight                  no                        0 m/s per day
+```
+
+Every row passes. The largest is the Hamiltonian's drift: thrust that is linear
+between nodes cannot switch instantly, so the Hamiltonian steps slightly at each
+of the two thrust switches and at the keepout graze.
+
+![Switching function on each axis for the first eight days](images/moonset_switching.png)
+
+The switching functions show why the burn looks the way it does. With a per-axis
+cost, an axis fires only while its switching function is outside -1 to 1. The
+$x$ function starts at -3.2 and climbs through -1 on day 2.5, which is when the
+$+x$ thrust stops. The $z$ function starts at 2.4 and falls through 1 on day 1.4,
+which ends the $-z$ thrust. The $y$ function never leaves the band, so that
+thruster never fires. Nothing told the solver about these functions; they are
+computed afterward from its multipliers. The kink on day 4.3 is the keepout
+graze, where the theory says the position costate jumps.
+
+### What each limit costs
+
+The second table prices every limit: how much the minimized quantity would drop
+if that limit were loosened by one unit.
+
+- **The keepout sphere costs 0.7 m/s per 100 km of radius.** Solving again with
+  the sphere 100 km smaller and 100 km larger gives 0.00697 m/s per km, against
+  the report's 0.00699.
+- **Thrust is what the answer is short of.** One percent more thrust on every
+  axis would save 3.1 m/s. Solving again with 1 percent less and 1 percent more
+  gives 307 m/s per mm/s², against the 310 the table's three axes add up to.
+- **Distance is nearly free.** A final distance 1,000 km greater costs 0.009 m/s.
+  The spacecraft is leaving anyway.
+- **A velocity error at the start costs four times its size.** Being 1 m/s off in
+  the worst direction costs 4 m/s to make up.
+- **Limits that are not reached cost nothing**: the Earth's surface and the
+  flight-time limits.
+
+Prices are slopes at the solution. They are good for small changes and for
+ranking limits; for a large change, solve again.
+
 ## Part 2: closing the door behind it
 
 Part 1 leaves through the L2 corridor, and nothing stops the spacecraft from
@@ -119,7 +196,8 @@ around day 47, against the spacecraft's motion in the rotating frame.
 | Flown position error, endpoint | 234.1 km | 0.08 km | |
 
 Every row of the feasibility report passes, including the final Jacobi constant on
-the flown trajectory.
+the flown trajectory. Every row of the Pontryagin report passes too, as it does
+for each trajectory in the sections below.
 
 ### Why the flight-time window matters
 

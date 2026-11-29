@@ -96,13 +96,13 @@ One way to pose a problem, several ways to solve it, and a report that says whet
 
 - [x] Part 2 corridor-closing case re-solved (thesis: 283.7 m/s)
 
-### Phase 3 · Pontryagin checks, pseudospectral methods and mass (~60 h)
+### Phase 3 · Pontryagin checks, pseudospectral methods and mass (~60 h, in progress)
 
 The DIDO-like capability, open and checkable, plus real propulsion.
 
 - Costate estimates from solver multipliers (covector mapping); adjoint equations from the model's own Jacobian.
 
-- Automatic Pontryagin report: Hamiltonian value and evolution, minimization condition, switching functions, complementarity, transversality.
+- Automatic Pontryagin report: Hamiltonian value and evolution, minimization condition, switching functions, complementarity, transversality, and the price of every limit in the problem.
 
 - Transcriptions: Legendre–Gauss–Lobatto and Radau pseudospectral, then Birkhoff.
 
@@ -114,7 +114,7 @@ The DIDO-like capability, open and checkable, plus real propulsion.
 
 - [ ] Three transcriptions agree on MOONSET to within 1%
 
-- [ ] Every Pontryagin check rated Good on MOONSET Part 1
+- [x] Every Pontryagin check rated Good on MOONSET Part 1
 
 - [ ] Mass-changing MOONSET solved (DIDO would not converge on it in the thesis)
 

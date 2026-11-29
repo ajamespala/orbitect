@@ -7,7 +7,10 @@ three-body dynamics at the core. The name is a placeholder.
 **Status:** The Phase 2 optimal control engine is complete; its visual front end is
 under way. Direct collocation on CasADi and IPOPT reproduces the MOONSET disposal
 benchmark (264.6 m/s against the published 264.7 m/s) and its corridor-closing
-variant to 0.4 percent, and both pass an independent re-propagation check. Beyond
+variant to 0.4 percent, and both pass an independent re-propagation check. Phase 3
+has begun: every solve now returns its costates, and an automatic Pontryagin report
+checks the answer against the conditions for a local optimum and prices each limit
+in the problem (the MOONSET keepout sphere costs 0.7 m/s per 100 km of radius). Beyond
 the published cases, the engine solves for a single steerable engine, a free point
 of departure and a choice of costs, and a burn scan finds disposals from the same
 orbit for under 1 m/s when given time. Phase 1, core dynamics, is complete and
@@ -31,6 +34,7 @@ validated against JPL. Nothing here is ready for use yet.
 - `orbitect.optimize.collocation`: Hermite-Simpson direct collocation solved with IPOPT through CasADi.
 - `orbitect.optimize.refine`: mesh refinement that adds nodes until the solution matches the propagator, respects its constraints between nodes and resolves its thrust switches.
 - `orbitect.verify.feasibility`: flies a solution's control through the propagator and gives a pass or fail on every constraint and on the state error.
+- `orbitect.verify.pontryagin`: checks a solution against Pontryagin's conditions for a local optimum, from costates mapped out of the solver's multipliers, and gives the price of every limit: m/s per km of keepout, per day of flight time, per unit of thrust.
 - `orbitect.optimize.scan`: a burn scan that flies one short burn at many places, to find cheap trajectories, trade delta-v against flight time and seed the optimizer.
 - `orbitect.optimize.guess`: burn-then-coast shooting to find a starting guess.
 - `orbitect.verify.benchmarks`: the MOONSET disposal problem and its published results.
