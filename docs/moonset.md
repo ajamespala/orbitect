@@ -251,6 +251,45 @@ delta-v than the delta-v optimum. Minimizing time runs the engine at full thrust
 all the way. Propellant mass will join this list when the model carries the
 spacecraft's mass.
 
+## A far cheaper way out
+
+Every answer above leaves at once, fighting the Moon's pull, because the keepout
+sphere leaves no alternative: the halo itself passes inside the sphere on every
+revolution, so the spacecraft cannot stay on it.
+
+Without the sphere there is a different kind of answer. The halo is slightly
+unstable, and its Jacobi constant (3.051) is already below L2's (3.172), so the L2
+corridor is open before any burn. A small push grows over several revolutions
+until the spacecraft drifts out on its own. A [burn scan](guide.md) finds these:
+one burn along or against the velocity at 16 points around the orbit, then a coast
+of up to 150 days, staying off the Moon and the Earth.
+
+| Burn | Arrives at 1.5 million km |
+| --- | --- |
+| 0.5 m/s | day 94 |
+| 1 m/s | day 93 |
+| 2 m/s | day 79 |
+| 5 m/s | day 56 |
+| 10 m/s | day 55 |
+| 20 m/s | day 53 |
+| 50 m/s | day 42 |
+
+Of 224 candidates, 52 arrive, 39 hit the Moon and the rest are still inside after
+150 days. The 0.5 m/s burn lasts 8 minutes at the thesis vehicle's thrust and has
+been flown at the propagator's tightest tolerance.
+
+That trajectory obeys every rule of the thesis's no-keepout case, whose published
+answer is 229.2 m/s (cost 0.2426). Its cost is 0.0005, and it never comes within
+460 km of the Moon's surface. A flyable trajectory is an upper bound on the
+optimum, so the published answer is a local optimum of the direct-exit kind,
+nearly 500 times above what the problem allows.
+
+Three cautions. These burns are scanned, not optimized, and the optimizer does not
+yet converge when started from them. They rely on weeks of instability, so they
+need navigation to match: at each burn size only about a quarter of the points
+tried escape outward. And they reach 1.5 million km once; whether they stay away
+is a separate question.
+
 ## Notes on the thesis formulation
 
 - The thesis writes the keepout constraint as radius < squared distance (Eq. 3.5).
@@ -262,5 +301,9 @@ spacecraft's mass.
 - With a bound on each axis, two axes firing together give 1.41 times the
   single-axis acceleration. The published solution does this for its first 1.4
   days. The section above solves the one-engine problem.
-- Every result here is a local optimum. Whether cheaper disposals exist is a
-  question for the global search in a later phase.
+- Every optimized result here is a local optimum. The burn scan shows that far
+  cheaper disposals exist once the keepout sphere is removed and more time is
+  allowed.
+- The thesis reports that looser thrust limits gave higher costs (its Table 3.4).
+  A looser limit can only lower the true minimum, so those answers are local
+  optima as well.

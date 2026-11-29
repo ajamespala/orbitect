@@ -76,15 +76,15 @@ A trustworthy propagator and orbit library, validated against JPL's catalog.
 
 - [x] Lambert solver matches a published test case
 
-### Phase 2 · Optimal control engine and MOONSET re-solve (~40 h, in progress)
+### Phase 2 · Optimal control engine and MOONSET re-solve (~40 h, engine done, front end in progress)
 
 One way to pose a problem, several ways to solve it, and a report that says whether to trust the answer.
 
-- Problem spec: phases, dynamics, bounded controls, path constraints such as keepout spheres, boundary conditions, free final time.
+- Problem spec: dynamics, controls bounded per axis or in magnitude, path constraints such as keepout spheres, boundary conditions, free final time and a free point of departure. One phase for now. Every choice is a named setting with a default.
 
-- Costs: per-axis L1 (as in MOONSET), Δv, minimum time; mass-agnostic acceleration control.
+- Costs, chosen by the user: Δv, per-axis L1 (as in MOONSET), thrust energy, minimum time; mass-agnostic acceleration control.
 
-- Solvers: burn-then-coast shooting to find starting guesses; Hermite–Simpson direct collocation on CasADi and IPOPT, with nodes packed into the burn arcs.
+- Solvers: burn-then-coast shooting and a burn scan to find starting guesses and cheap trajectories; Hermite–Simpson direct collocation on CasADi and IPOPT, with nodes packed into the burn arcs.
 
 - Feasibility report: re-propagate the control, state errors, constraint margins, in the format of the thesis's Table 3.2.
 
