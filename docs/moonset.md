@@ -139,6 +139,75 @@ The thesis solution is the day 47 step. The benchmark selects it by asking for a
 flight of 45 to 51 days. Which step a mission should fly is a trade between
 propellant and how long the spacecraft stays under watch.
 
+The steps come from the per-axis cost, not from the physics. With one engine and
+the Euclidean delta-v (see the next section) they disappear: the closing burn goes
+at the very end of whatever flight time is allowed, pointing straight against the
+velocity, and its cost falls smoothly.
+
+| Flight ends by | Closing burn, one engine at 0.00141 m/s² |
+| --- | --- |
+| day 41 | 21.9 m/s |
+| day 44 | 20.8 m/s |
+| day 47 | 19.8 m/s |
+| day 50 | 19.1 m/s |
+| day 53 | 18.4 m/s |
+| day 56 | 17.8 m/s |
+| day 59 | 17.3 m/s |
+
+## Beyond the thesis: one engine and a free start
+
+Two choices in the published problem shape its answer more than they seem to.
+
+**How thrust is measured.** The thesis limits and charges thrust per axis. That
+describes a vehicle with a separate thruster on each axis. Pushed along one axis
+it gets 0.001 m/s², but with two axes firing it gets 1.41 times that, and the
+per-axis cost charges a diagonal push at 1.41 times its size. A vehicle with one
+engine that can point anywhere is different: its limit is on the magnitude of the
+thrust, and its propellant follows the Euclidean delta-v, whichever way it points.
+`single_thruster=True` poses that problem.
+
+**Where it starts.** The thesis starts at apolune. `free_departure=True` lets the
+trajectory leave from anywhere on the stretch of the halo that lies outside the
+keepout sphere, 1.31 days either side of apolune.
+
+```python
+problem = moonset_problem(single_thruster=True, free_departure=True, max_days=50)
+one_engine = solve(problem, solution.as_guess())
+
+early = -one_engine.departure_phase_days
+print(f"{one_engine.delta_v_ms:.1f} m/s, leaving {early:.2f} days before apolune")
+print(feasibility_report(one_engine).passed)
+```
+
+All flights below are limited to 50 days and pass the feasibility report.
+
+| Vehicle | Thrust limit | Start | Delta-v |
+| --- | --- | --- | --- |
+| Thruster per axis (thesis problem) | 0.001 m/s² on each axis | apolune | 265.2 m/s |
+| Thruster per axis | 0.001 m/s² on each axis | free | 157.4 m/s |
+| One engine | 0.00141 m/s² | apolune | 228.9 m/s |
+| One engine | 0.00141 m/s² | free | 125.2 m/s |
+| One engine, 1 N on 1,000 kg | 0.001 m/s² | apolune | none found |
+| One engine, 1 N on 1,000 kg | 0.001 m/s² | free | 135.9 m/s |
+
+Three things stand out.
+
+- **The starting point is worth 40 percent.** Freed, every solution leaves as early
+  as the keepout sphere allows, 1.31 days before apolune. There the spacecraft is
+  on the edge of the sphere and still climbing away from the Moon, so the burn
+  adds to motion it already has. At apolune it has stopped climbing and is about
+  to fall back.
+- **The published trajectory is not the cheapest in delta-v.** One engine allowed
+  the same peak thrust the thesis solution uses (1.41 times the per-axis limit),
+  from the same start, needs 228.9 m/s. Minimizing the per-axis cost gives a
+  trajectory whose delta-v is 265.2 m/s.
+- **A single 1 N engine cannot do it from apolune.** The Moon's pull there is
+  0.98 mm/s², about equal to the engine's 1.0 mm/s². The solver finds no
+  trajectory that stays out of the keepout sphere, and neither does a search over
+  2,250 constant-direction burns. Solutions exist down to about 1.1 mm/s² (301
+  m/s). This is evidence, not proof. From a free start the same engine needs only
+  135.9 m/s.
+
 ## Notes on the thesis formulation
 
 - The thesis writes the keepout constraint as radius < squared distance (Eq. 3.5).
@@ -148,7 +217,7 @@ propellant and how long the spacecraft stays under watch.
 - 264.7 m/s is the Euclidean delta-v of the solution, not the minimized quantity.
   The minimized per-axis effort is 0.3317 nondimensional, or 337.5 m/s.
 - With a bound on each axis, two axes firing together give 1.41 times the
-  single-axis acceleration. A vehicle with one thruster needs a bound on the
-  magnitude instead; that variant is not solved yet.
-- This is a local optimum. Whether a cheaper disposal exists is a question for the
-  global search in a later phase.
+  single-axis acceleration. The published solution does this for its first 1.4
+  days. The section above solves the one-engine problem.
+- Every result here is a local optimum. Whether cheaper disposals exist is a
+  question for the global search in a later phase.

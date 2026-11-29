@@ -14,7 +14,7 @@ from orbitect.optimize.refine import solve
 from orbitect.propagate import propagate_control
 from orbitect.verify.feasibility import feasibility_report
 
-from toy_models import DoubleIntegrator
+from toy_models import DoubleIntegrator, PlanarIntegrator
 
 LU_KM = EARTH_MOON.LU_km
 VU_MS = EARTH_MOON.VU_kms * 1e3
@@ -139,6 +139,37 @@ def test_control_outside_its_bounds_fails() -> None:
     check = report["Control bounds"]
     assert not check.passed
     assert check.value == pytest.approx(-0.01 * EARTH_MOON.AU_kms2 * 1e3, rel=1e-9)
+
+
+def test_thrust_magnitude_limit_is_checked() -> None:
+    # Both axes at 0.8: inside the per-axis bounds of 1, but the magnitude is 1.13.
+    model = PlanarIntegrator()
+    settings: dict = {
+        "model": model,
+        "x0": np.zeros(4),
+        "cost": Cost.DELTA_V,
+        "control_lower": [-1.0, -1.0],
+        "control_upper": [1.0, 1.0],
+        "tf_bounds": (1.0, 1.0),
+    }
+    t = np.array([0.0, 1.0])
+    u = np.full((2, 2), 0.8)
+    x = propagate_control(model, np.zeros(4), t, u)[1]
+    loose = Solution(Problem(**settings, control_norm_max=1.2), t, x, u, 0.0, True, "manual", 0)
+    tight = Solution(Problem(**settings, control_norm_max=1.0), t, x, u, 0.0, True, "manual", 0)
+    row = "Thrust magnitude: smallest margin"
+    assert feasibility_report(loose).passed
+    to_ms2 = EARTH_MOON.AU_kms2 * 1e3
+    assert feasibility_report(loose)[row].value == pytest.approx(
+        (1.2 - 0.8 * math.sqrt(2.0)) * to_ms2, rel=1e-9
+    )
+    report = feasibility_report(tight)
+    assert not report[row].passed and not report.passed
+    assert report["Control bounds"].passed
+    # No such row when the problem has no magnitude limit.
+    free = Solution(Problem(**settings), t, x, u, 0.0, True, "manual", 0)
+    with pytest.raises(KeyError):
+        feasibility_report(free)[row]
 
 
 def test_wrong_initial_state_fails() -> None:

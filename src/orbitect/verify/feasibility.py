@@ -6,7 +6,7 @@ and integrates them with the propagator and the same model the solver used. The
 flown trajectory is then checked:
 
 * each terminal constraint, at the flown end state;
-* the control bounds;
+* the control bounds, per axis and on the magnitude if the problem limits it;
 * each path constraint, along the whole flown path, between nodes as well as at
   them;
 * how far the flown trajectory is from the solver's, on average and at the end.
@@ -34,6 +34,11 @@ from orbitect.propagate.controlled import propagate_control
 from orbitect.propagate.propagator import DEFAULT_ATOL, DEFAULT_RTOL
 
 __all__ = ["Check", "FeasibilityReport", "feasibility_report"]
+
+# Largest acceptable distance between the solver's first state and the true
+# start, nondimensional: 0.4 m in the Earth-Moon system. A fixed start matches
+# exactly; a free one is read from a spline of the departure orbit.
+_START_TOL = 1e-9
 
 # IPOPT relaxes variable bounds by 1e-8 (relative) by default, so a control "on"
 # its bound can sit a hair outside it. Allow ten times that, nondimensional.
@@ -159,14 +164,17 @@ def feasibility_report(
     problem = solution.problem
     scales = problem.scales
     half = problem.model.state_dim // 2
+    # With a free point of departure the true start is wherever the propagator
+    # puts the unpowered path at the solver's departure phase.
+    origin = problem.start_state(solution.departure_phase)
     t, x = propagate_control(
-        problem.model, problem.x0, solution.t, solution.u, samples=samples, rtol=rtol, atol=atol
+        problem.model, origin, solution.t, solution.u, samples=samples, rtol=rtol, atol=atol
     )
     at_nodes = x[::samples]
     checks: list[Check] = []
 
-    start = float(np.abs(solution.x[0] - problem.x0).max())
-    checks.append(Check("Initial state error", "0", start, start <= 1e-12))
+    start = float(np.abs(solution.x[0] - origin).max())
+    checks.append(Check("Initial state error", f"<= {_START_TOL:.0e}", start, start <= _START_TOL))
 
     for constraint in problem.terminal:
         margin = float(constraint.margin(x[-1]))
@@ -185,6 +193,19 @@ def feasibility_report(
             control_margin >= -_BOUND_TOL,
         )
     )
+
+    if problem.control_norm_max is not None:
+        # The control is linear between nodes and the limit is a ball, so checking
+        # the nodes covers every instant.
+        size_margin = problem.control_norm_max - float(np.linalg.norm(solution.u, axis=1).max())
+        checks.append(
+            Check(
+                "Thrust magnitude: smallest margin [m/s^2]",
+                f">= {-_BOUND_TOL * to_ms2:.2g}",
+                size_margin * to_ms2,
+                size_margin >= -_BOUND_TOL,
+            )
+        )
 
     for constraint in problem.path:
         margin = float(constraint.margin(x).min())

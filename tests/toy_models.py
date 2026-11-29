@@ -30,3 +30,45 @@ def rest_to_rest_guess(
     """A straight-line guess from rest at 0 to rest at ``distance``."""
     t = np.array([0.0, tf])
     return t, np.array([[0.0, 0.0], [distance, 0.0]]), np.zeros((2, 1))
+
+
+@dataclass(frozen=True)
+class PlanarIntegrator:
+    """A point in the plane with acceleration control: (x, y)'' = (ux, uy)."""
+
+    state_dim: int = 4
+    control_dim: int = 2
+
+    def rhs(self, t: float, x: np.ndarray, u: np.ndarray) -> np.ndarray:
+        return np.array([x[2], x[3], u[0], u[1]])
+
+    def jacobians(self, t: float, x: np.ndarray, u: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        A = np.zeros((4, 4))
+        A[0, 2] = A[1, 3] = 1.0
+        B = np.zeros((4, 2))
+        B[2, 0] = B[3, 1] = 1.0
+        return A, B
+
+    def equations(self, t: Any, x: Sequence[Any], u: Sequence[Any]) -> tuple[Any, ...]:
+        return x[2], x[3], u[0], u[1]
+
+
+@dataclass(frozen=True)
+class Oscillator:
+    """A unit spring with a force on the mass: x'' = -x + u.
+
+    Unpowered, it circles the origin of the (x, v) plane at unit rate, so the path
+    through (1, 0) is (cos t, -sin t).
+    """
+
+    state_dim: int = 2
+    control_dim: int = 1
+
+    def rhs(self, t: float, x: np.ndarray, u: np.ndarray) -> np.ndarray:
+        return np.array([x[1], -x[0] + u[0]])
+
+    def jacobians(self, t: float, x: np.ndarray, u: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        return np.array([[0.0, 1.0], [-1.0, 0.0]]), np.array([[0.0], [1.0]])
+
+    def equations(self, t: Any, x: Sequence[Any], u: Sequence[Any]) -> tuple[Any, ...]:
+        return x[1], -x[0] + u[0]
