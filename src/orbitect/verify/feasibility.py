@@ -35,7 +35,8 @@ from orbitect.propagate.propagator import DEFAULT_ATOL, DEFAULT_RTOL
 
 __all__ = ["Check", "FeasibilityReport", "feasibility_report"]
 
-# IPOPT relaxes variable bounds by 1e-8 (relative) by default.
+# IPOPT relaxes variable bounds by 1e-8 (relative) by default, so a control "on"
+# its bound can sit a hair outside it. Allow ten times that, nondimensional.
 _BOUND_TOL = 1e-7
 
 
@@ -175,11 +176,12 @@ def feasibility_report(
     control_margin = float(
         np.minimum(solution.u - problem.control_lower, problem.control_upper - solution.u).min()
     )
+    to_ms2 = 1e3 * float(units.accel_to_kms2(1.0, scales))
     checks.append(
         Check(
             "Control bounds: smallest margin [m/s^2]",
-            ">= 0",
-            1e3 * float(units.accel_to_kms2(control_margin, scales)),
+            f">= {-_BOUND_TOL * to_ms2:.2g}",
+            control_margin * to_ms2,
             control_margin >= -_BOUND_TOL,
         )
     )

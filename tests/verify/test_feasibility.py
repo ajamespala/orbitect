@@ -162,23 +162,25 @@ def test_report_prints_as_a_table_with_a_verdict() -> None:
 
 
 def test_solved_problem_passes_its_own_report() -> None:
-    # End to end on the real model: a short minimum-fuel hop off the halo that must
-    # end outside a sphere around the start, solved with refinement, then flown.
+    # End to end on the real model: a 1.7-day minimum-fuel hop from the halo's
+    # apolune that must end at least 0.08 length units from where it started.
+    # Coasting covers only 0.054, so thrust is needed. Solve with refinement, then fly.
     cr = CR3BP(EARTH_MOON.mu)
     model = AccelerationControl(cr)
     x0 = np.array([1.02, 0.0, -0.18, 0.0, -0.09, 0.0])
-    away = outside_sphere("Distance from start", x0[:3], 0.12, scales=EARTH_MOON)
+    tf = 0.4
+    away = outside_sphere("Distance from start", x0[:3], 0.08, scales=EARTH_MOON)
     problem = Problem(
         model=model,
         x0=x0,
         cost=Cost.L1_CONTROL,
         control_lower=-0.4 * np.ones(3),
         control_upper=0.4 * np.ones(3),
-        tf_bounds=(1.0, 1.0),
+        tf_bounds=(tf, tf),
         terminal=[away],
     )
-    t = np.linspace(0.0, 1.0, 21)
-    u = np.tile([0.0, 0.0, -0.2], (21, 1))
+    t = np.linspace(0.0, tf, 21)
+    u = np.tile([0.0, -0.3, 0.0], (21, 1))
     guess = Guess(t, propagate_control(model, x0, t, u)[1], u)
     sol = solve(problem, guess, mesh=20)
     assert sol.success, sol.status
@@ -188,4 +190,4 @@ def test_solved_problem_passes_its_own_report() -> None:
     # spare: within its tolerance of zero on the flown trajectory.
     assert abs(report["Distance from start"].value) <= away.tolerance
     assert report["Endpoint position"].value < 0.1  # km
-    assert 0.0 < sol.control_l1 < 0.4 * 3
+    assert 0.0 < sol.control_l1 < 0.4 * 3 * tf

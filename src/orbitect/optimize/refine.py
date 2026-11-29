@@ -217,13 +217,15 @@ def solve(
     tol, max_iter, verbose
         IPOPT settings; see :func:`orbitect.optimize.collocation.solve_on_mesh`.
     callback : callable, optional
-        Called after each solve with the solution and its largest interval error.
+        Called after each successful solve with the solution and its largest
+        interval error.
 
     Returns
     -------
     Solution
-        The last solution. If a solve fails it is returned at once with
-        ``success`` False.
+        The last solution. Solves after the first are warm-started from the
+        previous solution, and retried once from a cold start if that fails. If a
+        solve still fails it is returned at once with ``success`` False.
     """
     solution = solve_on_mesh(problem, guess, mesh, tol=tol, max_iter=max_iter, verbose=verbose)
     for remaining in range(max_refinements, -1, -1):
@@ -242,7 +244,18 @@ def solve(
         )
         if refined.size == solution.t.size or remaining == 0:
             return solution
-        solution = solve_on_mesh(
-            problem, solution.as_guess(), refined, tol=tol, max_iter=max_iter, verbose=verbose
-        )
+        previous = solution.as_guess()
+        for warm_start in (True, False):
+            # A warm start can stall where a cold start from the same point does not.
+            solution = solve_on_mesh(
+                problem,
+                previous,
+                refined,
+                tol=tol,
+                max_iter=max_iter,
+                verbose=verbose,
+                warm_start=warm_start,
+            )
+            if solution.success:
+                break
     raise AssertionError("unreachable")  # pragma: no cover

@@ -66,17 +66,17 @@ The feasibility report keeps only the starting state and the thrust history, fli
 them through the propagator with the same dynamics model and checks the result:
 
 ```text
-Test                                                     Desired        Value  Status
--------------------------------------------------------------------------------------
-Initial state error                                            0            0  pass
-Final distance from barycenter: margin at the end [km]  >= -0.39       1.3027  pass
-Control bounds: smallest margin [m/s^2]                     >= 0  6.94254e-11  pass
-Lunar keepout: smallest margin [km]                     >= -0.39    -0.339138  pass
-Average position error [km]                                <= 39    0.0201609  pass
-Average velocity error [m/s]                            <= 0.102  5.77834e-05  pass
-Endpoint position error [km]                               <= 39    0.0689676  pass
-Endpoint velocity error [m/s]                           <= 0.102   0.00017631  pass
--------------------------------------------------------------------------------------
+Test                                                        Desired         Value  Status
+-----------------------------------------------------------------------------------------
+Initial state error                                               0             0  pass
+Final distance from barycenter: margin at the end [km]     >= -0.39      0.485675  pass
+Control bounds: smallest margin [m/s^2]                 >= -2.7e-10  -4.22459e-12  pass
+Lunar keepout: smallest margin [km]                        >= -0.39     -0.339591  pass
+Average position error [km]                                   <= 39     0.0201604  pass
+Average velocity error [m/s]                               <= 0.102   5.77819e-05  pass
+Endpoint position error [km]                                  <= 39      0.068966  pass
+Endpoint velocity error [m/s]                              <= 0.102   0.000176305  pass
+-----------------------------------------------------------------------------------------
 PASS: the trajectory can be flown
 ```
 
@@ -109,9 +109,9 @@ around day 47, against the spacecraft's motion in the rotating frame.
 
 | | Thesis (DIDO) | Orbitect (IPOPT) | Difference |
 | --- | --- | --- | --- |
-| Delta-v | 283.7 m/s | 282.4 m/s | -0.5% |
+| Delta-v | 283.7 m/s | 282.5 m/s | -0.4% |
 | Minimized cost (nondimensional) | 0.3509 | 0.3504 | -0.2% |
-| Closing burn | near day 47, on $+y$ | days 47.1 to 47.5, on $+y$ | |
+| Closing burn | near day 47, on $+y$ | days 47.2 to 47.5, on $+y$ | |
 | Flown position error, average | 102.2 km | 0.02 km | |
 | Flown position error, endpoint | 234.1 km | 0.06 km | |
 

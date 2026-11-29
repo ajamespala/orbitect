@@ -83,7 +83,7 @@ Phase 2 so far:
 - Feasibility report: the control is re-flown through the propagator and every constraint gets a pass or fail.
 - MOONSET Part 1 re-solved: 265.2 m/s against the thesis's 264.7 m/s (0.2 percent), minimized cost 0.3311 against 0.3317, every constraint met, flown position error 0.02 km on average against the thesis's 51 km. Details are on the [MOONSET page](moonset.md).
 
-- MOONSET Part 2 re-solved: 282.4 m/s against the thesis's 283.7 m/s (0.5 percent), with the final Jacobi constant met on the flown trajectory. The cost depends on the allowed flight time, because the corridor-closing burn gets cheaper the later it happens; the benchmark uses a 45 to 51 day window, which selects the thesis's solution.
+- MOONSET Part 2 re-solved: 282.5 m/s against the thesis's 283.7 m/s (0.4 percent), with the final Jacobi constant met on the flown trajectory. The cost depends on the allowed flight time, because the corridor-closing burn gets cheaper the later it happens; the benchmark uses a 45 to 51 day window, which selects the thesis's solution.
 
 Still open in Phase 2: the delta-v cost with a bound on thrust magnitude, and the first visual front end.
 
