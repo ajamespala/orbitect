@@ -1,0 +1,248 @@
+r"""Mesh refinement: put nodes where the solution needs them.
+
+A collocation solution satisfies the dynamics and the path constraints only
+approximately between nodes. :func:`inspect_intervals` measures both directly: it
+flies each interval's control through the propagator, starting from the solver's
+state at the left node, compares the end with the solver's state at the right
+node, and evaluates the path constraints along the way.
+
+:func:`solve` then alternates solving and refining until three things hold:
+
+* every interval's error is below ``mesh_tol``,
+* no path constraint is violated between nodes by more than its tolerance, and
+* every thrust switch is confined to an interval shorter than
+  ``switch_resolution`` times the flight time.
+
+The first two make the trajectory flyable. The third sharpens bang-bang controls:
+the piecewise-linear control ramps across one interval at each switch, and the
+cost is off by the square of that interval's length.
+
+Hermite-Simpson has local error :math:`O(h^5)`, so an interval with error
+:math:`e` is cut into :math:`\lceil (e / \text{tol})^{1/5} \rceil` pieces. A
+trajectory that grazes a constraint dips past it between nodes by :math:`O(h^2)`,
+so a violation :math:`v` calls for :math:`\lceil (v / \text{tol})^{1/2} \rceil`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+from orbitect.optimize.collocation import Guess, Solution, solve_on_mesh
+from orbitect.optimize.problem import Problem
+from orbitect.propagate.controlled import propagate_control
+from orbitect.propagate.propagator import DEFAULT_ATOL, DEFAULT_RTOL
+
+__all__ = ["inspect_intervals", "interval_errors", "refine_mesh", "solve", "switch_intervals"]
+
+# An interval holds a switch when a control component moves by more than this
+# fraction of its allowed range across it.
+_SWITCH_FRACTION = 0.05
+
+
+def inspect_intervals(
+    solution: Solution,
+    *,
+    samples: int = 4,
+    rtol: float = DEFAULT_RTOL,
+    atol: float = DEFAULT_ATOL,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Measure each mesh interval against the propagator.
+
+    Parameters
+    ----------
+    solution : Solution
+        A collocation solution.
+    samples : int
+        Points per interval at which the path constraints are evaluated.
+    rtol, atol : float
+        Integrator tolerances.
+
+    Returns
+    -------
+    errors : numpy.ndarray, shape (N,)
+        For each interval, the largest absolute state component difference between
+        the propagated end state and the solver's, nondimensional.
+    violations : numpy.ndarray, shape (N,)
+        For each interval, the worst path-constraint violation along the propagated
+        arc, as a multiple of that constraint's tolerance. Zero where every
+        constraint is met; above one where a violation exceeds its tolerance.
+    """
+    problem = solution.problem
+    errors = np.empty(solution.t.size - 1)
+    violations = np.zeros(errors.size)
+    for k in range(errors.size):
+        _, states = propagate_control(
+            problem.model,
+            solution.x[k],
+            solution.t[k : k + 2],
+            solution.u[k : k + 2],
+            samples=samples if problem.path else 1,
+            rtol=rtol,
+            atol=atol,
+        )
+        errors[k] = np.abs(states[-1] - solution.x[k + 1]).max()
+        for constraint in problem.path:
+            worst = -float(constraint.margin(states).min())
+            if worst > 0.0:
+                scale = constraint.tolerance if constraint.tolerance > 0.0 else worst
+                violations[k] = max(violations[k], worst / scale)
+    return errors, violations
+
+
+def interval_errors(
+    solution: Solution, *, rtol: float = DEFAULT_RTOL, atol: float = DEFAULT_ATOL
+) -> NDArray[np.float64]:
+    """Error of each mesh interval against the propagator; see :func:`inspect_intervals`."""
+    return inspect_intervals(solution, samples=1, rtol=rtol, atol=atol)[0]
+
+
+def switch_intervals(solution: Solution) -> NDArray[np.bool_]:
+    """Flag the intervals across which the control switches.
+
+    Returns
+    -------
+    numpy.ndarray of bool, shape (N,)
+        True where some control component changes by more than 5 percent of its
+        allowed range.
+    """
+    span = solution.problem.control_upper - solution.problem.control_lower
+    change = np.abs(np.diff(solution.u, axis=0))
+    flags: NDArray[np.bool_] = np.any(change > _SWITCH_FRACTION * span, axis=1)
+    return flags
+
+
+def refine_mesh(
+    mesh: ArrayLike,
+    errors: ArrayLike,
+    tol: float,
+    *,
+    violations: ArrayLike | None = None,
+    switches: ArrayLike | None = None,
+    switch_resolution: float = 0.0,
+    max_pieces: int = 4,
+) -> NDArray[np.float64]:
+    """Subdivide the intervals of a mesh that need it.
+
+    Parameters
+    ----------
+    mesh : array_like, shape (N + 1,)
+        Mesh fractions from 0 to 1.
+    errors : array_like, shape (N,)
+        Error of each interval, as from :func:`interval_errors`.
+    tol : float
+        Target interval error.
+    violations : array_like, shape (N,), optional
+        Path-constraint violation of each interval as a multiple of its tolerance,
+        as from :func:`inspect_intervals`. Intervals above one are cut.
+    switches : array_like of bool, shape (N,), optional
+        Intervals that hold a thrust switch, as from :func:`switch_intervals`.
+    switch_resolution : float
+        A switch interval, and its two neighbors, are cut in three while the switch
+        interval is longer than this fraction of the flight time.
+    max_pieces : int
+        Most pieces one interval is cut into in a single pass.
+
+    Returns
+    -------
+    numpy.ndarray
+        The refined mesh. Equal to the input if nothing needed refining.
+    """
+    tau = np.asarray(mesh, dtype=np.float64)
+    err = np.asarray(errors, dtype=np.float64)
+    if err.shape != (tau.size - 1,):
+        raise ValueError(f"errors must have shape {(tau.size - 1,)}, got {err.shape}")
+    if not tol > 0.0:
+        raise ValueError(f"tol must be positive, got {tol!r}")
+
+    pieces = np.ones(err.size, dtype=int)
+    over = err > tol
+    pieces[over] = np.minimum(max_pieces, np.ceil((err[over] / tol) ** 0.2)).astype(int)
+    pieces[over] = np.maximum(pieces[over], 2)
+    if violations is not None:
+        ratio = np.asarray(violations, dtype=np.float64)
+        if ratio.shape != err.shape:
+            raise ValueError(f"violations must have shape {err.shape}, got {ratio.shape}")
+        past = ratio > 1.0
+        wanted = np.clip(np.ceil(np.sqrt(ratio[past])), 2, max_pieces).astype(int)
+        pieces[past] = np.maximum(pieces[past], wanted)
+    if switches is not None:
+        wide = np.asarray(switches, dtype=bool) & (np.diff(tau) > switch_resolution)
+        for index in np.flatnonzero(wide):
+            neighbors = slice(max(int(index) - 1, 0), int(index) + 2)
+            pieces[neighbors] = np.maximum(pieces[neighbors], 3)
+
+    out = [tau[:1]]
+    for k, count in enumerate(pieces):
+        out.append(np.linspace(tau[k], tau[k + 1], count + 1)[1:])
+    refined = np.concatenate(out)
+    refined[-1] = 1.0
+    return refined
+
+
+def solve(
+    problem: Problem,
+    guess: Guess,
+    mesh: ArrayLike | int = 60,
+    *,
+    mesh_tol: float = 1e-9,
+    switch_resolution: float = 1e-3,
+    max_refinements: int = 10,
+    tol: float = 1e-8,
+    max_iter: int = 3000,
+    verbose: bool = False,
+    callback: Callable[[Solution, float], None] | None = None,
+) -> Solution:
+    """Solve a problem by collocation, refining the mesh until it is accurate.
+
+    Parameters
+    ----------
+    problem : Problem
+        The problem to solve.
+    guess : Guess
+        Starting point for the first solve. Later solves start from the previous
+        solution.
+    mesh : array_like or int
+        First mesh: fractions from 0 to 1, or a number of even intervals.
+    mesh_tol : float
+        Target for every interval's error against the propagator, nondimensional.
+        Path constraints are refined to their own tolerances.
+    switch_resolution : float
+        Thrust switches are narrowed to intervals shorter than this fraction of
+        the flight time.
+    max_refinements : int
+        Most refinement passes after the first solve.
+    tol, max_iter, verbose
+        IPOPT settings; see :func:`orbitect.optimize.collocation.solve_on_mesh`.
+    callback : callable, optional
+        Called after each solve with the solution and its largest interval error.
+
+    Returns
+    -------
+    Solution
+        The last solution. If a solve fails it is returned at once with
+        ``success`` False.
+    """
+    solution = solve_on_mesh(problem, guess, mesh, tol=tol, max_iter=max_iter, verbose=verbose)
+    for remaining in range(max_refinements, -1, -1):
+        if not solution.success:
+            return solution
+        errors, violations = inspect_intervals(solution)
+        if callback is not None:
+            callback(solution, float(errors.max()))
+        refined = refine_mesh(
+            solution.mesh,
+            errors,
+            mesh_tol,
+            violations=violations,
+            switches=switch_intervals(solution),
+            switch_resolution=switch_resolution,
+        )
+        if refined.size == solution.t.size or remaining == 0:
+            return solution
+        solution = solve_on_mesh(
+            problem, solution.as_guess(), refined, tol=tol, max_iter=max_iter, verbose=verbose
+        )
+    raise AssertionError("unreachable")  # pragma: no cover

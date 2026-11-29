@@ -68,6 +68,12 @@
 .. automodule:: orbitect.optimize.collocation
 ```
 
+## Mesh refinement
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.refine
+```
+
 ## Symbolic dynamics
 
 ```{eval-rst}
@@ -78,6 +84,12 @@
 
 ```{eval-rst}
 .. automodule:: orbitect.propagate.propagator
+```
+
+## Controlled propagation
+
+```{eval-rst}
+.. automodule:: orbitect.propagate.controlled
 ```
 
 ## Orbit catalog
@@ -102,4 +114,10 @@
 
 ```{eval-rst}
 .. automodule:: orbitect.verify.propagation
+```
+
+## Feasibility report
+
+```{eval-rst}
+.. automodule:: orbitect.verify.feasibility
 ```
