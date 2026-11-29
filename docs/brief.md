@@ -66,12 +66,12 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 - License: Apache-2.0, for its patent grant.
 - Public repo; docs (Sphinx with MyST Markdown and Furo) publish to GitHub Pages from main.
 - GMAT is called through its Python interface as an optional engine and cross-check, never forked.
+- Front end: a three.js viewer with a small Python backend that runs solves, built in its own thread of work.
 - `orbitect` is a placeholder name until the final one is chosen.
 
 ## Open decisions
 
 - Final name.
-- Front-end technology for the Phase 2 visual interface.
 
 ## Status
 
@@ -102,4 +102,4 @@ Phase 1:
 - Two-body and J2 models conserve energy and angular momentum to 1e-12, and J2 nodal drift matches first-order theory.
 - Orbital elements, Kepler propagation and the Lambert solver match published textbook cases.
 
-Next: the first visual front end, once its technology is chosen.
+Next: the first visual front end.
