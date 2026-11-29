@@ -48,6 +48,30 @@ def test_problem_parameters_match_thesis_table_3_1() -> None:
     assert moonset_problem(keepout_km=None).path == ()
 
 
+def test_any_orbit_can_be_the_start() -> None:
+    dro = load_orbit("distant_retrograde")
+    by_name = moonset_problem(orbit="distant_retrograde")
+    np.testing.assert_array_equal(by_name.x0, dro.x0)
+    np.testing.assert_array_equal(moonset_problem(orbit=dro).x0, dro.x0)
+    # Everything but the start is the thesis problem.
+    thesis = moonset_problem()
+    np.testing.assert_array_equal(by_name.control_upper, thesis.control_upper)
+    assert by_name.tf_bounds == thesis.tf_bounds
+    assert [c.name for c in by_name.path] == ["Lunar keepout"]
+    # A free departure covers the whole orbit when it never enters the sphere.
+    window = moonset_problem(orbit=dro, free_departure=True).departure_window
+    assert window == pytest.approx((-0.5 * dro.period, 0.5 * dro.period), rel=1e-12)
+
+
+def test_start_inside_the_keepout_sphere_is_refused() -> None:
+    # The low lunar orbit lies about 31,000 km from the Moon, inside the sphere.
+    with pytest.raises(ValueError, match="Lunar keepout"):
+        moonset_problem(orbit="low_prograde_eastern")
+    assert moonset_problem(orbit="low_prograde_eastern", keepout_km=None).path == ()
+    with pytest.raises(KeyError, match="unknown orbit"):
+        moonset_problem(orbit="no_such_orbit")
+
+
 def test_gate_delta_v_within_5_percent_of_the_thesis(solution: Solution) -> None:
     assert solution.success, solution.status
     assert solution.delta_v_ms == pytest.approx(MOONSET_PART1.delta_v_ms, rel=0.05)
