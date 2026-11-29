@@ -21,6 +21,8 @@ use yet.
 - `orbitect.orbits.jpl`: download any orbit family from JPL's catalog and pick a member by period, Jacobi constant or stability.
 - `orbitect.orbits.correct`: differential corrector that turns an approximate state into a periodic orbit.
 - `orbitect.models.two_body`: two-body and J2 models for Earth orbits, on the same model interface.
+- `orbitect.models.thrust`: a control acceleration added to any model, and open-loop flight of a control history.
+- `orbitect.optimize.symbolic`: the same model equations as CasADi functions, so the optimizer and the propagator share one set of dynamics.
 - `orbitect.orbits.elements` and `orbitect.orbits.kepler`: orbital elements, analytic Kepler propagation and a Lambert solver.
 - `orbitect.verify.propagation`: reversibility, conserved-quantity drift, periodicity and stability checks.
 

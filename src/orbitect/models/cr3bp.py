@@ -24,6 +24,7 @@ The equations are singular at the two primaries; no regularization is applied.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -43,7 +44,8 @@ __all__ = [
 
 # The private helpers below use only arithmetic and powers, so the same expressions
 # evaluate on floats, NumPy arrays, complex numbers (for complex-step derivative
-# checks) and, later, symbolic variables. They are the single source of the model.
+# checks) and CasADi symbols (for the optimizer). They are the single source of the
+# model.
 
 
 def _inverse_distances(x: Any, y: Any, z: Any, mu: float) -> tuple[Any, Any, Any, Any]:
@@ -84,11 +86,18 @@ def _omega_hessian(x: Any, y: Any, z: Any, mu: float) -> tuple[Any, Any, Any, An
     )
 
 
+def _equations(
+    px: Any, py: Any, pz: Any, vx: Any, vy: Any, vz: Any, mu: float
+) -> tuple[Any, Any, Any, Any, Any, Any]:
+    """First-order right-hand side, one expression per state component."""
+    ox, oy, oz = _omega_gradient(px, py, pz, mu)
+    return vx, vy, vz, ox + 2.0 * vy, oy - 2.0 * vx, oz
+
+
 def _rhs(x: Any, mu: float) -> tuple[Any, Any, Any, Any, Any, Any]:
     """First-order right-hand side for a state with components ``x[..., i]``."""
     px, py, pz, vx, vy, vz = (x[..., i] for i in range(6))
-    ox, oy, oz = _omega_gradient(px, py, pz, mu)
-    return vx, vy, vz, ox + 2.0 * vy, oy - 2.0 * vx, oz
+    return _equations(px, py, pz, vx, vy, vz, mu)
 
 
 def _as_array(x: ArrayLike, size: int) -> NDArray[np.float64]:
@@ -271,6 +280,14 @@ class CR3BP:
     def jacobian(self, t: float, x: ArrayLike) -> NDArray[np.float64]:
         """Jacobian of :meth:`rhs`; see :func:`jacobian`. Time is unused."""
         return jacobian(x, self.mu)
+
+    def equations(self, t: Any, x: Sequence[Any]) -> tuple[Any, ...]:
+        """Right-hand side on scalar components; see :class:`~orbitect.models.base.SymbolicModel`.
+
+        :meth:`rhs` evaluates these same expressions on arrays. Time is unused.
+        """
+        px, py, pz, vx, vy, vz = x
+        return _equations(px, py, pz, vx, vy, vz, self.mu)
 
     def jacobi_constant(self, x: ArrayLike) -> NDArray[np.float64]:
         """Jacobi constant of rotating-frame states; see :func:`jacobi_constant`."""

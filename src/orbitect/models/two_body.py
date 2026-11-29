@@ -15,6 +15,7 @@ and the acceleration is :math:`-\nabla U`.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,12 +36,25 @@ def _state(x: ArrayLike) -> NDArray[np.float64]:
     return arr
 
 
-# The helpers below use only arithmetic and powers, so they also evaluate on complex
-# input for complex-step derivative checks.
+# The component helpers below use only arithmetic and powers, so they evaluate on
+# floats, complex numbers (for complex-step derivative checks) and CasADi symbols
+# (for the optimizer). They are the single source of each model's acceleration.
+
+
+def _kepler_components(x: Any, y: Any, z: Any, mu: float) -> tuple[Any, Any, Any]:
+    s = -mu * (x * x + y * y + z * z) ** -1.5
+    return s * x, s * y, s * z
+
+
+def _j2_components(x: Any, y: Any, z: Any, k: float) -> tuple[Any, Any, Any]:
+    """Return the J2 acceleration components; ``k = mu * J2 * R^2 / 2``."""
+    r2 = x * x + y * y + z * z
+    c = 3.0 * r2**-2.5 - 15.0 * z * z * r2**-3.5
+    return -k * x * c, -k * y * c, -k * (z * c + 6.0 * z * r2**-2.5)
 
 
 def _kepler_acceleration(r: Any, mu: float) -> Any:
-    return -mu * r * (r @ r) ** -1.5
+    return np.array(_kepler_components(r[0], r[1], r[2], mu))
 
 
 def _kepler_gradient(r: Any, mu: float) -> Any:
@@ -51,9 +65,7 @@ def _kepler_gradient(r: Any, mu: float) -> Any:
 
 def _j2_acceleration(r: Any, k: float) -> Any:
     """Return the J2 acceleration; ``k = mu * J2 * R^2 / 2``."""
-    r2 = r @ r
-    z = r[2]
-    return -k * (r * (3.0 * r2**-2.5 - 15.0 * z * z * r2**-3.5) + 6.0 * z * r2**-2.5 * _Z_HAT)
+    return np.array(_j2_components(r[0], r[1], r[2], k))
 
 
 def _j2_gradient(r: Any, k: float) -> Any:
@@ -107,6 +119,11 @@ class TwoBody:
     def jacobian(self, t: float, x: ArrayLike) -> NDArray[np.float64]:
         """Jacobian of :meth:`rhs`, shape (6, 6)."""
         return _assemble(_kepler_gradient(_state(x)[:3], self.mu))
+
+    def equations(self, t: Any, x: Sequence[Any]) -> tuple[Any, ...]:
+        """Right-hand side on scalar components; :meth:`rhs` evaluates the same expressions."""
+        px, py, pz, vx, vy, vz = x
+        return (vx, vy, vz, *_kepler_components(px, py, pz, self.mu))
 
     def energy(self, x: ArrayLike) -> NDArray[np.float64]:
         """Specific orbital energy ``v^2 / 2 - mu / r`` of states, shape (...)."""
@@ -163,6 +180,13 @@ class J2:
         """Jacobian of :meth:`rhs`, shape (6, 6)."""
         r = _state(x)[:3]
         return _assemble(_kepler_gradient(r, self.mu) + _j2_gradient(r, self._k))
+
+    def equations(self, t: Any, x: Sequence[Any]) -> tuple[Any, ...]:
+        """Right-hand side on scalar components; :meth:`rhs` evaluates the same expressions."""
+        px, py, pz, vx, vy, vz = x
+        ax, ay, az = _kepler_components(px, py, pz, self.mu)
+        jx, jy, jz = _j2_components(px, py, pz, self._k)
+        return vx, vy, vz, ax + jx, ay + jy, az + jz
 
     def energy(self, x: ArrayLike) -> NDArray[np.float64]:
         """Specific energy including the J2 potential, conserved along the motion."""
