@@ -76,6 +76,10 @@ class Constraint:
         from its nearest bound.
     margin_unit : str
         Unit of the margin, for reports.
+    tolerance : float
+        Largest violation, in the margin's unit, that still counts as satisfied
+        when a flown trajectory is checked. A constraint that shapes the optimum is
+        met with zero margin, so a check needs some allowance for integration error.
     """
 
     name: str
@@ -84,10 +88,13 @@ class Constraint:
     upper: float = math.inf
     margin_function: Callable[[NDArray[np.float64]], NDArray[np.float64]] | None = None
     margin_unit: str = ""
+    tolerance: float = 1e-6
 
     def __post_init__(self) -> None:
         if not self.lower <= self.upper:
             raise ValueError(f"lower must not exceed upper, got {self.lower!r} > {self.upper!r}")
+        if not self.tolerance >= 0.0:
+            raise ValueError(f"tolerance must not be negative, got {self.tolerance!r}")
 
     def value(self, x: ArrayLike) -> NDArray[np.float64]:
         """Evaluate ``g`` on states of shape (..., n); returns shape (...)."""
@@ -109,6 +116,7 @@ def outside_sphere(
     radius: float,
     *,
     scales: UnitScales | None = None,
+    tolerance: float = 1e-6,
 ) -> Constraint:
     r"""Build the constraint that the position stays at least ``radius`` from ``center``.
 
@@ -125,6 +133,9 @@ def outside_sphere(
         Radius, nondimensional.
     scales : UnitScales, optional
         If given, the margin is reported in km; otherwise in length units.
+    tolerance : float
+        Largest violation that still counts as satisfied when a flown trajectory
+        is checked, in length units. The default is 0.39 km in the Earth-Moon system.
 
     Returns
     -------
@@ -153,6 +164,7 @@ def outside_sphere(
         lower=0.0,
         margin_function=clearance,
         margin_unit="LU" if scales is None else "km",
+        tolerance=tolerance * factor,
     )
 
 

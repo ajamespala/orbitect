@@ -25,6 +25,8 @@ use yet.
 - `orbitect.optimize.symbolic`: the same model equations as CasADi functions, so the optimizer and the propagator share one set of dynamics.
 - `orbitect.optimize.problem`: how a trajectory problem is posed: dynamics, bounded controls, path and terminal constraints, cost and free final time.
 - `orbitect.optimize.collocation`: Hermite-Simpson direct collocation solved with IPOPT through CasADi.
+- `orbitect.optimize.refine`: mesh refinement that adds nodes until the solution matches the propagator, respects its constraints between nodes and resolves its thrust switches.
+- `orbitect.verify.feasibility`: flies a solution's control through the propagator and gives a pass or fail on every constraint and on the state error.
 - `orbitect.orbits.elements` and `orbitect.orbits.kepler`: orbital elements, analytic Kepler propagation and a Lambert solver.
 - `orbitect.verify.propagation`: reversibility, conserved-quantity drift, periodicity and stability checks.
 

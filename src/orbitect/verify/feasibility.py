@@ -1,0 +1,209 @@
+"""Feasibility report: check that a solution can actually be flown.
+
+A solver's trajectory satisfies the dynamics only approximately. The test here
+throws the solver's states away, keeps the initial state and the control history,
+and integrates them with the propagator and the same model the solver used. The
+flown trajectory is then checked:
+
+* each terminal constraint, at the flown end state;
+* the control bounds;
+* each path constraint, along the whole flown path, between nodes as well as at
+  them;
+* how far the flown trajectory is from the solver's, on average and at the end.
+
+Every row is a plain pass or fail against a stated limit, in the layout of
+Table 3.2 of the MOONSET thesis. A constraint passes when its margin is no worse
+than minus its tolerance: an optimal trajectory rides its active constraints with
+zero margin, so some allowance for integration error is needed.
+
+The state is taken to be positions followed by velocities.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from numpy.typing import NDArray
+
+from orbitect.core import units
+from orbitect.optimize.collocation import Solution
+from orbitect.propagate.controlled import propagate_control
+from orbitect.propagate.propagator import DEFAULT_ATOL, DEFAULT_RTOL
+
+__all__ = ["Check", "FeasibilityReport", "feasibility_report"]
+
+# IPOPT relaxes variable bounds by 1e-8 (relative) by default.
+_BOUND_TOL = 1e-7
+
+
+@dataclass(frozen=True)
+class Check:
+    """One row of a report.
+
+    Attributes
+    ----------
+    name : str
+        What was checked, with its unit.
+    desired : str
+        The limit, in words a table can show, for example ``">= 0"``.
+    value : float
+        The measured value.
+    passed : bool
+        Whether the value is within the limit.
+    """
+
+    name: str
+    desired: str
+    value: float
+    passed: bool
+
+
+@dataclass(frozen=True)
+class FeasibilityReport:
+    """Result of flying a solution's control through the propagator.
+
+    Attributes
+    ----------
+    checks : tuple of Check
+        The rows of the report.
+    t : numpy.ndarray
+        Times of the flown states, shape (k,), nondimensional.
+    x : numpy.ndarray
+        The flown states, shape (k, n), nondimensional.
+    position_error_km : numpy.ndarray
+        Distance between the flown and the solver's positions at each node, in km.
+    velocity_error_ms : numpy.ndarray
+        Difference between the flown and the solver's velocities at each node, in m/s.
+    """
+
+    checks: tuple[Check, ...]
+    t: NDArray[np.float64]
+    x: NDArray[np.float64]
+    position_error_km: NDArray[np.float64]
+    velocity_error_ms: NDArray[np.float64]
+
+    @property
+    def passed(self) -> bool:
+        """True if every check passed."""
+        return all(check.passed for check in self.checks)
+
+    def __getitem__(self, name: str) -> Check:
+        """Return the check whose name starts with ``name``."""
+        for check in self.checks:
+            if check.name.startswith(name):
+                return check
+        raise KeyError(name)
+
+    def __str__(self) -> str:
+        rows = [("Test", "Desired", "Value", "Status")]
+        rows += [
+            (c.name, c.desired, f"{c.value:.6g}", "pass" if c.passed else "FAIL")
+            for c in self.checks
+        ]
+        widths = [max(len(row[i]) for row in rows) for i in range(4)]
+        lines = [
+            f"{row[0]:<{widths[0]}}  {row[1]:>{widths[1]}}  {row[2]:>{widths[2]}}  {row[3]}"
+            for row in rows
+        ]
+        rule = "-" * len(lines[0])
+        verdict = (
+            "PASS: the trajectory can be flown" if self.passed else "FAIL: see the rows above"
+        )
+        return "\n".join([lines[0], rule, *lines[1:], rule, verdict])
+
+
+def feasibility_report(
+    solution: Solution,
+    *,
+    position_tol: float = 1e-4,
+    velocity_tol: float = 1e-4,
+    samples: int = 4,
+    rtol: float = DEFAULT_RTOL,
+    atol: float = DEFAULT_ATOL,
+) -> FeasibilityReport:
+    """Fly a solution's control through the propagator and check the result.
+
+    Parameters
+    ----------
+    solution : Solution
+        A collocation solution.
+    position_tol, velocity_tol : float
+        Largest acceptable distance between the flown and the solver's trajectory,
+        in nondimensional length and velocity. The defaults are 39 km and 0.1 m/s
+        in the Earth-Moon system.
+    samples : int
+        Flown states stored per mesh interval, for checking path constraints
+        between nodes.
+    rtol, atol : float
+        Integrator tolerances.
+
+    Returns
+    -------
+    FeasibilityReport
+        ``print`` it for the table; ``passed`` is the overall verdict.
+    """
+    problem = solution.problem
+    scales = problem.scales
+    half = problem.model.state_dim // 2
+    t, x = propagate_control(
+        problem.model, problem.x0, solution.t, solution.u, samples=samples, rtol=rtol, atol=atol
+    )
+    at_nodes = x[::samples]
+    checks: list[Check] = []
+
+    start = float(np.abs(solution.x[0] - problem.x0).max())
+    checks.append(Check("Initial state error", "0", start, start <= 1e-12))
+
+    for constraint in problem.terminal:
+        margin = float(constraint.margin(x[-1]))
+        label = f"{constraint.name}: margin at the end [{constraint.margin_unit}]"
+        checks.append(Check(label, ">= 0", margin, margin >= -constraint.tolerance))
+
+    control_margin = float(
+        np.minimum(solution.u - problem.control_lower, problem.control_upper - solution.u).min()
+    )
+    checks.append(
+        Check(
+            "Control bounds: smallest margin [m/s^2]",
+            ">= 0",
+            1e3 * float(units.accel_to_kms2(control_margin, scales)),
+            control_margin >= -_BOUND_TOL,
+        )
+    )
+
+    for constraint in problem.path:
+        margin = float(constraint.margin(x).min())
+        label = f"{constraint.name}: smallest margin [{constraint.margin_unit}]"
+        checks.append(Check(label, ">= 0", margin, margin >= -constraint.tolerance))
+
+    position_error = np.asarray(
+        units.length_to_km(
+            np.linalg.norm(at_nodes[:, :half] - solution.x[:, :half], axis=1), scales
+        )
+    )
+    velocity_error = 1e3 * np.asarray(
+        units.velocity_to_kms(
+            np.linalg.norm(at_nodes[:, half:] - solution.x[:, half:], axis=1), scales
+        )
+    )
+    position_limit = float(units.length_to_km(position_tol, scales))
+    velocity_limit = 1e3 * float(units.velocity_to_kms(velocity_tol, scales))
+    rows = (
+        ("position", position_error, position_limit, "km"),
+        ("velocity", velocity_error, velocity_limit, "m/s"),
+    )
+    for which in ("Average", "Endpoint"):
+        for label, errors, limit, unit in rows:
+            value = float(errors.mean() if which == "Average" else errors[-1])
+            checks.append(
+                Check(f"{which} {label} error [{unit}]", f"<= {limit:.3g}", value, value <= limit)
+            )
+
+    return FeasibilityReport(
+        checks=tuple(checks),
+        t=t,
+        x=x,
+        position_error_km=position_error,
+        velocity_error_ms=velocity_error,
+    )
