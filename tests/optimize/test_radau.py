@@ -8,8 +8,9 @@ import pytest
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import AccelerationControl
-from orbitect.optimize import Cost, Guess, Problem, Solution, solve, solve_on_mesh
-from orbitect.optimize.collocation import radau_matrices, radau_points
+from orbitect.optimize import Constraint, Cost, Guess, Problem, Solution, solve, solve_on_mesh
+from orbitect.optimize.collocation import bernstein_matrix, radau_matrices, radau_points
+from orbitect.optimize.refine import switch_intervals
 from orbitect.orbits.catalog import load_orbit
 from orbitect.propagate import propagate, propagate_control, propagate_pieces
 from orbitect.verify.feasibility import feasibility_report
@@ -304,3 +305,113 @@ def test_radau_and_hermite_simpson_agree_on_a_cr3bp_transfer() -> None:
         report = pontryagin_report(solution)
         assert report.passed, str(report)
         assert report["Costate equation"].value < 1e-8
+
+
+# --- Thrust switches ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("degree", [2, 4, 6])
+def test_bernstein_coefficients_bound_the_polynomial(degree: int) -> None:
+    # A polynomial lies between its smallest and largest Bernstein coefficient
+    # everywhere on the interval, and its end values are the end coefficients.
+    points, _ = radau_points(degree)
+    matrix = bernstein_matrix(degree)
+    rng = np.random.default_rng(degree)
+    dense = np.linspace(-1.0, 1.0, 401)
+    for _ in range(20):
+        coefficients = rng.normal(size=degree)
+        nodes = np.polynomial.polynomial.polyval(points, coefficients)
+        curve = np.polynomial.polynomial.polyval(dense, coefficients)
+        bernstein = matrix @ nodes
+        assert bernstein.min() - 1e-10 <= curve.min() and curve.max() <= bernstein.max() + 1e-10
+        assert bernstein[0] == pytest.approx(curve[0], abs=1e-10)
+        assert bernstein[-1] == pytest.approx(curve[-1], abs=1e-10)
+    # A constant has every coefficient equal to it.
+    np.testing.assert_allclose(matrix @ np.full(degree, 0.7), 0.7, atol=1e-12)
+
+
+def test_control_margins_see_a_polynomial_between_its_nodes() -> None:
+    # The parabola 1 + t^2 reaches 5 at the end of the first interval, past its
+    # last node (3.25 at t = 1.5); the limit is 10. The second interval holds -2.
+    components, magnitude = radau_like_solution().control_margins()
+    np.testing.assert_allclose(components, [5.0, 8.0], rtol=1e-12)
+    assert np.all(np.isinf(magnitude))
+
+
+def rest_to_rest(cost: Cost, tf_bounds: tuple[float, float], **overrides: object) -> Problem:
+    settings: dict = {
+        "model": DoubleIntegrator(),
+        "x0": [0.0, 0.0],
+        "xf": [1.0, 0.0],
+        "cost": cost,
+        "control_lower": [-1.0],
+        "control_upper": [1.0],
+        "tf_bounds": tf_bounds,
+    }
+    return Problem(**(settings | overrides))
+
+
+def test_radau_resolves_bang_off_bang_thrust_within_its_limits() -> None:
+    # Least fuel, rest to rest in time 3 with |u| <= 1: burn until tb, coast,
+    # brake from 3 - tb, with tb = (3 - sqrt(5)) / 2 and cost 2 tb. A polynomial
+    # cannot follow a switch, so the mesh narrows the intervals that hold one, and
+    # the control is confined to its limits between nodes as well as at them.
+    tb = (3.0 - math.sqrt(5.0)) / 2.0
+    p = rest_to_rest(Cost.L1_CONTROL, (3.0, 3.0))
+    sol = solve(p, Guess(*rest_to_rest_guess(3.0)), mesh=20, method="radau")
+    assert sol.success, sol.status
+    assert sol.cost == pytest.approx(2.0 * tb, abs=1e-5)
+    assert sol.cost >= 2.0 * tb - NLP_ATOL  # the continuous optimum is a lower bound
+    # What the solver minimized is the effort of the control it returns.
+    assert sol.control_l1 == pytest.approx(sol.cost, abs=1e-6)
+    dense = np.linspace(0.0, 3.0, 20001)
+    flown = sol.control(dense)[:, 0]
+    assert flown.min() >= -1.0 - 1e-7 and flown.max() <= 1.0 + 1e-7
+    np.testing.assert_allclose(flown[dense < tb - 0.01], 1.0, atol=1e-3)
+    np.testing.assert_allclose(
+        flown[(dense > tb + 0.01) & (dense < 3.0 - tb - 0.01)], 0, atol=1e-3
+    )
+    np.testing.assert_allclose(flown[dense > 3.0 - tb + 0.01], -1.0, atol=1e-3)
+    components, _ = sol.control_margins()
+    assert components.min() >= -1e-7
+    feasibility = feasibility_report(sol)
+    assert feasibility.passed, str(feasibility)
+    report = pontryagin_report(sol)
+    assert report.passed, str(report)
+    # The price of thrust counts the multipliers between the nodes too: the cost
+    # a (3 - s), s = sqrt(9 - 4 / a), falls by 0.1305 per unit of thrust at a = 1.
+    s = math.sqrt(5.0)
+    price = (2.0 / s - (3.0 - s)) * EARTH_MOON.VU_kms * 1e3 / (EARTH_MOON.AU_kms2 * 1e6)
+    assert report.price("Thrust limit").value == pytest.approx(price, rel=0.02)
+
+
+def test_radau_solves_minimum_time_and_a_speed_limit() -> None:
+    # Fastest rest-to-rest move: bang-bang, tf = 2. With a speed limit of 0.5 it
+    # cruises on the limit and tf = 2.5; a unit more speed would save 3.
+    guess = Guess(*rest_to_rest_guess(3.0))
+    fast = solve(rest_to_rest(Cost.TIME, (0.5, 10.0)), guess, mesh=20, method="radau")
+    assert fast.success and fast.tf == pytest.approx(2.0, abs=1e-6)
+    assert feasibility_report(fast).passed and pontryagin_report(fast).passed
+    limit = Constraint("Speed limit", lambda x: x[1], lower=-math.inf, upper=0.5)
+    cruise = solve(
+        rest_to_rest(Cost.TIME, (0.5, 10.0), path=[limit]), guess, mesh=20, method="radau"
+    )
+    assert cruise.success and cruise.tf == pytest.approx(2.5, abs=1e-6)
+    assert feasibility_report(cruise).passed
+    report = pontryagin_report(cruise)
+    assert report.passed, str(report)
+    days = EARTH_MOON.TU_s / 86400.0
+    assert report.price("Speed limit").value == pytest.approx(3.0 * days, rel=0.01)
+
+
+def test_a_smooth_control_does_not_trigger_switch_refinement() -> None:
+    # The minimum-energy control is a straight line, well inside its limits. A
+    # polynomial follows it exactly, so three intervals stay three.
+    p = rest_to_rest(Cost.CONTROL_ENERGY, (1.0, 1.0), control_lower=[-10.0], control_upper=[10.0])
+    sol = solve(p, Guess(*rest_to_rest_guess(1.0)), mesh=3, method="radau", degree=3)
+    assert sol.success and sol.mesh.size == 4
+    assert not switch_intervals(sol).any()
+    # Hermite-Simpson's control is linear between nodes, and any sizeable change
+    # across an interval counts as a switch for it.
+    simpson = solve_on_mesh(p, Guess(*rest_to_rest_guess(1.0)), mesh=3)
+    assert switch_intervals(simpson).all()

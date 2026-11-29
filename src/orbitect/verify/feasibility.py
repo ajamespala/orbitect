@@ -44,10 +44,6 @@ _START_TOL = 1e-9
 # its bound can sit a hair outside it. Allow ten times that, nondimensional.
 _BOUND_TOL = 1e-7
 
-# Points along each mesh interval at which a polynomial control is checked
-# against its limits.
-_CONTROL_SAMPLES = 13
-
 
 @dataclass(frozen=True)
 class Check:
@@ -180,18 +176,7 @@ def feasibility_report(
     )
     at_nodes = x[::samples]
     solved = solution.x[knots]
-    # The control at every instant lies between its values at the nodes when it
-    # is linear between them. A polynomial through several nodes can swing past
-    # them, so it is sampled along each mesh interval.
-    flown_u = solution.u
-    if solution.knots is not None:
-        mesh = solution.knot_times
-        flown_u = np.vstack(
-            [
-                [piece(time) for time in np.linspace(mesh[k], mesh[k + 1], _CONTROL_SAMPLES)]
-                for k, piece in enumerate(pieces)
-            ]
-        )
+    component_margins, magnitude_margins = solution.control_margins()
     checks: list[Check] = []
 
     start = float(np.abs(solution.x[0] - origin).max())
@@ -202,9 +187,7 @@ def feasibility_report(
         label = f"{constraint.name}: margin at the end{_unit(constraint)}"
         checks.append(Check(label, _limit(constraint), margin, margin >= -constraint.tolerance))
 
-    control_margin = float(
-        np.minimum(flown_u - problem.control_lower, problem.control_upper - flown_u).min()
-    )
+    control_margin = float(component_margins.min())
     to_ms2 = 1e3 * float(units.accel_to_kms2(1.0, scales))
     checks.append(
         Check(
@@ -216,9 +199,7 @@ def feasibility_report(
     )
 
     if problem.control_norm_max is not None:
-        # With a control that is linear between nodes the limit, a ball, holds at
-        # every instant if it holds at the nodes.
-        size_margin = problem.control_norm_max - float(np.linalg.norm(flown_u, axis=1).max())
+        size_margin = float(magnitude_margins.min())
         checks.append(
             Check(
                 "Thrust magnitude: smallest margin [m/s^2]",

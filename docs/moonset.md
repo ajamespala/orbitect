@@ -144,6 +144,32 @@ thruster never fires. Nothing told the solver about these functions; they are
 computed afterward from its multipliers. The kink on day 4.3 is the keepout
 graze, where the theory says the position costate jumps.
 
+### A second transcription
+
+Everything above used Hermite-Simpson collocation. Radau collocation represents
+the trajectory differently, with a seventh-order polynomial on each mesh interval,
+and solves the same problem from the same crude guess:
+
+```python
+radau = solve(problem, guess, mesh=30, method="radau")
+print(f"{radau.delta_v_ms:.1f} m/s on {radau.mesh.size - 1} mesh intervals")
+print(feasibility_report(radau).passed, pontryagin_report(radau).passed)
+```
+
+| | Hermite-Simpson | Radau |
+| --- | --- | --- |
+| Minimized cost (nondimensional) | 0.3311 | 0.3311 |
+| Delta-v | 264.6 m/s | 264.4 m/s |
+| Flight time | 42.5 days | 42.4 days |
+| Mesh intervals | 305 | 80 |
+| Flown position error, average | 0.02 km | 0.0004 km |
+| Price of the keepout sphere | 0.00699 m/s per km | 0.00698 m/s per km |
+| Feasibility and Pontryagin reports | pass | pass |
+
+The minimized cost agrees to a few parts in a hundred thousand. The delta-v is not
+what was minimized, and differs by 0.1 percent with the shape of the thrust at the
+switches.
+
 ### What each limit costs
 
 The second table prices every limit: how much the minimized quantity would drop

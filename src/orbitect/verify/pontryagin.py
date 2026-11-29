@@ -58,7 +58,12 @@ from numpy.typing import NDArray
 
 from orbitect.core import units
 from orbitect.models.base import ControlledModel
-from orbitect.optimize.collocation import Duals, Solution, minimize_over_controls
+from orbitect.optimize.collocation import (
+    Duals,
+    Solution,
+    bernstein_matrix,
+    minimize_over_controls,
+)
 from orbitect.optimize.problem import Constraint, Cost, Problem
 from orbitect.optimize.symbolic import dynamics_function, split
 from orbitect.propagate.propagator import propagate
@@ -574,22 +579,37 @@ def _prices(
                 prices.append(Price(name, "at the end", size * scale, f"{cost_unit} per {unit}"))
 
     # --- Thrust limits ----------------------------------------------------------
+    # At the control nodes and, for a polynomial control, on the coefficients
+    # that confine it between them.
     lower, upper = problem.control_lower, problem.control_upper
     axes = "xyz" if m == 3 else [str(i + 1) for i in range(m)]
-    slack_u = np.where(duals.control > 0.0, upper - u, u - lower)
-    limits = [
-        (f"Thrust limit, {axes[i]} axis", duals.control[:, i], slack_u[:, i]) for i in range(m)
-    ]
-    if duals.control_norm is not None and problem.control_norm_max is not None:
-        slack_norm = problem.control_norm_max - np.linalg.norm(u, axis=1)
-        limits.append(("Thrust limit, magnitude", duals.control_norm, slack_norm))
+    times, values, component, magnitude = t, u, duals.control, duals.control_norm
+    if duals.between is not None and duals.control_between is not None:
+        mesh = solution.knot_times
+        size = duals.between.size + 1
+        matrix = bernstein_matrix(size)[1:]
+        middle = (
+            0.5 * (mesh[:-1] + mesh[1:])[:, None] + 0.5 * np.diff(mesh)[:, None] * duals.between
+        )
+        inside = np.vstack([matrix @ solution.control_nodes(k)[1] for k in range(mesh.size - 1)])
+        order = np.argsort(np.concatenate([t, middle.ravel()]), kind="stable")
+        times = np.concatenate([t, middle.ravel()])[order]
+        values = np.vstack([u, inside])[order]
+        component = np.vstack([duals.control, duals.control_between])[order]
+        if magnitude is not None and duals.control_norm_between is not None:
+            magnitude = np.concatenate([magnitude, duals.control_norm_between])[order]
+    slack_u = np.where(component > 0.0, upper - values, values - lower)
+    limits = [(f"Thrust limit, {axes[i]} axis", component[:, i], slack_u[:, i]) for i in range(m)]
+    if magnitude is not None and problem.control_norm_max is not None:
+        slack_norm = problem.control_norm_max - np.linalg.norm(values, axis=1)
+        limits.append(("Thrust limit, magnitude", magnitude, slack_norm))
     for name, multipliers, slack in limits:
         products.append(_product(multipliers, slack))
         reached = _reached(multipliers, slack)
         prices.append(
             Price(
                 name,
-                _when(problem, t, reached, multipliers),
+                _when(problem, times, reached, multipliers),
                 float(np.abs(multipliers[reached]).sum()) * per_mms2,
                 f"{cost_unit} per mm/s^2",
             )

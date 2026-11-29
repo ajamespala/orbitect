@@ -102,6 +102,7 @@ __all__ = [
     "Guess",
     "Solution",
     "SolverError",
+    "bernstein_matrix",
     "minimize_over_controls",
     "radau_matrices",
     "radau_points",
@@ -210,6 +211,15 @@ class Duals:
         Multiplier of the limits on flight time.
     departure : float
         Multiplier of the limits of the departure window; zero without one.
+    between : numpy.ndarray, optional
+        For a polynomial control, which is also held within its limits between
+        nodes through its Bernstein coefficients (see :func:`bernstein_matrix`):
+        the nominal position of each coefficient after the first, from -1 (the
+        interval's start) to 1 (its end), shape (points,).
+    control_between, control_norm_between : numpy.ndarray, optional
+        Multipliers like ``control`` and ``control_norm`` for those coefficients,
+        interval after interval, shapes (intervals * points, m) and
+        (intervals * points,).
     """
 
     costate_before: NDArray[np.float64]
@@ -222,6 +232,9 @@ class Duals:
     final_state: NDArray[np.float64]
     flight_time: float
     departure: float
+    between: NDArray[np.float64] | None = None
+    control_between: NDArray[np.float64] | None = None
+    control_norm_between: NDArray[np.float64] | None = None
 
     @property
     def costate(self) -> NDArray[np.float64]:
@@ -372,6 +385,44 @@ class Solution:
             nodes, values = self.control_nodes(int(k))
             out[inside] = _lagrange_matrix(nodes, flat[inside]) @ values
         return out.reshape(*times.shape, self.u.shape[1])
+
+    def control_margins(
+        self, samples: int = 13
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Smallest distance of the control from its limits on each mesh interval.
+
+        A control that is linear between nodes is within its limits everywhere if
+        it is at the nodes. A polynomial through several nodes can swing past
+        them in between, so it is sampled along each interval.
+
+        Parameters
+        ----------
+        samples : int
+            Points per interval at which a polynomial control is evaluated.
+
+        Returns
+        -------
+        components : numpy.ndarray, shape (intervals,)
+            Smallest margin to the bounds on the control's components; negative
+            where a bound is exceeded.
+        magnitude : numpy.ndarray, shape (intervals,)
+            Smallest margin to the limit on the control's magnitude; infinite if
+            the problem has none.
+        """
+        lower, upper = self.problem.control_lower, self.problem.control_upper
+        limit = self.problem.control_norm_max
+        mesh = self.knot_times
+        components = np.empty(mesh.size - 1)
+        magnitude = np.full(mesh.size - 1, np.inf)
+        for k in range(mesh.size - 1):
+            nodes, values = self.control_nodes(k)
+            if nodes.size > 2:
+                inside = np.linspace(mesh[k], mesh[k + 1], samples)
+                values = np.vstack([values, _lagrange_matrix(nodes, inside) @ values])
+            components[k] = np.minimum(values - lower, upper - values).min()
+            if limit is not None:
+                magnitude[k] = limit - np.linalg.norm(values, axis=1).max()
+        return components, magnitude
 
     def _integrate_control(
         self, integrand: Callable[[NDArray[np.float64]], NDArray[np.float64]]
@@ -565,6 +616,42 @@ def radau_matrices(
     return points, weights, np.linalg.inv(differentiate[:, 1:])
 
 
+def bernstein_matrix(degree: int) -> NDArray[np.float64]:
+    r"""Matrix from a polynomial's values at the Radau points to its Bernstein coefficients.
+
+    A polynomial of degree :math:`K - 1` on :math:`[-1, 1]` can be written
+
+    .. math::
+
+        p(s) = \sum_{i=0}^{K-1} c_i \binom{K-1}{i} z^i (1 - z)^{K-1-i},
+        \qquad z = \tfrac{1 + s}{2} .
+
+    The basis functions are never negative and add up to one, so :math:`p` lies
+    between the smallest and the largest :math:`c_i` everywhere on the interval,
+    and a vector-valued :math:`p` stays inside any convex set that holds its
+    coefficients. Bounding the coefficients therefore bounds the polynomial at
+    every instant, not just at the nodes. The first coefficient is :math:`p(-1)`
+    and the last is :math:`p(1)`.
+
+    Parameters
+    ----------
+    degree : int
+        Number of Radau points :math:`K`.
+
+    Returns
+    -------
+    numpy.ndarray, shape (degree, degree)
+        Row ``i`` gives :math:`c_i` from the values at the points.
+    """
+    points, _ = radau_points(degree)
+    z = 0.5 * (1.0 + points)
+    order = degree - 1
+    basis = np.array(
+        [math.comb(order, i) * z**i * (1.0 - z) ** (order - i) for i in range(degree)]
+    ).T
+    return np.asarray(np.linalg.inv(basis))
+
+
 def uniform_mesh(intervals: int) -> NDArray[np.float64]:
     """Evenly spaced mesh fractions from 0 to 1 with ``intervals`` intervals."""
     if intervals < 1:
@@ -626,7 +713,8 @@ class _Controls:
     """How the control at the nodes is represented in the nonlinear program."""
 
     U: ca.MX  # the control at the nodes, m x (N + 1), as an expression
-    variables: list[ca.MX]
+    parts: list[ca.MX]  # the unknown matrices, one column per node
+    variables: list[ca.MX]  # the same, each flattened
     lower: list[NDArray[np.float64]]
     upper: list[NDArray[np.float64]]
     initial: Callable[[NDArray[np.float64]], list[NDArray[np.float64]]]
@@ -634,10 +722,11 @@ class _Controls:
     effort: ca.MX | None  # integrand of a cost that is linear in the unknowns
     # Constraints the representation needs, by name: (expression, lower, upper).
     rows: dict[str, tuple[ca.MX, NDArray[np.float64], NDArray[np.float64]]]
-    # Maps the control at the nodes and the multipliers of `variables` and of
-    # `rows` to the multipliers of the problem's own limits: the component bounds,
-    # shape (N + 1, m), and the magnitude limit per unit of magnitude, shape
-    # (N + 1,), or None if the problem has none.
+    # Maps the control at some points and the multipliers of `variables` and of
+    # `rows` there to the multipliers of the problem's own limits: the component
+    # bounds, shape (points, m), and the magnitude limit per unit of magnitude,
+    # shape (points,), or None if the problem has none. The points are the nodes
+    # or, for a polynomial control, samples between them.
     multipliers: Callable[
         [NDArray[np.float64], NDArray[np.float64], dict[str, NDArray[np.float64]]],
         tuple[NDArray[np.float64], NDArray[np.float64] | None],
@@ -659,6 +748,7 @@ def _direct_controls(problem: Problem, N: int) -> _Controls:
     U = ca.MX.sym("U", m, N + 1)
     return _Controls(
         U=U,
+        parts=[U],
         variables=[ca.vec(U)],
         lower=[np.tile(problem.control_lower, N + 1)],
         upper=[np.tile(problem.control_upper, N + 1)],
@@ -667,7 +757,7 @@ def _direct_controls(problem: Problem, N: int) -> _Controls:
         effort=None,
         rows={},
         multipliers=lambda u, variables, rows: (
-            variables.reshape(N + 1, m),
+            variables.reshape(-1, m),
             _norm_multipliers(problem, rows),
         ),
     )
@@ -692,11 +782,12 @@ def _split_controls(problem: Problem, N: int) -> _Controls:
         # P at its upper bound is u at its upper bound; Q at its upper bound is u
         # at its lower. Multipliers of P >= 0 and Q >= 0 belong to the split, not
         # to the problem.
-        p, q = np.maximum(variables.reshape(2, N + 1, m), 0.0)
+        p, q = np.maximum(variables.reshape(2, -1, m), 0.0)
         return np.asarray(p - q), _norm_multipliers(problem, rows)
 
     return _Controls(
         U=P - Q,
+        parts=[P, Q],
         variables=[ca.vec(P), ca.vec(Q)],
         lower=[zeros, zeros],
         upper=[np.tile(problem.control_upper, N + 1), np.tile(-problem.control_lower, N + 1)],
@@ -741,8 +832,9 @@ def _throttle_controls(problem: Problem, N: int) -> _Controls:
         variables: NDArray[np.float64],
         rows: dict[str, NDArray[np.float64]],
     ) -> tuple[NDArray[np.float64], NDArray[np.float64] | None]:
-        box = rows["box"].reshape(N + 1, m) if "box" in rows else np.zeros((N + 1, m))
-        throttle = np.maximum(variables[: N + 1], 0.0)
+        count = u.shape[0]
+        box = rows["box"].reshape(count, m) if "box" in rows else np.zeros((count, m))
+        throttle = np.maximum(variables[:count], 0.0)
         if problem.control_norm_max is not None and problem.control_norm_max <= corner:
             # The throttle's upper bound is the problem's magnitude limit.
             return box, throttle
@@ -753,10 +845,11 @@ def _throttle_controls(problem: Problem, N: int) -> _Controls:
         size = np.linalg.norm(u, axis=1)
         share = u / np.where(size > 0.0, size, 1.0)[:, None]
         box = box + throttle[:, None] * share
-        return box, None if problem.control_norm_max is None else np.zeros(N + 1)
+        return box, None if problem.control_norm_max is None else np.zeros(count)
 
     return _Controls(
         U=U,
+        parts=[G, D],
         variables=[ca.vec(G), ca.vec(D)],
         # The direction needs no bounds of its own: the unit-length constraint
         # confines it. Bounds at +-1 would coincide with that constraint whenever
@@ -788,6 +881,62 @@ def _controls(problem: Problem, N: int) -> _Controls:
             np.full(N + 1, problem.control_norm_max**2),
         )
     return controls
+
+
+def _between_rows(
+    controls: _Controls, sample: NDArray[np.float64]
+) -> dict[str, tuple[ca.MX, NDArray[np.float64], NDArray[np.float64]]]:
+    """Restate a representation's limits for a polynomial control between its nodes.
+
+    A polynomial control can swing past its limits between nodes, and a cost that
+    adds up node values would not see it. ``sample``, shape (nodes, points),
+    takes node values to quantities that confine the polynomial between the
+    nodes: its Bernstein coefficients. Each bounded unknown and each limit on
+    the control gets the same bounds on them.
+    """
+    count = sample.shape[1]
+    weights = ca.DM(sample)
+    rows = {}
+    for index, part in enumerate(controls.parts):
+        size = part.shape[0]
+        low, high = controls.lower[index][:size], controls.upper[index][:size]
+        if np.all(np.isinf(low)) and np.all(np.isinf(high)):
+            continue
+        rows[f"part {index}"] = (
+            ca.vec(ca.mtimes(part, weights)),
+            np.tile(low, count),
+            np.tile(high, count),
+        )
+    sampled = ca.mtimes(controls.U, weights)
+    size = sampled.shape[0]
+    if "box" in controls.rows:
+        _, low, high = controls.rows["box"]
+        rows["box"] = (ca.vec(sampled), np.tile(low[:size], count), np.tile(high[:size], count))
+    if "norm" in controls.rows:
+        _, low, high = controls.rows["norm"]
+        rows["norm"] = (
+            ca.sum1(sampled * sampled).T,
+            np.tile(low[:1], count),
+            np.tile(high[:1], count),
+        )
+    return rows
+
+
+def _between_multipliers(
+    controls: _Controls,
+    rows: dict[str, NDArray[np.float64]],
+    sampled: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64] | None]:
+    """Map the multipliers of :func:`_between_rows` to those of the problem's limits."""
+    count = sampled.shape[0]
+    like_variables = np.concatenate(
+        [
+            rows.get(f"part {index}", np.zeros(part.shape[0] * count))
+            for index, part in enumerate(controls.parts)
+        ]
+    )
+    like_rows = {name: values for name, values in rows.items() if name in ("box", "norm")}
+    return controls.multipliers(sampled, like_variables, like_rows)
 
 
 def minimize_over_controls(
@@ -944,10 +1093,10 @@ def solve_on_mesh(
         if degree < 2:
             raise ValueError(f"degree must be at least 2, got {degree}")
         points, _ = radau_points(degree)
-        inside = tau[:-1, None] + np.diff(tau)[:, None] * 0.5 * (points + 1.0)
-        fractions = np.append(inside.ravel(), 1.0)
         knots = np.arange(0, N * degree + 1, degree)
         control_count = N * degree
+        inside = tau[:-1, None] + np.diff(tau)[:, None] * 0.5 * (points + 1.0)
+        fractions = np.append(inside.ravel(), 1.0)
     else:
         fractions, knots, control_count = tau, None, N + 1
     P = fractions.size - 1  # index of the last node
@@ -961,6 +1110,8 @@ def solve_on_mesh(
     window = problem.departure_window
     phase = ca.MX.sym("phase") if window is not None else ca.MX(0.0)
     w = ca.vertcat(ca.vec(X), *controls.variables, T, *([phase] if window is not None else []))
+    # The trailing unknowns: flight time, and departure phase if any.
+    tail = 1 if window is None else 2
 
     # --- Dynamics defects and cost ----------------------------------------------
     f = dynamics_function(problem.model)
@@ -976,20 +1127,18 @@ def solve_on_mesh(
         F = f.map(P)(t_nodes[:, :P], X[:, :P], U)
         start = np.zeros((P + 1, P))
         start[np.repeat(knot_nodes[:-1], degree), np.arange(P)] = 1.0
-        combine = np.zeros((P, P))
-        weights = np.zeros(P)
-        for k in range(N):
-            block = slice(k * degree, (k + 1) * degree)
-            half = 0.5 * (tau[k + 1] - tau[k])
-            combine[block, block] = half * integration.T
-            weights[block] = half * quadrature
-        defects = Xb - ca.mtimes(X, ca.DM(start)) - T * ca.mtimes(F, ca.DM(combine))
+        combine = np.kron(np.eye(N), integration.T)
+        weights = ca.DM(np.tile(quadrature, N))
+        # Half the length of the interval each collocation point belongs to.
+        half = _row(np.repeat(0.5 * np.diff(tau), degree))
+        scaled = F * ca.repmat(half, n, 1)
+        defects = Xb - ca.mtimes(X, ca.DM(start)) - T * ca.mtimes(scaled, ca.DM(combine))
         defect_owner = np.repeat(np.arange(P) // degree, n)
         # Radau quadrature, exact for the polynomial integrands of each cost.
         if controls.effort is not None:
-            J = T * ca.mtimes(controls.effort, ca.DM(weights))
+            J = T * ca.mtimes(controls.effort * half, weights)
         elif problem.cost is Cost.CONTROL_ENERGY:
-            J = T * ca.mtimes(0.5 * ca.sum1(U * U), ca.DM(weights))
+            J = T * ca.mtimes(0.5 * ca.sum1(U * U) * half, weights)
         else:
             J = T
     else:
@@ -1022,6 +1171,17 @@ def solve_on_mesh(
     rows.add("defects", defects, 0.0, 0.0)
     for name, (expression, low, high) in controls.rows.items():
         rows.add(f"control {name}", expression, low, high)
+    between = None
+    if method == "radau":
+        # Hold the control polynomial within its limits between the nodes too,
+        # through its Bernstein coefficients; see bernstein_matrix. The first
+        # coefficient is the value at the interval's first node, which is
+        # already bounded.
+        between = np.linspace(-1.0, 1.0, degree)[1:]
+        sample = np.asarray(np.kron(np.eye(N), bernstein_matrix(degree)[1:].T), dtype=np.float64)
+        between_rows = _between_rows(controls, sample)
+        for name, (expression, low, high) in between_rows.items():
+            rows.add(f"between {name}", expression, low, high)
 
     # --- Free point of departure ------------------------------------------------
     if window is not None:
@@ -1114,7 +1274,7 @@ def solve_on_mesh(
         values = np.array(result["x"]).ravel()
         lam_w = np.array(result["lam_x"]).ravel()
         lam_g = np.array(result["lam_g"]).ravel()
-        tail = 1 if window is None else 2
+        trailing = values[values.size - tail :]
 
         # --- Costates; see the module docstring ---------------------------------
         # The state at every mesh point sits between a past and a future part of
@@ -1179,7 +1339,17 @@ def solve_on_mesh(
         control_multipliers = np.vstack([control_multipliers, np.zeros((1, m))])
         if norm_multipliers is not None:
             norm_multipliers = np.append(norm_multipliers, 0.0)
+    control_between = norm_between = None
+    if between is not None:
+        control_between, norm_between = _between_multipliers(
+            controls,
+            {name: lam_g[rows.blocks[f"between {name}"]] for name in between_rows},
+            sample.T @ u_sol[:control_count],
+        )
     duals = Duals(
+        between=between,
+        control_between=control_between,
+        control_norm_between=norm_between,
         costate_before=costate_before,
         costate_after=costate_after,
         path=tuple(path_nodes),
@@ -1194,11 +1364,11 @@ def solve_on_mesh(
         control_norm=norm_multipliers,
         final_state=final_state,
         flight_time=float(lam_w[-tail]),
-        departure=0.0 if window is None else float(lam_w[-1]),
+        departure=0.0 if window is None else float(lam_w[lam_w.size - tail + 1]),
     )
 
-    flight_time = float(values[-tail])
-    start_phase = 0.0 if window is None else float(values[-1])
+    flight_time = float(trailing[0])
+    start_phase = 0.0 if window is None else float(trailing[1])
     cost = float(result["f"]) - tiebreak * flight_time
     return Solution(
         problem=problem,

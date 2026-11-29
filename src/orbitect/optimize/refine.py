@@ -31,7 +31,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orbitect.optimize.collocation import Guess, Solution, solve_on_mesh
-from orbitect.optimize.problem import Problem
+from orbitect.optimize.problem import Cost, Problem
 from orbitect.propagate.controlled import propagate_pieces
 from orbitect.propagate.propagator import DEFAULT_ATOL, DEFAULT_RTOL
 
@@ -40,6 +40,9 @@ __all__ = ["inspect_intervals", "interval_errors", "refine_mesh", "solve", "swit
 # An interval holds a switch when a control component moves by more than this
 # fraction of its allowed range across it.
 _SWITCH_FRACTION = 0.05
+
+# A control node is on a limit when it is within this share of the limit's range.
+_ON_LIMIT = 1e-4
 
 
 def inspect_intervals(
@@ -107,14 +110,42 @@ def switch_intervals(solution: Solution) -> NDArray[np.bool_]:
     Returns
     -------
     numpy.ndarray of bool, shape (N,)
-        True where some control component changes by more than 5 percent of its
-        allowed range across the interval's control nodes.
+        For a control that is linear between nodes: True where some component
+        changes by more than 5 percent of its allowed range across the interval.
+
+        A polynomial control follows any smooth change, so only a change it
+        cannot follow counts. Under a fuel cost thrust is either on a limit or
+        off, so True where the thrust level changes by more than 5 percent of
+        its range: per component for the per-axis cost, in magnitude for the
+        delta-v cost. Under the other costs, True where the control reaches or
+        leaves a limit inside the interval: some of the interval's control nodes
+        sit on a limit and others are more than 5 percent of its range away.
     """
-    span = solution.problem.control_upper - solution.problem.control_lower
-    change = np.array(
-        [np.ptp(solution.control_nodes(k)[1], axis=0) for k in range(solution.knot_index.size - 1)]
-    )
-    flags: NDArray[np.bool_] = np.any(change > _SWITCH_FRACTION * span, axis=1)
+    problem = solution.problem
+    lower, upper = problem.control_lower, problem.control_upper
+    span = upper - lower
+    intervals = solution.knot_index.size - 1
+    nodes = [solution.control_nodes(k)[1] for k in range(intervals)]
+    if solution.knots is None or problem.cost is Cost.L1_CONTROL:
+        change = np.array([np.ptp(values, axis=0) for values in nodes])
+        varies: NDArray[np.bool_] = np.any(change > _SWITCH_FRACTION * span, axis=1)
+        return varies
+    corner = float(np.linalg.norm(np.maximum(np.abs(lower), np.abs(upper))))
+    limit = corner if problem.control_norm_max is None else problem.control_norm_max
+    if problem.cost is Cost.DELTA_V:
+        level = np.array([np.ptp(np.linalg.norm(values, axis=1)) for values in nodes])
+        throttles: NDArray[np.bool_] = level > _SWITCH_FRACTION * limit
+        return throttles
+    flags = np.zeros(intervals, dtype=bool)
+    for k, values in enumerate(nodes):
+        # Distance of each node from each limit, as a share of the limit's range.
+        gaps = [(values - lower) / span, (upper - values) / span]
+        if problem.control_norm_max is not None:
+            gaps.append(((limit - np.linalg.norm(values, axis=1)) / limit)[:, None])
+        flags[k] = any(
+            bool(np.any(np.any(gap < _ON_LIMIT, axis=0) & np.any(gap > _SWITCH_FRACTION, axis=0)))
+            for gap in gaps
+        )
     return flags
 
 
