@@ -67,6 +67,7 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 - Public repo; docs (Sphinx with MyST Markdown and Furo) publish to GitHub Pages from main.
 - GMAT is called through its Python interface as an optional engine and cross-check, never forked.
 - Front end: a three.js viewer with a small Python backend that runs solves, built in its own thread of work.
+- Viewer hosting: a static demo with precomputed answers on GitHub Pages for now; a hosted solver that runs live solves comes in a later phase.
 - `orbitect` is a placeholder name until the final one is chosen.
 
 ## Open decisions
