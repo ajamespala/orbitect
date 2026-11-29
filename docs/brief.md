@@ -34,7 +34,7 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 
 0. **Foundations (~6 h, done):** repo, CI, docs site, unit and frame conventions.
 1. **Core dynamics and validation (~25 h, done):** CR3BP, two-body, J2, propagator with STM, JPL catalog, differential corrector, Lambert.
-2. **Optimal control engine (~40 h, next):** problem spec, shooting, direct collocation on CasADi/IPOPT, feasibility reports, MOONSET re-solve within 5 percent; first visual front end.
+2. **Optimal control engine (~40 h, in progress):** problem spec, shooting, direct collocation on CasADi/IPOPT, feasibility reports, MOONSET re-solve within 5 percent; first visual front end.
 3. **Pontryagin checks and pseudospectral (~60 h):** costates from multipliers, automatic Pontryagin report, LGL/Radau/Birkhoff, indirect with homotopy, thrust and mass.
 4. **Orbit families and structures (~60 h):** continuation, bifurcations, invariant manifolds, Poincaré maps, heteroclinic connections, Hill regions.
 5. **Higher fidelity (~70 h):** bicircular four-body, SPICE ephemeris n-body, lunar gravity, SRP, time scales including lunar time, GMAT cross-check.
@@ -72,7 +72,20 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 
 ## Status
 
-As of Nov 29, 2026. Phases 0 and 1 are done; every Phase 1 gate in the roadmap is closed.
+As of Nov 29, 2026. Phases 0 and 1 are done. Phase 2 is in progress: the engine is
+built and the first two of its three gates are closed.
+
+Phase 2 so far:
+
+- One dynamics model shared by the propagator and the optimizer: each model's equations are written once and evaluated on numbers and on CasADi symbols, with automatic Jacobians tested against the analytic ones.
+- Problem spec: bounded controls, path and terminal constraints, free final time, per-axis L1, control-energy and minimum-time costs.
+- Hermite-Simpson direct collocation on CasADi and IPOPT, with mesh refinement driven by the propagator, and burn-then-coast shooting for starting guesses.
+- Feasibility report: the control is re-flown through the propagator and every constraint gets a pass or fail.
+- MOONSET Part 1 re-solved: 265.2 m/s against the thesis's 264.7 m/s (0.2 percent), minimized cost 0.3311 against 0.3317, every constraint met, flown position error 0.02 km on average against the thesis's 51 km. Details are on the [MOONSET page](moonset.md).
+
+Still open in Phase 2: the Part 2 corridor-closing case (thesis: 283.7 m/s), the delta-v cost, and the first visual front end.
+
+Phase 1:
 
 - CR3BP model with an analytic Jacobian checked against complex-step and finite differences.
 - Propagator for any model, with the state transition matrix and events.
@@ -82,4 +95,4 @@ As of Nov 29, 2026. Phases 0 and 1 are done; every Phase 1 gate in the roadmap i
 - Two-body and J2 models conserve energy and angular momentum to 1e-12, and J2 nodal drift matches first-order theory.
 - Orbital elements, Kepler propagation and the Lambert solver match published textbook cases.
 
-Next: Phase 2, the optimal control engine and the MOONSET re-solve.
+Next: MOONSET Part 2, then the first visual front end.

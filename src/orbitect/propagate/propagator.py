@@ -169,6 +169,7 @@ def propagate(
         x=y[:, :n].copy(),
         stm=y[:, n:].reshape(-1, n, n).copy() if stm else None,
         t_events=tuple(sol.t_events) if events else (),
-        x_events=tuple(ye[:, :n] for ye in sol.y_events) if events else (),
+        # SciPy returns a flat empty array for an event that never fired.
+        x_events=tuple(ye.reshape(-1, y0.size)[:, :n] for ye in sol.y_events) if events else (),
         terminated=sol.status == 1,
     )

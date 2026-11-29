@@ -7,7 +7,7 @@ from orbitect.core.bodies import EARTH
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.base import ControlledModel, Model, SymbolicModel
 from orbitect.models.cr3bp import CR3BP
-from orbitect.models.thrust import AccelerationControl, OpenLoop
+from orbitect.models.thrust import AccelerationControl, OpenLoop, propellant_mass
 from orbitect.models.two_body import J2, TwoBody
 from orbitect.propagate import propagate
 
@@ -112,3 +112,18 @@ def test_zero_control_reproduces_ballistic_propagation() -> None:
     np.testing.assert_array_equal(a.x[-1], b.x[-1])
     assert a.stm is not None and b.stm is not None
     np.testing.assert_array_equal(a.stm[-1], b.stm[-1])
+
+
+def test_propellant_mass_is_the_rocket_equation() -> None:
+    # Thesis Table 3.4: 264.7 m/s on 1,000 kg at 3,000 m/s exhaust velocity is
+    # 84.4 kg, quoted to three figures (the formula gives 84.45).
+    assert propellant_mass(264.7, 1000.0, 3000.0) == pytest.approx(84.4, abs=0.06)
+    # Burning ve * ln(2) halves the mass; a small delta-v costs m0 * dv / ve.
+    assert propellant_mass(3000.0 * math.log(2.0), 500.0, 3000.0) == pytest.approx(
+        250.0, rel=1e-14
+    )
+    assert propellant_mass(1e-6, 1000.0, 3000.0) == pytest.approx(1e-6 / 3.0, rel=1e-9)
+    assert propellant_mass(0.0, 1000.0, 3000.0) == 0.0
+    for bad in ((-1.0, 1000.0, 3000.0), (1.0, 0.0, 3000.0), (1.0, 1000.0, 0.0)):
+        with pytest.raises(ValueError):
+            propellant_mass(*bad)

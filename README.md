@@ -4,10 +4,11 @@ An open-source Python toolkit for designing, optimizing and verifying spacecraft
 trajectories anywhere inside the Moon's orbit: LEO, GEO and cislunar space, with
 three-body dynamics at the core. The name is a placeholder.
 
-**Status:** Phase 1, core dynamics, is complete: the CR3BP model, propagator, orbit
-catalog and corrector are validated against JPL, and the two-body tools against
-published cases. The optimal control engine comes next. Nothing here is ready for
-use yet.
+**Status:** Phase 2, the optimal control engine, is under way. Direct collocation on
+CasADi and IPOPT reproduces the MOONSET disposal benchmark to 0.2 percent (265.2 m/s
+against the published 264.7 m/s) and the result passes an independent re-propagation
+check. Phase 1, core dynamics, is complete and validated against JPL. Nothing here
+is ready for use yet.
 
 ## What's here
 
@@ -27,6 +28,8 @@ use yet.
 - `orbitect.optimize.collocation`: Hermite-Simpson direct collocation solved with IPOPT through CasADi.
 - `orbitect.optimize.refine`: mesh refinement that adds nodes until the solution matches the propagator, respects its constraints between nodes and resolves its thrust switches.
 - `orbitect.verify.feasibility`: flies a solution's control through the propagator and gives a pass or fail on every constraint and on the state error.
+- `orbitect.optimize.guess`: burn-then-coast shooting to find a starting guess.
+- `orbitect.verify.benchmarks`: the MOONSET disposal problem and its published results.
 - `orbitect.orbits.elements` and `orbitect.orbits.kepler`: orbital elements, analytic Kepler propagation and a Lambert solver.
 - `orbitect.verify.propagation`: reversibility, conserved-quantity drift, periodicity and stability checks.
 

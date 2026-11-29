@@ -76,7 +76,7 @@ A trustworthy propagator and orbit library, validated against JPL's catalog.
 
 - [x] Lambert solver matches a published test case
 
-### Phase 2 · Optimal control engine and MOONSET re-solve (~40 h, next)
+### Phase 2 · Optimal control engine and MOONSET re-solve (~40 h, in progress)
 
 One way to pose a problem, several ways to solve it, and a report that says whether to trust the answer.
 
@@ -90,9 +90,9 @@ One way to pose a problem, several ways to solve it, and a report that says whet
 
 - First visual front end: a 3D Earth-Moon view where you pick a start orbit and a destination and watch the trajectory appear, with a plain results panel (delta-v in m/s, propellant in kg, time in days, and a pass or fail verification badge).
 
-- [ ] MOONSET Part 1 re-solved within 5% of 264.7 m/s with every constraint met
+- [x] MOONSET Part 1 re-solved within 5% of 264.7 m/s with every constraint met
 
-- [ ] Re-propagated position error at or below the thesis's 51 km average
+- [x] Re-propagated position error at or below the thesis's 51 km average
 
 - [ ] Part 2 corridor-closing case re-solved (thesis: 283.7 m/s)
 

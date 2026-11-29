@@ -12,9 +12,10 @@ flown trajectory is then checked:
 * how far the flown trajectory is from the solver's, on average and at the end.
 
 Every row is a plain pass or fail against a stated limit, in the layout of
-Table 3.2 of the MOONSET thesis. A constraint passes when its margin is no worse
-than minus its tolerance: an optimal trajectory rides its active constraints with
-zero margin, so some allowance for integration error is needed.
+Table 3.2 of the MOONSET thesis. A constraint's margin is positive when it is met.
+Its limit is zero less the constraint's tolerance: an optimal trajectory rides its
+active constraints with zero margin, so a check needs a stated allowance for
+integration error.
 
 The state is taken to be positions followed by velocities.
 """
@@ -28,6 +29,7 @@ from numpy.typing import NDArray
 
 from orbitect.core import units
 from orbitect.optimize.collocation import Solution
+from orbitect.optimize.problem import Constraint
 from orbitect.propagate.controlled import propagate_control
 from orbitect.propagate.propagator import DEFAULT_ATOL, DEFAULT_RTOL
 
@@ -113,6 +115,11 @@ class FeasibilityReport:
         return "\n".join([lines[0], rule, *lines[1:], rule, verdict])
 
 
+def _limit(constraint: Constraint) -> str:
+    """Return the pass limit of a constraint's margin: zero less its tolerance."""
+    return f">= {-constraint.tolerance:.2g}" if constraint.tolerance > 0.0 else ">= 0"
+
+
 def feasibility_report(
     solution: Solution,
     *,
@@ -158,7 +165,7 @@ def feasibility_report(
     for constraint in problem.terminal:
         margin = float(constraint.margin(x[-1]))
         label = f"{constraint.name}: margin at the end [{constraint.margin_unit}]"
-        checks.append(Check(label, ">= 0", margin, margin >= -constraint.tolerance))
+        checks.append(Check(label, _limit(constraint), margin, margin >= -constraint.tolerance))
 
     control_margin = float(
         np.minimum(solution.u - problem.control_lower, problem.control_upper - solution.u).min()
@@ -175,7 +182,7 @@ def feasibility_report(
     for constraint in problem.path:
         margin = float(constraint.margin(x).min())
         label = f"{constraint.name}: smallest margin [{constraint.margin_unit}]"
-        checks.append(Check(label, ">= 0", margin, margin >= -constraint.tolerance))
+        checks.append(Check(label, _limit(constraint), margin, margin >= -constraint.tolerance))
 
     position_error = np.asarray(
         units.length_to_km(

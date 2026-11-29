@@ -68,6 +68,12 @@
 .. automodule:: orbitect.optimize.collocation
 ```
 
+## Starting guesses
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.guess
+```
+
 ## Mesh refinement
 
 ```{eval-rst}
@@ -120,4 +126,10 @@
 
 ```{eval-rst}
 .. automodule:: orbitect.verify.feasibility
+```
+
+## Benchmarks
+
+```{eval-rst}
+.. automodule:: orbitect.verify.benchmarks
 ```

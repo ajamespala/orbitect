@@ -153,6 +153,24 @@ def test_non_terminal_event_records_without_stopping() -> None:
     np.testing.assert_allclose(traj.t_events[0], [math.pi / 2, 3 * math.pi / 2], rtol=1e-12)
 
 
+def test_an_event_that_never_fires_gives_empty_results() -> None:
+    # Regression: with several events, one that never fired used to crash the
+    # propagator. x = cos(t) crosses zero twice before t = 7 but never reaches 2.
+    def crossing(t: float, x: np.ndarray) -> float:
+        return float(x[0])
+
+    def unreachable(t: float, x: np.ndarray) -> float:
+        return float(x[0]) - 2.0
+
+    for stm in (False, True):
+        traj = propagate(
+            Oscillator(), [1.0, 0.0], (0.0, 7.0), events=[crossing, unreachable], stm=stm
+        )
+        assert traj.x_events[0].shape == (2, 2)
+        assert traj.t_events[1].shape == (0,)
+        assert traj.x_events[1].shape == (0, 2)
+
+
 def test_bad_inputs_and_failures() -> None:
     with pytest.raises(ValueError, match="shape"):
         propagate(CR, np.zeros(5), (0.0, 1.0))

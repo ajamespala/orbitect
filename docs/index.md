@@ -4,8 +4,8 @@ Orbitect is an open-source Python toolkit for designing, optimizing and verifyin
 spacecraft trajectories anywhere inside the Moon's orbit, with three-body dynamics
 at the core. The name is a placeholder.
 
-The project is in Phase 0: units, frames and the conventions everything else builds
-on.
+The project is in Phase 2: the optimal control engine. It already reproduces the
+[MOONSET benchmark](moonset.md) with open solvers.
 
 ## Quick start
 
@@ -28,5 +28,6 @@ s.to_frame(Frame.INERTIAL)  # same physical state, inertial frame
 
 conventions
 orbits
+moonset
 api
 ```
