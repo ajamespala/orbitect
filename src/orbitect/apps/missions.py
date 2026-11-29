@@ -9,6 +9,9 @@ that into an optimal control problem, solves it and checks the answer:
 3. the feasibility report flies the thrust history through the propagator and
    gives every constraint a pass or fail.
 
+With ``free_departure`` a further solve, started from the first answer, lets the
+trajectory leave from the best point on the orbit instead of its catalog state.
+
 Two destinations are offered, both posed by
 :func:`orbitect.verify.benchmarks.moonset_problem` from any starting orbit:
 
@@ -36,8 +39,10 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from orbitect.core import units
+from orbitect.core.bodies import MOON
 from orbitect.models.thrust import propellant_mass
 from orbitect.optimize import (
+    TIMED_OUT,
     Guess,
     GuessError,
     Solution,
@@ -67,8 +72,8 @@ __all__ = [
     "start_label",
 ]
 
-MOON_RADIUS_KM = 1737.4
-"""Mean radius of the Moon, in km (IAU). The smallest keep-out zone allowed."""
+MOON_RADIUS_KM = MOON.radius_km
+"""Mean radius of the Moon, in km. The smallest keep-out zone allowed."""
 
 MAX_DAYS_RANGE = (2.0, 365.0)
 """Shortest and longest value accepted for a mission's longest flight, in days."""
@@ -237,6 +242,10 @@ class Mission:
         outside, in km. At least the Moon's own radius.
     max_days : float
         Longest allowed flight, in days.
+    free_departure : bool
+        Let the solver choose where on the start orbit to leave from, instead of
+        the catalog state. The choice is limited to the stretch of the orbit
+        around that state that lies outside the keep-out zone.
 
     Raises
     ------
@@ -250,6 +259,7 @@ class Mission:
     vehicle: Vehicle = field(default_factory=Vehicle)
     keepout_km: float = 62112.0
     max_days: float = 120.0
+    free_departure: bool = False
 
     def __post_init__(self) -> None:
         if self.start not in list_orbits():
@@ -277,7 +287,9 @@ class Mission:
                 f"{self.keepout_km:,.0f} km keep-out zone. Shrink the zone to leave from here.",
             )
 
-    def problem(self, *, close_corridor: bool | None = None) -> Problem:
+    def problem(
+        self, *, close_corridor: bool | None = None, free_departure: bool | None = None
+    ) -> Problem:
         """Pose the mission as an optimal control problem.
 
         Parameters
@@ -285,6 +297,9 @@ class Mission:
         close_corridor : bool, optional
             Override whether the end state must seal the L2 corridor. Defaults to
             what the destination asks for.
+        free_departure : bool, optional
+            Override whether the point of departure is free. Defaults to the
+            mission's own setting.
 
         Returns
         -------
@@ -299,6 +314,7 @@ class Mission:
             keepout_km=self.keepout_km,
             max_days=self.max_days,
             close_corridor=close_corridor,
+            free_departure=self.free_departure if free_departure is None else free_departure,
         )
 
 
@@ -359,6 +375,14 @@ class MissionResult:
         return self.solution.duration_days
 
     @property
+    def departure_days(self) -> float:
+        """When the trajectory leaves the orbit, in days after the catalog state.
+
+        Negative means earlier on the orbit. Zero unless the departure is free.
+        """
+        return self.solution.departure_phase_days
+
+    @property
     def passed(self) -> bool:
         """True if the flown trajectory passed every check."""
         return self.solution.success and self.report.passed
@@ -398,8 +422,9 @@ def fly(
         Called with a :class:`Progress` at the start of each stage and after each
         mesh refinement.
     time_limit_s : float, optional
-        Give up once the solve has run this long, in seconds. The limit is checked
-        between refinement passes, so a solve can overrun it by one pass.
+        Give up once the solve has run this long, in seconds. The limit reaches
+        down into the optimizer, which stops within a few seconds of it. The first
+        search for a trajectory, by shooting, is not interrupted.
 
     Returns
     -------
@@ -415,9 +440,17 @@ def fly(
     """
     started = time.monotonic()
 
-    def tell(update: Progress) -> None:
-        if time_limit_s is not None and time.monotonic() - started > time_limit_s:
+    def left() -> float | None:
+        """Seconds left of the limit; raises once there are none."""
+        if time_limit_s is None:
+            return None
+        seconds = time_limit_s - (time.monotonic() - started)
+        if seconds <= 0.0:
             raise TimeLimitError(time_limit_s)
+        return seconds
+
+    def tell(update: Progress) -> None:
+        left()
         if progress is not None:
             progress(update)
 
@@ -427,19 +460,28 @@ def fly(
             message = f"{label}: {latest.delta_v_ms:.1f} m/s on {nodes} points"
             tell(Progress("optimize", message, latest.delta_v_ms, nodes))
 
-        solution = solve(problem, guess, callback=refined)
+        solution = solve(problem, guess, max_seconds=left(), callback=refined)
+        if solution.status == TIMED_OUT and time_limit_s is not None:
+            raise TimeLimitError(time_limit_s)
         if not solution.success:
             raise NoTrajectoryError(f"the optimizer stopped with {solution.status}")
         return solution
 
+    # Each stage is a harder problem started from the answer to the one before:
+    # leave from the catalog state, then free the point of departure, then seal
+    # the way back.
     tell(Progress("guess", "Looking for a first trajectory"))
-    departure = mission.problem(close_corridor=False)
+    departure = mission.problem(close_corridor=False, free_departure=False)
     try:
         guess = burn_coast_guess(departure)
     except GuessError as error:
         raise NoTrajectoryError(str(error)) from error
     tell(Progress("optimize", "Optimizing the departure"))
     solution = optimize(departure, guess, "Optimizing the departure")
+    if mission.free_departure:
+        tell(Progress("optimize", "Choosing where on the orbit to leave from"))
+        freed = mission.problem(close_corridor=False)
+        solution = optimize(freed, solution.as_guess(), "Choosing where to leave")
     if DESTINATIONS[mission.destination].close_corridor:
         tell(Progress("optimize", "Adding the burn that seals the way back"))
         sealed = mission.problem(close_corridor=True)

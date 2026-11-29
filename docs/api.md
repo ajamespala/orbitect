@@ -160,3 +160,9 @@ endpoints are described on the [viewer page](viewer.md).
 ```{eval-rst}
 .. automodule:: orbitect.apps.web.jobs
 ```
+
+## Static demo
+
+```{eval-rst}
+.. automodule:: orbitect.apps.web.demo
+```

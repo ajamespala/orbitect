@@ -36,12 +36,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from orbitect import __version__
 from orbitect.apps.documents import options_document, orbit_document
 from orbitect.apps.missions import Mission, MissionError, Vehicle, fly
+from orbitect.apps.web import STATIC_DIR
 from orbitect.apps.web.jobs import JobQueue, QueueFullError, Solver
 
 __all__ = ["STATIC_DIR", "SolveRequest", "create_app"]
-
-STATIC_DIR = Path(__file__).parent / "static"
-"""Where the viewer's files live."""
 
 _DEFAULT = Mission()
 
@@ -68,6 +66,10 @@ class OptionsRequest(BaseModel):
         default=_DEFAULT.keepout_km, description="Radius of the keep-out zone around the Moon, km."
     )
     max_days: float = Field(default=_DEFAULT.max_days, description="Longest allowed flight, days.")
+    free_departure: bool = Field(
+        default=_DEFAULT.free_departure,
+        description="Let the solver choose where on the start orbit to leave from.",
+    )
 
 
 class SolveRequest(BaseModel):

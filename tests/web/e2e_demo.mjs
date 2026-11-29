@@ -1,0 +1,150 @@
+// Browser smoke test of the static demo: export it with the real solver, serve the
+// files with a plain file server, and check that the page works without the API.
+//
+//   node tests/web/e2e_demo.mjs
+//
+// Needs Python with orbitect installed (the web extra is not needed) and Node with
+// Playwright and Chromium. Environment: PYTHON chooses the interpreter;
+// ORBITECT_E2E_SHOTS names a folder to save screenshots in.
+
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const { chromium } = createRequire(import.meta.url)("playwright");
+
+const PYTHON = process.env.PYTHON || "python";
+const SHOTS = process.env.ORBITECT_E2E_SHOTS;
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+async function untilUp(url) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    try {
+      if ((await fetch(url)).ok) return;
+    } catch {
+      // Not listening yet.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("the file server did not come up");
+}
+
+let passed = 0;
+async function step(name, action) {
+  await action();
+  passed += 1;
+  console.log(`ok  ${name}`);
+}
+
+const site = mkdtempSync(join(tmpdir(), "orbitect-demo-"));
+let server;
+let browser;
+let failed = false;
+try {
+  // Two starts: one that solves, and one the default keep-out zone refuses.
+  const exported = spawnSync(
+    PYTHON,
+    ["-m", "orbitect.apps.web.demo", site, "--start", "halo_l2_southern", "--start", "low_prograde_eastern"],
+    { stdio: "inherit" },
+  );
+  assert.equal(exported.status, 0, "the export failed");
+
+  const port = await freePort();
+  server = spawn(PYTHON, ["-m", "http.server", String(port), "--bind", "127.0.0.1", "--directory", site], {
+    stdio: "ignore",
+  });
+  const base = `http://127.0.0.1:${port}/`;
+  await untilUp(base);
+
+  browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const errors = [];
+  const requests = [];
+  page.on("pageerror", (error) => errors.push(`page error: ${error.message}`));
+  page.on("requestfailed", (request) => errors.push(`request failed: ${request.url()}`));
+  page.on("request", (request) => requests.push(new URL(request.url()).pathname));
+  const text = (selector) => page.textContent(selector);
+
+  await step("the demo page loads and says it is a demo", async () => {
+    await page.goto(base);
+    await page.waitForSelector("html[data-ready=true]", { timeout: 20_000 });
+    assert.ok(await page.isVisible("#demo-note"));
+    assert.match(await text("#demo-note"), /computed ahead of time/);
+    assert.equal(await page.locator("#start option").count(), 9);
+    // Settings are shown but cannot be changed: answers exist only for the defaults.
+    await page.click("#advanced summary");
+    assert.ok(await page.isDisabled("#thrust_n"));
+    assert.ok(await page.isDisabled("#max_days"));
+    assert.equal(await page.inputValue("#mass_kg"), "1000");
+    assert.ok(await page.isHidden("#reset"));
+    await page.click("#advanced summary");
+  });
+
+  await step("a precomputed mission shows its checked answer", async () => {
+    await page.click("#solve");
+    await page.waitForSelector("#result:not([hidden])", { timeout: 15_000 });
+    const deltaV = Number(await text("#delta-v"));
+    assert.ok(Math.abs(deltaV - 264.7) / 264.7 < 0.01, `delta-v ${deltaV} m/s`);
+    assert.equal(await text("#badge-mark"), "PASS");
+    assert.equal(await page.locator("#reports .report.pass").count(), 1);
+    assert.ok(await page.isVisible("#timeline"));
+    if (SHOTS) {
+      mkdirSync(SHOTS, { recursive: true });
+      await page.waitForTimeout(4500);
+      await page.screenshot({ path: `${SHOTS}/demo.png` });
+    }
+  });
+
+  await step("the second destination is there too", async () => {
+    await page.selectOption("#destination", "leave_and_stay_out");
+    await page.click("#solve");
+    await page.waitForSelector("#result:not([hidden])", { timeout: 15_000 });
+    assert.equal(await text("#badge-mark"), "PASS");
+    assert.match(await text("#reports"), /Final Jacobi constant/);
+  });
+
+  await step("a refused mission gives the solver's own reason", async () => {
+    await page.selectOption("#start", "low_prograde_eastern");
+    await page.click("#solve");
+    await page.waitForSelector("#error:not([hidden])");
+    assert.match(await text("#error"), /inside the 62,112 km keep-out zone/);
+  });
+
+  await step("a mission left out of the demo says so", async () => {
+    await page.selectOption("#start", "distant_retrograde");
+    await page.click("#solve");
+    await page.waitForSelector("#error:not([hidden])");
+    assert.match(await text("#error"), /not part of the demo/);
+    assert.ok(await page.isHidden("#result"));
+  });
+
+  await step("the page never asked for the solve API", async () => {
+    assert.deepEqual(requests.filter((path) => path.includes("/api/")), []);
+    assert.ok(requests.some((path) => path.endsWith("/demo/manifest.json")));
+    assert.deepEqual(errors, []);
+  });
+
+  console.log(`\n${passed} steps passed`);
+} catch (error) {
+  failed = true;
+  console.error(`\nFAILED after ${passed} steps\n`, error);
+} finally {
+  if (browser) await browser.close();
+  if (server) server.kill();
+  rmSync(site, { recursive: true, force: true });
+}
+process.exit(failed ? 1 : 0);

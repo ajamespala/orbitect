@@ -27,6 +27,12 @@
         </div>
       </header>
 
+      <p class="note" id="demo-note" hidden>
+        This is a demo: the answers were computed ahead of time with the default
+        spacecraft. To change the settings and run your own solves, install Orbitect
+        and run <code>orbitect-web</code>.
+      </p>
+
       <form id="mission" novalidate>
         <div class="field">
           <label for="start">Start orbit</label>
@@ -41,7 +47,7 @@
 
         <details class="advanced" id="advanced">
           <summary>Advanced settings</summary>
-          <div class="grid">
+          <fieldset class="grid" id="settings">
             <div class="field">
               <label for="mass_kg">Spacecraft mass</label>
               <div class="unit"><input id="mass_kg" name="mass_kg" type="number" inputmode="decimal" step="any" min="0" required /><span>kg</span></div>
@@ -62,8 +68,15 @@
               <label for="keepout_km">Keep-out zone around the Moon</label>
               <div class="unit"><input id="keepout_km" name="keepout_km" type="number" inputmode="decimal" step="any" required /><span>km</span></div>
             </div>
-          </div>
-          <p class="hint">Thrust is available along each axis. Exhaust velocity only sets how much propellant the delta-v costs.</p>
+            <div class="field wide">
+              <label for="free_departure">Leave the orbit</label>
+              <select id="free_departure" name="free_departure">
+                <option value="false">At the marked start</option>
+                <option value="true">At the best point on the orbit</option>
+              </select>
+            </div>
+          </fieldset>
+          <p class="hint">Thrust is available along each axis. Exhaust velocity only sets how much propellant the delta-v costs. Choosing the best point to leave from takes a second solve.</p>
           <button type="button" class="link" id="reset">Reset to defaults</button>
         </details>
 
@@ -93,13 +106,10 @@
           </div>
         </dl>
         <p class="hint" id="burn-summary"></p>
-        <details class="checks" id="checks">
-          <summary id="checks-summary"></summary>
-          <p class="hint">
-            The thrust plan was flown through the propagator, separately from the optimizer,
-            and the flown path was checked against every requirement.
-          </p>
-          <ul class="check-list" id="check-rows"></ul>
+        <div id="reports"></div>
+        <details class="checks" id="measures">
+          <summary>Every measure of this flight</summary>
+          <dl class="measure-list" id="measure-rows"></dl>
           <p class="fine" id="solver-line"></p>
         </details>
       </section>

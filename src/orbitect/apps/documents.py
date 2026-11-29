@@ -8,8 +8,8 @@ Three documents, each tagged with a ``schema`` name and version:
 ``orbitect.orbit/1``
     One period of a start orbit, for drawing.
 ``orbitect.solve/1``
-    A solved mission: headline numbers, the flown trajectory, the thrust history
-    and the feasibility report.
+    A solved mission: headline numbers, every measure of the trajectory, the
+    flown trajectory, the thrust history and the reports that check it.
 
 Conventions: every key that holds a physical quantity ends in its unit (``_km``,
 ``_kms``, ``_ms``, ``_ms2``, ``_days``, ``_kg``, ``_n``), and every block of states
@@ -20,6 +20,11 @@ orbital angular momentum.
 The trajectory in a solve document is the flown one: the thrust history integrated
 by the propagator, which is what the feasibility report checks. The control is
 given at the solver's mesh nodes and is linear in between.
+
+Checks come as a list of reports, each a question with a pass or fail answer and
+the rows behind it. Today there is one, the feasibility report. The optimality
+report of Phase 3 will be a second entry in the same list, and a result passes
+only if every report does.
 """
 
 from __future__ import annotations
@@ -42,11 +47,12 @@ from orbitect.apps.missions import (
     start_label,
 )
 from orbitect.core import units
-from orbitect.core.bodies import EARTH
+from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
 from orbitect.orbits.catalog import list_orbits, load_orbit
 from orbitect.propagate.propagator import propagate
+from orbitect.verify.feasibility import FeasibilityReport
 
 __all__ = [
     "OPTIONS_SCHEMA",
@@ -91,7 +97,11 @@ def mission_document(mission: Mission) -> dict[str, Any]:
         "start": mission.start,
         "destination": mission.destination,
         "vehicle": asdict(mission.vehicle),
-        "options": {"keepout_km": mission.keepout_km, "max_days": mission.max_days},
+        "options": {
+            "keepout_km": mission.keepout_km,
+            "max_days": mission.max_days,
+            "free_departure": mission.free_departure,
+        },
     }
 
 
@@ -119,13 +129,13 @@ def options_document() -> dict[str, Any]:
             "rotation_rate_rad_per_day": _DAY_S / system.TU_s,
             "bodies": [
                 {
-                    "name": "Earth",
+                    "name": EARTH.name,
                     "radius_km": EARTH.radius_km,
                     "position_km": _position_km(system.x_primary),
                 },
                 {
-                    "name": "Moon",
-                    "radius_km": MOON_RADIUS_KM,
+                    "name": MOON.name,
+                    "radius_km": MOON.radius_km,
                     "position_km": _position_km(system.x_secondary),
                 },
             ],
@@ -204,6 +214,28 @@ def orbit_document(name: str, *, points: int = 361) -> dict[str, Any]:
     }
 
 
+def _feasibility_document(report: FeasibilityReport) -> dict[str, Any]:
+    """Return the feasibility report as one entry of a solve document's reports."""
+    return {
+        "id": "feasibility",
+        "title": "Can it be flown?",
+        "method": (
+            "The thrust plan was flown through the propagator, separately from the "
+            "optimizer, and the flown path was checked against every requirement."
+        ),
+        "passed": report.passed,
+        "checks": [
+            {
+                "name": check.name,
+                "desired": check.desired,
+                "value": _number(check.value),
+                "passed": check.passed,
+            }
+            for check in report.checks
+        ],
+    }
+
+
 def solve_document(result: MissionResult) -> dict[str, Any]:
     """Return a solved mission as an ``orbitect.solve/1`` document.
 
@@ -215,9 +247,10 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
     Returns
     -------
     dict
-        Headline numbers under ``summary``; the flown trajectory, the thrust
-        history and the feasibility report; the shapes a viewer should draw under
-        ``scene``; and the solver's own account under ``solver``.
+        Headline numbers under ``summary``; every measure of the trajectory under
+        ``measures``; the flown trajectory and the thrust history; the checks
+        under ``reports``; the shapes a viewer should draw under ``scene``; and
+        the solver's own account under ``solver``.
     """
     mission, solution, report = result.mission, result.solution, result.report
     problem = solution.problem
@@ -237,9 +270,11 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "delta_v_ms": result.delta_v_ms,
             "propellant_kg": result.propellant_kg,
             "duration_days": result.duration_days,
+            "departure_days": result.departure_days,
             "passed": result.passed,
             "verdict": result.verdict,
         },
+        "measures": solution.measures(),
         "trajectory": {
             "frame": _FRAME,
             "source": "propagated",
@@ -255,18 +290,7 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "limit_ms2": mission.vehicle.acceleration_ms2,
             "limit_type": "per_axis",
         },
-        "report": {
-            "passed": report.passed,
-            "checks": [
-                {
-                    "name": check.name,
-                    "desired": check.desired,
-                    "value": _number(check.value),
-                    "passed": check.passed,
-                }
-                for check in report.checks
-            ],
-        },
+        "reports": [_feasibility_document(report)],
         "scene": {
             "frame": _FRAME,
             "keepout": {

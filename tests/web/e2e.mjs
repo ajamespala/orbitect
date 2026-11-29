@@ -85,6 +85,9 @@ try {
     assert.match(await text("#start-hint"), /halo orbit/);
     assert.ok(await page.isHidden("#result"));
     assert.ok(await page.isHidden("#timeline"));
+    // The live viewer is not the demo: no notice, and the settings can be changed.
+    assert.ok(await page.isHidden("#demo-note"));
+    assert.ok(await page.isEnabled("#thrust_n"));
   });
 
   await step("the 3D view is running and labels the Earth and the Moon", async () => {
@@ -103,7 +106,7 @@ try {
     await page.waitForSelector("#status:not([hidden])");
     assert.ok(await page.isDisabled("#solve"));
     await page.waitForSelector("#result:not([hidden])", { timeout: SOLVE_TIMEOUT_MS });
-    // MOONSET Part 1: 264.7 m/s in the thesis, 265.2 m/s from this engine.
+    // MOONSET Part 1: 264.7 m/s in the thesis, 264.6 m/s from this engine.
     const deltaV = Number(await text("#delta-v"));
     assert.ok(Math.abs(deltaV - 264.7) / 264.7 < 0.01, `delta-v ${deltaV} m/s`);
     const propellant = Number(await text("#propellant"));
@@ -116,12 +119,25 @@ try {
     assert.ok(await page.isEnabled("#solve"));
   });
 
-  await step("every check is listed and passes", async () => {
-    await page.click("#checks summary");
-    assert.equal(await page.locator("#check-rows li").count(), 8);
-    assert.equal(await page.locator("#check-rows li.pass").count(), 8);
-    assert.match(await text("#check-rows"), /Lunar keepout: smallest margin/);
+  await step("the report behind the badge lists every check, all passed", async () => {
+    assert.equal(await page.locator("#reports .report").count(), 1);
+    assert.match(await text("#reports .report summary"), /Can it be flown\?.*checks.*Pass/);
+    await page.click("#reports .report summary");
+    const rows = await page.locator("#reports .check-list li").count();
+    assert.ok(rows >= 8, `only ${rows} checks`);
+    assert.equal(await page.locator("#reports .check-list li.pass").count(), rows);
+    assert.match(await text("#reports"), /Lunar keepout: smallest margin/);
+    assert.match(await text("#reports"), /flown through the propagator/);
+  });
+
+  await step("every measure of the flight is one click away", async () => {
+    await page.click("#measures summary");
+    const measures = await text("#measure-rows");
+    assert.match(measures, /Minimized\s*Per-axis thrust effort/);
+    assert.match(measures, /Delta-v\s*264\.\d m\/s/);
+    assert.match(measures, /Thrust energy/);
     assert.match(await text("#solver-line"), /converged/);
+    await page.click("#measures summary");
   });
 
   await step("the path draws itself, then the timeline scrubs and plays", async () => {
@@ -175,10 +191,12 @@ try {
   await step("reset brings the defaults back", async () => {
     await page.click("#advanced summary");
     await page.fill("#max_days", "60");
+    await page.selectOption("#free_departure", "true");
     await page.click("#reset");
     assert.equal(await page.inputValue("#start"), "halo_l2_southern");
     assert.equal(await page.inputValue("#destination"), "leave_earth_moon");
     assert.equal(await page.inputValue("#max_days"), "120");
+    assert.equal(await page.inputValue("#free_departure"), "false");
     assert.ok(await page.isHidden("#error"));
   });
 

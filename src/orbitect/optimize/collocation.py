@@ -54,7 +54,7 @@ from orbitect.optimize.problem import Constraint, Cost, Problem
 from orbitect.optimize.symbolic import dynamics_function, split
 from orbitect.propagate.propagator import propagate
 
-__all__ = ["Guess", "Solution", "SolverError", "solve_on_mesh", "uniform_mesh"]
+__all__ = ["TIMED_OUT", "Guess", "Solution", "SolverError", "solve_on_mesh", "uniform_mesh"]
 
 # 5-point Gauss-Legendre rule on [0, 1], for integrals along one mesh interval.
 _GL_NODES, _GL_WEIGHTS = np.polynomial.legendre.leggauss(5)
@@ -62,6 +62,9 @@ _GL_NODES = 0.5 * (_GL_NODES + 1.0)
 _GL_WEIGHTS = 0.5 * _GL_WEIGHTS
 
 _SUCCESS = ("Solve_Succeeded", "Solved_To_Acceptable_Level")
+
+TIMED_OUT = "Maximum_WallTime_Exceeded"
+"""The status of a solution whose solve ran out of its ``max_seconds``."""
 
 
 class SolverError(RuntimeError):
@@ -454,6 +457,7 @@ def solve_on_mesh(
     *,
     tol: float = 1e-8,
     max_iter: int = 3000,
+    max_seconds: float | None = None,
     verbose: bool = False,
     warm_start: bool = False,
 ) -> Solution:
@@ -473,6 +477,10 @@ def solve_on_mesh(
         IPOPT convergence tolerance on the scaled optimality error.
     max_iter : int
         Iteration limit.
+    max_seconds : float, optional
+        Wall-clock limit on the solve, in seconds. When it runs out the solve
+        stops and the result has ``success`` False and the status
+        ``"Maximum_WallTime_Exceeded"``. No limit by default.
     verbose : bool
         Print IPOPT's iteration log.
     warm_start : bool
@@ -615,6 +623,10 @@ def solve_on_mesh(
         }
     else:
         options["ipopt.mu_init"] = 1e-3
+    if max_seconds is not None:
+        if not max_seconds > 0.0:
+            raise ValueError(f"max_seconds must be positive, got {max_seconds!r}")
+        options["ipopt.max_wall_time"] = float(max_seconds)
     try:
         nlp = {"x": w, "f": objective, "g": ca.vertcat(*g)}
         solver = ca.nlpsol("collocation", "ipopt", nlp, options)

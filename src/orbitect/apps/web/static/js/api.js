@@ -1,4 +1,7 @@
-// The solve API: fetch options and orbits, queue a solve and wait for its answer.
+// Where answers come from. Two clients with the same three calls:
+//
+//   createApi        the live solve API: queue a solve and wait for its answer.
+//   createStaticApi  a demo: precomputed answers read from files beside the page.
 
 /** A failure with a short code and a sentence fit to show a person. */
 export class ApiError extends Error {
@@ -10,6 +13,15 @@ export class ApiError extends Error {
 }
 
 const OFFLINE = "The solver could not be reached. Check that orbitect-web is still running.";
+const NOT_IN_DEMO =
+  "This mission is not part of the demo. Install Orbitect and run orbitect-web to solve it.";
+const DEMO_BROKEN = "The demo's files could not be loaded. Try reloading the page.";
+
+function abortError() {
+  const error = new Error("The solve was set aside.");
+  error.name = "AbortError";
+  return error;
+}
 
 /**
  * Build an API client.
@@ -48,6 +60,7 @@ export function createApi({
   }
 
   return {
+    mode: "live",
     options: () => request("options"),
     orbit: (id) => request(`orbits/${encodeURIComponent(id)}`),
 
@@ -59,11 +72,7 @@ export function createApi({
      */
     async solve(mission, { onUpdate = () => {}, signal } = {}) {
       const aborted = () => {
-        if (signal && signal.aborted) {
-          const error = new Error("The solve was set aside.");
-          error.name = "AbortError";
-          throw error;
-        }
+        if (signal && signal.aborted) throw abortError();
       };
       let job = await request("solves", {
         method: "POST",
@@ -80,6 +89,51 @@ export function createApi({
         aborted();
         job = await request(`solves/${job.id}`, { signal });
       }
+    },
+  };
+}
+
+/**
+ * Build a client for a demo: a folder of precomputed documents written by
+ * `python -m orbitect.apps.web.demo`. Only the missions solved for the demo, with
+ * the default vehicle and limits, have an answer.
+ */
+export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(globalThis) } = {}) {
+  async function read(path) {
+    let response;
+    try {
+      response = await fetch(base + path);
+    } catch {
+      throw new ApiError("offline", DEMO_BROKEN);
+    }
+    if (!response.ok) throw new ApiError("http_error", DEMO_BROKEN);
+    return response.json();
+  }
+
+  let options = null;
+  let manifest = null;
+  // Numbers and switches alike: a setting matches if it is the default's value.
+  const same = (a, b) => Object.keys(b).every((key) => Number(a[key]) === Number(b[key]));
+
+  return {
+    mode: "demo",
+    options: async () => (options ??= await read("options.json")),
+    orbit: (id) => read(`orbits/${encodeURIComponent(id)}.json`),
+
+    async solve(mission, { onUpdate = () => {}, signal } = {}) {
+      options ??= await read("options.json");
+      manifest ??= await read("manifest.json");
+      if (signal && signal.aborted) throw abortError();
+      const { defaults } = options;
+      const entry = manifest.solves[`${mission.start}|${mission.destination}`];
+      const asSolved =
+        same(mission.vehicle ?? {}, defaults.vehicle) && same(mission.options ?? {}, defaults.options);
+      if (!entry || !asSolved) throw new ApiError("not_in_demo", NOT_IN_DEMO);
+      if (entry.error) throw new ApiError(entry.error.code, entry.error.message);
+      const result = await read(entry.file);
+      if (signal && signal.aborted) throw abortError();
+      onUpdate({ status: "done", progress: null, result });
+      return result;
     },
   };
 }

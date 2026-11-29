@@ -58,6 +58,8 @@ jobs:
       - run: npm install --no-save playwright@1
       - run: npx playwright install --with-deps chromium
       - run: node tests/web/e2e.mjs
+      # The static demo: export it with the real solver, then drive it with no API.
+      - run: node tests/web/e2e_demo.mjs
 
   docs:
     runs-on: ubuntu-latest

@@ -137,6 +137,35 @@ body {
   color: var(--muted);
 }
 
+.note {
+  margin: -4px 0 18px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  color: var(--muted);
+  background: rgba(69, 208, 193, 0.07);
+  border: 1px solid rgba(69, 208, 193, 0.25);
+  border-radius: 9px;
+}
+
+.note code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--text);
+}
+
+fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+fieldset:disabled input {
+  color: var(--muted);
+  background: transparent;
+  border-style: dashed;
+}
+
 .field {
   margin-bottom: 14px;
 }
@@ -482,8 +511,11 @@ button:disabled {
 }
 
 .checks {
-  margin-top: 14px;
   border-bottom: 1px solid var(--line);
+}
+
+#reports {
+  margin-top: 14px;
 }
 
 .checks[open] {
@@ -492,6 +524,50 @@ button:disabled {
 
 .checks .hint {
   margin: 0 0 10px;
+}
+
+.report summary .title {
+  color: var(--text);
+}
+
+.report summary .count {
+  flex: 1;
+  font-weight: 500;
+  color: var(--faint);
+}
+
+.report summary .mark {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.report.pass summary .mark {
+  color: var(--pass);
+}
+
+.report.fail summary .mark,
+.report.fail summary .count {
+  color: var(--fail);
+}
+
+.measure-list {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 12px;
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.measure-list dt {
+  color: var(--muted);
+}
+
+.measure-list dd {
+  margin: 0;
+  text-align: right;
 }
 
 .check-list {

@@ -27,6 +27,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--host", default="127.0.0.1", help="address to listen on")
     parser.add_argument("--port", type=int, default=8000, help="port to listen on")
+    parser.add_argument(
+        "--time-limit",
+        type=float,
+        default=180.0,
+        metavar="SECONDS",
+        help="longest one solve may run (default: 180)",
+    )
     args = parser.parse_args(argv)
     try:
         import uvicorn
@@ -40,7 +47,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     print(f"Orbitect is at http://{args.host}:{args.port}  (Ctrl+C to stop)")
-    uvicorn.run(create_app(), host=args.host, port=args.port, log_level="warning")
+    uvicorn.run(
+        create_app(time_limit_s=args.time_limit),
+        host=args.host,
+        port=args.port,
+        log_level="warning",
+    )
     return 0
 
 

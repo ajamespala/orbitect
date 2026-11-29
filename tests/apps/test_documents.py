@@ -52,9 +52,14 @@ def test_options_defaults_pose_the_default_mission() -> None:
         "start": "halo_l2_southern",
         "destination": "leave_earth_moon",
         "vehicle": {"mass_kg": 1000.0, "thrust_n": 1.0, "exhaust_velocity_ms": 3000.0},
-        "options": {"keepout_km": 62112.0, "max_days": 120.0},
+        "options": {"keepout_km": 62112.0, "max_days": 120.0, "free_departure": False},
     }
-    custom = Mission(start="distant_retrograde", vehicle=Vehicle(thrust_n=2.0), max_days=60.0)
+    custom = Mission(
+        start="distant_retrograde",
+        vehicle=Vehicle(thrust_n=2.0),
+        max_days=60.0,
+        free_departure=True,
+    )
     document = mission_document(custom)
     rebuilt = Mission(
         start=document["start"],
@@ -150,13 +155,14 @@ def test_solve_summary_has_the_headline_numbers(document: dict, result: MissionR
         "delta_v_ms": result.delta_v_ms,
         "propellant_kg": result.propellant_kg,
         "duration_days": result.duration_days,
+        "departure_days": 0.0,
         "passed": True,
         "verdict": "The trajectory can be flown",
     }
-    # MOONSET Part 1: 265 m/s, 85 kg of propellant, about 43 days.
-    assert summary["delta_v_ms"] == pytest.approx(265.2, abs=0.5)
-    assert summary["propellant_kg"] == pytest.approx(84.6, abs=0.2)
-    assert summary["duration_days"] == pytest.approx(42.8, abs=0.5)
+    # MOONSET Part 1: 264.6 m/s, 84.4 kg of propellant, 42.5 days (MOONSET page).
+    assert summary["delta_v_ms"] == pytest.approx(264.6, abs=0.3)
+    assert summary["propellant_kg"] == pytest.approx(84.4, abs=0.1)
+    assert summary["duration_days"] == pytest.approx(42.5, abs=0.3)
 
 
 def test_solve_trajectory_is_the_flown_one_in_km(document: dict, result: MissionResult) -> None:
@@ -193,11 +199,12 @@ def test_solve_control_is_the_thrust_history_in_ms2(document: dict, result: Miss
     assert control["t_days"][-1] == document["trajectory"]["t_days"][-1]
 
 
-def test_solve_report_matches_the_feasibility_report(
-    document: dict, result: MissionResult
-) -> None:
-    report = document["report"]
-    assert report["passed"] is True
+def test_solve_reports_carry_the_feasibility_report(document: dict, result: MissionResult) -> None:
+    # A list, so the optimality report can join it without changing the format.
+    assert [report["id"] for report in document["reports"]] == ["feasibility"]
+    report = document["reports"][0]
+    assert report["title"] == "Can it be flown?" and report["passed"] is True
+    assert "flown through the propagator" in report["method"]
     assert [c["name"] for c in report["checks"]] == [c.name for c in result.report.checks]
     for row, check in zip(report["checks"], result.report.checks, strict=True):
         assert row == {
@@ -206,6 +213,21 @@ def test_solve_report_matches_the_feasibility_report(
             "value": check.value,
             "passed": check.passed,
         }
+    # The surfaces of the Earth and the Moon are checked along with the keep-out zone.
+    names = " ".join(c["name"] for c in report["checks"])
+    assert "Lunar keepout" in names and "Earth surface" in names
+
+
+def test_solve_measures_report_every_measure(document: dict, result: MissionResult) -> None:
+    measures = document["measures"]
+    assert measures == result.solution.measures()
+    assert measures["minimized"] == "Per-axis thrust effort"
+    assert measures["delta_v_ms"] == document["summary"]["delta_v_ms"]
+    assert measures["flight_days"] == document["summary"]["duration_days"]
+    # The per-axis effort exceeds the delta-v whenever two axes fire together:
+    # 337.5 m/s against 264.7 m/s in the thesis.
+    assert measures["per_axis_effort_ms"] == pytest.approx(337.5, rel=0.01)
+    assert measures["thrust_energy_m2s3"] > 0.0
 
 
 def test_solve_scene_and_solver_blocks(document: dict, result: MissionResult) -> None:
@@ -230,5 +252,5 @@ def test_non_finite_values_never_reach_json(result: MissionResult) -> None:
         result.report, checks=(*result.report.checks, Check("Broken", "<= 1", math.nan, False))
     )
     document = strict_json(solve_document(replace(result, report=broken)))
-    assert document["report"]["checks"][-1]["value"] is None
-    assert document["report"]["passed"] is False and document["summary"]["passed"] is False
+    assert document["reports"][0]["checks"][-1]["value"] is None
+    assert document["reports"][0]["passed"] is False and document["summary"]["passed"] is False

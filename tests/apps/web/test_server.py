@@ -100,7 +100,7 @@ def test_full_request_reaches_the_solver(client: TestClient, stub: StubSolver) -
         "start": "nrho_9_2_l2_southern",
         "destination": "leave_and_stay_out",
         "vehicle": {"mass_kg": 500.0, "thrust_n": 2.0, "exhaust_velocity_ms": 2200.0},
-        "options": {"keepout_km": 40000.0, "max_days": 90.0},
+        "options": {"keepout_km": 40000.0, "max_days": 90.0, "free_departure": True},
     }
     job = client.post("/api/solves", json=body).json()
     assert job["request"] == body
@@ -117,6 +117,7 @@ def test_full_request_reaches_the_solver(client: TestClient, stub: StubSolver) -
         ({"options": {"max_days": 9999}}, "invalid_value", "between 2 and 365 days"),
         ({"start": "low_prograde_eastern"}, "start_in_keepout", "inside the 62,112 km"),
         ({"options": {"max_days": "soon"}}, "invalid_request", "options.max_days"),
+        ({"options": {"free_departure": "maybe"}}, "invalid_request", "options.free_departure"),
         ({"vehicle": {"colour": "red"}}, "invalid_request", "vehicle.colour"),
         ({"strat": "halo_l2_southern"}, "invalid_request", "strat"),
     ],
@@ -174,8 +175,9 @@ def test_real_solve_end_to_end_reproduces_moonset() -> None:
         done = wait_for(real, job["id"])
     assert done["status"] == "done", done["error"]
     summary = done["result"]["summary"]
-    # MOONSET Part 1: 264.7 m/s in the thesis, 265.2 m/s here.
+    # MOONSET Part 1: 264.7 m/s in the thesis, 264.6 m/s here.
     assert summary["delta_v_ms"] == pytest.approx(264.7, rel=0.01)
     assert summary["passed"] is True and summary["verdict"] == "The trajectory can be flown"
     assert done["progress"]["stage"] == "verify"
-    assert all(check["passed"] for check in done["result"]["report"]["checks"])
+    reports = done["result"]["reports"]
+    assert all(check["passed"] for report in reports for check in report["checks"])

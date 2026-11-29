@@ -1,6 +1,6 @@
 // Wiring: the form poses a mission, the API solves it, the panel and the 3D view show it.
 
-import { createApi } from "./api.js";
+import { createApi, createStaticApi } from "./api.js";
 import { formatElapsed, formatLimit, formatMeasured, formatNumber, splitUnit } from "./format.js";
 import { Viewer } from "./scene.js";
 import { burnIntervals, burnTime } from "./track.js";
@@ -13,7 +13,9 @@ const OPTION_FIELDS = ["keepout_km", "max_days"];
 const PLAY_ICON = "M4 2.5v11l9-5.5z";
 const PAUSE_ICON = "M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z";
 
-const api = createApi();
+// A page exported as a demo carries a tag that says so; see orbitect.apps.web.demo.
+const demo = document.querySelector('meta[name="orbitect-mode"][content="demo"]') !== null;
+const api = demo ? createStaticApi() : createApi();
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const form = $("mission");
 
@@ -53,6 +55,7 @@ function applyDefaults() {
   $("destination").value = defaults.destination;
   for (const name of VEHICLE_FIELDS) $(name).value = defaults.vehicle[name];
   for (const name of OPTION_FIELDS) $(name).value = defaults.options[name];
+  $("free_departure").value = String(defaults.options.free_departure);
 }
 
 function describeChoices() {
@@ -70,7 +73,10 @@ function readMission() {
     start: $("start").value,
     destination: $("destination").value,
     vehicle: Object.fromEntries(VEHICLE_FIELDS.map((name) => [name, number(name)])),
-    options: Object.fromEntries(OPTION_FIELDS.map((name) => [name, number(name)])),
+    options: {
+      ...Object.fromEntries(OPTION_FIELDS.map((name) => [name, number(name)])),
+      free_departure: $("free_departure").value === "true",
+    },
   };
 }
 
@@ -131,8 +137,52 @@ function clearResult() {
 
 // --- Result ------------------------------------------------------------------------------
 
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/** One report: a question, its pass or fail answer, and the checks behind it. */
+function reportElement(report) {
+  const failed = report.checks.filter((check) => !check.passed).length;
+  const details = element("details", `checks report ${report.passed ? "pass" : "fail"}`);
+  details.dataset.report = report.id;
+  details.open = failed > 0;
+  const count = failed
+    ? `${failed} of ${report.checks.length} checks failed`
+    : `${report.checks.length} checks`;
+  const summary = element("summary");
+  summary.append(
+    element("span", "title", report.title),
+    element("span", "count", count),
+    element("span", "mark", report.passed ? "Pass" : "Fail"),
+  );
+  const list = element("ul", "check-list");
+  list.append(
+    ...report.checks.map((check) => {
+      const { label, unit } = splitUnit(check.name);
+      const tail = unit ? ` ${unit}` : "";
+      const item = element("li", check.passed ? "pass" : "fail");
+      item.append(
+        element("span", "name", label),
+        element("span", "mark", check.passed ? "Pass" : "Fail"),
+        element(
+          "span",
+          "detail",
+          `Measured ${formatMeasured(check.value)}${tail}; needs ${formatLimit(check.desired)}${tail}`,
+        ),
+      );
+      return item;
+    }),
+  );
+  details.append(summary, element("p", "hint", report.method), list);
+  return details;
+}
+
 function showResult(solve) {
-  const { summary, report, solver, request, control } = solve;
+  const { summary, reports, measures, solver, request, control } = solve;
   $("badge").className = `badge ${summary.passed ? "pass" : "fail"}`;
   $("badge-mark").textContent = summary.passed ? "PASS" : "FAIL";
   $("verdict").textContent = summary.verdict;
@@ -142,38 +192,29 @@ function showResult(solve) {
 
   const burns = burnIntervals(control.t_days, control.acceleration_ms2, control.limit_ms2);
   const count = burns.length === 1 ? "one burn" : `${burns.length} burns`;
+  const shift = summary.departure_days;
+  const leaves =
+    Math.abs(shift) < 0.005
+      ? ""
+      : ` Leaves the orbit ${formatNumber(Math.abs(shift), 1)} days ` +
+        `${shift < 0 ? "before" : "after"} the marked start.`;
   $("burn-summary").textContent =
     `Thrusting for ${formatNumber(burnTime(burns), 1)} of ${formatNumber(summary.duration_days, 1)} days, ` +
-    `in ${count}. Propellant is for a ${formatNumber(request.vehicle.mass_kg, 0)} kg spacecraft ` +
+    `in ${count}.${leaves} Propellant is for a ${formatNumber(request.vehicle.mass_kg, 0)} kg spacecraft ` +
     `with ${formatNumber(request.vehicle.exhaust_velocity_ms, 0)} m/s exhaust velocity.`;
 
-  const failed = report.checks.filter((check) => !check.passed).length;
-  $("checks-summary").textContent = failed
-    ? `See the ${report.checks.length} checks (${failed} failed)`
-    : `See the ${report.checks.length} checks behind this`;
-  $("checks").open = failed > 0;
-  $("check-rows").replaceChildren(
-    ...report.checks.map((check) => {
-      const { label, unit } = splitUnit(check.name);
-      const item = document.createElement("li");
-      item.className = check.passed ? "pass" : "fail";
-      const span = (className, text) => {
-        const element = document.createElement("span");
-        element.className = className;
-        element.textContent = text;
-        return element;
-      };
-      const tail = unit ? ` ${unit}` : "";
-      item.append(
-        span("name", label),
-        span("mark", check.passed ? "Pass" : "Fail"),
-        span(
-          "detail",
-          `Measured ${formatMeasured(check.value)}${tail}; needs ${formatLimit(check.desired)}${tail}`,
-        ),
-      );
-      return item;
-    }),
+  $("reports").replaceChildren(...reports.map(reportElement));
+  $("measure-rows").replaceChildren(
+    ...[
+      ["Minimized", measures.minimized, ""],
+      ["Delta-v", formatNumber(measures.delta_v_ms, 1), "m/s"],
+      ["Per-axis thrust effort", formatNumber(measures.per_axis_effort_ms, 1), "m/s"],
+      ["Thrust energy", formatMeasured(measures.thrust_energy_m2s3), "m²/s³"],
+      ["Flight time", formatNumber(measures.flight_days, 1), "days"],
+    ].flatMap(([name, value, unit]) => [
+      element("dt", "", name),
+      element("dd", "", unit ? `${value} ${unit}` : value),
+    ]),
   );
   $("solver-line").textContent =
     `${solver.method} · ${formatNumber(solver.nodes, 0)} points · ` +
@@ -267,7 +308,7 @@ async function solve() {
   const pending = new AbortController();
   state.pending = pending;
   $("solve").disabled = true;
-  showStatus("Sending the mission to the solver");
+  showStatus(demo ? "Loading the answer" : "Sending the mission to the solver");
   const started = performance.now();
   try {
     const result = await api.solve(readMission(), {
@@ -322,6 +363,12 @@ async function start() {
   $("max_days").max = options.limits.max_days.max;
   applyDefaults();
   describeChoices();
+  if (demo) {
+    // Answers exist only for the default spacecraft and limits.
+    $("demo-note").hidden = false;
+    $("settings").disabled = true;
+    $("reset").hidden = true;
+  }
   if (viewer) {
     viewer.setSystem(options.system);
     viewer.onTick = tick;

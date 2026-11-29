@@ -41,3 +41,9 @@ class StubSolver:
         if mission.max_days == 17.0:
             raise ZeroDivisionError("stub bug")
         return MissionResult(mission, self.result.solution, self.result.report)
+
+
+def finds_nothing(mission: Mission, **_: object) -> MissionResult:
+    """A solver that never finds a trajectory. Importable by name, so it can run in
+    another process."""
+    raise NoTrajectoryError("stub")

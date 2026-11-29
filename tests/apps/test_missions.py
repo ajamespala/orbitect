@@ -56,6 +56,19 @@ def test_mission_options_reach_the_problem() -> None:
     assert posed.path[0].margin(on_the_zone) == pytest.approx(0.0, abs=1e-6)  # km
 
 
+def test_free_departure_opens_a_window_on_the_start_orbit() -> None:
+    fixed, free = Mission(), Mission(free_departure=True)
+    assert fixed.problem().departure_window is None
+    window = free.problem().departure_window
+    # The halo is outside the keep-out zone for 1.31 days either side of apolune
+    # (MOONSET page).
+    days = [float(units.time_to_days(edge)) for edge in window]
+    assert days == pytest.approx([-1.31, 1.31], abs=0.01)
+    # The first stage of a solve always leaves from the catalog state.
+    assert free.problem(free_departure=False).departure_window is None
+    assert fixed.problem(free_departure=True).departure_window == window
+
+
 def test_stay_out_destination_adds_the_final_jacobi_constraint() -> None:
     mission = Mission(destination="leave_and_stay_out")
     assert [c.name for c in mission.problem().terminal] == [
@@ -157,11 +170,42 @@ def test_leave_and_stay_out_seals_the_corridor(result: MissionResult) -> None:
     assert "Adding the burn that seals the way back" in [u.message for u in updates]
 
 
+def test_free_departure_leaves_early_and_saves_delta_v(result: MissionResult) -> None:
+    updates: list[Progress] = []
+    freed = fly(Mission(free_departure=True), progress=updates.append)
+    assert freed.passed, str(freed.report)
+    # MOONSET page: 156.9 m/s from a free start against 264.6 m/s from apolune,
+    # leaving as early as the keep-out zone allows.
+    assert freed.delta_v_ms == pytest.approx(156.9, rel=0.01)
+    assert freed.delta_v_ms < 0.65 * result.delta_v_ms
+    assert freed.departure_days == pytest.approx(-1.31, abs=0.02)
+    assert result.departure_days == 0.0
+    assert "Choosing where on the orbit to leave from" in [u.message for u in updates]
+    # The flown path starts on the orbit, at the solver's chosen point, not at apolune.
+    start = freed.mission.problem().start_state(freed.solution.departure_phase)
+    np.testing.assert_allclose(freed.report.x[0], start, atol=1e-9)
+    assert np.linalg.norm(freed.report.x[0, :3] - result.report.x[0, :3]) > 0.01
+
+
 def test_time_limit_stops_the_solve() -> None:
     with pytest.raises(TimeLimitError) as caught:
         fly(Mission(), time_limit_s=0.0)
     assert caught.value.code == "time_limit"
     assert "0 seconds" in caught.value.message
+
+
+def test_time_limit_reaches_into_a_running_optimization() -> None:
+    # The butterfly orbit's solve runs for minutes on a refined mesh. The limit
+    # must stop it inside the optimizer, not wait for a refinement pass to end.
+    import time
+
+    began = time.monotonic()
+    with pytest.raises(TimeLimitError) as caught:
+        fly(Mission(start="butterfly_northern"), time_limit_s=8.0)
+    assert caught.value.code == "time_limit"
+    assert "8 seconds" in caught.value.message
+    # Shooting, which is not interrupted, takes about 3 s of this.
+    assert time.monotonic() - began < 30.0
 
 
 def test_no_trajectory_is_reported_in_plain_words() -> None:

@@ -29,6 +29,22 @@ def test_serves_the_app_on_the_chosen_address(
     assert "http://127.0.0.1:8123" in capsys.readouterr().out
 
 
+def test_time_limit_reaches_the_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    import uvicorn
+
+    from orbitect.apps.web import server
+
+    limits: list[float] = []
+    real = server.create_app
+    monkeypatch.setattr(uvicorn, "run", lambda app, **settings: None)
+    monkeypatch.setattr(
+        server, "create_app", lambda **kw: limits.append(kw["time_limit_s"]) or real(**kw)
+    )
+    cli.main([])
+    cli.main(["--time-limit", "30"])
+    assert limits == [180.0, 30.0]
+
+
 def test_missing_web_extra_is_explained(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

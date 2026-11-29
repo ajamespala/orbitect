@@ -1,9 +1,11 @@
 # The viewer
 
 The first visual front end: pick a start orbit and a destination, and watch a
-checked trajectory appear in a 3D view of the Earth-Moon system. It runs on your
-own machine. A small web server does the solves with the same engine as the rest
-of the package, and the page shows the answer.
+checked trajectory appear in a 3D view of the Earth-Moon system. It comes in two
+forms. The [demo](https://ajamespala.github.io/orbitect/app/) runs in a browser
+with nothing to install and shows answers computed ahead of time. The full viewer
+runs on your own machine, where a small web server does live solves with the same
+engine as the rest of the package.
 
 ![The viewer after solving the MOONSET disposal: a spiral out to 1.5 million km, with delta-v, propellant, flight time and a pass badge](images/viewer.png)
 
@@ -14,7 +16,8 @@ pip install "orbitect[web]"
 orbitect-web
 ```
 
-Then open <http://127.0.0.1:8000>. `orbitect-web --port 9000` picks another port.
+Then open <http://127.0.0.1:8000>. `orbitect-web --port 9000` picks another port,
+and `--time-limit 600` gives hard missions ten minutes instead of the default three.
 Nothing is loaded from other sites: three.js is bundled with the package.
 
 ## What you choose
@@ -26,16 +29,28 @@ Nothing is loaded from other sites: three.js is bundled with the package.
   - *Leave the Earth-Moon system:* end at least 1.5 million km away, in orbit
     around the Sun.
   - *Leave and stay out:* the same, with a final burn that seals the way back in.
-- **Advanced settings.** Spacecraft mass, thrust, exhaust velocity, the longest
-  flight allowed and the radius of the keep-out zone around the Moon. The defaults
-  are the MOONSET vehicle: 1 N on 1,000 kg.
+- **Advanced settings.** Each is a named setting of the engine with a default;
+  the [guide](guide.md) lists them all.
+
+  | Setting | Default | Meaning |
+  | --- | --- | --- |
+  | Spacecraft mass | 1,000 kg | With the thrust, sets the thrust acceleration |
+  | Thrust | 1 N | Available along each axis |
+  | Exhaust velocity | 3,000 m/s | Converts delta-v to propellant; does not change the trajectory |
+  | Longest flight | 120 days | Upper limit on the flight time |
+  | Keep-out zone around the Moon | 62,112 km | The trajectory stays outside this sphere; at least the Moon's radius |
+  | Leave the orbit | at the marked start | Or at the best point on the orbit, found by a second solve |
 
 ## What you get
 
 - **Delta-v** in m/s, **propellant** in kg and **flight time** in days.
 - **A pass or fail badge.** The thrust plan is flown through the propagator,
   separately from the optimizer, and the flown path is checked against every
-  requirement. The checks behind the badge are one click away.
+  requirement. The checks behind the badge are one click away, grouped into
+  reports that each answer one question. Today there is one, "Can it be flown?".
+  The optimality report of Phase 3 will sit beside it.
+- **Every measure of the flight**: delta-v, per-axis thrust effort, thrust energy
+  and flight time, whichever one was minimized.
 - **The trajectory**, drawn amber where the engine is on and blue where it coasts,
   with a timeline to scrub or play. The path on screen is the flown one, so what
   you see is what was checked.
@@ -45,11 +60,12 @@ Nothing is loaded from other sites: three.js is bundled with the package.
 
 ![Close to the Moon on day 2 of the flight: the burn, in amber, carries the spacecraft over the Moon and around the edge of the keep-out zone](images/viewer_departure.png)
 
-The default mission is MOONSET Part 1 and gives the benchmark's answer: 265.2 m/s,
-84.6 kg and 42.8 days, with every check passed. Seven of the nine start orbits
-solve in 6 to 45 seconds. The low lunar orbit and the butterfly orbit pass inside
-the default keep-out zone, and the engine does not yet find a way out for them;
-the viewer says so instead of showing a wrong answer.
+The default mission is MOONSET Part 1 and gives the benchmark's answer: 264.6 m/s,
+84.4 kg and 42.5 days, with every check passed. Letting the solver choose where to
+leave the orbit brings it down to 156.9 m/s. Seven of the nine start orbits solve,
+in 10 seconds to 2 minutes. The low lunar orbit and the butterfly orbit pass inside the
+default keep-out zone, and the engine does not yet find a way out for them; the
+viewer says so instead of showing a wrong answer.
 
 ## From Python
 
@@ -93,8 +109,9 @@ curl -X POST http://127.0.0.1:8000/api/solves \
   -d '{"start": "distant_retrograde", "destination": "leave_earth_moon"}'
 ```
 
-One solve runs at a time. Asking again for a mission that is queued, running or
-done returns the same job, so a repeated request costs nothing. Errors come back as
+One solve runs at a time, for at most three minutes. Asking again for a mission
+that is queued, running or done returns the same job, so a repeated request costs
+nothing. Errors come back as
 `{"error": {"code": "...", "message": "..."}}` with a message fit to show a person.
 
 ### The result
@@ -110,14 +127,22 @@ Positions are measured from the Earth-Moon barycenter.
     "start": "halo_l2_southern",
     "destination": "leave_earth_moon",
     "vehicle": {"mass_kg": 1000.0, "thrust_n": 1.0, "exhaust_velocity_ms": 3000.0},
-    "options": {"keepout_km": 62112.0, "max_days": 120.0}
+    "options": {"keepout_km": 62112.0, "max_days": 120.0, "free_departure": false}
   },
   "summary": {
-    "delta_v_ms": 265.2,
-    "propellant_kg": 84.6,
-    "duration_days": 42.8,
+    "delta_v_ms": 264.6,
+    "propellant_kg": 84.4,
+    "duration_days": 42.5,
+    "departure_days": 0.0,
     "passed": true,
     "verdict": "The trajectory can be flown"
+  },
+  "measures": {
+    "minimized": "Per-axis thrust effort",
+    "delta_v_ms": 264.6,
+    "per_axis_effort_ms": 337.0,
+    "thrust_energy_m2s3": 0.132,
+    "flight_days": 42.5
   },
   "trajectory": {
     "frame": "rotating",
@@ -134,12 +159,17 @@ Positions are measured from the Earth-Moon barycenter.
     "limit_ms2": 0.001,
     "limit_type": "per_axis"
   },
-  "report": {
-    "passed": true,
-    "checks": [
-      {"name": "Lunar keepout: smallest margin [km]", "desired": ">= -0.39", "value": -0.34, "passed": true}
-    ]
-  },
+  "reports": [
+    {
+      "id": "feasibility",
+      "title": "Can it be flown?",
+      "method": "The thrust plan was flown through the propagator, ...",
+      "passed": true,
+      "checks": [
+        {"name": "Lunar keepout: smallest margin [km]", "desired": ">= -0.39", "value": -0.34, "passed": true}
+      ]
+    }
+  ],
   "scene": {
     "frame": "rotating",
     "keepout": {"label": "Keep-out zone", "center_km": [384968.1, 0.0, 0.0], "radius_km": 62112.0},
@@ -149,7 +179,7 @@ Positions are measured from the Earth-Moon barycenter.
     "method": "Hermite-Simpson collocation, IPOPT",
     "converged": true,
     "status": "Solve_Succeeded",
-    "nodes": 300,
+    "nodes": 295,
     "cost": 0.3311,
     "cost_type": "l1_control"
   }
@@ -158,7 +188,27 @@ Positions are measured from the Earth-Moon barycenter.
 
 The arrays are shortened here. The trajectory is the flown one from the
 feasibility report, with a few points between each pair of mesh nodes. The control
-is given at the mesh nodes and is linear in between.
+is given at the mesh nodes and is linear in between. `reports` is a list so that
+further checks, starting with the optimality report, can be added without changing
+the format; `summary.passed` is true only if every report passes.
+
+## The demo
+
+```sh
+python -m orbitect.apps.web.demo site
+```
+
+writes the viewer into `site` as plain files, with every start orbit and
+destination solved once by the real engine using the default spacecraft. Any file
+server can host the folder. The documentation build does this on every change to
+the main branch and publishes the result beside these pages, so the demo always
+shows what the current engine computes.
+
+In the demo the advanced settings are shown but locked, because answers exist only
+for the defaults. A mission the engine cannot solve keeps its plain-language
+reason. `--start NAME` limits the export to chosen start orbits, `--time-limit`
+sets how long one solve may run (300 seconds by default) and `--jobs N` runs N
+solves at once.
 
 ## How it is built
 
@@ -167,15 +217,19 @@ is given at the mesh nodes and is linear in between.
 - `orbitect.apps.documents` writes the JSON.
 - `orbitect.apps.web` is a FastAPI app with a one-at-a-time solve queue, and the
   page itself: plain HTML, CSS and JavaScript modules with no build step.
+- `orbitect.apps.web.demo` exports the page with precomputed answers.
 
 The Python side is tested with pytest, including one real solve through the API.
-The page's logic is tested with `npm test`, and `node tests/web/e2e.mjs` drives the
-whole thing in a real browser.
+The page's logic is tested with `npm test`. `node tests/web/e2e.mjs` drives the
+live viewer in a real browser, and `node tests/web/e2e_demo.mjs` does the same for
+an exported demo.
 
 ## Limits, for now
 
-- It runs locally. There is no public server.
-- Thrust is limited along each axis, as in the MOONSET problem. One steerable
-  engine and a free point of departure are in the engine but not yet in the viewer.
-- Answers are local optima.
+- Live solves run locally. The public demo shows precomputed answers for the
+  default spacecraft; a hosted solver is planned for a later phase.
+- Thrust is limited along each axis and the per-axis effort is minimized, as in
+  the MOONSET problem. One steerable engine and the choice of cost are in the
+  engine but not yet in the viewer: those solves take minutes and fail more often.
+- Answers are local optima. The [guide](guide.md) explains how far to trust one.
 - Orbit-to-orbit transfers are not offered yet.
