@@ -76,7 +76,7 @@ A trustworthy propagator and orbit library, validated against JPL's catalog.
 
 - [x] Lambert solver matches a published test case
 
-### Phase 2 · Optimal control engine and MOONSET re-solve (~40 h, engine done, front end in progress)
+### Phase 2 · Optimal control engine and MOONSET re-solve (~40 h, done)
 
 One way to pose a problem, several ways to solve it, and a report that says whether to trust the answer.
 
@@ -220,6 +220,8 @@ Know where things are, and how well.
 Make it usable by people who will never read the code.
 
 - Web app for trades, a stable Python API, versioned docs.
+
+- A hosted solver, so the public viewer runs live solves with any settings instead of showing precomputed answers.
 
 - Papers and talks drawn from Phases 3, 4 and 7.
 

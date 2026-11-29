@@ -118,6 +118,7 @@ model. `problem.replace(...)` changes any setting on an existing problem.
 | `switch_resolution` | 0.001 | Thrust switches are narrowed to this fraction of the flight |
 | `max_refinements` | 10 | Refinement passes allowed |
 | `tol`, `max_iter` | 1e-8, 3000 | IPOPT's convergence tolerance and iteration limit |
+| `max_seconds` | none | Wall-clock limit on the whole solve. If it runs out, the result is marked as failed with the status `Maximum_WallTime_Exceeded` |
 
 ### Two transcriptions
 

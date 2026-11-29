@@ -1,0 +1,261 @@
+"""Missions: plain choices become a problem, a solve and a checked answer."""
+
+import math
+
+import numpy as np
+import pytest
+
+from orbitect.apps.missions import (
+    DESTINATIONS,
+    MOON_RADIUS_KM,
+    Mission,
+    MissionError,
+    MissionResult,
+    NoTrajectoryError,
+    Progress,
+    TimeLimitError,
+    Vehicle,
+    fly,
+    moon_distance_km,
+    start_label,
+)
+from orbitect.core import units
+from orbitect.models.cr3bp import CR3BP
+from orbitect.optimize import Cost
+from orbitect.orbits.catalog import list_orbits, load_orbit
+from orbitect.verify.benchmarks import MOONSET_PART1, moonset_problem
+
+
+def test_default_mission_is_the_moonset_benchmark() -> None:
+    posed, benchmark = Mission().problem(), moonset_problem()
+    np.testing.assert_array_equal(posed.x0, benchmark.x0)
+    np.testing.assert_array_equal(posed.control_upper, benchmark.control_upper)
+    np.testing.assert_array_equal(posed.control_lower, benchmark.control_lower)
+    assert posed.tf_bounds == benchmark.tf_bounds
+    assert posed.cost is Cost.L1_CONTROL
+    assert [c.name for c in posed.path] == [c.name for c in benchmark.path]
+    assert [c.name for c in posed.terminal] == ["Final distance from barycenter"]
+    probe = [0.3, 0.2, 0.1, 0.0, 0.0, 0.0]
+    assert posed.path[0].margin(probe) == benchmark.path[0].margin(probe)
+
+
+def test_vehicle_sets_the_thrust_acceleration() -> None:
+    # 1 N on 1,000 kg is the thesis's 0.001 m/s^2; 2 N on 500 kg is four times that.
+    assert Vehicle().acceleration_ms2 == 1e-3
+    strong = Mission(vehicle=Vehicle(mass_kg=500.0, thrust_n=2.0)).problem()
+    np.testing.assert_allclose(
+        strong.control_upper, 4.0 * Mission().problem().control_upper, rtol=1e-15
+    )
+
+
+def test_mission_options_reach_the_problem() -> None:
+    posed = Mission(start="distant_retrograde", keepout_km=50_000.0, max_days=60.0).problem()
+    np.testing.assert_array_equal(posed.x0, load_orbit("distant_retrograde").x0)
+    assert posed.tf_bounds[1] == pytest.approx(float(units.days_to_nd(60.0)), rel=1e-15)
+    on_the_zone = [posed.scales.x_secondary + 50_000.0 / posed.scales.LU_km, 0, 0, 0, 0, 0]
+    assert posed.path[0].margin(on_the_zone) == pytest.approx(0.0, abs=1e-6)  # km
+
+
+def test_free_departure_opens_a_window_on_the_start_orbit() -> None:
+    fixed, free = Mission(), Mission(free_departure=True)
+    assert fixed.problem().departure_window is None
+    window = free.problem().departure_window
+    # The halo is outside the keep-out zone for 1.31 days either side of apolune
+    # (MOONSET page).
+    days = [float(units.time_to_days(edge)) for edge in window]
+    assert days == pytest.approx([-1.31, 1.31], abs=0.01)
+    # The first stage of a solve always leaves from the catalog state.
+    assert free.problem(free_departure=False).departure_window is None
+    assert fixed.problem(free_departure=True).departure_window == window
+
+
+def test_stay_out_destination_adds_the_final_jacobi_constraint() -> None:
+    mission = Mission(destination="leave_and_stay_out")
+    assert [c.name for c in mission.problem().terminal] == [
+        "Final distance from barycenter",
+        "Final Jacobi constant",
+    ]
+    # The first stage of the solve is the plain departure.
+    assert len(mission.problem(close_corridor=False).terminal) == 1
+    assert DESTINATIONS["leave_and_stay_out"].close_corridor
+    assert not DESTINATIONS["leave_earth_moon"].close_corridor
+
+
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"start": "no_such_orbit"}, "unknown_start"),
+        ({"destination": "mars"}, "unknown_destination"),
+        ({"keepout_km": MOON_RADIUS_KM - 1.0}, "invalid_value"),
+        ({"keepout_km": math.nan}, "invalid_value"),
+        ({"max_days": 1.0}, "invalid_value"),
+        ({"max_days": 1000.0}, "invalid_value"),
+        ({"max_days": math.inf}, "invalid_value"),
+        # The low lunar orbit is about 31,000 km from the Moon, inside the default zone.
+        ({"start": "low_prograde_eastern"}, "start_in_keepout"),
+    ],
+)
+def test_bad_missions_are_refused_in_plain_words(changes: dict, code: str) -> None:
+    with pytest.raises(MissionError) as caught:
+        Mission(**changes)
+    assert caught.value.code == code
+    assert caught.value.message.endswith(".")
+
+
+@pytest.mark.parametrize("field", ["mass_kg", "thrust_n", "exhaust_velocity_ms"])
+@pytest.mark.parametrize("value", [0.0, -1.0, math.nan, math.inf])
+def test_vehicle_values_must_be_positive(field: str, value: float) -> None:
+    with pytest.raises(MissionError) as caught:
+        Vehicle(**{field: value})
+    assert caught.value.code == "invalid_value"
+
+
+def test_a_start_inside_the_zone_works_once_the_zone_is_shrunk() -> None:
+    low = load_orbit("low_prograde_eastern")
+    assert moon_distance_km(low) == pytest.approx(30_796.0, abs=1.0)
+    mission = Mission(start="low_prograde_eastern", keepout_km=MOON_RADIUS_KM)
+    assert mission.problem().path[0].margin(low.x0) == pytest.approx(
+        moon_distance_km(low) - MOON_RADIUS_KM, rel=1e-12
+    )
+
+
+def test_every_shipped_orbit_has_a_distinct_label() -> None:
+    labels = [start_label(name) for name in list_orbits()]
+    assert len(set(labels)) == len(labels)
+    assert all("_" not in label for label in labels)
+    assert start_label("some_new_orbit") == "Some new orbit"
+
+
+# --- Real solves ---------------------------------------------------------------------
+
+
+def test_default_mission_reproduces_moonset_part_1(result: MissionResult) -> None:
+    assert result.passed
+    assert result.verdict == "The trajectory can be flown and is a local optimum"
+    assert result.feasible and result.locally_optimal is True
+    assert result.delta_v_ms == pytest.approx(MOONSET_PART1.delta_v_ms, rel=0.01)
+    assert result.propellant_kg == pytest.approx(MOONSET_PART1.propellant_kg, rel=0.01)
+    assert 40.0 < result.duration_days < 46.0
+    assert result.report.passed and result.solution.success
+
+
+def test_propellant_follows_the_vehicle(result: MissionResult) -> None:
+    # Rocket equation: m0 (1 - exp(-dv / ve)).
+    expected = 1000.0 * (1.0 - math.exp(-result.delta_v_ms / 3000.0))
+    assert result.propellant_kg == pytest.approx(expected, rel=1e-12)
+
+
+def test_result_carries_the_pontryagin_report_and_prices(result: MissionResult) -> None:
+    optimality = result.optimality
+    assert optimality is not None and optimality.passed, str(optimality)
+    assert optimality["Thrust law"].passed and optimality["Costate equation"].passed
+    # MOONSET page: the keepout sphere costs 0.0070 m/s per km of radius.
+    keepout = optimality.price("Lunar keepout")
+    assert keepout.unit == "m/s per km" and keepout.value == pytest.approx(0.0070, abs=2e-4)
+    assert optimality.price("Earth surface").value == 0.0
+
+
+def test_verdict_separates_flyable_from_optimal(result: MissionResult) -> None:
+    from dataclasses import replace
+
+    from orbitect.verify.feasibility import Check
+
+    # Feasible, but one Pontryagin check fails: flyable, not shown to be optimal.
+    bad_row = Check("Thrust law", "<= 1e-02", 0.5, False)
+    doubtful = replace(
+        result,
+        optimality=replace(result.optimality, checks=(bad_row,)),  # type: ignore[type-var]
+    )
+    assert doubtful.feasible and doubtful.locally_optimal is False and not doubtful.passed
+    assert doubtful.verdict == (
+        "The trajectory can be flown, but is not shown to be a local optimum"
+    )
+    # No optimality check at all: the answer stands on feasibility alone.
+    unchecked = replace(result, optimality=None)
+    assert unchecked.passed and unchecked.locally_optimal is None
+    assert unchecked.verdict == "The trajectory can be flown"
+    # Not feasible: nothing else matters.
+    broken = replace(
+        result, report=replace(result.report, checks=(Check("Broken", "<= 1", 2.0, False),))
+    )
+    assert not broken.feasible and not broken.passed
+    assert broken.verdict == "The trajectory did not pass its feasibility checks"
+
+
+def test_progress_tells_the_story_in_order(updates: list[Progress], result: MissionResult) -> None:
+    stages = [update.stage for update in updates]
+    # One search, the optimization passes, then the two checks.
+    assert stages[0] == "guess" and stages[-2:] == ["verify", "verify"]
+    assert stages[1:-2] == ["optimize"] * (len(stages) - 3)
+    assert [update.message for update in updates[-2:]] == [
+        "Flying it through the propagator to check",
+        "Checking it against the conditions for a local optimum",
+    ]
+    refinements = [update for update in updates if update.nodes is not None]
+    assert len(refinements) >= 2
+    assert refinements[-1].delta_v_ms == pytest.approx(result.delta_v_ms)
+    assert refinements[-1].nodes == result.solution.t.size
+    assert "m/s on" in refinements[-1].message
+
+
+def test_leave_and_stay_out_seals_the_corridor(result: MissionResult) -> None:
+    updates: list[Progress] = []
+    mission = Mission(destination="leave_and_stay_out", max_days=60.0)
+    sealed = fly(mission, progress=updates.append)
+    assert sealed.passed, str(sealed.report)
+    assert sealed.report["Final Jacobi constant"].passed
+    # Sealing costs extra: a second, small burn. The thesis's Part 2 adds 19 m/s.
+    extra = sealed.delta_v_ms - result.delta_v_ms
+    assert 10.0 < extra < 30.0
+    # On the flown end state the Jacobi constant clears L2's by the 0.001 margin.
+    cr3bp = CR3BP(mission.problem().scales.mu)
+    c_l2 = cr3bp.jacobi_constant([*cr3bp.lagrange_points()[1], 0.0, 0.0, 0.0])
+    assert cr3bp.jacobi_constant(sealed.report.x[-1]) >= c_l2 + 1e-3 - 1e-6
+    assert "Adding the burn that seals the way back" in [u.message for u in updates]
+
+
+def test_free_departure_leaves_early_and_saves_delta_v(result: MissionResult) -> None:
+    updates: list[Progress] = []
+    freed = fly(Mission(free_departure=True), progress=updates.append)
+    assert freed.passed, str(freed.report)
+    # MOONSET page: 156.9 m/s from a free start against 264.6 m/s from apolune,
+    # leaving as early as the keep-out zone allows.
+    assert freed.delta_v_ms == pytest.approx(156.9, rel=0.01)
+    assert freed.delta_v_ms < 0.65 * result.delta_v_ms
+    assert freed.departure_days == pytest.approx(-1.31, abs=0.02)
+    assert result.departure_days == 0.0
+    assert "Choosing where on the orbit to leave from" in [u.message for u in updates]
+    # The flown path starts on the orbit, at the solver's chosen point, not at apolune.
+    start = freed.mission.problem().start_state(freed.solution.departure_phase)
+    np.testing.assert_allclose(freed.report.x[0], start, atol=1e-9)
+    assert np.linalg.norm(freed.report.x[0, :3] - result.report.x[0, :3]) > 0.01
+
+
+def test_time_limit_stops_the_solve() -> None:
+    with pytest.raises(TimeLimitError) as caught:
+        fly(Mission(), time_limit_s=0.0)
+    assert caught.value.code == "time_limit"
+    assert "0 seconds" in caught.value.message
+
+
+def test_time_limit_reaches_into_a_running_optimization() -> None:
+    # The butterfly orbit's solve runs for minutes on a refined mesh. The limit
+    # must stop it inside the optimizer, not wait for a refinement pass to end.
+    import time
+
+    began = time.monotonic()
+    with pytest.raises(TimeLimitError) as caught:
+        fly(Mission(start="butterfly_northern"), time_limit_s=8.0)
+    assert caught.value.code == "time_limit"
+    assert "8 seconds" in caught.value.message
+    # Shooting, which is not interrupted, takes about 3 s of this.
+    assert time.monotonic() - began < 30.0
+
+
+def test_no_trajectory_is_reported_in_plain_words() -> None:
+    # A thousandth of the thrust cannot leave within the allowed flight.
+    weak = Mission(vehicle=Vehicle(thrust_n=1e-3), max_days=10.0)
+    with pytest.raises(NoTrajectoryError) as caught:
+        fly(weak)
+    assert caught.value.code == "no_trajectory"
+    assert caught.value.message.startswith("No trajectory was found.")

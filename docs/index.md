@@ -8,7 +8,9 @@ The optimal control engine reproduces the [MOONSET benchmark](moonset.md) with
 open solvers. Every answer can be flown through the propagator to check that it
 is feasible, tested against Pontryagin's conditions to check that it is a local
 optimum, and priced: what each limit in the problem costs. The
-[guide](guide.md) shows how to pose, scan, solve and verify a trajectory.
+[guide](guide.md) shows how to pose, scan, solve and verify a trajectory, and a
+first [3D viewer](viewer.md) lets you pick a start orbit and a destination and see
+a checked trajectory.
 
 ## Quick start
 
@@ -33,5 +35,6 @@ conventions
 orbits
 guide
 moonset
+viewer
 api
 ```

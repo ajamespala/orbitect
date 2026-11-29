@@ -35,7 +35,7 @@ from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import AccelerationControl
 from orbitect.optimize.problem import Constraint, Cost, Problem, outside_sphere, surface_floors
-from orbitect.orbits.catalog import load_orbit
+from orbitect.orbits.catalog import PeriodicOrbit, load_orbit
 from orbitect.propagate.propagator import propagate
 
 __all__ = ["MOONSET_PART1", "MOONSET_PART2", "MoonsetReference", "moonset_problem"]
@@ -92,6 +92,7 @@ L2 corridor (Tables 4.5 and 4.7)."""
 
 def moonset_problem(
     *,
+    orbit: str | PeriodicOrbit = "halo_l2_southern",
     a_max_ms2: float = 1e-3,
     keepout_km: float | None = 62112.0,
     final_radius_km: float = 1.5e6,
@@ -107,6 +108,10 @@ def moonset_problem(
 
     Parameters
     ----------
+    orbit : str or PeriodicOrbit
+        The orbit to leave from, starting at its catalog state: a shipped orbit's
+        name or any Earth-Moon periodic orbit. The default is the thesis's halo;
+        any other choice is the same disposal posed from a different start.
     a_max_ms2 : float
         Largest control acceleration on each axis, in m/s^2.
     keepout_km : float or None
@@ -142,9 +147,18 @@ def moonset_problem(
     -------
     Problem
         Earth-Moon CR3BP, rotating frame, nondimensional.
+
+    Raises
+    ------
+    ValueError
+        If the orbit's starting state is inside the keepout sphere, or the orbit
+        belongs to another system.
     """
     system = EARTH_MOON
-    orbit = load_orbit("halo_l2_southern")
+    if isinstance(orbit, str):
+        orbit = load_orbit(orbit)
+    if orbit.system != system:
+        raise ValueError(f"orbit must belong to the {system.name} system")
     a_max = float(units.accel_to_nd(a_max_ms2 * 1e-3, system))
     path: list[Constraint] = []
     earth_floor, moon_floor = surface_floors(system, EARTH, MOON)
