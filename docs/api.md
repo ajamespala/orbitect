@@ -146,10 +146,11 @@
 .. automodule:: orbitect.apps.documents
 ```
 
-## Web API
+## Solve queue
+
+The web server itself, `orbitect.apps.web.server`, needs the `web` extra; its
+endpoints are described on the [viewer page](viewer.md).
 
 ```{eval-rst}
-.. automodule:: orbitect.apps.web.server
-
 .. automodule:: orbitect.apps.web.jobs
 ```
