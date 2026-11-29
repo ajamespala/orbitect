@@ -1,0 +1,235 @@
+r"""How a trajectory optimization problem is posed.
+
+A :class:`Problem` asks for the state history :math:`x(t)`, the control history
+:math:`u(t)` and the final time :math:`t_f` that minimize a cost
+
+.. math::
+
+    J = \int_{t_0}^{t_f} F(u)\, dt \quad \text{or} \quad J = t_f - t_0
+
+subject to
+
+* the dynamics :math:`\dot x = f(t, x, u)` of a shared model,
+* control bounds :math:`u_{lo} \le u \le u_{hi}`,
+* path constraints :math:`g_{lo} \le g(x) \le g_{hi}` at every instant,
+* a fixed initial state, and terminal constraints or a fixed final state.
+
+The problem says nothing about how it is solved; transcriptions such as
+:mod:`orbitect.optimize.collocation` take it from here. Everything is
+nondimensional; ``scales`` names the units used to report results.
+
+A :class:`Constraint` is written once, on scalar components, like the model's
+equations. The solver evaluates it on symbols and the feasibility report on
+numbers, so both check the same expression.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+from orbitect.core.systems import EARTH_MOON, UnitScales
+from orbitect.models.base import ControlledModel
+
+__all__ = ["Constraint", "Cost", "Problem", "outside_sphere"]
+
+
+class Cost(Enum):
+    """What a problem minimizes."""
+
+    L1_CONTROL = "l1_control"
+    r"""Per-axis control effort :math:`\int \sum_i |u_i|\, dt`.
+
+    Propellant for a vehicle with a separate thruster on each axis. The optimal
+    control is bang-off-bang: each axis is at a bound or at zero.
+    """
+
+    CONTROL_ENERGY = "control_energy"
+    r"""Control energy :math:`\int \tfrac12 u \cdot u\, dt`. Smooth and well behaved."""
+
+    TIME = "time"
+    r"""Elapsed time :math:`t_f - t_0`."""
+
+
+@dataclass(frozen=True)
+class Constraint:
+    """A bound ``lower <= g(x) <= upper`` on a function of the state.
+
+    Parameters
+    ----------
+    name : str
+        Plain-language label used in reports, for example ``"Lunar keepout"``.
+    function : callable
+        ``g``, written on the scalar state components with arithmetic and powers
+        only, so it evaluates on floats, arrays and CasADi symbols alike.
+    lower, upper : float
+        Bounds on ``g``, nondimensional. Equal bounds make an equality.
+    margin_function : callable, optional
+        Maps states of shape (..., n) to how far inside the bounds they are, in
+        ``margin_unit``; positive means satisfied. Defaults to the distance of ``g``
+        from its nearest bound.
+    margin_unit : str
+        Unit of the margin, for reports.
+    """
+
+    name: str
+    function: Callable[[Sequence[Any]], Any]
+    lower: float = 0.0
+    upper: float = math.inf
+    margin_function: Callable[[NDArray[np.float64]], NDArray[np.float64]] | None = None
+    margin_unit: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.lower <= self.upper:
+            raise ValueError(f"lower must not exceed upper, got {self.lower!r} > {self.upper!r}")
+
+    def value(self, x: ArrayLike) -> NDArray[np.float64]:
+        """Evaluate ``g`` on states of shape (..., n); returns shape (...)."""
+        arr = np.asarray(x, dtype=np.float64)
+        return np.asarray(self.function([arr[..., i] for i in range(arr.shape[-1])]))
+
+    def margin(self, x: ArrayLike) -> NDArray[np.float64]:
+        """How far inside the bounds states are; positive means satisfied."""
+        arr = np.asarray(x, dtype=np.float64)
+        if self.margin_function is not None:
+            return np.asarray(self.margin_function(arr))
+        g = self.value(arr)
+        return np.asarray(np.minimum(g - self.lower, self.upper - g))
+
+
+def outside_sphere(
+    name: str,
+    center: ArrayLike,
+    radius: float,
+    *,
+    scales: UnitScales | None = None,
+) -> Constraint:
+    r"""Build the constraint that the position stays at least ``radius`` from ``center``.
+
+    Used along the path it is a keepout sphere; used at the end it is a minimum
+    final distance. The solver sees the smooth form :math:`|r - c|^2 - R^2 \ge 0`.
+
+    Parameters
+    ----------
+    name : str
+        Label for reports.
+    center : array_like, shape (3,)
+        Center of the sphere, nondimensional, in the frame of the state.
+    radius : float
+        Radius, nondimensional.
+    scales : UnitScales, optional
+        If given, the margin is reported in km; otherwise in length units.
+
+    Returns
+    -------
+    Constraint
+        Its margin is the distance from the sphere's surface, positive outside.
+    """
+    c = np.asarray(center, dtype=np.float64)
+    if c.shape != (3,):
+        raise ValueError(f"center must have shape (3,), got {c.shape}")
+    if not radius > 0.0:
+        raise ValueError(f"radius must be positive, got {radius!r}")
+    cx, cy, cz = (float(v) for v in c)
+
+    def squared_clearance(x: Sequence[Any]) -> Any:
+        dx, dy, dz = x[0] - cx, x[1] - cy, x[2] - cz
+        return dx * dx + dy * dy + dz * dz - radius * radius
+
+    factor = 1.0 if scales is None else scales.LU_km
+
+    def clearance(x: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.asarray((np.linalg.norm(x[..., :3] - c, axis=-1) - radius) * factor)
+
+    return Constraint(
+        name=name,
+        function=squared_clearance,
+        lower=0.0,
+        margin_function=clearance,
+        margin_unit="LU" if scales is None else "km",
+    )
+
+
+def _read_only(value: ArrayLike, shape: tuple[int, ...], label: str) -> NDArray[np.float64]:
+    arr = np.array(value, dtype=np.float64)
+    if arr.shape != shape:
+        raise ValueError(f"{label} must have shape {shape}, got {arr.shape}")
+    arr.flags.writeable = False
+    return arr
+
+
+@dataclass(frozen=True)
+class Problem:
+    """A single-phase optimal control problem, in nondimensional units.
+
+    Parameters
+    ----------
+    model : ControlledModel
+        The dynamics. The same object is used to check the answer.
+    x0 : array_like, shape (n,)
+        Fixed initial state.
+    cost : Cost
+        What to minimize.
+    control_lower, control_upper : array_like, shape (m,)
+        Bounds on each control component.
+    tf_bounds : tuple of float
+        Lowest and highest allowed final time. Equal values fix the final time.
+    path : sequence of Constraint
+        Constraints that hold at every instant.
+    terminal : sequence of Constraint
+        Constraints on the final state.
+    xf : array_like, shape (n,), optional
+        Fixed final state. Components set to NaN are free.
+    t0 : float
+        Initial time.
+    scales : UnitScales
+        Units used to report results in km, m/s and days. Defaults to Earth-Moon.
+    """
+
+    model: ControlledModel
+    x0: NDArray[np.float64]
+    cost: Cost
+    control_lower: NDArray[np.float64]
+    control_upper: NDArray[np.float64]
+    tf_bounds: tuple[float, float]
+    path: tuple[Constraint, ...] = ()
+    terminal: tuple[Constraint, ...] = ()
+    xf: NDArray[np.float64] | None = None
+    t0: float = 0.0
+    scales: UnitScales = EARTH_MOON
+
+    def __post_init__(self) -> None:
+        n, m = self.model.state_dim, self.model.control_dim
+        x0 = _read_only(self.x0, (n,), "x0")
+        lower = _read_only(self.control_lower, (m,), "control_lower")
+        upper = _read_only(self.control_upper, (m,), "control_upper")
+        if not (np.all(np.isfinite(x0)) and np.all(np.isfinite(lower) & np.isfinite(upper))):
+            raise ValueError("x0 and the control bounds must be finite")
+        if np.any(lower > upper):
+            raise ValueError("control_lower must not exceed control_upper")
+        if self.cost is Cost.L1_CONTROL and np.any((lower > 0.0) | (upper < 0.0)):
+            raise ValueError("the L1 cost needs control bounds that include zero")
+        lo, hi = (float(v) for v in self.tf_bounds)
+        if not self.t0 < lo <= hi < math.inf:
+            raise ValueError(f"tf_bounds must satisfy t0 < low <= high < inf, got {(lo, hi)}")
+        object.__setattr__(self, "x0", x0)
+        object.__setattr__(self, "control_lower", lower)
+        object.__setattr__(self, "control_upper", upper)
+        object.__setattr__(self, "tf_bounds", (lo, hi))
+        object.__setattr__(self, "path", tuple(self.path))
+        object.__setattr__(self, "terminal", tuple(self.terminal))
+        if self.xf is not None:
+            object.__setattr__(self, "xf", _read_only(self.xf, (n,), "xf"))
+        for constraint in self.path:
+            worst = float(constraint.margin(x0))
+            if worst < 0.0:
+                raise ValueError(
+                    f"x0 violates the path constraint {constraint.name!r} "
+                    f"(margin {worst:.3g} {constraint.margin_unit})".rstrip()
+                )

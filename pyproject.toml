@@ -77,7 +77,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-local-folder = ["tolerances"]
+known-local-folder = ["tolerances", "toy_models"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"
