@@ -80,6 +80,12 @@
 .. automodule:: orbitect.optimize.scan
 ```
 
+## Indirect shooting
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.indirect
+```
+
 ## Mesh refinement
 
 ```{eval-rst}

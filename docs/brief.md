@@ -1,6 +1,6 @@
 # Project brief
 
-The source of truth for what this project is, the decisions behind it and where it stands. Architecture and phase details are in the [roadmap](roadmap.md). As of Nov 28, 2026.
+The source of truth for what this project is, the decisions behind it and where it stands. Architecture and phase details are in the [roadmap](roadmap.md). As of Nov 30, 2026.
 
 ## Mission
 
@@ -38,7 +38,7 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 0. **Foundations (~6 h, done):** repo, CI, docs site, unit and frame conventions.
 1. **Core dynamics and validation (~25 h, done):** CR3BP, two-body, J2, propagator with STM, JPL catalog, differential corrector, Lambert.
 2. **Optimal control engine (~40 h, done):** problem spec, shooting, burn scan, direct collocation on CasADi/IPOPT, feasibility reports, MOONSET re-solve within 5 percent; first visual front end.
-3. **Pontryagin checks and pseudospectral (~60 h):** costates from multipliers, automatic Pontryagin report, LGL/Radau/Birkhoff, indirect with homotopy, thrust and mass.
+3. **Pontryagin checks and pseudospectral (~60 h, done):** costates from multipliers, automatic Pontryagin report, Radau and Birkhoff transcriptions, indirect shooting with homotopy, thrust and mass.
 4. **Orbit families and structures (~60 h):** continuation, bifurcations, invariant manifolds, Poincaré maps, heteroclinic connections, Hill regions.
 5. **Higher fidelity (~70 h):** bicircular four-body, SPICE ephemeris n-body, lunar gravity, SRP, time scales including lunar time, GMAT cross-check.
 6. **Mission design apps (~80 h):** trade calculator, two-mode optimizer, disposal planner, station-keeping Monte Carlo, porkchops and low-thrust spirals.
@@ -79,9 +79,9 @@ The optimal control engine is proven when open solvers reproduce the MOONSET res
 
 ## Status
 
-As of Nov 29, 2026. Phases 0, 1 and 2 are done: the Phase 2 engine with all three
-of its gates closed, and the first visual front end. Phase 3 has started, and its
-Pontryagin gate is closed.
+As of Nov 30, 2026. Phases 0, 1, 2 and 3 are done: the Phase 2 engine with all
+three of its gates closed, the first visual front end, and Phase 3 with all three
+of its gates closed.
 
 Phase 3:
 
@@ -95,6 +95,7 @@ Phase 3:
 - The three transcriptions agree on MOONSET Part 1 to a few parts in a hundred thousand in cost and 0.1 percent in delta-v, and price the keepout sphere within half a percent of each other. That closes the Phase 3 agreement gate.
 - Thrust with mass. `ThrustWithMass` carries the mass as a state on any ballistic model, for one engine or a thruster per axis; the fuel costs then measure propellant. All three transcriptions solve it, the feasibility report checks the final mass, and the Pontryagin report covers it, with the mass costate's pull on the thrust law and the price of the starting mass. It reproduces the rocket equation to the solver's tolerance.
 - Mass-changing MOONSET solved: 102.9 kg of propellant for 1,000 kg at 3,000 m/s, against 106.2 kg from the rocket equation applied to the mass-agnostic solution's per-axis effort. All three transcriptions agree and pass both reports. That closes the last Phase 3 gate.
+- Indirect shooting with smoothing and homotopy. It integrates state and costate under the thrust law and solves for the starting costate, seeded by a direct solution's multipliers. From a thrust-energy seed it tightens a smoothed thrust law to the exact on-or-off one. It returns an ordinary solution with a mesh point at every switch, so both reports apply. On the minimum-fuel test problem it gives the switch times and the cost to rounding level; on CR3BP transfers it agrees with direct collocation to a part in a hundred thousand and is slightly cheaper, since nothing is ramped; with a mass it matches the rocket equation to twelve digits. It does not cover minimum time, a free start or active path constraints, and it suits short flights, so it does not apply to the MOONSET disposal itself.
 - Tried and left out: mesh points free to move onto thrust switches. When the solve converges it gives switch times to six digits, but it often settles on a wrong local optimum even from a near-perfect starting estimate. It needs a structural constraint or a seed from the switching functions before it can be relied on.
 
 Known limits of the report: the conditions are necessary, not sufficient; the Hamiltonian steps slightly at each thrust switch because thrust is linear between mesh nodes; and it needs dynamics that are linear in the thrust and in the thrust paid for. With a mass it covers a thruster per axis with per-axis limits and one engine with a magnitude limit, not mixtures of the two. Thrust energy is not offered as a cost with a mass.
@@ -124,4 +125,4 @@ Phase 1:
 - Two-body and J2 models conserve energy and angular momentum to 1e-12, and J2 nodal drift matches first-order theory.
 - Orbital elements, Kepler propagation and the Lambert solver match published textbook cases.
 
-Next in Phase 3: indirect shooting with homotopy, which has no gate of its own.
+Phase 3 is complete: all three of its gates are closed and each item of its roadmap entry is built except the wider propulsion models (impulsive burns and power-limited electric thrust), which are listed under thrust and mass. Next is Phase 4, orbit families and dynamical structures, which has not been started.

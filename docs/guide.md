@@ -168,6 +168,70 @@ transcriptions share the dynamics model and nothing else about how the
 trajectory is represented, so an answer they agree on does not depend on that
 choice.
 
+### Indirect shooting: `solve_indirect`
+
+The three transcriptions are direct methods: they optimize a discretized
+trajectory. `solve_indirect` solves Pontryagin's conditions themselves. It
+integrates the state and its costate from the start, with the thrust chosen at
+every instant by the thrust law, and adjusts the starting costate until the end
+conditions are met. Thrust switches fall at their exact times, because they are
+computed from the costate and not resolved on a mesh.
+
+It needs a starting costate, and takes it from a direct solution:
+
+```python
+from orbitect.core.systems import EARTH_MOON
+from orbitect.models.cr3bp import CR3BP
+from orbitect.models.thrust import AccelerationControl
+from orbitect.optimize import Cost, Guess, Problem, solve_indirect
+from orbitect.orbits.catalog import load_orbit
+from orbitect.propagate import propagate
+
+# A short transfer off the halo to a nearby state, with a thruster on each axis.
+model = CR3BP(EARTH_MOON.mu)
+halo = load_orbit("halo_l2_southern")
+times = np.linspace(0.0, 0.4, 25)
+coast = propagate(model, halo.x0, (0.0, 0.4), t_eval=times)
+transfer = Problem(
+    model=AccelerationControl(model),
+    x0=halo.x0,
+    xf=coast.x[-1] + [0.02, -0.01, 0.015, 0.03, 0.02, -0.01],
+    cost=Cost.L1_CONTROL,
+    control_lower=-0.6 * np.ones(3),
+    control_upper=0.6 * np.ones(3),
+    tf_bounds=(0.4, 0.4),
+)
+drift = Guess(times, coast.x, np.zeros((25, 3)))
+
+easy = solve(transfer.with_cost(Cost.CONTROL_ENERGY), drift)  # smooth, quick
+exact = solve_indirect(transfer, easy)
+
+print(exact.status, f"{exact.control_l1_ms:.2f} m/s")
+print(feasibility_report(exact).passed, pontryagin_report(exact).passed)
+```
+
+The seed here solves the same problem under thrust energy, which is smooth and
+easy. From it the solver tightens a smoothed thrust law step by step until it is
+the exact on-or-off law of the fuel cost. A seed that already solves the problem
+itself is polished directly, in a few iterations. The result is an ordinary
+solution with a mesh point at every switch, and both reports apply to it.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `seed` | required | A direct solution of the problem, or of the problem under `Cost.CONTROL_ENERGY` |
+| `smoothing` | 1 down to 0 in ten steps from a thrust-energy seed; 0 otherwise | Smoothing levels to solve at, from 1 (thrust energy) to 0 (the exact cost) |
+| `tol` | 1e-9 | Largest acceptable miss in the end conditions |
+| `intervals` | 40 | About how many mesh intervals the returned solution has |
+
+It covers the per-axis fuel cost with per-axis limits, the delta-v cost with a
+magnitude limit, both with or without a mass, and thrust energy without one. It
+does not cover minimum time, a free point of departure, or a trajectory that
+reaches a path constraint, and because it integrates from one end it suits
+flights short enough that the end still responds smoothly to the start. The
+MOONSET disposal fails both tests: it grazes the keepout sphere and runs for
+forty days through sensitive dynamics. Use it where it applies as an independent
+check on a direct answer and to get exact switch times.
+
 ### The check: `feasibility_report`
 
 | Setting | Default | Meaning |
