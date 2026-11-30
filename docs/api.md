@@ -128,6 +128,12 @@
 .. automodule:: orbitect.orbits.jpl
 ```
 
+## Stability of periodic orbits
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.stability
+```
+
 ## Propagation checks
 
 ```{eval-rst}

@@ -6,7 +6,15 @@ from pathlib import Path
 import pytest
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
-PAGES = ["index.md", "orbits.md", "guide.md", "escape.md", "viewer.md", "../README.md"]
+PAGES = [
+    "index.md",
+    "orbits.md",
+    "families.md",
+    "guide.md",
+    "escape.md",
+    "viewer.md",
+    "../README.md",
+]
 BLOCK = re.compile(r"```python\n(.*?)```", re.DOTALL)
 
 
