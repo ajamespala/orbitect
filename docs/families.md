@@ -373,6 +373,66 @@ Reference: Zimovan-Spreen, Howell and Davis, "Near rectilinear halo orbits and
 nearby higher-period dynamical structures: orbital stability and resonance
 properties", Celestial Mechanics and Dynamical Astronomy 132 (2020).
 
+## An atlas from first principles
+
+`compute_family` builds a family for any three-body system from the model alone:
+no catalog and no stored orbit. It takes the same arguments as `fetch_family`, so
+a computed family and a downloaded one can stand in for each other.
+
+```python
+from orbitect.orbits.atlas import compute_family
+
+retrogrades = compute_family("dro", max_members=5)
+print(retrogrades.period_days, retrogrades.stable)
+
+around_l1 = compute_family("lyapunov", libration_point=1, max_members=4)
+print(around_l1.jacobi)
+```
+
+Each family starts from a seed that simple physics supplies, and the corrector
+makes it exact:
+
+| Family | Where the seed comes from | Check against JPL |
+| --- | --- | --- |
+| Lyapunov, at L1, L2 or L3 | The model's Jacobian at the libration point has an in-plane pair of eigenvalues $\pm i\omega$. The eigenvector is a small ellipse of period $2\pi/\omega$ | Catalog members matched to 1.4e-12 at all three points |
+| Halo, north or south | The Lyapunov family's first branch point, straight out of the plane | The L2 family is the one continued from JPL's own seed, to 4e-11 |
+| Butterfly, north or south | The L2 halo family's period doubling nearest the Moon | Passes through JPL's butterflies and the shipped one |
+| Distant retrograde | A circular two-body orbit around the smaller body, flown against the frame's rotation | Passes through the shipped orbit to 2e-13 |
+| Resonant, such as 3:1 | A two-body ellipse around the larger body with a period that is a simple fraction of the system's | Passes through the shipped 3:1 orbit to 4e-13 |
+
+The families that grow out of others take `parent=`, so a family already
+computed is not computed again:
+`compute_family("butterfly", branch="S", parent=halos)`.
+
+Nothing here is specific to the Earth and the Moon. Pass any `System`; for one
+without known body radii, the walk does not stop at a surface.
+
+### Which orbits stay clear of a keepout sphere
+
+A keepout sphere around the Moon rules out more than trajectories. It rules out
+whole families of starting orbits. `family.outside(radius_km)` says which
+members never enter a sphere, and for the 62,112 km sphere of the
+[halo escape example](escape.md) the answer is:
+
+| Family | Members that stay outside 62,112 km | Stability of those |
+| --- | --- | --- |
+| Southern L2 halos, from L2 to the lunar surface | None. The best is the member next to the Lyapunov orbits, which still passes at 51,650 km | |
+| Butterflies | None | |
+| L1 Lyapunov orbits | None. L1 itself is 58,820 km from the Moon | |
+| L2 Lyapunov orbits | Only those reaching less than 3,010 km beyond L2, which is 65,405 km from the Moon | Very unstable: a deviation grows 1,435 times a revolution, tenfold every 4.7 days |
+| Distant retrograde orbits | Every member wider than the sphere | Stable |
+| 3:1 resonant orbits | All of them; they stay at least 107,900 km away | Unstable |
+
+This is the family-level version of what the escape page found on one orbit.
+With the sphere in force, no halo can be left by waiting: the whole family
+passes inside it. The orbits that do stay outside are either stable, so nothing
+grows there to ride away on, or far from the Moon, or the smallest L2 Lyapunov
+orbits. Those last are the interesting ones. They stay clear of the sphere and
+are far more unstable than the halo, so in principle a spacecraft there could
+leave within days for almost nothing. Whether the path away from one stays
+outside the sphere, and what it costs to reach one from a halo, are questions
+for the invariant manifolds of the next section.
+
 ## For the front end
 
 Everything on this page is a plain call that returns plain data.
@@ -383,6 +443,8 @@ Everything on this page is a plain call that returns plain data.
 | `continue_family(equations, x0, period, ...)` | A `Family`: `x0`, `period`, `jacobi`, `indices`, `stable`, `arclength`, and `rows()`, one dictionary per member | About 0.3 s a member |
 | `family.member(s)`, `family.at(period_days=...)` | A `PeriodicOrbit`, or a list of them | About 0.5 s |
 | `family.closest_approach_km()` | Nearest pass of the Moon for each member, in km | About 0.05 s a member |
+| `compute_family(family, ...)` | A `Family` computed from the model, with the same arguments as `fetch_family` | 1 to 30 s, by family |
+| `family.outside(radius_km)` | Which members never enter a sphere around the Moon | About 0.05 s a member |
 | `find_bifurcations(family)` | A list of `Bifurcation`: `kind`, `label`, `orbit`, `arclength`, and `summary()` | About 2 s each |
 | `branch_family(family, bifurcation)` | The `Family` that branches off there | As `continue_family` |
 | `sample_family(family, ...)` | Shipped members of one of the 42 Earth-Moon families, with no download | Instant |

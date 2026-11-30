@@ -360,6 +360,19 @@ class Family:
         ]
         return np.asarray(units.length_to_km(np.array(nearest), self.system))
 
+    def outside(self, radius_km: float, body: str = "secondary") -> NDArray[np.bool_]:
+        """Whether each member stays outside a sphere around a body, shape (n,).
+
+        Parameters
+        ----------
+        radius_km : float
+            Radius of the sphere, in km: a keepout zone or the body's own radius.
+        body : {"secondary", "primary"}
+            The body at the sphere's center.
+        """
+        result: NDArray[np.bool_] = self.closest_approach_km(body) > radius_km
+        return result
+
     def rows(self) -> list[dict[str, Any]]:
         """One plain dictionary per member, for a table or a front end.
 

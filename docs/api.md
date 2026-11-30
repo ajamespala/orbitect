@@ -158,6 +158,12 @@
 .. automodule:: orbitect.orbits.bifurcation
 ```
 
+## Family atlas
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.atlas
+```
+
 ## Propagation checks
 
 ```{eval-rst}
