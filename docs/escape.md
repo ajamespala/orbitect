@@ -496,8 +496,39 @@ answer is 227.8 m/s (cost 0.2415). Its cost is 0.0005, and it never comes within
 optimum, so the direct exit is a local optimum of a different kind,
 nearly 500 times above what the problem allows.
 
-Three cautions. These burns are scanned, not optimized, and the optimizer does not
-yet converge when started from them (an [open problem](https://github.com/ajamespala/orbitect/blob/main/docs/roadmap.md#open-problems)
+### The burn against the time allowed
+
+The scan's sizes are a grid, so 0.5 m/s is only the smallest size that was
+tried. A scan's `trade` shrinks the cheapest arrival for each limit on flight
+time, moving the burn a little in time and direction and flying every trial
+through the propagator. Two vehicles, each searched on its own:
+
+| Flight allowed | Reference vehicle, no mass | One 1 N engine on 1,000 kg at 3,000 m/s |
+| --- | --- | --- |
+| 60 days | 4.1 m/s, arriving on day 56 | 23 m/s and 7.8 kg, day 51 |
+| 80 days | 1.1 m/s, day 71 | 1.4 m/s and 0.46 kg, day 78 |
+| 100 days | 0.39 m/s, day 85 | 0.18 m/s and 0.059 kg, day 96 |
+| 120 days | 0.10 m/s, day 118 | 0.053 m/s and 0.018 kg, day 107 |
+| 150 days | 0.003 m/s, day 147 | 0.004 m/s and 0.001 kg, day 150 |
+
+There is no smallest burn. The halo multiplies a small deviation by 1.834 on
+each revolution of 6.4 days, which is tenfold every 24 days, so a burn ten times
+smaller reaches the same size 24 days later and leaves by much the same path.
+The table falls about tenfold every 29 days in its first column. The question
+"how little can leaving cost?" has a curve for an answer, and the designer
+chooses a point on it.
+
+The search steps the burn down by 1 / 1.834 at a time, one revolution's growth,
+and flies up to 120 trajectories for each entry. It is local, and the set of
+burns that arrive is ragged, so every entry is a burn that works, not the least
+that could. The columns differ most at 60 days, where the second vehicle's scan
+had no small burn arriving in time to start from. The last row is below anything a spacecraft can
+measure or deliver. Left entirely alone, the catalog orbit drifts off on its
+own rounding error in about 270 days. What the bottom of the table says is that
+on this route the price of leaving is time and navigation, not propellant.
+
+Three cautions. These burns are searched one at a time, not optimized, and the
+optimizer does not yet converge when started from them (an [open problem](https://github.com/ajamespala/orbitect/blob/main/docs/roadmap.md#open-problems)
 left for later phases). They rely on weeks of instability, so they
 need navigation to match: at each burn size only about a quarter of the points
 tried escape outward. And they reach 1.5 million km once; whether they stay away
@@ -510,7 +541,7 @@ shown both ways. All start at apolune.
 
 | Kind of answer | With the sphere | Without it |
 | --- | --- | --- |
-| A small burn, then months of coasting (scan, up to 150 days) | none of 224 candidates arrives | 0.5 m/s, arriving on day 94 |
+| A small burn, then months of coasting (scan, up to 150 days) | none of 224 candidates arrives | 0.5 m/s on day 94 from the scan's grid; shrunk, 0.39 m/s within 100 days and 0.003 m/s within 150 |
 | Direct exit, 1 N on each axis, optimized | 264.6 m/s in 42.5 days | 227.8 m/s in 57.6 days |
 | Direct exit, instant burn, one engine, optimized | 163.6 m/s in 37.4 days | 149.2 m/s in 49.0 days |
 
@@ -518,8 +549,8 @@ Among direct exits the sphere costs 14 to 37 m/s. Its real cost is the first
 row. The halo dips inside the sphere on every revolution, so a spacecraft that
 must respect it cannot stay on the halo and let the instability work: it has to
 be clear of the sphere within about a day of apolune, and that takes thrust.
-Without the sphere the cheapest known way out is three hundred times cheaper
-than the best direct exit, and it pays in time: 94 days instead of 49.
+Without the sphere a way out within 100 days is nearly four hundred times
+cheaper than the best direct exit, and it pays in time: 85 days instead of 49.
 
 The no-sphere direct exit for the reference vehicle is 227.8 m/s, with a minimized
 per-axis effort of 245.7 m/s. All the optimized entries pass the feasibility and
@@ -528,12 +559,13 @@ this page: close to the Moon the dynamics are stiff, and the same solve that
 converges on one machine has run out of iterations on another. With the
 vehicle's mass in the model they have not converged yet.
 
-In propellant, for 1,000 kg at 3,000 m/s: the low-energy route is 0.17 kg (a
-0.5 m/s nudge from one engine, flown with the mass in the model, arriving on
-day 101). The direct exits are 53.1 kg with the sphere and 48.5 kg without, for
-one engine with instant burns. The 0.5 m/s entry is flown through the propagator but not
-optimized: started from it, the optimizer still wanders off, with every
-transcription and with instant burns. That is the
+In propellant, for 1,000 kg at 3,000 m/s: the low-energy route is 0.17 kg at
+the scan's 0.5 m/s (one engine, flown with the mass in the model, arriving on
+day 101) and 0.06 kg once shrunk for a 100-day limit. The direct exits are
+53.1 kg with the sphere and 48.5 kg without, for one engine with instant burns.
+The low-energy entries are flown through the propagator and shrunk one burn at
+a time, but not optimized: started from them, the optimizer still wanders off,
+with every transcription and with instant burns. That is the
 [open problem](https://github.com/ajamespala/orbitect/blob/main/docs/roadmap.md#open-problems)
 the next phases take up.
 
