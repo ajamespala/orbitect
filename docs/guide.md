@@ -416,13 +416,16 @@ smallest burn found for each: what waiting longer saves.
 Where the motion is unstable there is no smallest burn. A push grows on its own,
 so the longer the flight may take, the less it takes to start it. This halo
 multiplies a small deviation by 1.834 on each revolution of 6.4 days, so the
-burn falls about tenfold for every 24 days allowed. The answer to "how little
+burn falls about tenfold for every 24 days allowed. `floquet` computes that
+factor for any orbit; see [orbit families and stability](families.md). The answer to "how little
 can it cost?" is that curve, not a number.
 
 `shrink` is the step down in size the search tries. Leaving a periodic orbit,
 one over the orbit's multiplier is a good choice, as above: a burn that much
-smaller grows to the same size one revolution later and leaves by much the same
-path. The default of 0.7 suits problems with no such rhythm.
+smaller grows to the same size one revolution later. This halo's multiplier is
+negative, so the deviation is then on the opposite side of the orbit, and it is
+two revolutions before it is back on the same one. The default of 0.7 suits
+problems with no such rhythm.
 
 The search is local, and the set of burns that arrive is ragged where the
 motion is this sensitive. It finds a small burn near the one it starts from,
