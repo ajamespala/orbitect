@@ -503,6 +503,33 @@ need navigation to match: at each burn size only about a quarter of the points
 tried escape outward. And they reach 1.5 million km once; whether they stay away
 is a separate question.
 
+## With and without the keepout sphere
+
+The keepout sphere decides what kind of answer is possible, so every kind is
+shown both ways. All start at apolune.
+
+| Kind of answer | With the sphere | Without it |
+| --- | --- | --- |
+| A small burn, then months of coasting (scan, up to 150 days) | none of 224 candidates arrives | 0.5 m/s, arriving on day 94 |
+| Direct exit, 1 N on each axis, optimized | 264.6 m/s in 42.5 days | 227.8 m/s in 57.6 days |
+| Direct exit, instant burn, one engine, optimized | 163.6 m/s in 37.4 days | 149.2 m/s in 49.0 days |
+
+Among direct exits the sphere costs 14 to 37 m/s. Its real cost is the first
+row. The halo dips inside the sphere on every revolution, so a spacecraft that
+must respect it cannot stay on the halo and let the instability work: it has to
+be clear of the sphere within about a day of apolune, and that takes thrust.
+Without the sphere the cheapest known way out is three hundred times cheaper
+than the best direct exit, and it pays in time: 94 days instead of 49.
+
+The no-sphere direct exit for the thesis vehicle, 227.8 m/s with a minimized
+per-axis effort of 245.7 m/s, reproduces the thesis's published 229.2 m/s for
+that case to 0.6 percent. All the optimized entries pass the feasibility and
+Pontryagin reports. The 0.5 m/s entry is flown through the propagator but not
+optimized: started from it, the optimizer still wanders off, with every
+transcription and with instant burns. That is the
+[open problem](https://github.com/ajamespala/orbitect/blob/main/docs/roadmap.md#open-problems)
+the next phases take up.
+
 ## Notes on the thesis formulation
 
 - The thesis writes the keepout constraint as radius < squared distance (Eq. 3.5).

@@ -592,3 +592,17 @@ def test_one_engine_with_its_mass_spends_a_little_less_than_the_rocket_equation(
     assert by_rocket_equation == pytest.approx(44.3, abs=0.1)
     assert kilograms == pytest.approx(44.1, abs=0.1)
     assert kilograms < by_rocket_equation
+
+
+def test_without_the_keepout_sphere_the_direct_exit_matches_the_thesis(solution: Solution) -> None:
+    # The thesis's Table 3.4 gives 229.2 m/s and a minimized cost of 0.2426 for
+    # the same vehicle with no keepout sphere. Every result is shown with and
+    # without the sphere: here it costs 37 m/s of delta-v.
+    problem = moonset_problem(keepout_km=None)
+    sol = solve(problem, solution.as_guess())
+    assert sol.success, sol.status
+    assert feasibility_report(sol).passed
+    assert pontryagin_report(sol).passed
+    assert sol.delta_v_ms == pytest.approx(229.2, rel=0.01)
+    assert sol.cost == pytest.approx(0.2426, rel=0.01)
+    assert 30.0 < solution.delta_v_ms - sol.delta_v_ms < 45.0

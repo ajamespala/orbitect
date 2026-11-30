@@ -257,6 +257,7 @@ What is known so far:
 - The seed is not at fault. A 5 m/s, 56-day seed satisfies the solver's discretized equations to 1e-10 before the first iteration, and the solver walks away from it.
 - The flights are very sensitive. On that seed a change at the burn grows about 200,000 times by arrival, so 1 mm/s moves the end point about 1,600 km.
 - Sensitivity alone does not explain it. A 50 m/s, 42-day seed with one close lunar pass and a growth factor near 800 also fails, from a warm and a cold start.
+- The Phase 3 tools do not change this. Radau and Birkhoff transcriptions fail on the 5 m/s seed as Hermite-Simpson does, and so does the same problem posed with instant burns, started from the 0.5 m/s seed.
 - The cause is not pinned down. The leading explanation is that IPOPT's steps have no size limit, and near a close lunar pass the linearized dynamics hold only for very small changes. Every solve that has converged stayed at least 62,000 km from the Moon.
 
 Candidates, in the order the roadmap reaches them:
@@ -265,7 +266,8 @@ Candidates, in the order the roadmap reaches them:
 | --- | --- | --- |
 | Refine a scan candidate's own few numbers (burn time, direction, size, flight time) through the propagator | any | A handful of unknowns and exact dynamics on every trial |
 | Hold collocation near the seed with a penalty that is relaxed in stages | any | Keeps steps where the linearization holds |
-| Pseudospectral and Birkhoff transcriptions, multi-segment meshes, indirect shooting with homotopy | 3 | Better conditioning over long arcs; a smoothed problem to continue from |
+| Pseudospectral and Birkhoff transcriptions, multi-segment meshes | 3 | Tried: they fail in the same way |
+| Indirect shooting with homotopy | 3 | Not tried on these seeds; it integrates from one end, which suits short flights |
 | Multiple shooting by revolution | 4 | Each segment grows errors far less than the whole flight |
 | Sequential convex programming, differential dynamic programming | 7 | Trust regions limit every step |
 
