@@ -139,8 +139,6 @@ The geometry of three-body space that cheap trajectories ride.
 
 - Offline samples of every Earth-Moon family in JPL's catalog, and a build job that checks them against the live catalog.
 
-- A searchable atlas: every family member stored with its period, energy, stability and closest passes of the Earth and the Moon, so a later phase can ask for orbits by what they do.
-
 - [ ] Southern L2 halo family continued into the NRHOs, matching JPL members along the way
 
 - [ ] The point where the butterfly family branches off the halo family located
@@ -222,6 +220,8 @@ Describe what a mission needs and get orbits and trajectories that fit it, inclu
 - Mission spec: a mission stated as needs, not as a start and a destination. Which bodies, regions or orbits to pass, how close and how slowly, how often the pattern repeats, what each visiting vehicle can spend, the limits to respect and what to minimize. Every entry is a named setting with a default.
 
 - Plain-language front door: a language model may draft the spec from a description. The draft is shown back for approval before any search runs. The model is optional and swappable, and it only writes the spec; the dynamics, the search and every check belong to the engine.
+
+- A searchable index over the Phase 4 family atlas and JPL's catalog: each member's period, energy, stability and closest passes of the Earth and the Moon, computed here from the orbits those phases already provide, so the search can ask for orbits by what they do.
 
 - Candidates, cheapest source first. Members of the family atlas and JPL's catalog that already meet the need. Periodic orbits found fresh by grid search and correction, including resonant, asymmetric and many-revolution ones, and the families that branch from them. Chains built from pieces (arcs of periodic orbits, manifold arcs, lunar flybys) joined by graph search and then smoothed by the optimizer.
 
