@@ -134,6 +134,24 @@
 .. automodule:: orbitect.orbits.stability
 ```
 
+## Shooting equations for periodic orbits
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.shooting
+```
+
+## Continuation
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.continuation
+```
+
+## Orbit families
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.family
+```
+
 ## Propagation checks
 
 ```{eval-rst}

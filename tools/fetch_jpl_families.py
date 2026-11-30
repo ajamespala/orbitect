@@ -3,8 +3,9 @@
 Run from the repository root:  python tools/fetch_jpl_families.py
 
 Every Earth-Moon family and branch in the catalog is downloaded and thinned to a
-few members spread evenly through it, so each family can be used and tested
-without a connection. Members are stored exactly as JPL publishes them.
+few members spread evenly through it, plus the members with the shortest and the
+longest period, so each family can be used and tested without a connection.
+Members are stored exactly as JPL publishes them.
 """
 
 from __future__ import annotations
@@ -64,7 +65,12 @@ def main() -> None:
         columns = [reply["fields"].index(name) for name in FIELDS]
         rows = reply["data"]
         count = min(MEMBERS.get((family, point, branch), DEFAULT_MEMBERS), len(rows))
-        picks = np.unique(np.round(np.linspace(0, len(rows) - 1, count)).astype(int))
+        spread = np.round(np.linspace(0, len(rows) - 1, count)).astype(int)
+        # The catalog's order is by Jacobi constant. The shortest and the longest
+        # period are often where a family begins or ends, so keep those too.
+        periods = [float(row[reply["fields"].index("period")]) for row in rows]
+        ends = [int(np.argmin(periods)), int(np.argmax(periods))]
+        picks = np.unique(np.concatenate([spread, ends]))
         families.append(
             {
                 "family": family,
