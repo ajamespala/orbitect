@@ -17,7 +17,8 @@ gives exact switch times where it applies, and the engine can be a thruster of
 fixed exhaust velocity, an electric engine at constant power or burns that act in
 an instant. Beyond the published cases, the engine solves for a
 single steerable engine, a free point of departure and a choice of costs, and a
-burn scan finds disposals from the same orbit for under 1 m/s when given time.
+burn scan finds disposals from the same orbit for under 1 m/s when given time,
+and trades the size of the burn against the time allowed.
 Phase 1, core dynamics, is complete and validated against JPL. Nothing here is
 ready for use yet.
 

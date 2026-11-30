@@ -20,8 +20,9 @@ from orbitect.orbits.catalog import load_orbit
 from orbitect.propagate import propagate_control
 from orbitect.verify.benchmarks import escape_problem
 from orbitect.verify.feasibility import feasibility_report
+from orbitect.verify.propagation import monodromy
 
-from toy_models import DoubleIntegrator, Oscillator, PlanarIntegrator
+from toy_models import DoubleIntegrator, Oscillator, PlanarIntegrator, Saddle
 
 REACH = Constraint("reach", lambda x: x[0], lower=1.0)
 
@@ -231,6 +232,143 @@ def test_guess_refuses_a_candidate_that_did_not_arrive() -> None:
         scan.guess(late, refine=0)
 
 
+# --- Shrinking a burn that arrives ----------------------------------------------------
+
+
+def test_refine_shrinks_a_burn_to_the_least_that_still_arrives() -> None:
+    # The scan's grid stops at 0.1. The least burn that arrives by t = 4 from the
+    # start is where the arrival time, known in closed form, equals 4.
+    scan = scan_burns(drift_problem(), delta_vs=[0.1, 0.2, 0.4], waits=[0.0, 1.0])
+    low, high = 0.01, 0.1
+    for _ in range(60):
+        middle = 0.5 * (low + high)
+        low, high = (low, middle) if arrival_time(0.0, middle) <= 4.0 else (middle, high)
+    least = high
+    refined = scan.refine(scan.cheapest(), min_gain=0.005)
+    assert refined.reached and refined.flight_time <= 4.0
+    assert least <= refined.delta_v < least * 1.005
+    assert refined.wait == 0.0
+    assert refined.flight_time == pytest.approx(arrival_time(0.0, refined.delta_v), abs=1e-8)
+    # A coarser search stops sooner and never does worse than its start.
+    assert least < scan.refine(scan.cheapest(), min_gain=0.2).delta_v <= 0.1
+    # What it returns is a candidate like any other: it seeds a guess.
+    guess = scan.guess(refined)
+    assert guess.t[-1] == pytest.approx(refined.flight_time, abs=1e-8)
+
+
+def test_refine_moves_a_burn_to_where_it_works_best() -> None:
+    # A unit spring circling at amplitude 1 must reach 1.2. An instant push at the
+    # pass through the middle, where the speed is 1, needs 0.2. A burn that starts
+    # half a time unit early needs more until it is moved toward the pass.
+    goal = Constraint("amplitude", lambda x: x[0] * x[0] + x[1] * x[1], lower=1.2**2)
+    problem = Problem(
+        model=Oscillator(),
+        x0=[1.0, 0.0],
+        cost=Cost.DELTA_V,
+        control_lower=[-1.0],
+        control_upper=[1.0],
+        tf_bounds=(0.1, 7.0),
+        terminal=[goal],
+    )
+    early = math.pi / 2 - 0.5
+    scan = scan_burns(problem, delta_vs=[0.25], waits=[early])
+    stuck = scan.refine(scan.cheapest(), min_gain=0.005, time_step=1e-9)
+    refined = scan.refine(scan.cheapest(), min_gain=0.005)
+    assert 0.2 < refined.delta_v < 0.205 < stuck.delta_v
+    middle = refined.wait + 0.5 * refined.burn_time
+    assert early < refined.wait and abs(middle - math.pi / 2) < 0.2
+
+
+def test_refine_turns_a_burn_toward_the_goal() -> None:
+    # From rest in the plane, reach x = 1 within 10 time units. A burn on the
+    # diagonal wastes its y half; turned along x, a burn of length d covers
+    # d (10 - d / 2), which is 1 when d = 10 - sqrt(98).
+    reach = Constraint("reach", lambda x: x[0], lower=1.0)
+    problem = Problem(
+        model=PlanarIntegrator(),
+        x0=np.zeros(4),
+        cost=Cost.DELTA_V,
+        control_lower=[-1.0, -1.0],
+        control_upper=[1.0, 1.0],
+        control_norm_max=1.0,
+        tf_bounds=(0.5, 10.0),
+        terminal=[reach],
+    )
+    scan = scan_burns(problem, [0.3], [0.0], directions=[[1.0, 1.0]])
+    refined = scan.refine(scan.cheapest(), min_gain=0.005)
+    least = 10.0 - math.sqrt(98.0)
+    assert least < refined.delta_v < least * 1.01
+    assert refined.direction[0] > 0.999
+    assert np.linalg.norm(refined.direction) == pytest.approx(1.0, abs=1e-14)
+    assert refined.thrust == pytest.approx(1.0, abs=1e-14)
+
+
+def test_the_trade_of_an_unstable_start_falls_at_the_rate_it_grows() -> None:
+    # A mass balanced on a hilltop: a push of dv puts it at dv sinh(t), so the
+    # least push that carries it to x = 1 by time T is 1 / sinh(T). Each time unit
+    # of patience cuts the burn by e. No burn is the smallest: the answer is a curve.
+    away = Constraint("away", lambda x: x[0], lower=1.0)
+    problem = Problem(
+        model=Saddle(),
+        x0=[0.0, 0.0],
+        cost=Cost.DELTA_V,
+        control_lower=[-1.0],
+        control_upper=[1.0],
+        tf_bounds=(0.5, 8.0),
+        terminal=[away],
+    )
+    scan = scan_burns(problem, [0.5], [0.0], directions=[[1.0]])
+    limits = [4.0, 5.0, 6.0, 7.0, 8.0, 0.1]
+    trade = scan.trade(limits, min_gain=0.005)
+    # The burn of 0.5 takes 1.6 time units, so the limit of 0.1 has no entry.
+    assert len(trade) == 5
+    for limit, best in zip(limits, trade, strict=False):
+        assert best.reached and best.flight_time <= limit
+        # The burn lasts dv, so it acts like a push at its middle.
+        least = 1.0 / math.sinh(limit - 0.5 * best.burn_time)
+        assert least * 0.999 < best.delta_v < least * 1.01
+    sizes = [best.delta_v for best in trade]
+    np.testing.assert_allclose(np.divide(sizes[:-1], sizes[1:]), math.e, rtol=0.02)
+    # The table reads from the shortest flight to the longest, the burn falling.
+    rows = scan.rows(trade)
+    assert [row["delta_v_ms"] for row in rows] == pytest.approx(
+        [1e3 * float(units.velocity_to_kms(dv)) for dv in sizes], rel=1e-12
+    )
+    assert np.all(np.diff([row["flight_days"] for row in rows]) > 0.0)
+
+
+def test_a_longer_limit_never_gets_a_larger_burn() -> None:
+    scan = scan_burns(drift_problem(), delta_vs=[0.4], waits=[0.0, 1.0])
+    limits = [4.0, 2.0, 3.0, 0.2]
+    trade = scan.trade(limits, min_gain=0.005)
+    # In the order asked for, less the limit nothing meets.
+    assert len(trade) == 3
+    assert all(best.flight_time <= limit for limit, best in zip(limits, trade, strict=False))
+    assert trade[1].delta_v > trade[2].delta_v > trade[0].delta_v
+    # The scan offers only 0.4. Each limit is refined from that and from the answer
+    # to the limit before, and all three end at their own least burn.
+    for limit, best in zip(limits, trade, strict=False):
+        assert best.flight_time == pytest.approx(arrival_time(0.0, best.delta_v), abs=1e-8)
+        assert best.flight_time > limit - 0.05
+
+
+def test_refine_refuses_what_it_cannot_start_from() -> None:
+    scan = scan_burns(drift_problem(), delta_vs=[0.02, 0.4], waits=[0.0])
+    late, arrives = scan.candidates[0], scan.cheapest()
+    assert not late.reached
+    with pytest.raises(ScanError, match="does not arrive"):
+        scan.refine(late)
+    # It arrives within 4, but not within 1.
+    with pytest.raises(ScanError, match="does not arrive"):
+        scan.refine(arrives, max_flight_time=1.0)
+    for bad in ({"shrink": 1.0}, {"shrink": 0.0}, {"min_gain": 0.0}, {"min_gain": 1.0}):
+        with pytest.raises(ValueError, match="between 0 and 1"):
+            scan.refine(arrives, **bad)
+    # One trial is the candidate itself, flown again.
+    same = scan.refine(arrives, max_trials=1)
+    assert same.delta_v == arrives.delta_v and same.wait == arrives.wait
+
+
 def test_inputs_are_validated() -> None:
     p = drift_problem()
     with pytest.raises(ValueError, match="terminal constraint"):
@@ -316,8 +454,45 @@ def test_the_low_energy_route_is_stated_in_kilograms_and_needs_no_keepout_sphere
     kilograms = 1000.0 * (1.0 - flown.x[-1, -1])
     assert kilograms == pytest.approx(1000.0 * 0.5 / 3000.0, rel=1e-3)
     assert 60.0 < units.time_to_days(flown.t[-1] - flown.t[0]) < 150.0
+    # The scan's 0.5 m/s is only its grid. Allowed the same 150 days, a smaller
+    # burn at a slightly different moment still leaves, for less propellant.
+    smaller = nudges.refine(best, max_trials=8)
+    assert smaller.reached and units.time_to_days(smaller.flight_time) <= 150.0
+    assert smaller.delta_v <= 0.75 * best.delta_v
+    spent = 1000.0 * (1.0 - nudges.guess(smaller).x[-1, -1])
+    assert spent == pytest.approx(kilograms * smaller.delta_v / best.delta_v, rel=1e-3)
     # With the keepout sphere the route is shut: the halo passes inside the
     # sphere on every revolution, so no small nudge can wait for the instability.
     held = scan_burns(escape_problem(**vehicle), [0.5 * ms, 5.0 * ms], waits)
     assert not held.arrivals()
     assert {c.outcome for c in held.candidates} == {"Lunar keepout"}
+
+
+def test_waiting_longer_buys_a_smaller_burn_at_the_rate_the_halo_is_unstable() -> None:
+    # The halo multiplies a small deviation by 1.83 each revolution, so every 24
+    # days of patience should cut the burn that starts a departure about tenfold.
+    orbit = load_orbit("halo_l2_southern")
+    problem = escape_problem(keepout_km=None, max_days=100.0)
+    grown = np.abs(
+        np.linalg.eigvals(monodromy(problem.model.model, problem.x0, orbit.period))
+    ).max()
+    assert grown == pytest.approx(1.834, rel=1e-3)
+    assert units.time_to_days(orbit.period) / math.log10(grown) == pytest.approx(24.4, abs=0.1)
+    # A 5 m/s burn half a revolution in leaves in 56 days. Shrunk by one
+    # revolution's growth at a time it leaves later by much the same path, so
+    # allowed 100 days, a burn a tenth the size does.
+    ms = float(units.velocity_to_nd(1e-3))
+    scan = scan_burns(problem, [5.0 * ms], [0.5 * orbit.period])
+    start = scan.cheapest()
+    assert units.time_to_days(start.flight_time) < 60.0
+    limit = float(units.days_to_nd(100.0))
+    refined = scan.refine(start, max_flight_time=limit, shrink=1.0 / grown, max_trials=12)
+    assert refined.reached and refined.flight_time <= limit
+    assert refined.delta_v < 0.2 * start.delta_v
+    # The time each tenfold cut costs is the instability's, give or take: the
+    # flight is not only the slow departure from the halo.
+    waited = units.time_to_days(refined.flight_time - start.flight_time)
+    assert 15.0 < waited / math.log10(start.delta_v / refined.delta_v) < 45.0
+    # The smaller burn is a trajectory like any other: flown again, it arrives.
+    flown = scan.guess(refined)
+    assert flown.t[-1] - flown.t[0] == pytest.approx(refined.flight_time, abs=1e-6)

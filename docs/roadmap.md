@@ -246,8 +246,8 @@ Finding the least-thrust trajectories the dynamics allow runs through every phas
 | Phase | What it adds |
 | --- | --- |
 | 2 (done) | The burn scan: flies small burns through the propagator and finds routes of a different kind, such as a 0.5 m/s disposal that takes 94 days. It gives the baseline every optimized answer is compared with. |
-| 3 (done) | The price of every constraint, which says what a keepout zone or a time limit costs; instant burns, the floor for a direct exit; and the vehicle's mass, so a low-energy route can be stated in kilograms: 0.5 m/s is 0.17 kg of a 1,000 kg vehicle. Refining the long, sensitive flights the scan finds is not solved here; see the open problem below. |
-| 4 | Invariant manifolds of the departure orbit: the directions along which a small push grows, computed instead of scanned. Multiple shooting by revolution, which is the leading candidate for refining long flights. Heteroclinic connections: transfers that cost nothing. |
+| 3 (done) | The price of every constraint, which says what a keepout zone or a time limit costs; instant burns, the floor for a direct exit; and the vehicle's mass, so a low-energy route can be stated in kilograms: 0.5 m/s is 0.17 kg of a 1,000 kg vehicle. The scan's burns can also be shrunk one at a time through the propagator, which turns its single number into a curve of delta-v against flight time. Optimizing the long, sensitive flights it finds is not solved here; see the open problem below. |
+| 4 | Invariant manifolds of the departure orbit: the directions along which a small push grows, computed instead of scanned and searched. Multiple shooting by revolution, which is the leading candidate for refining long flights. Heteroclinic connections: transfers that cost nothing. |
 | 5 | The Sun. Low-energy routes of the weak-stability kind exist only with a fourth body, and a low-energy answer found in the CR3BP has to survive in the real system. |
 | 6 | The trade tools: delta-v against flight time and kind of engine, for any start and destination. |
 | 7 | Global search for the best of all local optima; methods with step limits (sequential convex programming, differential dynamic programming) for very sensitive flights; and robustness, because a trajectory that relies on sensitivity needs navigation to match. |
@@ -266,13 +266,14 @@ What is known so far:
 - The flights are very sensitive. On that seed a change at the burn grows about 200,000 times by arrival, so 1 mm/s moves the end point about 1,600 km.
 - Sensitivity alone does not explain it. A 50 m/s, 42-day seed with one close lunar pass and a growth factor near 800 also fails, from a warm and a cold start.
 - The Phase 3 tools do not change this. Radau and Birkhoff transcriptions fail on the 5 m/s seed as Hermite-Simpson does, and so does the same problem posed with instant burns, started from the 0.5 m/s seed.
+- Shrinking one burn through the propagator works where the optimizer does not. A scan's `refine` and `trade` search over the burn's time, direction and size, flying every trial exactly. The set of burns that arrive is ragged, so the search is local and its result depends on where it starts and how long it runs. From a periodic orbit, stepping the size down by one over the orbit's multiplier helps: the smaller burn leaves a revolution later by much the same path.
 - The cause is not pinned down. The leading explanation is that IPOPT's steps have no size limit, and near a close lunar pass the linearized dynamics hold only for very small changes. Every solve that has converged stayed at least 62,000 km from the Moon.
 
 Candidates, in the order the roadmap reaches them:
 
 | Candidate | Phase | Why it might help |
 | --- | --- | --- |
-| Refine a scan candidate's own few numbers (burn time, direction, size, flight time) through the propagator | any | A handful of unknowns and exact dynamics on every trial |
+| Refine a scan candidate's own few numbers (burn time, direction, size) through the propagator | 3 | Done for one burn: it gives the trade of delta-v against flight time. One burn is not a local optimum of the full problem, so this narrows the gap without closing it |
 | Hold collocation near the seed with a penalty that is relaxed in stages | any | Keeps steps where the linearization holds |
 | Pseudospectral and Birkhoff transcriptions, multi-segment meshes | 3 | Tried: they fail in the same way |
 | Indirect shooting with homotopy | 3 | Not tried on these seeds; it integrates from one end, which suits short flights |
