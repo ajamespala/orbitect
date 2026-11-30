@@ -9,7 +9,12 @@ from hypothesis.extra.numpy import arrays
 from orbitect.core import units
 from orbitect.core.systems import EARTH_MOON, System
 
-from tolerances import ROUNDTRIP_RTOL, THESIS_5SIG_RTOL, THESIS_7SIG_RTOL, THESIS_TABLE31_RTOL
+from tolerances import (
+    REFERENCE_5SIG_RTOL,
+    REFERENCE_7SIG_RTOL,
+    REFERENCE_STATE_RTOL,
+    ROUNDTRIP_RTOL,
+)
 
 # Values near the float floor (about 2.2e-308) turn subnormal once scaled and lose
 # relative precision. No physical quantity here is that small, so they are excluded.
@@ -116,29 +121,29 @@ def test_conversions_use_the_given_system() -> None:
     assert units.accel_to_nd(0.125, other) == 1.0
 
 
-# --- Thesis values (MOONSET Table 3.1 and Appendix A) --------------------------
+# --- Reference values --------------------------
 
 
-def test_thesis_max_acceleration() -> None:
+def test_reference_max_acceleration() -> None:
     # 1 N on 1,000 kg is 0.001 m/s^2 = 1e-6 km/s^2, quoted as 3.7637e-1 scaled.
-    np.testing.assert_allclose(units.accel_to_nd(1e-6), 3.7637e-1, rtol=THESIS_5SIG_RTOL)
+    np.testing.assert_allclose(units.accel_to_nd(1e-6), 3.7637e-1, rtol=REFERENCE_5SIG_RTOL)
 
 
-def test_thesis_keepout_and_final_radius() -> None:
-    np.testing.assert_allclose(units.length_to_km(1.5938e-1), 6.2112e4, rtol=THESIS_5SIG_RTOL)
-    np.testing.assert_allclose(units.length_to_nd(1.50e6), 3.8491, rtol=THESIS_5SIG_RTOL)
+def test_reference_keepout_and_final_radius() -> None:
+    np.testing.assert_allclose(units.length_to_km(1.5938e-1), 6.2112e4, rtol=REFERENCE_5SIG_RTOL)
+    np.testing.assert_allclose(units.length_to_nd(1.50e6), 3.8491, rtol=REFERENCE_5SIG_RTOL)
 
 
-def test_appendix_a_halo_initial_state() -> None:
-    # Appendix A gives the southern L2 halo state in km and km/s to 7 digits.
+def test_reference_halo_initial_state() -> None:
+    # The reference gives the southern L2 halo state in km and km/s to 7 digits.
     x_km = [3.965212e5, 0.0, -6.967025e4, 0.0, -9.481664e-2, 0.0]
     x_nd = units.state_to_nd(x_km)
-    np.testing.assert_allclose(units.state_to_dim(x_nd), x_km, rtol=THESIS_7SIG_RTOL)
-    # Table 3.1's scaled state agrees with it only to about 4 digits, although it
+    np.testing.assert_allclose(units.state_to_dim(x_nd), x_km, rtol=REFERENCE_7SIG_RTOL)
+    # Its scaled state agrees with it only to about 4 digits, although it
     # prints 5.
-    np.testing.assert_allclose(x_nd[0], 1.0175, rtol=THESIS_TABLE31_RTOL)
-    np.testing.assert_allclose(x_nd[2], -1.7880e-1, rtol=THESIS_TABLE31_RTOL)
-    np.testing.assert_allclose(x_nd[4], -9.3200e-2, rtol=THESIS_TABLE31_RTOL)
+    np.testing.assert_allclose(x_nd[0], 1.0175, rtol=REFERENCE_STATE_RTOL)
+    np.testing.assert_allclose(x_nd[2], -1.7880e-1, rtol=REFERENCE_STATE_RTOL)
+    np.testing.assert_allclose(x_nd[4], -9.3200e-2, rtol=REFERENCE_STATE_RTOL)
 
 
 # --- State conversions ----------------------------------------------------------

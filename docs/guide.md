@@ -1,7 +1,7 @@
 # Designing a trajectory
 
 This page is the working guide to the optimizer: the steps, every setting you can
-change, what each limit costs, and how far to trust the answer. The [MOONSET page](moonset.md) is the
+change, what each limit costs, and how far to trust the answer. The [halo escape example](escape.md) is the
 worked example.
 
 ## The steps
@@ -22,14 +22,14 @@ import numpy as np
 
 from orbitect.core import units
 from orbitect.optimize import scan_burns, solve
-from orbitect.verify.benchmarks import moonset_problem
+from orbitect.verify.benchmarks import escape_problem
 from orbitect.verify.feasibility import feasibility_report
 from orbitect.verify.pontryagin import pontryagin_report
 
 day = float(units.days_to_nd(1.0))  # one day, in the model's time unit
 ms = float(units.velocity_to_nd(1e-3))  # one m/s, in the model's velocity unit
 
-problem = moonset_problem(max_days=60)
+problem = escape_problem(max_days=60)
 scan = scan_burns(
     problem,
     delta_vs=np.array([250, 275, 300]) * ms,
@@ -50,9 +50,10 @@ print(optimality)
 Everything that shapes an answer is a named setting with a default. Nothing that
 matters to a design is fixed inside the code.
 
-### The mission: `moonset_problem`
+### The mission: `escape_problem`
 
-The disposal problem from the MOONSET benchmark, with its choices exposed.
+The escape reference problem, with its choices exposed: leaving the Earth-Moon
+system from a periodic orbit.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -71,7 +72,7 @@ The disposal problem from the MOONSET benchmark, with its choices exposed.
 
 ### Any problem: `Problem`
 
-`moonset_problem` returns a `Problem`, and you can build one directly for any
+`escape_problem` returns a `Problem`, and you can build one directly for any
 model. `problem.replace(...)` changes any setting on an existing problem.
 
 | Setting | Meaning |
@@ -195,7 +196,7 @@ the wrong time shows up as a primer vector longer than one somewhere else.
 | `tol`, `max_iter` | 1e-8, 3000 | IPOPT's convergence tolerance and iteration limit |
 | `max_seconds` | none | Wall-clock limit on the whole solve. If it runs out, the result is marked as failed with the status `Maximum_WallTime_Exceeded` |
 | `warm_start` | off | For a guess that already solves a nearby problem, such as the same trajectory for another vehicle. The first solve then stays close to it. Pass the guess's own mesh too: `solve(problem, other.as_guess(), mesh=other.mesh, warm_start=True)` |
-| `starts` | 3 for instant burns, 1 otherwise | For instant burns: how many different starts to solve from, keeping the cheapest answer that can be flown. It takes that many times as long |
+| `starts` | 3 for instant burns, 1 otherwise | How many different starts to solve from, keeping the cheapest answer that can be flown. Worth raising for any hard problem. It takes that many times as long |
 
 ### Three transcriptions
 
@@ -282,7 +283,7 @@ magnitude limit, both with or without a mass, and thrust energy without one. It
 does not cover minimum time, a free point of departure, or a trajectory that
 reaches a path constraint, and because it integrates from one end it suits
 flights short enough that the end still responds smoothly to the start. The
-MOONSET disposal fails both tests: it grazes the keepout sphere and runs for
+halo escape fails both tests: it grazes the keepout sphere and runs for
 forty days through sensitive dynamics. Use it where it applies as an independent
 check on a direct answer and to get exact switch times.
 
@@ -359,7 +360,7 @@ Take the same halo with the keepout sphere removed and a longer flight allowed:
 ```python
 from orbitect.orbits.catalog import load_orbit
 
-open_problem = moonset_problem(keepout_km=None, max_days=100)
+open_problem = escape_problem(keepout_km=None, max_days=100)
 period = load_orbit("halo_l2_southern").period
 nudges = scan_burns(
     open_problem,
@@ -404,7 +405,7 @@ costate, and the report checks that it behaves as the theory requires.
 The report also returns the switching functions, `optimality.switching`. With a
 per-axis fuel cost an axis burns only while its switching function is outside
 -1 to 1. With a delta-v cost the engine burns only while their combined length
-exceeds 1, pointing against them. The [MOONSET page](moonset.md) plots them.
+exceeds 1, pointing against them. The [halo escape example](escape.md) plots them.
 
 Two limits to keep in mind. The thrust is linear between nodes and cannot switch
 instantly, so the Hamiltonian steps a little at each thrust switch; a smaller

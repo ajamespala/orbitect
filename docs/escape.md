@@ -1,12 +1,14 @@
-# MOONSET benchmark
+# Worked example: leaving a lunar halo orbit
 
-MOONSET is the acceptance test for the optimal control engine: a minimum-propellant
-disposal of a spacecraft from a southern L2 halo orbit, out of the Earth-Moon
-system and into orbit around the Sun. It comes from the MOONSET thesis, which solved
-it with the commercial solver DIDO. Here it is solved with open tools only, and
-checked.
+A spacecraft on a halo orbit near the Moon has to leave the Earth-Moon system:
+to dispose of it at the end of its life, or as the first leg of a trip
+elsewhere. How much propellant that takes depends on how long it may take, what
+kind of engine it has and what it must stay clear of. This page works that
+trade through with every tool in the engine, and it doubles as the engine's
+acceptance test: the reference case below has a reference answer the solver
+must reproduce.
 
-## The problem
+## The reference case
 
 | Piece | Value |
 | --- | --- |
@@ -21,10 +23,10 @@ checked.
 
 ```python
 from orbitect.optimize import burn_coast_guess, solve
-from orbitect.verify.benchmarks import moonset_problem
+from orbitect.verify.benchmarks import escape_problem
 from orbitect.verify.feasibility import feasibility_report
 
-problem = moonset_problem()
+problem = escape_problem()
 guess = burn_coast_guess(problem)  # a crude trajectory that gets there
 solution = solve(problem, guess)  # collocation with mesh refinement
 report = feasibility_report(solution)
@@ -41,23 +43,22 @@ resolves each thrust switch.
 
 ## Result
 
-![Flown trajectory, thrust per axis and distance from the Moon](images/moonset_part1.png)
+![Flown trajectory, thrust per axis and distance from the Moon](images/escape_trajectory.png)
 
 The answer is a single burn at the start: full thrust along $+x$ for 2.5 days and
 along $-z$ for the first 1.4, then a ballistic flight that hooks over the Moon,
 grazes the keepout sphere and spirals out.
 
-| | Thesis (DIDO) | Orbitect (IPOPT) | Difference |
-| --- | --- | --- | --- |
-| Delta-v | 264.7 m/s | 264.6 m/s | -0.04% |
-| Minimized cost (nondimensional) | 0.3317 | 0.3311 | -0.2% |
-| Flight time | about 44 days | 42.5 days | |
-| Propellant, 1,000 kg at 3,000 m/s | 84.4 kg | 84.4 kg | |
-| Flown position error, average | 51.2 km | 0.02 km | |
-| Flown position error, endpoint | 131.7 km | 0.06 km | |
+| | Result | Reference value |
+| --- | --- | --- |
+| Delta-v | 264.6 m/s | 264.7 m/s |
+| Minimized cost (nondimensional) | 0.3311 | 0.3317 |
+| Flight time | 42.5 days | |
+| Flown position error, average | 0.02 km | |
+| Flown position error, endpoint | 0.06 km | |
 
 The delta-v is the Euclidean one, the integral of the thrust acceleration's
-magnitude. The cost is what both solvers minimize. Coasting is free, so the
+magnitude. The cost is what the solver minimizes. Coasting is free, so the
 problem itself does not say when the flight ends; a small price on flight time
 (`time_tiebreak`) makes the solver stop as soon as the goal is reached.
 
@@ -133,7 +134,7 @@ Every row passes. The largest is the Hamiltonian's drift: thrust that is linear
 between nodes cannot switch instantly, so the Hamiltonian steps slightly at each
 of the two thrust switches and at the keepout graze.
 
-![Switching function on each axis for the first eight days](images/moonset_switching.png)
+![Switching function on each axis for the first eight days](images/escape_switching.png)
 
 The switching functions show why the burn looks the way it does. With a per-axis
 cost, an axis fires only while its switching function is outside -1 to 1. The
@@ -193,10 +194,10 @@ if that limit were loosened by one unit.
 Prices are slopes at the solution. They are good for small changes and for
 ranking limits; for a large change, solve again.
 
-## Part 2: closing the door behind it
+## Closing the door behind it
 
-Part 1 leaves through the L2 corridor, and nothing stops the spacecraft from
-drifting back in the same way. Part 2 adds one requirement: the final Jacobi
+The escape leaves through the L2 corridor, and nothing stops the spacecraft from
+drifting back in the same way. The sealed escape adds one requirement: the final Jacobi
 constant must exceed that of L2 by 0.001. Above that value the zero-velocity
 surfaces seal the corridor, so in this model an unpowered spacecraft cannot return.
 
@@ -204,24 +205,24 @@ surfaces seal the corridor, so in this model an unpowered spacecraft cannot retu
 from orbitect.core import units
 from orbitect.optimize import coast_guess
 
-closing = moonset_problem(close_corridor=True, min_days=45, max_days=51)
-start = coast_guess(solution, float(units.days_to_nd(48)))  # Part 1, coasted on
+closing = escape_problem(close_corridor=True, min_days=45, max_days=51)
+start = coast_guess(solution, float(units.days_to_nd(48)))  # the escape, coasted on
 closed = solve(closing, start)
 
 print(f"{closed.delta_v_ms:.1f} m/s in {closed.duration_days:.0f} days")
 print(feasibility_report(closed).passed)
 ```
 
-The answer keeps the Part 1 departure burn and adds a short burn along $+y$
+The answer keeps the departure burn and adds a short burn along $+y$
 around day 47, against the spacecraft's motion in the rotating frame.
 
-| | Thesis (DIDO) | Orbitect (IPOPT) | Difference |
-| --- | --- | --- | --- |
-| Delta-v | 283.7 m/s | 282.7 m/s | -0.4% |
-| Minimized cost (nondimensional) | 0.3509 | 0.3504 | -0.2% |
-| Closing burn | near day 47, on $+y$ | near day 47, on $+y$ | |
-| Flown position error, average | 102.2 km | 0.03 km | |
-| Flown position error, endpoint | 234.1 km | 0.08 km | |
+| | Result | Reference value |
+| --- | --- | --- |
+| Delta-v | 282.7 m/s | 283.7 m/s |
+| Minimized cost (nondimensional) | 0.3504 | 0.3509 |
+| Closing burn | near day 47, on $+y$ | |
+| Flown position error, average | 0.03 km | |
+| Flown position error, endpoint | 0.08 km | |
 
 Every row of the feasibility report passes, including the final Jacobi constant on
 the flown trajectory. Every row of the Pontryagin report passes too, as it does
@@ -231,7 +232,7 @@ for each trajectory in the sections below.
 
 Raising the Jacobi constant costs less the faster the spacecraft is moving in the
 rotating frame, and that speed grows with distance. So the later the closing burn,
-the cheaper it is, and without a limit on flight time Part 2 has no minimum. With
+the cheaper it is, and without a limit on flight time the sealed escape has no minimum. With
 a cost counted per axis, the burn is also cheapest when the motion lines up with an
 axis, which happens about every seven days as the spacecraft circles in the
 rotating frame. The result is a staircase of local optima (computed with no price
@@ -245,7 +246,7 @@ on flight time):
 | day 62 | $-y$ | 0.3479 | 279.7 m/s |
 | day 84 | $+x$ | 0.3470 | 277.5 m/s |
 
-The thesis solution is the day 47 step. The benchmark selects it by asking for a
+The reference value is for the day 47 step. The test selects it by asking for a
 flight of 45 to 51 days. Which step a mission should fly is a trade between
 propellant and how long the spacecraft stays under watch.
 
@@ -264,11 +265,11 @@ velocity, and its cost falls smoothly (again with no price on flight time).
 | day 56 | 17.8 m/s |
 | day 59 | 17.3 m/s |
 
-## Beyond the thesis: one engine and a free start
+## One engine and a free start
 
-Two choices in the published problem shape its answer more than they seem to.
+Two choices in the reference case shape its answer more than they seem to.
 
-**How thrust is measured.** The thesis limits and charges thrust per axis. That
+**How thrust is measured.** The reference case limits and charges thrust per axis. That
 describes a vehicle with a separate thruster on each axis. Pushed along one axis
 it gets 0.001 m/s², but with two axes firing it gets 1.41 times that, and the
 per-axis cost charges a diagonal push at 1.41 times its size. A vehicle with one
@@ -276,12 +277,12 @@ engine that can point anywhere is different: its limit is on the magnitude of th
 thrust, and its propellant follows the Euclidean delta-v, whichever way it points.
 `single_thruster=True` poses that problem.
 
-**Where it starts.** The thesis starts at apolune. `free_departure=True` lets the
+**Where it starts.** The reference case starts at apolune. `free_departure=True` lets the
 trajectory leave from anywhere on the stretch of the halo that lies outside the
 keepout sphere, 1.31 days either side of apolune.
 
 ```python
-problem = moonset_problem(single_thruster=True, free_departure=True, max_days=50)
+problem = escape_problem(single_thruster=True, free_departure=True, max_days=50)
 one_engine = solve(problem, solution.as_guess())
 
 early = -one_engine.departure_phase_days
@@ -293,7 +294,7 @@ All flights below are limited to 50 days and pass the feasibility report.
 
 | Vehicle | Thrust limit | Start | Delta-v |
 | --- | --- | --- | --- |
-| Thruster per axis (thesis problem) | 0.001 m/s² on each axis | apolune | 264.6 m/s |
+| Thruster per axis (reference case) | 0.001 m/s² on each axis | apolune | 264.6 m/s |
 | Thruster per axis | 0.001 m/s² on each axis | free | 156.9 m/s |
 | One engine | 0.00141 m/s² | apolune | 229.0 m/s |
 | One engine, 1 N on 1,000 kg | 0.001 m/s² | apolune | none found |
@@ -306,8 +307,8 @@ Three things stand out.
   on the edge of the sphere and still climbing away from the Moon, so the burn
   adds to motion it already has. At apolune it has stopped climbing and is about
   to fall back.
-- **The published trajectory is not the cheapest in delta-v.** One engine allowed
-  the same peak thrust the thesis solution uses (1.41 times the per-axis limit),
+- **The reference trajectory is not the cheapest in delta-v.** One engine allowed
+  the same peak thrust the per-axis solution uses (1.41 times the per-axis limit),
   from the same start, needs 229.0 m/s. Minimizing the per-axis cost gives a
   trajectory whose delta-v is 264.6 m/s.
 - **A single 1 N engine cannot do it from apolune.** The Moon's pull there is
@@ -320,11 +321,10 @@ Three things stand out.
 ## With the vehicle's mass
 
 Every number above treats thrust as an acceleration and leaves the vehicle's mass
-out, which is how the thesis posed the problem; it reports that with the mass in
-the model its solver would not converge. Here the mass is one more state:
+out. Here the mass is one more state:
 
 ```python
-heavy_problem = moonset_problem(exhaust_velocity_ms=3000)
+heavy_problem = escape_problem(exhaust_velocity_ms=3000)
 heavy = solve(heavy_problem, burn_coast_guess(heavy_problem), mesh=30, method="radau")
 
 print(f"{1000 * heavy.propellant_fraction:.1f} kg of 1,000 kg is propellant")
@@ -371,7 +371,7 @@ propellant on the magnitude of its thrust. All at 3,000 m/s and 1,000 kg.
 | One engine, 1.41 N | apolune | 73.5 kg | 72.6 kg |
 | One engine, 1 N | free | 44.3 kg | 44.1 kg |
 
-The second row reads the thesis's limits as the components of a single
+The second row reads the per-axis limits as the components of a single
 thruster: each component may reach 1 N, so the engine gives up to 1.73 N on a
 diagonal, and the cost is the delta-v. That trajectory needs 243.9 m/s where the
 per-axis answer has 264.6 m/s. In every row the mass in the model saves a little,
@@ -385,7 +385,7 @@ limit of the finite-thrust problem, and nothing with less thrust can beat it.
 ```python
 import numpy as np
 
-instant_problem = moonset_problem(impulsive=True, single_thruster=True)
+instant_problem = escape_problem(impulsive=True, single_thruster=True)
 instant = solve(instant_problem, solution.as_guess(), mesh=30, method="radau")
 
 for when, change in instant.burns():
@@ -400,7 +400,7 @@ sphere and away.
 
 | Vehicle | Thrust | What it spends | Propellant at 3,000 m/s |
 | --- | --- | --- | --- |
-| Thruster per axis | 1 N each (thesis problem) | 336.9 m/s per-axis effort | 106.2 kg |
+| Thruster per axis | 1 N each (reference case) | 336.9 m/s per-axis effort | 106.2 kg |
 | Thruster per axis | instant | 178.9 m/s | 57.9 kg |
 | One engine | 1.41 N | 229.0 m/s | 73.5 kg |
 | One engine | instant | 163.6 m/s | 53.1 kg |
@@ -442,7 +442,7 @@ measure of an answer whichever one was minimized:
 ```python
 from orbitect.optimize import Cost
 
-fuel = moonset_problem(max_days=50)
+fuel = escape_problem(max_days=50)
 gentle = solve(fuel.with_cost(Cost.CONTROL_ENERGY), solution.as_guess())
 print(gentle.measures())
 ```
@@ -487,13 +487,13 @@ of up to 150 days, staying off the Moon and the Earth.
 | 50 m/s | day 42 |
 
 Of 224 candidates, 52 arrive, 39 hit the Moon and the rest are still inside after
-150 days. The 0.5 m/s burn lasts 8 minutes at the thesis vehicle's thrust and has
+150 days. The 0.5 m/s burn lasts 8 minutes at the reference vehicle's thrust and has
 been flown at the propagator's tightest tolerance.
 
-That trajectory obeys every rule of the thesis's no-keepout case, whose published
-answer is 229.2 m/s (cost 0.2426). Its cost is 0.0005, and it never comes within
+That trajectory obeys every rule of the no-keepout case, whose direct-exit
+answer is 227.8 m/s (cost 0.2415). Its cost is 0.0005, and it never comes within
 460 km of the Moon's surface. A flyable trajectory is an upper bound on the
-optimum, so the published answer is a local optimum of the direct-exit kind,
+optimum, so the direct exit is a local optimum of a different kind,
 nearly 500 times above what the problem allows.
 
 Three cautions. These burns are scanned, not optimized, and the optimizer does not
@@ -521,29 +521,29 @@ be clear of the sphere within about a day of apolune, and that takes thrust.
 Without the sphere the cheapest known way out is three hundred times cheaper
 than the best direct exit, and it pays in time: 94 days instead of 49.
 
-The no-sphere direct exit for the thesis vehicle, 227.8 m/s with a minimized
-per-axis effort of 245.7 m/s, reproduces the thesis's published 229.2 m/s for
-that case to 0.6 percent. All the optimized entries pass the feasibility and
-Pontryagin reports. The 0.5 m/s entry is flown through the propagator but not
+The no-sphere direct exit for the reference vehicle is 227.8 m/s, with a minimized
+per-axis effort of 245.7 m/s. All the optimized entries pass the feasibility and
+Pontryagin reports. The no-sphere direct exits are the least steady solves on
+this page: close to the Moon the dynamics are stiff, and the same solve that
+converges on one machine has run out of iterations on another. With the
+vehicle's mass in the model they have not converged yet.
+
+In propellant, for 1,000 kg at 3,000 m/s: the low-energy route is 0.17 kg (a
+0.5 m/s nudge from one engine, flown with the mass in the model, arriving on
+day 101). The direct exits are 53.1 kg with the sphere and 48.5 kg without, for
+one engine with instant burns. The 0.5 m/s entry is flown through the propagator but not
 optimized: started from it, the optimizer still wanders off, with every
 transcription and with instant burns. That is the
 [open problem](https://github.com/ajamespala/orbitect/blob/main/docs/roadmap.md#open-problems)
 the next phases take up.
 
-## Notes on the thesis formulation
+## Notes
 
-- The thesis writes the keepout constraint as radius < squared distance (Eq. 3.5).
-  Distance ≥ radius is used here, which matches the thesis figures.
-- The thesis writes the Jacobi constant with half the centrifugal term (Eq. 4.20).
-  The standard form, which its Eq. 4.22 and its numbers use, is used here.
-- 264.7 m/s is the Euclidean delta-v of the solution, not the minimized quantity.
-  The minimized per-axis effort is 0.3317 nondimensional, or 337.5 m/s.
+- 264.6 m/s is the Euclidean delta-v of the reference case, not the minimized
+  quantity. The minimized per-axis effort is 0.3311 nondimensional, or 336.9 m/s.
 - With a bound on each axis, two axes firing together give 1.41 times the
-  single-axis acceleration. The published solution does this for its first 1.4
-  days. The section above solves the one-engine problem.
+  single-axis acceleration. The per-axis solution does this for its first 1.4
+  days.
 - Every optimized result here is a local optimum. The burn scan shows that far
-  cheaper disposals exist once the keepout sphere is removed and more time is
+  cheaper departures exist once the keepout sphere is removed and more time is
   allowed.
-- The thesis reports that looser thrust limits gave higher costs (its Table 3.4).
-  A looser limit can only lower the true minimum, so those answers are local
-  optima as well.

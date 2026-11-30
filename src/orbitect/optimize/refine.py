@@ -435,14 +435,15 @@ def solve(
         with it.
 
     starts : int, optional
-        For burns that act in an instant: how many different starts to solve
-        from, keeping the cheapest answer that can be flown. These problems
-        often have more than one local optimum, and which one a single solve
-        reaches can depend on the mesh and even the machine. The starts are
-        the guess as given; for one engine, the answer for a thruster on each
-        axis, which is quick and steady; and the guess on finer meshes. The
-        default is 3 for such problems and 1 otherwise. With ``warm_start`` the
-        guess is taken as it stands and solved once.
+        How many different starts to solve from, keeping the cheapest answer
+        that can be flown. A problem can have more than one local optimum, and
+        a hard one can fail from one start and solve from another; which
+        happens can depend on the mesh and even the machine. The starts are
+        the guess as given; for one engine with instant burns, the answer for a
+        thruster on each axis, which is quick and steady; and the guess on
+        finer meshes. The default is 3 for burns that act in an instant, where
+        this matters most, and 1 otherwise. With ``warm_start`` the guess is
+        taken as it stands and solved once.
 
     Returns
     -------
@@ -467,8 +468,6 @@ def solve(
     count = (3 if impulsive else 1) if starts is None else int(starts)
     if count < 1:
         raise ValueError(f"starts must be at least 1, got {starts!r}")
-    if count > 1 and not impulsive:
-        raise ValueError("several starts are for burns that act in an instant")
     settings: dict[str, Any] = {
         "method": method,
         "degree": degree,
@@ -491,7 +490,7 @@ def solve(
     # linear in its unknowns, solves quickly and lands in the same place on every
     # machine. Its answer is a trajectory of this problem too, so start there.
     plans = ["as given"]
-    if problem.cost is Cost.DELTA_V and problem.model.control_dim > 1:
+    if impulsive and problem.cost is Cost.DELTA_V and problem.model.control_dim > 1:
         plans.append("per axis first")
     plans = plans[:count]
     plans += ["finer mesh"] * (count - len(plans))

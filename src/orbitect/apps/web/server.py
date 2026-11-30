@@ -45,7 +45,7 @@ _DEFAULT = Mission()
 
 
 class VehicleRequest(BaseModel):
-    """The spacecraft. Every field is optional and defaults to the MOONSET vehicle."""
+    """The spacecraft. Every field is optional and defaults to the reference vehicle."""
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 

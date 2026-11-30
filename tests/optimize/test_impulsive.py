@@ -434,12 +434,16 @@ def test_several_starts_keep_the_cheapest_answer(monkeypatch: pytest.MonkeyPatch
     )
     monkeypatch.setattr(refine, "_solve_once", lambda *args, **settings: next(answers))
     assert solve(problem, guess, mesh=10) is cheap
-    # Several starts are for instant burns only.
     with pytest.raises(ValueError, match="at least 1"):
         solve(problem, guess, starts=0)
+    # Any problem can ask for several starts; with thrust over time they are
+    # the guess as given and finer meshes.
+    monkeypatch.setattr(refine, "_solve_once", spy)
+    plans.clear()
     finite, finite_guess = hop(DoubleIntegrator())
-    with pytest.raises(ValueError, match="instant"):
-        solve(finite, finite_guess, starts=2)
+    limited = finite.replace(control_lower=[-1.0], control_upper=[1.0])
+    assert solve(limited, finite_guess, mesh=20, starts=2).success
+    assert plans == [(Cost.DELTA_V, False)] * 2
     # A finer mesh has half as many intervals again, or every interval cut in two.
     assert refine._finer(10) == 15
     np.testing.assert_allclose(refine._finer([0.0, 0.4, 1.0]), [0.0, 0.2, 0.4, 0.7, 1.0])

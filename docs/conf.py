@@ -18,7 +18,7 @@ extensions = [
 source_suffix = {".md": "markdown", ".rst": "restructuredtext"}
 root_doc = "index"
 
-# Planning notes and the thesis live in docs/ but are not part of the site.
+# Planning notes and the reference live in docs/ but are not part of the site.
 exclude_patterns = ["_build", "brief.md", "roadmap.md", "reference", "images"]
 
 myst_enable_extensions = ["dollarmath", "colon_fence", "deflist"]

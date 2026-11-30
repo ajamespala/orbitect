@@ -23,11 +23,11 @@ from orbitect.core import units
 from orbitect.models.cr3bp import CR3BP
 from orbitect.optimize import Cost
 from orbitect.orbits.catalog import list_orbits, load_orbit
-from orbitect.verify.benchmarks import MOONSET_PART1, moonset_problem
+from orbitect.verify.benchmarks import ESCAPE_REFERENCE, escape_problem
 
 
-def test_default_mission_is_the_moonset_benchmark() -> None:
-    posed, benchmark = Mission().problem(), moonset_problem()
+def test_default_mission_is_the_reference_escape() -> None:
+    posed, benchmark = Mission().problem(), escape_problem()
     np.testing.assert_array_equal(posed.x0, benchmark.x0)
     np.testing.assert_array_equal(posed.control_upper, benchmark.control_upper)
     np.testing.assert_array_equal(posed.control_lower, benchmark.control_lower)
@@ -40,7 +40,7 @@ def test_default_mission_is_the_moonset_benchmark() -> None:
 
 
 def test_vehicle_sets_the_thrust_acceleration() -> None:
-    # 1 N on 1,000 kg is the thesis's 0.001 m/s^2; 2 N on 500 kg is four times that.
+    # 1 N on 1,000 kg is the reference's 0.001 m/s^2; 2 N on 500 kg is four times that.
     assert Vehicle().acceleration_ms2 == 1e-3
     strong = Mission(vehicle=Vehicle(mass_kg=500.0, thrust_n=2.0)).problem()
     np.testing.assert_allclose(
@@ -61,7 +61,7 @@ def test_free_departure_opens_a_window_on_the_start_orbit() -> None:
     assert fixed.problem().departure_window is None
     window = free.problem().departure_window
     # The halo is outside the keep-out zone for 1.31 days either side of apolune
-    # (MOONSET page).
+    # (escape page).
     days = [float(units.time_to_days(edge)) for edge in window]
     assert days == pytest.approx([-1.31, 1.31], abs=0.01)
     # The first stage of a solve always leaves from the catalog state.
@@ -129,12 +129,12 @@ def test_every_shipped_orbit_has_a_distinct_label() -> None:
 # --- Real solves ---------------------------------------------------------------------
 
 
-def test_default_mission_reproduces_moonset_part_1(result: MissionResult) -> None:
+def test_default_mission_reproduces_the_reference_escape(result: MissionResult) -> None:
     assert result.passed
     assert result.verdict == "The trajectory can be flown and is a local optimum"
     assert result.feasible and result.locally_optimal is True
-    assert result.delta_v_ms == pytest.approx(MOONSET_PART1.delta_v_ms, rel=0.01)
-    assert result.propellant_kg == pytest.approx(MOONSET_PART1.propellant_kg, rel=0.01)
+    assert result.delta_v_ms == pytest.approx(ESCAPE_REFERENCE.delta_v_ms, rel=0.01)
+    assert result.propellant_kg == pytest.approx(ESCAPE_REFERENCE.propellant_kg, rel=0.01)
     assert 40.0 < result.duration_days < 46.0
     assert result.report.passed and result.solution.success
 
@@ -149,7 +149,7 @@ def test_result_carries_the_pontryagin_report_and_prices(result: MissionResult) 
     optimality = result.optimality
     assert optimality is not None and optimality.passed, str(optimality)
     assert optimality["Thrust law"].passed and optimality["Costate equation"].passed
-    # MOONSET page: the keepout sphere costs 0.0070 m/s per km of radius.
+    # Escape page: the keepout sphere costs 0.0070 m/s per km of radius.
     keepout = optimality.price("Lunar keepout")
     assert keepout.unit == "m/s per km" and keepout.value == pytest.approx(0.0070, abs=2e-4)
     assert optimality.price("Earth surface").value == 0.0
@@ -204,7 +204,7 @@ def test_leave_and_stay_out_seals_the_corridor(result: MissionResult) -> None:
     sealed = fly(mission, progress=updates.append)
     assert sealed.passed, str(sealed.report)
     assert sealed.report["Final Jacobi constant"].passed
-    # Sealing costs extra: a second, small burn. The thesis's Part 2 adds 19 m/s.
+    # Sealing costs extra: a second, small burn. The sealed reference adds 19 m/s.
     extra = sealed.delta_v_ms - result.delta_v_ms
     assert 10.0 < extra < 30.0
     # On the flown end state the Jacobi constant clears L2's by the 0.001 margin.
@@ -218,7 +218,7 @@ def test_free_departure_leaves_early_and_saves_delta_v(result: MissionResult) ->
     updates: list[Progress] = []
     freed = fly(Mission(free_departure=True), progress=updates.append)
     assert freed.passed, str(freed.report)
-    # MOONSET page: 156.9 m/s from a free start against 264.6 m/s from apolune,
+    # Escape page: 156.9 m/s from a free start against 264.6 m/s from apolune,
     # leaving as early as the keep-out zone allows.
     assert freed.delta_v_ms == pytest.approx(156.9, rel=0.01)
     assert freed.delta_v_ms < 0.65 * result.delta_v_ms

@@ -5,12 +5,12 @@ trajectories anywhere inside the Moon's orbit: LEO, GEO and cislunar space, with
 three-body dynamics at the core. The name is a placeholder.
 
 **Status:** The Phase 2 optimal control engine is complete, and a first 3D viewer
-sits on top of it. Direct collocation on CasADi and IPOPT reproduces the MOONSET
-disposal benchmark (264.6 m/s against the published 264.7 m/s) and its
-corridor-closing variant to 0.4 percent, and both pass an independent
+sits on top of it. Direct collocation on CasADi and IPOPT reproduces its reference escape from a lunar halo orbit
+(264.6 m/s against a reference value of 264.7 m/s) and the corridor-closing variant
+to 0.4 percent, and both pass an independent
 re-propagation check. Phase 3 is complete: every solve returns its costates, an
 automatic Pontryagin report checks the answer against the conditions for a local
-optimum and prices each limit in the problem (the MOONSET keepout sphere costs
+optimum and prices each limit in the problem (in the halo escape example the keepout sphere costs
 0.7 m/s per 100 km of radius), three transcriptions agree on the benchmark to
 0.1 percent, the vehicle's mass can be carried in the model, indirect shooting
 gives exact switch times where it applies, and the engine can be a thruster of
@@ -21,7 +21,7 @@ burn scan finds disposals from the same orbit for under 1 m/s when given time.
 Phase 1, core dynamics, is complete and validated against JPL. Nothing here is
 ready for use yet.
 
-![The viewer after solving the MOONSET disposal](docs/images/viewer.png)
+![The viewer after solving the reference escape](docs/images/viewer.png)
 
 ## Try the viewer
 
@@ -61,7 +61,7 @@ conditions for a local optimum, with the price of every limit. Details are in
 - `orbitect.verify.pontryagin`: checks a solution against Pontryagin's conditions for a local optimum, from costates mapped out of the solver's multipliers, and gives the price of every limit: m/s per km of keepout, per day of flight time, per unit of thrust.
 - `orbitect.optimize.scan`: a burn scan that flies one short burn at many places, to find cheap trajectories, trade delta-v against flight time and seed the optimizer.
 - `orbitect.optimize.guess`: burn-then-coast shooting to find a starting guess.
-- `orbitect.verify.benchmarks`: the MOONSET disposal problem and its published results.
+- `orbitect.verify.benchmarks`: the escape reference problem and its reference values.
 - `orbitect.orbits.elements` and `orbitect.orbits.kepler`: orbital elements, analytic Kepler propagation and a Lambert solver.
 - `orbitect.verify.propagation`: reversibility, conserved-quantity drift, periodicity and stability checks.
 - `orbitect.apps.missions`: a start orbit, a destination and a vehicle in plain terms, solved and checked in one call.

@@ -24,13 +24,13 @@ NAMES = [
     "resonant_3_1",
 ]
 
-# Periods in days as listed in the MOONSET thesis, Table 2.1 (4 decimals).
-THESIS_PERIOD_DAYS = dict(
+# Periods in days to 4 decimals, as reference values.
+REFERENCE_PERIOD_DAYS = dict(
     zip(NAMES, [6.4328, 5.9581, 14.5170, 16.5185, 28.9253, 93.3954, 28.8165], strict=True)
 )
 
 
-def test_validation_set_is_the_seven_thesis_orbits() -> None:
+def test_validation_set_is_the_seven_reference_orbits() -> None:
     assert sorted(validation_orbits()) == sorted(NAMES) == sorted(VALIDATION_ORBITS)
 
 
@@ -53,13 +53,13 @@ def test_every_listed_orbit_loads_with_a_description() -> None:
 
 
 @pytest.mark.parametrize("name", NAMES)
-def test_periods_match_thesis_table(name: str) -> None:
+def test_periods_match_reference_table(name: str) -> None:
     np.testing.assert_allclose(
-        load_orbit(name).period_days, THESIS_PERIOD_DAYS[name], rtol=0, atol=5e-5
+        load_orbit(name).period_days, REFERENCE_PERIOD_DAYS[name], rtol=0, atol=5e-5
     )
 
 
-def test_halo_matches_thesis_appendix_values() -> None:
+def test_halo_matches_reference_values() -> None:
     halo = load_orbit("halo_l2_southern")
     assert halo.family == "halo"
     np.testing.assert_allclose(halo.jacobi, 3.051240, rtol=1e-6)

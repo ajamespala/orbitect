@@ -1,9 +1,9 @@
-"""Draw the MOONSET Part 1 figure for the docs.
+"""Draw the The reference escape figure for the docs.
 
 Solves the benchmark, flies the control through the propagator and plots the flown
 trajectory, the control on each axis and the distance from the Moon.
 
-Usage: python tools/plot_moonset.py   (needs matplotlib; writes docs/images/moonset_part1.png)
+Usage: python tools/plot_escape.py   (needs matplotlib; writes docs/images/escape_trajectory.png)
 """
 
 from pathlib import Path
@@ -17,10 +17,10 @@ import numpy as np
 from orbitect.core import units
 from orbitect.core.systems import EARTH_MOON
 from orbitect.optimize import burn_coast_guess, solve
-from orbitect.verify.benchmarks import moonset_problem
+from orbitect.verify.benchmarks import escape_problem
 from orbitect.verify.feasibility import feasibility_report
 
-OUT = Path(__file__).resolve().parents[1] / "docs" / "images" / "moonset_part1.png"
+OUT = Path(__file__).resolve().parents[1] / "docs" / "images" / "escape_trajectory.png"
 
 SERIES = "#257de0"
 INK = "#191919"
@@ -54,7 +54,7 @@ plt.rcParams.update(
 
 
 def main() -> None:
-    problem = moonset_problem()
+    problem = escape_problem()
     solution = solve(problem, burn_coast_guess(problem))
     report = feasibility_report(solution, samples=8)
     if not (solution.success and report.passed):

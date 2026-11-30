@@ -36,7 +36,7 @@
   },
   "orbits": {
     "halo_l2_southern": {
-      "description": "Near-rectilinear halo orbit around the L2 point beyond the Moon, passing low over the lunar north pole and lingering over the south; the MOONSET study's starting orbit.",
+      "description": "Near-rectilinear halo orbit around the L2 point beyond the Moon, passing low over the lunar north pole and lingering over the south.",
       "query": {
         "family": "halo",
         "libr": "2",

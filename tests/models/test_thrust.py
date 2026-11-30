@@ -126,7 +126,7 @@ def test_zero_control_reproduces_ballistic_propagation() -> None:
 
 
 def test_propellant_mass_is_the_rocket_equation() -> None:
-    # Thesis Table 3.4: 264.7 m/s on 1,000 kg at 3,000 m/s exhaust velocity is
+    # Reference value: 264.7 m/s on 1,000 kg at 3,000 m/s exhaust velocity is
     # 84.4 kg, quoted to three figures (the formula gives 84.45).
     assert propellant_mass(264.7, 1000.0, 3000.0) == pytest.approx(84.4, abs=0.06)
     # Burning ve * ln(2) halves the mass; a small delta-v costs m0 * dv / ve.

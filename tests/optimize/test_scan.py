@@ -16,8 +16,9 @@ from orbitect.optimize import (
     solve,
 )
 from orbitect.optimize.scan import _RAMP
+from orbitect.orbits.catalog import load_orbit
 from orbitect.propagate import propagate_control
-from orbitect.verify.benchmarks import moonset_problem
+from orbitect.verify.benchmarks import escape_problem
 from orbitect.verify.feasibility import feasibility_report
 
 from toy_models import DoubleIntegrator, Oscillator, PlanarIntegrator
@@ -260,7 +261,7 @@ def test_small_burns_leave_the_halo_when_given_time_and_no_keepout_sphere() -> N
     ms = float(units.velocity_to_nd(1e-3))
     day = float(units.days_to_nd(1.0))
     waits = np.array([2.01, 2.81, 3.22, 3.62]) * day
-    open_problem = moonset_problem(keepout_km=None, max_days=80.0)
+    open_problem = escape_problem(keepout_km=None, max_days=80.0)
     scan = scan_burns(open_problem, delta_vs=np.array([5.0, 10.0]) * ms, waits=waits)
     arrivals = scan.rows()
     assert arrivals, str(scan)
@@ -270,20 +271,20 @@ def test_small_burns_leave_the_halo_when_given_time_and_no_keepout_sphere() -> N
     guess = scan.guess(scan.cheapest())
     assert all(np.all(c.margin(guess.x) > 0.0) for c in open_problem.path)
     assert open_problem.terminal[0].margin(guess.x[-1]) == pytest.approx(0.0, abs=1.0)  # km
-    # Its cost is hundreds of times below the thesis's no-keepout answer of 0.2426.
+    # Its cost is hundreds of times below the reference's no-keepout answer of 0.2426.
     cost = float(np.trapezoid(np.abs(guess.u).sum(axis=1), guess.t))
     assert cost < 0.2426 / 40.0
 
-    walled = scan_burns(moonset_problem(max_days=80.0), np.array([5.0, 10.0]) * ms, waits[:1])
+    walled = scan_burns(escape_problem(max_days=80.0), np.array([5.0, 10.0]) * ms, waits[:1])
     assert not walled.arrivals()
     assert {c.outcome for c in walled.candidates} == {"Lunar keepout"}
 
 
-def test_scan_seeds_the_standard_moonset_solve() -> None:
+def test_scan_seeds_the_standard_escape_solve() -> None:
     # Scan a few burn directions from apolune, seed the optimizer with the
     # cheapest arrival, and get the benchmark answer.
     ms = float(units.velocity_to_nd(1e-3))
-    problem = moonset_problem(max_days=60.0)
+    problem = escape_problem(max_days=60.0)
     scan = scan_burns(
         problem,
         delta_vs=np.array([250.0, 275.0, 300.0]) * ms,
@@ -298,3 +299,25 @@ def test_scan_seeds_the_standard_moonset_solve() -> None:
     assert sol.cost == pytest.approx(0.3311, rel=0.01)
     # The optimum can only improve on the unoptimized seed.
     assert sol.control_l1 <= np.abs(seed.control).sum() * seed.delta_v / seed.thrust
+
+
+def test_the_low_energy_route_is_stated_in_kilograms_and_needs_no_keepout_sphere() -> None:
+    # Test both ends: the vehicle's mass on a very-low-delta-v flight, not only on
+    # a direct exit. One 1 N engine on 1,000 kg at 3,000 m/s gives a nudge of
+    # 0.5 m/s and then coasts for months on the halo's own instability. That
+    # spends a sixth of a kilogram, where a direct exit spends tens.
+    ms = float(units.velocity_to_nd(1e-3))
+    period = load_orbit("halo_l2_southern").period
+    waits = np.linspace(0.0, period, 16, endpoint=False)
+    vehicle = {"single_thruster": True, "exhaust_velocity_ms": 3000.0, "max_days": 150.0}
+    nudges = scan_burns(escape_problem(keepout_km=None, **vehicle), [0.5 * ms], waits)
+    best = nudges.cheapest()
+    flown = nudges.guess(best)
+    kilograms = 1000.0 * (1.0 - flown.x[-1, -1])
+    assert kilograms == pytest.approx(1000.0 * 0.5 / 3000.0, rel=1e-3)
+    assert 60.0 < units.time_to_days(flown.t[-1] - flown.t[0]) < 150.0
+    # With the keepout sphere the route is shut: the halo passes inside the
+    # sphere on every revolution, so no small nudge can wait for the instability.
+    held = scan_burns(escape_problem(**vehicle), [0.5 * ms, 5.0 * ms], waits)
+    assert not held.arrivals()
+    assert {c.outcome for c in held.candidates} == {"Lunar keepout"}

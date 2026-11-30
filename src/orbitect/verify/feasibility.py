@@ -11,8 +11,8 @@ flown trajectory is then checked:
   them;
 * how far the flown trajectory is from the solver's, on average and at the end.
 
-Every row is a plain pass or fail against a stated limit, in the layout of
-Table 3.2 of the MOONSET thesis. A constraint's margin is positive when it is met.
+Every row is a plain pass or fail against a stated limit. A constraint's margin
+is positive when it is met.
 Its limit is zero less the constraint's tolerance: an optimal trajectory rides its
 active constraints with zero margin, so a check needs a stated allowance for
 integration error.

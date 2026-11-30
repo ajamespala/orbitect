@@ -40,7 +40,7 @@ def test_orbit_closes_after_one_period(name: str) -> None:
 
 @pytest.mark.parametrize("name", NAMES)
 def test_reversibility(name: str) -> None:
-    # Measured worst case 1.6e-11 (3:1 resonant). The thesis's tuned MATLAB ode89
+    # Measured worst case 1.6e-11 (3:1 resonant). The reference's tuned integrator
     # reports between 1.1e-12 and 1.5e-6 across these orbits.
     orbit = ORBITS[name]
     assert vp.reversibility_error(CR, orbit.x0, orbit.period) < 1e-10
@@ -56,7 +56,7 @@ def test_jacobi_drift_over_one_period(name: str) -> None:
 @pytest.mark.slow
 @pytest.mark.parametrize("name", ["butterfly_northern", "resonant_3_1"])
 def test_step_cap_improves_reversibility_on_close_approach_orbits(name: str) -> None:
-    # Thesis section 2.5: capping the step at 0.001 improves reversibility on orbits
+    # Capping the step at 0.001 improves reversibility on orbits
     # with fast close approaches. At these tolerances the uncapped error is already
     # within a few hundred rounding errors, so the size of the gain depends on the
     # machine: measured between 3.5x and 80x across Linux and macOS runners. The
