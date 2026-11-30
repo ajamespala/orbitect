@@ -47,6 +47,24 @@ jobs:
       - run: pip install -e ".[dev,web]"
       - run: pytest --cov=orbitect --cov-report=term-missing
 
+  catalog:
+    # Tests that download from JPL's live orbit catalog. They are skipped in the
+    # test job, so an outage at JPL cannot fail a build; here a failure shows
+    # without blocking a merge.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    env:
+      ORBITECT_NETWORK_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -e ".[dev,web]"
+      - run: pytest -m network
+
   viewer:
     runs-on: ubuntu-latest
     steps:
