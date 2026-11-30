@@ -92,3 +92,19 @@ class StiffeningSpring:
 
     def equations(self, t: Any, x: Sequence[Any], u: Sequence[Any]) -> tuple[Any, ...]:
         return x[1], -(1.0 + 0.5 * t) * x[0] + u[0]
+
+
+@dataclass(frozen=True)
+class FreeParticle:
+    """A point on a line with nothing acting on it: x'' = 0. A ballistic model to add thrust to."""
+
+    state_dim: int = 2
+
+    def rhs(self, t: float, x: np.ndarray) -> np.ndarray:
+        return np.array([x[1], 0.0])
+
+    def jacobian(self, t: float, x: np.ndarray) -> np.ndarray:
+        return np.array([[0.0, 1.0], [0.0, 0.0]])
+
+    def equations(self, t: Any, x: Sequence[Any]) -> tuple[Any, ...]:
+        return x[1], 0.0 * x[0]

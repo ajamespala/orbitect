@@ -65,6 +65,7 @@ The disposal problem from the MOONSET benchmark, with its choices exposed.
 | `free_departure` | off | Leave from anywhere on the orbit outside the keepout sphere, instead of from apolune |
 | `close_corridor` | off | Also require a final Jacobi constant that seals the L2 corridor |
 | `corridor_margin` | 0.001 | How far above L2's Jacobi constant the final value must be |
+| `exhaust_velocity_ms` | none | Carry the vehicle's mass, with this exhaust velocity. `a_max_ms2` is then thrust per unit of initial mass; see below |
 
 ### Any problem: `Problem`
 
@@ -96,6 +97,28 @@ model. `problem.replace(...)` changes any setting on an existing problem.
 
 `problem.with_cost(...)` re-poses a problem under another cost, and
 `solution.measures()` reports all four measures for any answer.
+
+### A vehicle that carries its mass
+
+By default the control is an acceleration and the answer is a delta-v, which any
+vehicle can turn into propellant with the rocket equation. That is exact when
+the burn is short and approximate when it is not: as propellant is spent the
+same thrust accelerates the vehicle harder.
+
+`ThrustWithMass` puts the mass in the model. It wraps any ballistic model, as
+`AccelerationControl` does, and takes an exhaust velocity.
+
+| | `AccelerationControl` | `ThrustWithMass` |
+| --- | --- | --- |
+| State | Positions, velocities | Positions, velocities, mass as a fraction of the initial mass |
+| Control | Thrust acceleration | Thrust per unit of initial mass: the acceleration it gives a full vehicle |
+| A fuel cost measures | Delta-v, or per-axis effort | Propellant: the cost is the propellant fraction times the exhaust velocity |
+| `thrusters` | | `"single"`: one engine, pays for the thrust's magnitude; use `Cost.DELTA_V`. `"per_axis"`: a thruster on each axis, pays for each component; use `Cost.L1_CONTROL` |
+
+`solution.propellant_fraction` is the share of the initial mass spent, and the
+Pontryagin report adds the price of the starting mass. `Cost.TIME` works as
+before. Thrust energy is refused as a cost, because it charges for net thrust
+only and a vehicle with opposing thrusters could shed mass for nothing.
 
 ### The scan: `scan_burns`
 
@@ -150,6 +173,7 @@ choice.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `position_tol`, `velocity_tol` | 1e-4 (39 km, 0.1 m/s for Earth-Moon) | Largest acceptable gap between the solver's trajectory and the flown one |
+| `mass_tol` | 1e-6 | With a mass: largest gap in the final mass, as a fraction of the initial mass |
 | `samples` | 4 | Points checked inside each mesh interval |
 | Each constraint's `tolerance` | 1e-6 (0.39 km for Earth-Moon) | Violation still counted as met on the flown path |
 

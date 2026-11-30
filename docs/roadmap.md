@@ -116,9 +116,7 @@ The DIDO-like capability, open and checkable, plus real propulsion.
 
 - [x] Every Pontryagin check passes on MOONSET Part 1
 
-- [ ] Mass-changing MOONSET solved (DIDO would not converge on it in the thesis)
-
-- [ ] Paper draft: MOONSET re-solved and verified with open tools, aimed at the 2027 Astrodynamics Specialist Conference
+- [x] Mass-changing MOONSET solved (DIDO would not converge on it in the thesis)
 
 ### Phase 4 · Orbit families and dynamical structures (~60 h)
 
@@ -226,6 +224,8 @@ Make it usable by people who will never read the code.
 - Papers and talks drawn from Phases 3, 4 and 7.
 
 - [ ] v1.0 published on PyPI
+
+- [ ] Paper draft: MOONSET re-solved and verified with open tools
 
 - [ ] At least one peer-reviewed paper submitted
 

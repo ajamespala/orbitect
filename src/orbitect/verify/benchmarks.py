@@ -33,7 +33,7 @@ from orbitect.core import units
 from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
-from orbitect.models.thrust import AccelerationControl
+from orbitect.models.thrust import AccelerationControl, ThrustWithMass
 from orbitect.optimize.problem import Constraint, Cost, Problem, outside_sphere, surface_floors
 from orbitect.orbits.catalog import PeriodicOrbit, load_orbit
 from orbitect.propagate.propagator import propagate
@@ -103,6 +103,7 @@ def moonset_problem(
     single_thruster: bool = False,
     free_departure: bool = False,
     cost: Cost | None = None,
+    exhaust_velocity_ms: float | None = None,
 ) -> Problem:
     """Build the MOONSET disposal problem: Part 1, or Part 2 with ``close_corridor``.
 
@@ -142,6 +143,13 @@ def moonset_problem(
     cost : Cost, optional
         What to minimize. Defaults to the per-axis effort, or to the delta-v with
         ``single_thruster``. Any cost can be combined with either vehicle.
+    exhaust_velocity_ms : float, optional
+        Carry the vehicle's mass, with this exhaust velocity in m/s. The state
+        gains the mass as a fraction of the initial mass, ``a_max_ms2`` becomes
+        the thrust per unit of initial mass (0.001 is 1 N on 1,000 kg), the
+        acceleration grows as propellant is spent, and the fuel costs measure
+        propellant. The thesis could not get this case to converge and quotes
+        its propellant at 3,000 m/s from the rocket equation instead.
 
     Returns
     -------
@@ -193,7 +201,8 @@ def moonset_problem(
         terminal.append(
             Constraint(
                 "Final Jacobi constant",
-                cr3bp.jacobi_expression,
+                # The first six state components; a model with mass has a seventh.
+                lambda x: cr3bp.jacobi_expression(x[:6]),
                 lower=c_l2 + corridor_margin,
                 tolerance=1e-6,
             )
@@ -213,9 +222,18 @@ def moonset_problem(
                 propagate(cr3bp, orbit.x0, (0.0, end), events=[clearance]).t[-1] for end in window
             ]
             window = (float(crossings[0]), float(crossings[1]))
+    model: AccelerationControl | ThrustWithMass = AccelerationControl(cr3bp)
+    x0 = np.array(orbit.x0)
+    if exhaust_velocity_ms is not None:
+        model = ThrustWithMass(
+            cr3bp,
+            float(units.velocity_to_nd(exhaust_velocity_ms * 1e-3, system)),
+            thrusters="single" if single_thruster else "per_axis",
+        )
+        x0 = np.append(x0, 1.0)
     return Problem(
-        model=AccelerationControl(cr3bp),
-        x0=orbit.x0,
+        model=model,
+        x0=x0,
         cost=cost or (Cost.DELTA_V if single_thruster else Cost.L1_CONTROL),
         control_lower=-a_max * np.ones(3),
         control_upper=a_max * np.ones(3),

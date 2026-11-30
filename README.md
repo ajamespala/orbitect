@@ -47,7 +47,7 @@ conditions for a local optimum, with the price of every limit. Details are in
 - `orbitect.orbits.jpl`: download any orbit family from JPL's catalog and pick a member by period, Jacobi constant or stability.
 - `orbitect.orbits.correct`: differential corrector that turns an approximate state into a periodic orbit.
 - `orbitect.models.two_body`: two-body and J2 models for Earth orbits, on the same model interface.
-- `orbitect.models.thrust`: a control acceleration added to any model, and open-loop flight of a control history.
+- `orbitect.models.thrust`: thrust added to any model, as an acceleration or as a force on a vehicle that carries its mass, and open-loop flight of a control history.
 - `orbitect.optimize.symbolic`: the same model equations as CasADi functions, so the optimizer and the propagator share one set of dynamics.
 - `orbitect.optimize.problem`: how a trajectory problem is posed: dynamics, controls bounded per axis or in magnitude, path and terminal constraints, cost, free final time and a free point of departure.
 - `orbitect.optimize.collocation`: direct collocation solved with IPOPT through CasADi, with three transcriptions: Hermite-Simpson, Radau and Birkhoff.

@@ -17,7 +17,12 @@ Its limit is zero less the constraint's tolerance: an optimal trajectory rides i
 active constraints with zero margin, so a check needs a stated allowance for
 integration error.
 
-The state is taken to be positions followed by velocities.
+The state is taken to be positions followed by velocities and, for a model that
+carries mass, the mass as a fraction of the initial mass.
+
+The thrust is flown as the solver commanded it. For a model that carries mass the
+solver also commands the thrust the vehicle pays for, which is flown with it; see
+:attr:`orbitect.optimize.collocation.Solution.paid`.
 """
 
 from __future__ import annotations
@@ -138,6 +143,7 @@ def feasibility_report(
     *,
     position_tol: float = 1e-4,
     velocity_tol: float = 1e-4,
+    mass_tol: float = 1e-6,
     samples: int = 4,
     rtol: float = DEFAULT_RTOL,
     atol: float = DEFAULT_ATOL,
@@ -152,6 +158,9 @@ def feasibility_report(
         Largest acceptable distance between the flown and the solver's trajectory,
         in nondimensional length and velocity. The defaults are 39 km and 0.1 m/s
         in the Earth-Moon system.
+    mass_tol : float
+        For a model that carries mass: largest acceptable gap between the flown
+        and the solver's final mass, as a fraction of the initial mass.
     samples : int
         Flown states stored per mesh interval, for checking path constraints
         between nodes.
@@ -170,9 +179,16 @@ def feasibility_report(
     # puts the unpowered path at the solver's departure phase.
     origin = problem.start_state(solution.departure_phase)
     knots = solution.knot_index
-    pieces = [solution.interval_control(k) for k in range(knots.size - 1)]
+    pieces, paid = solution.flight_pieces()
     t, x = propagate_pieces(
-        problem.model, origin, solution.knot_times, pieces, samples=samples, rtol=rtol, atol=atol
+        problem.model,
+        origin,
+        solution.knot_times,
+        pieces,
+        paid=paid,
+        samples=samples,
+        rtol=rtol,
+        atol=atol,
     )
     at_nodes = x[::samples]
     solved = solution.x[knots]
@@ -219,7 +235,8 @@ def feasibility_report(
     )
     velocity_error = 1e3 * np.asarray(
         units.velocity_to_kms(
-            np.linalg.norm(at_nodes[:, half:] - solved[:, half:], axis=1), scales
+            np.linalg.norm(at_nodes[:, half : 2 * half] - solved[:, half : 2 * half], axis=1),
+            scales,
         )
     )
     position_limit = float(units.length_to_km(position_tol, scales))
@@ -234,6 +251,19 @@ def feasibility_report(
             checks.append(
                 Check(f"{which} {label} error [{unit}]", f"<= {limit:.3g}", value, value <= limit)
             )
+
+    if problem.model.state_dim > 2 * half:
+        # A state beyond positions and velocities: the mass, as a fraction of the
+        # initial mass.
+        mass_error = float(np.abs(at_nodes[-1, 2 * half :] - solved[-1, 2 * half :]).max())
+        checks.append(
+            Check(
+                "Endpoint mass error [fraction of initial mass]",
+                f"<= {mass_tol:.3g}",
+                mass_error,
+                mass_error <= mass_tol,
+            )
+        )
 
     return FeasibilityReport(
         checks=tuple(checks),

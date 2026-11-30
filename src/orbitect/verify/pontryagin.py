@@ -66,6 +66,10 @@ from orbitect.verify.feasibility import Check
 
 __all__ = ["PontryaginReport", "Price", "pontryagin_report"]
 
+# Costates of one kind are measured against the largest of that kind, or against
+# this share of the largest costate of any kind if that is larger.
+_SMALL_COSTATE = 1e-3
+
 # A limit counts as reached only where its multiplier is at least this share of
 # its largest multiplier.
 _ACTIVE_SHARE = 1e-3
@@ -214,20 +218,32 @@ def _running_cost(cost: Cost, u: NDArray[np.float64]) -> NDArray[np.float64]:
     return np.ones(u.shape[:-1])
 
 
-def _minimum_over_controls(problem: Problem, q: NDArray[np.float64]) -> NDArray[np.float64]:
-    r"""Smallest value of :math:`F(u) + q \cdot u` over the allowed controls.
+def _minimum_over_controls(
+    problem: Problem, q: NDArray[np.float64], paid_weight: NDArray[np.float64] | None = None
+) -> NDArray[np.float64]:
+    r"""Smallest value of :math:`F(u) + q \cdot u + c\, E(u)` over the allowed controls.
 
     This is the part of the Hamiltonian that depends on the control, minimized as
-    Pontryagin's principle requires. The allowed controls are a box, a ball, or
-    both. A box alone, or a ball alone, has a closed form for every cost but one;
-    the rest are small convex programs, solved numerically.
+    Pontryagin's principle requires. :math:`F` is the cost's integrand. For a
+    model that carries mass, :math:`E` is the thrust the vehicle pays for and
+    :math:`c` the mass costate's pull on it; otherwise :math:`c = 0`.
+
+    The allowed controls are a box, a ball, or both. Collected, the terms are a
+    weight on :math:`\sum_i |u_i|`, a weight on :math:`|u|`, half the square of
+    :math:`|u|` for the energy cost, and :math:`q \cdot u`. A box with no weight
+    on :math:`|u|` separates by component, and a ball with no weight on the
+    components' magnitudes depends only on the thrust along :math:`-q`; both are
+    minimized exactly by comparing a few candidates. The rest are small programs
+    solved numerically, which is supported only without a mass.
 
     Parameters
     ----------
     problem : Problem
-        Supplies the cost and the control limits.
+        Supplies the cost, the control limits and what the model pays for.
     q : numpy.ndarray, shape (k, m)
         Switching functions, one row per instant.
+    paid_weight : numpy.ndarray, shape (k,), optional
+        :math:`c` at each instant.
 
     Returns
     -------
@@ -239,33 +255,64 @@ def _minimum_over_controls(problem: Problem, q: NDArray[np.float64]) -> NDArray[
     ball_matters = radius is not None and radius < corner
     box_matters = radius is None or bool(np.any(upper < radius) or np.any(lower > -radius))
     size = np.linalg.norm(q, axis=1)
-    if q.shape[1] == 1 and cost is Cost.DELTA_V:
-        cost = Cost.L1_CONTROL  # in one dimension the magnitude is the absolute value
+    count, m = q.shape
+    c = np.zeros(count) if paid_weight is None else np.asarray(paid_weight, dtype=np.float64)
+    paid = getattr(problem.model, "effort", None)
+    # Weights on the sum of the components' magnitudes and on the magnitude.
+    per_axis = (1.0 if cost is Cost.L1_CONTROL else 0.0) + (c if paid == "per_axis" else 0.0)
+    magnitude = (1.0 if cost is Cost.DELTA_V else 0.0) + (c if paid == "magnitude" else 0.0)
+    per_axis, magnitude = np.broadcast_to(per_axis, count), np.broadcast_to(magnitude, count)
+    if m == 1:
+        # In one dimension the magnitude is the absolute value.
+        per_axis, magnitude = per_axis + magnitude, np.zeros(count)
+    square = 1.0 if cost is Cost.CONTROL_ENERGY else 0.0
+    constant = 1.0 if cost is Cost.TIME else 0.0
 
-    if not ball_matters and cost is not Cost.DELTA_V:
-        # Each component is on its own: pick the best of a bound and, for the
-        # fuel cost, zero.
-        if cost is Cost.L1_CONTROL:
-            best = np.minimum(0.0, np.minimum(upper * (1.0 + q), -lower * (1.0 - q)))
-            return np.asarray(best.sum(axis=1))
-        if cost is Cost.CONTROL_ENERGY:
-            u = np.clip(-q, lower, upper)
-            return np.asarray((0.5 * u * u + q * u).sum(axis=1))
-        return np.asarray(1.0 + np.minimum(q * lower, q * upper).sum(axis=1))
+    def best(values: list[NDArray[np.float64]]) -> NDArray[np.float64]:
+        return np.asarray(np.min(np.stack(values), axis=0))
 
-    if not box_matters:
-        assert radius is not None
-        if cost is Cost.L1_CONTROL:
-            # Only the part of each |q_i| above 1 pays for thrust on that axis.
-            excess = np.linalg.norm(np.maximum(np.abs(q) - 1.0, 0.0), axis=1)
-            return np.asarray(-radius * excess)
-        if cost is Cost.DELTA_V:
-            return np.asarray(np.minimum(0.0, radius * (1.0 - size)))
-        if cost is Cost.CONTROL_ENERGY:
-            return np.asarray(
-                np.where(size <= radius, -0.5 * size**2, radius * (0.5 * radius - size))
+    if not ball_matters and not magnitude.any():
+        # Each component is on its own. On each side of zero its part is a
+        # straight line or an upward parabola, so the minimum is at a bound, at
+        # zero, or where the parabola is flat.
+        weight = per_axis[:, None]
+
+        def part(u: NDArray[np.float64]) -> NDArray[np.float64]:
+            return np.asarray(0.5 * square * u * u + weight * np.abs(u) + q * u)
+
+        low, high = np.broadcast_to(lower, q.shape), np.broadcast_to(upper, q.shape)
+        candidates = [part(low), part(high), part(np.clip(0.0, low, high))]
+        if square:
+            candidates.append(
+                part(np.clip(-(q + weight), np.maximum(low, 0.0), np.maximum(high, 0.0)))
             )
-        return np.asarray(1.0 - radius * size)
+            candidates.append(
+                part(np.clip(-(q - weight), np.minimum(low, 0.0), np.minimum(high, 0.0)))
+            )
+        return np.asarray(constant + best(candidates).sum(axis=1))
+
+    if not box_matters and not per_axis.any():
+        assert radius is not None
+        # Only the thrust along -q matters: a line or an upward parabola in its size.
+
+        def along(s: NDArray[np.float64]) -> NDArray[np.float64]:
+            return np.asarray(0.5 * square * s * s + (magnitude - size) * s)
+
+        candidates = [along(np.zeros(count)), along(np.full(count, radius))]
+        if square:
+            candidates.append(along(np.clip(size - magnitude, 0.0, radius)))
+        return np.asarray(constant + best(candidates))
+
+    if c.any():
+        raise ValueError(
+            "the Pontryagin report does not cover this mix of cost, thrust limits and "
+            "thrusters for a model that carries mass"
+        )
+    if not box_matters and cost is Cost.L1_CONTROL:
+        assert radius is not None
+        # Only the part of each |q_i| above 1 pays for thrust on that axis.
+        excess = np.linalg.norm(np.maximum(np.abs(q) - 1.0, 0.0), axis=1)
+        return np.asarray(-radius * excess)
 
     # A box that cuts into the ball, or the delta-v cost in a box. Start each
     # search from full thrust against q, pulled back into the box.
@@ -290,6 +337,7 @@ class _Adjoint:
     model: ControlledModel
     time_rate: ca.Function | None
     control: Callable[[float], NDArray[np.float64]]
+    paid: Callable[[float], float] | None = None
 
     @property
     def state_dim(self) -> int:
@@ -300,10 +348,11 @@ class _Adjoint:
         x, lam = z[:n], z[n : 2 * n]
         u = self.control(t)
         A = self.model.jacobians(t, x, u)[0]
+        extra = () if self.paid is None else (self.paid(t),)
         drift = 0.0
         if self.time_rate is not None:
-            drift = float(lam @ np.array(self.time_rate(t, x, u)).ravel())
-        return np.concatenate([self.model.rhs(t, x, u), -A.T @ lam, [drift]])
+            drift = float(lam @ np.array(self.time_rate(t, x, u, *extra)).ravel())
+        return np.concatenate([self.model.rhs(t, x, u, *extra), -A.T @ lam, [drift]])
 
     def jacobian(self, t: float, z: NDArray[np.float64]) -> NDArray[np.float64]:
         raise NotImplementedError("the costate equation is integrated without a transition matrix")
@@ -346,7 +395,7 @@ def _fly_costates(
     mismatch = np.zeros((knots.size - 1, n))
     for k in range(knots.size - 1):
         first, last = int(knots[k]), int(knots[k + 1])
-        flow = _Adjoint(model, time_rate, solution.interval_control(k))
+        flow = _Adjoint(model, time_rate, solution.interval_control(k), solution.interval_paid(k))
         # Where the flight pauses inside the interval: (time, node or None, kicks).
         stops: list[tuple[float, int | None, list[float]]] = [
             (float(t[i]), i, [float(m[i]) for m in duals.path]) for i in range(first + 1, last)
@@ -462,11 +511,21 @@ def _margin_rate(constraint: Constraint, gradient: ca.Function, x: NDArray[np.fl
     return abs(d_value / d_margin) if d_margin != 0.0 else 1.0
 
 
-def _midpoint_states(solution: Solution) -> NDArray[np.float64]:
-    """Return the solver's states at the interval midpoints, from its Hermite cubics."""
+def _node_rates(solution: Solution) -> NDArray[np.float64]:
+    """Evaluate the model's dynamics at every node, with the thrust paid for if it has one."""
     model = solution.problem.model
     t, x, u = solution.t, solution.x, solution.u
-    rates = np.array([model.rhs(float(t[k]), x[k], u[k]) for k in range(t.size)])
+    if solution.paid is None:
+        return np.array([model.rhs(float(t[k]), x[k], u[k]) for k in range(t.size)])
+    return np.array(
+        [model.rhs(float(t[k]), x[k], u[k], float(solution.paid[k])) for k in range(t.size)]  # type: ignore[call-arg]
+    )
+
+
+def _midpoint_states(solution: Solution) -> NDArray[np.float64]:
+    """Return the solver's states at the interval midpoints, from its Hermite cubics."""
+    t, x = solution.t, solution.x
+    rates = _node_rates(solution)
     h = np.diff(t)[:, None]
     return np.asarray(0.5 * (x[:-1] + x[1:]) + h / 8.0 * (rates[:-1] - rates[1:]))
 
@@ -511,10 +570,20 @@ def _prices(
             Price(
                 "Start velocity (fixed)",
                 "at the start",
-                float(np.linalg.norm(start[half:])) * per_ms,
+                float(np.linalg.norm(start[half : 2 * half])) * per_ms,
                 f"{cost_unit} per m/s",
             ),
         ]
+        if n > 2 * half:
+            # The mass is carried as a fraction of the initial mass.
+            prices.append(
+                Price(
+                    "Start mass (fixed)",
+                    "at the start",
+                    float(np.linalg.norm(start[2 * half :])) * factor / 100.0,
+                    f"{cost_unit} per percent",
+                )
+            )
 
     # --- Path constraints -------------------------------------------------------
     # Every point where the solver imposed the path constraints, in time order:
@@ -567,7 +636,7 @@ def _prices(
         fixed = ~np.isnan(problem.xf)
         for name, part, scale, unit in (
             ("End position (fixed)", slice(0, half), per_km, "km"),
-            ("End velocity (fixed)", slice(half, n), per_ms, "m/s"),
+            ("End velocity (fixed)", slice(half, 2 * half), per_ms, "m/s"),
         ):
             if fixed[part].any():
                 size = float(np.linalg.norm(duals.final_state[part]))
@@ -707,12 +776,17 @@ def pontryagin_report(
     t, x, u = solution.t, solution.x, solution.u
     N = t.size - 1
 
+    # The dynamics must be linear in the control and, for a model that carries
+    # mass, in the thrust it pays for.
     ts, xs, us = (ca.SX.sym(name, size) for name, size in (("t", 1), ("x", n), ("u", m)))
-    rate = dynamics_function(model)(ts, xs, us)
-    if ca.depends_on(ca.jacobian(rate, us), us):
+    carries_mass = getattr(model, "effort", None) is not None
+    inputs = [ts, xs, us, ca.SX.sym("paid")] if carries_mass else [ts, xs, us]
+    rate = dynamics_function(model)(*inputs)
+    driven = ca.vertcat(*inputs[2:])
+    if ca.depends_on(ca.jacobian(rate, driven), driven):
         raise ValueError("the Pontryagin report needs dynamics that are linear in the control")
     by_time = ca.jacobian(rate, ts)
-    time_rate = ca.Function("ft", [ts, xs, us], [by_time]) if by_time.nnz() else None
+    time_rate = ca.Function("ft", inputs, [by_time]) if by_time.nnz() else None
     path_gradients = [_gradient(constraint, n) for constraint in problem.path]
     terminal_gradients = [_gradient(constraint, n) for constraint in problem.terminal]
 
@@ -721,12 +795,20 @@ def pontryagin_report(
         solution, duals, path_gradients, time_rate, rtol, atol
     )
     both = np.abs(np.vstack([duals.costate_before, duals.costate_after])).max(axis=0)
-    kind = np.concatenate([np.full(half, both[:half].max()), np.full(n - half, both[half:].max())])
-    kind = np.where(kind > 0.0, kind, 1.0)
+    # Costates are compared with others of their kind: positions, velocities and,
+    # if the state has one, the mass.
+    # A kind that is all but zero, such as the position costates of a problem
+    # that does not care where it ends, is compared with a thousandth of the
+    # largest costate instead of with its own rounding error.
+    floor = _SMALL_COSTATE * float(both.max()) if both.max() > 0.0 else 1.0
+    kind = np.ones(n)
+    for group in (slice(0, half), slice(half, 2 * half), slice(2 * half, n)):
+        if both[group].size:
+            kind[group] = max(float(both[group].max()), floor)
     costate_error = float((np.abs(mismatch) / kind).max())
 
     # --- Hamiltonian ------------------------------------------------------------
-    rates = np.array([model.rhs(float(t[k]), x[k], u[k]) for k in range(N + 1)])
+    rates = _node_rates(solution)
     running = _running_cost(problem.cost, u)
     hamiltonian = running + np.sum(lam * rates, axis=1)
     terms = np.abs(running) + np.sum(np.abs(lam * rates), axis=1)
@@ -740,11 +822,21 @@ def pontryagin_report(
     hamiltonian_offset = abs(float(hamiltonian[-1]) - expected) / size
 
     # --- Thrust law -------------------------------------------------------------
-    switching = np.array(
-        [model.jacobians(float(t[k]), x[k], u[k])[1].T @ lam[k] for k in range(N + 1)]
-    )
-    at_control = running + np.sum(switching * u, axis=1)
-    control_gap = at_control - _minimum_over_controls(problem, switching)
+    paid_weight = np.zeros(N + 1)
+    if carries_mass:
+        # The thrust acts through 1 / m, and the mass costate pulls on the thrust
+        # paid for.
+        pieces = [model.effort_jacobians(float(t[k]), x[k]) for k in range(N + 1)]  # type: ignore[attr-defined]
+        switching = np.array([B.T @ lam[k] for k, (B, _) in enumerate(pieces)])
+        paid_weight = np.array([e @ lam[k] for k, (_, e) in enumerate(pieces)])
+        spent = np.zeros(N + 1) if solution.paid is None else solution.paid
+    else:
+        switching = np.array(
+            [model.jacobians(float(t[k]), x[k], u[k])[1].T @ lam[k] for k in range(N + 1)]
+        )
+        spent = np.zeros(N + 1)
+    at_control = running + np.sum(switching * u, axis=1) + paid_weight * spent
+    control_gap = at_control - _minimum_over_controls(problem, switching, paid_weight)
     gap = float(control_gap.max()) / size
 
     # --- Transversality ---------------------------------------------------------

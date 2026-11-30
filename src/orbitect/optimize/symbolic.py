@@ -32,14 +32,24 @@ def dynamics_function(model: ControlledModel) -> ca.Function:
     -------
     casadi.Function
         Takes time (scalar), state (n) and control (m); returns the state rate (n).
-        CasADi differentiates it exactly, so no Jacobian is written by hand.
+        For a model with an ``effort`` attribute (one that carries mass) it takes a
+        fourth input, the thrust the vehicle pays for. CasADi differentiates it
+        exactly, so no Jacobian is written by hand.
     """
     t = ca.SX.sym("t")
     x = ca.SX.sym("x", model.state_dim)
     u = ca.SX.sym("u", model.control_dim)
-    rate = ca.vertcat(*model.equations(t, split(x), split(u)))
+    if getattr(model, "effort", None) is None:
+        rate = ca.vertcat(*model.equations(t, split(x), split(u)))
+        inputs, names = [t, x, u], ["t", "x", "u"]
+    else:
+        # A model that carries mass also needs the thrust it pays for. The
+        # optimizer supplies that as an input of its own, in a smooth form.
+        paid = ca.SX.sym("paid")
+        rate = ca.vertcat(*model.equations(t, split(x), split(u), paid))  # type: ignore[call-arg]
+        inputs, names = [t, x, u, paid], ["t", "x", "u", "paid"]
     if rate.numel() != model.state_dim:
         raise ValueError(
             f"model.equations returned {rate.numel()} components, expected {model.state_dim}"
         )
-    return ca.Function("f", [t, x, u], [rate], ["t", "x", "u"], ["xdot"])
+    return ca.Function("f", inputs, [rate], names, ["xdot"])

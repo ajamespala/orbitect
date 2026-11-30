@@ -81,11 +81,13 @@ def inspect_intervals(
     errors = np.empty(knots.size - 1)
     violations = np.zeros(errors.size)
     for k in range(errors.size):
+        paid = solution.interval_paid(k)
         _, states = propagate_pieces(
             problem.model,
             solution.x[knots[k]],
             mesh[k : k + 2],
             [solution.interval_control(k)],
+            paid=None if paid is None else [paid],
             samples=samples if problem.path else 1,
             rtol=rtol,
             atol=atol,
@@ -233,6 +235,7 @@ def solve(
     mesh_tol: float = 1e-9,
     switch_resolution: float = 1e-3,
     max_refinements: int = 10,
+    max_intervals: int = 5000,
     tol: float = 1e-8,
     max_iter: int = 3000,
     max_seconds: float | None = None,
@@ -262,6 +265,10 @@ def solve(
         the flight time.
     max_refinements : int
         Most refinement passes after the first solve.
+    max_intervals : int
+        Largest mesh to solve on. Refinement stops, and the last solution is
+        returned, when the next mesh would be larger. It guards against a mesh
+        that keeps growing without its errors falling.
     tol, max_iter, verbose
         IPOPT settings; see :func:`orbitect.optimize.collocation.solve_on_mesh`.
     max_seconds : float, optional
@@ -314,7 +321,11 @@ def solve(
             switch_resolution=switch_resolution,
             order={"radau": 2 * degree, "birkhoff": 2 * degree + 1}.get(method, 5),
         )
-        if refined.size == solution.mesh.size or remaining == 0:
+        if (
+            refined.size == solution.mesh.size
+            or remaining == 0
+            or refined.size - 1 > max_intervals
+        ):
             return solution
         previous = solution.as_guess()
         for warm_start in (True, False):

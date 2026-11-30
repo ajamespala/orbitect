@@ -269,6 +269,45 @@ def test_gate_three_transcriptions_agree_on_part1(solution: Solution, method: st
     assert report.price("Lunar keepout").value == pytest.approx(0.00699, rel=0.02)
 
 
+# --- Phase 3 gate: MOONSET with a vehicle that carries its mass --------------------
+
+
+def test_gate_mass_changing_moonset_is_solved(solution: Solution) -> None:
+    # The thesis vehicle with its mass in the state: 1 N from a thruster on each
+    # axis, 1,000 kg, 3,000 m/s exhaust velocity. The thesis could not get this
+    # case to converge and took its propellant from the rocket equation instead.
+    problem = moonset_problem(exhaust_velocity_ms=3000.0)
+    assert problem.model.state_dim == 7 and problem.x0[6] == 1.0
+    heavy = solve(problem, burn_coast_guess(problem), mesh=30, method="radau")
+    assert heavy.success, heavy.status
+    flown = feasibility_report(heavy)
+    assert flown.passed, str(flown)
+    assert flown["Endpoint mass error"].value < 1e-8
+    report = pontryagin_report(heavy)
+    assert report.passed, str(report)
+    # 102.9 kg of the 1,000 kg is propellant.
+    spent = heavy.propellant_fraction
+    assert spent is not None
+    assert 1000.0 * spent == pytest.approx(102.9, rel=2e-3)
+    # What was minimized is the thrust paid for, which is the propellant times
+    # the exhaust velocity.
+    assert heavy.cost * MS == pytest.approx(3000.0 * spent, rel=1e-6)
+    # Without the mass in the model, the rocket equation applied to the same
+    # vehicle's per-axis effort gives a little more: as the vehicle lightens its
+    # thrust accelerates it harder, and the burn is shorter.
+    estimate = propellant_mass(solution.control_l1_ms, 1000.0, 3000.0)
+    assert 0.95 * estimate < 1000.0 * spent < estimate
+    # The mass only falls while the thrusters fire, in the first days. Over the
+    # forty-day coast the solver leaves every thruster a hair above off, which
+    # adds up to less than a gram.
+    days = np.asarray(units.time_to_days(heavy.t))
+    np.testing.assert_allclose(heavy.x[days > 3.0, 6], heavy.x[-1, 6], atol=1e-6)
+    assert np.all(np.diff(heavy.x[:, 6]) <= 1e-12)
+    # The lighter vehicle prices its limits lower than the mass-agnostic one.
+    assert report.price("Lunar keepout").value == pytest.approx(0.0058, rel=0.02)
+    assert report.price("Start mass").value == pytest.approx(5.43, rel=0.01)
+
+
 # --- Part 2: close the L2 corridor behind the spacecraft ---------------------------
 
 PART2_WINDOW_DAYS = (45.0, 51.0)

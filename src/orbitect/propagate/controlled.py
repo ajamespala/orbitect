@@ -88,6 +88,7 @@ def propagate_pieces(
     t: ArrayLike,
     controls: Sequence[Callable[[float], NDArray[np.float64]]],
     *,
+    paid: Sequence[Callable[[float], float]] | None = None,
     samples: int = 1,
     rtol: float = DEFAULT_RTOL,
     atol: float = DEFAULT_ATOL,
@@ -105,6 +106,9 @@ def propagate_pieces(
     controls : sequence of callables, length k - 1
         ``controls[i]`` maps a time between ``t[i]`` and ``t[i + 1]`` to the
         control vector there, shape (m,). Each should be smooth on its interval.
+    paid : sequence of callables, length k - 1, optional
+        For a model that carries mass: the thrust paid for on each piece, as a
+        function of time, when it is commanded separately from the thrust.
     samples : int
         Number of states stored per interval. 1 stores the bounding times only;
         more adds evenly spaced points inside each interval.
@@ -133,9 +137,8 @@ def propagate_pieces(
         ta, tb = nodes[k], nodes[k + 1]
         grid = np.linspace(ta, tb, samples + 1)
         grid[-1] = tb
-        leg = propagate(
-            OpenLoop(model, control), state, (ta, tb), t_eval=grid, rtol=rtol, atol=atol
-        )
+        flown = OpenLoop(model, control, None if paid is None else paid[k])
+        leg = propagate(flown, state, (ta, tb), t_eval=grid, rtol=rtol, atol=atol)
         state = leg.x[-1]
         times.append(leg.t[1:])
         states.append(leg.x[1:])

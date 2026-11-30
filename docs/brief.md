@@ -93,9 +93,11 @@ Phase 3:
 - Radau collocation as a second transcription, sharing the problem, the control representations, the costate mapping and both reports with Hermite-Simpson. Its accuracy is order 2K - 1 for K points per interval, confirmed on the CR3BP. The thrust polynomial is held within its limits between nodes through its Bernstein coefficients, so the feasibility report's thrust-limit row holds by construction, and intervals that hold a thrust switch are narrowed as for Hermite-Simpson. On MOONSET Part 1 it agrees with Hermite-Simpson to a few parts in a hundred thousand in cost and 0.1 percent in delta-v, on about a quarter of the mesh intervals.
 - Birkhoff collocation on Lobatto points as the third transcription. The state's rates of change are unknowns of their own, tied to the dynamics node by node and to the states through an integration matrix, so nothing is differentiated. Its accuracy is order 2K for degree K, confirmed on the CR3BP; at degree 2 it reproduces Hermite-Simpson; and a single interval of degree 100 solves to rounding level. Thrust limits are held between nodes as for Radau, up to degree 10.
 - The three transcriptions agree on MOONSET Part 1 to a few parts in a hundred thousand in cost and 0.1 percent in delta-v, and price the keepout sphere within half a percent of each other. That closes the Phase 3 agreement gate.
+- Thrust with mass. `ThrustWithMass` carries the mass as a state on any ballistic model, for one engine or a thruster per axis; the fuel costs then measure propellant. All three transcriptions solve it, the feasibility report checks the final mass, and the Pontryagin report covers it, with the mass costate's pull on the thrust law and the price of the starting mass. It reproduces the rocket equation to the solver's tolerance.
+- Mass-changing MOONSET solved: 102.9 kg of propellant for 1,000 kg at 3,000 m/s, against 106.2 kg from the rocket equation applied to the mass-agnostic solution's per-axis effort. All three transcriptions agree and pass both reports. That closes the last Phase 3 gate.
 - Tried and left out: mesh points free to move onto thrust switches. When the solve converges it gives switch times to six digits, but it often settles on a wrong local optimum even from a near-perfect starting estimate. It needs a structural constraint or a seed from the switching functions before it can be relied on.
 
-Known limits of the report: the conditions are necessary, not sufficient; the Hamiltonian steps slightly at each thrust switch because thrust is linear between mesh nodes; and it needs dynamics that are linear in the control, which holds for thrust acceleration but will need extending for a model that carries mass.
+Known limits of the report: the conditions are necessary, not sufficient; the Hamiltonian steps slightly at each thrust switch because thrust is linear between mesh nodes; and it needs dynamics that are linear in the thrust and in the thrust paid for. With a mass it covers a thruster per axis with per-axis limits and one engine with a magnitude limit, not mixtures of the two. Thrust energy is not offered as a cost with a mass.
 
 Phase 2:
 
@@ -122,4 +124,4 @@ Phase 1:
 - Two-body and J2 models conserve energy and angular momentum to 1e-12, and J2 nodal drift matches first-order theory.
 - Orbital elements, Kepler propagation and the Lambert solver match published textbook cases.
 
-Next in Phase 3: thrust with mass, which needs the Pontryagin report extended to dynamics that are not linear in the control, then indirect shooting.
+Next in Phase 3: indirect shooting with homotopy, which has no gate of its own.
