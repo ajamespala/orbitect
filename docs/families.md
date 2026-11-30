@@ -144,6 +144,140 @@ fastest-growing direction.
 Reference: Koon, Lo, Marsden and Ross, *Dynamical Systems, the Three-Body Problem
 and Mission Design*, chapters 4 and 7.
 
+## Following a family
+
+### An orbit as the root of equations
+
+Write a periodic orbit as a vector of unknowns $X$ and equations $F(X) = 0$ that
+hold exactly when it closes. For an orbit that crosses the x-z plane at a right
+angle, as halos, Lyapunov orbits, butterflies and distant retrograde orbits do,
+the mirror symmetry of the CR3BP does half the work: if the orbit makes a second
+right-angle crossing, its second half mirrors its first and it closes. So
+
+$$
+X = (x_0,\ z_0,\ v_{y0},\ T), \qquad
+F(X) = \bigl(y,\ v_x,\ v_z\bigr)\ \text{at}\ t = T/2 .
+$$
+
+Three equations, four unknowns. The solutions are not a point but a curve, and
+that curve is the family. Fixing one unknown picks one member, which is what a
+differential corrector does.
+
+`SymmetricShooting` writes these equations, and `PeriodicShooting` writes the
+general ones for an orbit with no symmetry: states at several points around the
+orbit, each arc required to end where the next begins. Every derivative in
+either comes from the propagator's state transition matrix.
+
+### Two ways to take a step
+
+**Natural parameter.** Step one unknown, hold it, solve for the rest. It fails
+at a *fold*, where the family turns back in that unknown: past the fold there is
+nothing to find.
+
+**Pseudo-arclength.** Step along the curve itself. With the unit tangent $t_k$
+at the last member $X_k$ (the direction the Jacobian $DF$ sends to zero),
+predict and then correct:
+
+$$
+\hat X = X_k + \Delta s\, t_k, \qquad
+F(X) = 0, \quad t_k \cdot (X - \hat X) = 0 .
+$$
+
+The extra equation keeps the correction at right angles to the step. A fold is
+an ordinary point of the curve, so nothing special happens there.
+
+This is not a detail for the halos. Along the southern L2 family the Jacobi
+constant falls to a minimum of 3.01518 and rises again, and the starting depth
+below the Moon's orbital plane reaches 78,900 km and comes back. Stepping in
+either stalls. Stepping in $x_0$ or the period happens to work for this family,
+but a general tool cannot count on that.
+
+```python
+import numpy as np
+
+from orbitect.orbits.family import continue_family
+from orbitect.orbits.shooting import SymmetricShooting
+
+start = [halo.x0[0], 0.0, halo.x0[2], 0.0, halo.x0[4], 0.0]
+family = continue_family(
+    SymmetricShooting(model),
+    start,
+    halo.period,
+    name="halo",
+    toward=("period", 1),  # set off toward longer periods
+    max_members=6,
+)
+for row in family.rows():
+    indices = ", ".join(f"{nu:+.3f}" for nu in row["stability_indices"])
+    print(f"{row['period_days']:6.3f} days  C = {row['jacobi']:.5f}  indices {indices}")
+
+exact = family.at(period_days=7.0)[0]  # the member with a period of exactly 7 days
+print(exact.x0, np.round(family.closest_approach_km(), 0))
+```
+
+A `Family` holds its members and gets any orbit in between: `member(s)` by
+distance along the family, `at(period_days=...)`, `at(jacobi=...)` or
+`at(x=...)` by value. A family can pass through a value twice, so `at` returns a
+list. `closest_approach_km()` gives each member's nearest pass of the Moon, to
+compare with the surface or a keepout radius.
+
+### The southern L2 halo family, from one orbit
+
+Started from a single orbit near L2 (period 15.14 days) and walked toward the
+Moon, the family comes out in 54 members and 16 seconds:
+
+| Along the family | Period | Nearest pass of the Moon's center | What happens |
+| --- | --- | --- | --- |
+| Start, just off the Lyapunov orbits | 15.14 days | 51,650 km | Violently unstable: the larger index is 606 |
+| Jacobi constant at its minimum, 3.015178 | 10.56 days | 17,600 km | The fold. The larger index reaches +1 exactly here |
+| A short stable stretch | 10.56 to 9.61 days | | Both indices inside the band |
+| First period doubling | 9.61 days | 13,600 km | The smaller index crosses -1 |
+| Most unstable member | 8.1 days | | Index -1.69 |
+| The Gateway orbit (9:2) | 6.56 days | 2,900 km | Index -1.26 |
+| Second period doubling | 6.09 days | 1,858 km | The index returns through -1; stable beyond |
+| Perilune at the lunar surface | 6.03 days | 1,737 km | The family goes on, underground |
+
+The near-rectilinear halo orbits are the stretch between the two period
+doublings and a little beyond. The stable members past the second doubling are
+almost all underground: only 120 km of perilune radius separates that doubling
+from the surface.
+
+Every one of the 34 members of JPL's catalog sample that stays above the lunar
+surface lies on the continued family: asked for the orbit with the same $x_0$,
+the family returns JPL's $z_0$, $v_{y0}$ and period to 7e-12 and its Jacobi
+constant to 4e-12.
+
+### Pitfalls
+
+- **Jumping branches.** Too large a step near a branch point can land on the
+  other family. The walk halves its step when two consecutive tangents differ
+  by more than `max_turn_deg`, or when the corrector ends far from its
+  prediction.
+- **Equations that repeat each other.** For an orbit with no symmetry, closure
+  is six equations per arc, but an arc cannot end with the wrong Jacobi
+  constant, so one of them is implied by the rest. A square Newton solve is
+  singular at every orbit. `correct` takes least-squares steps instead, which
+  do not mind.
+- **Where to start counting.** Sliding every point forward along an orbit gives
+  the same orbit. The general equations append one row that forbids that slide,
+  so a step never contains it.
+- **Close passes set a floor.** A half orbit that skims the Moon multiplies a
+  rounding error in its start enormously: by ten million for the last catalog
+  member, which passes 29 km from the Moon's center. The equations then cannot
+  be met to 1e-11, whatever the corrector does, and the walk stops about 80 km
+  from the center. With `tol=1e-9` it reaches the catalog's last member.
+  Splitting the half orbit into arcs of equal duration does **not** lower this
+  floor: all of the sensitivity is in the last arc's dive to perilune. Arcs help
+  where errors build up along a whole orbit, not where one pass dominates.
+- **Scaling.** Distance along the family mixes positions, velocities and time.
+  In the CR3BP's units they are all of order one, so no weights are applied.
+
+Reference: Keller, "Numerical solution of bifurcation and nonlinear eigenvalue
+problems", in *Applications of Bifurcation Theory* (1977), for pseudo-arclength
+continuation. Doedel and others, "Elemental periodic orbits associated with the
+libration points in the circular restricted 3-body problem", International
+Journal of Bifurcation and Chaos 17 (2007), applies it to these families.
+
 ## For the front end
 
 Everything on this page is a plain call that returns plain data.
@@ -151,8 +285,16 @@ Everything on this page is a plain call that returns plain data.
 | Call | Returns | Time |
 | --- | --- | --- |
 | `floquet(model, x0, period)` | A `Floquet`: `modes`, `stable`, `growth`, `efold_days`, `tenfold_days`, and `summary()`, a dictionary whose keys end in their unit | About 0.2 s an orbit |
+| `continue_family(equations, x0, period, ...)` | A `Family`: `x0`, `period`, `jacobi`, `indices`, `stable`, `arclength`, and `rows()`, one dictionary per member | About 0.3 s a member |
+| `family.member(s)`, `family.at(period_days=...)` | A `PeriodicOrbit`, or a list of them | About 0.5 s |
+| `family.closest_approach_km()` | Nearest pass of the Moon for each member, in km | About 0.05 s a member |
 | `sample_family(family, ...)` | Shipped members of one of the 42 Earth-Moon families, with no download | Instant |
 | `list_families()` | The families that `sample_family` accepts | Instant |
+
+A family is a ribbon of orbits: draw each member from its state and period
+(propagate one period), color it by `stable` or by its stability index, and use
+`arclength` as the slider that moves along the family. `family.member(s)` gives
+the orbit at any slider position.
 
 Each mode's `kind` is one of `center`, `saddle`, `flip_saddle` or `spiral`, and
 its `label` is the plain-language version. `Floquet.summary()` is ready to send
