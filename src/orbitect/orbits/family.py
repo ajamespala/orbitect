@@ -223,7 +223,14 @@ class Family:
         x0, period = self.equations.orbit(self._solve(s))
         return self._orbit(x0, period, f"{self.name}_s{s:.6f}")
 
-    def locate(self, quantity: Quantity, value: float, *, xtol: float = 1e-12) -> list[float]:
+    def locate(
+        self,
+        quantity: Quantity,
+        value: float,
+        *,
+        xtol: float = 1e-12,
+        known: ArrayLike | None = None,
+    ) -> list[float]:
         """Find where a quantity takes a value along the family.
 
         Parameters
@@ -235,6 +242,9 @@ class Family:
             The value to find.
         xtol : float
             Tolerance on the distance along the family.
+        known : array_like, optional
+            The quantity at each member, shape (n,), if it is already at hand.
+            It saves evaluating a costly quantity on every member again.
 
         Returns
         -------
@@ -244,12 +254,17 @@ class Family:
             the quantity is on opposite sides of the value at two neighboring
             members.
         """
-        offsets = np.array(
-            [
-                quantity(x0, float(period)) - value
-                for x0, period in zip(self.x0, self.period, strict=True)
-            ]
-        )
+        if known is not None:
+            offsets = np.asarray(known, dtype=np.float64) - value
+            if offsets.shape != (len(self),):
+                raise ValueError(f"known must have shape ({len(self)},), got {offsets.shape}")
+        else:
+            offsets = np.array(
+                [
+                    quantity(x0, float(period)) - value
+                    for x0, period in zip(self.x0, self.period, strict=True)
+                ]
+            )
         lengths = self.curve.arclength
 
         def offset(s: float) -> float:

@@ -52,6 +52,7 @@ conditions for a local optimum, with the price of every limit. Details are in
 - `orbitect.orbits.jpl`: download any orbit family from JPL's catalog and pick a member by period, Jacobi constant or stability. A few members of every Earth-Moon family ship with the package and need no connection.
 - `orbitect.orbits.correct`: differential corrector that turns an approximate state into a periodic orbit.
 - `orbitect.orbits.shooting`, `orbitect.orbits.continuation` and `orbitect.orbits.family`: periodic orbits as roots of shooting equations with one or several arcs, pseudo-arclength and natural-parameter continuation, and families that can be searched by period, Jacobi constant or position and measured against a keepout radius.
+- `orbitect.orbits.bifurcation`: where a family folds, where another family crosses it and where one of twice the period branches off, located along any family, with the new family continued from that point.
 - `orbitect.orbits.stability`: Floquet multipliers and signed stability indices of a periodic orbit, with the directions along which a small deviation grows and decays.
 - `orbitect.models.two_body`: two-body and J2 models for Earth orbits, on the same model interface.
 - `orbitect.models.thrust`: thrust added to any model, as an acceleration, as a force on a vehicle that carries its mass, as an electric engine at constant power or as burns that act in an instant, and open-loop flight of a control history.

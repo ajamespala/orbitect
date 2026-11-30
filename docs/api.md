@@ -152,6 +152,12 @@
 .. automodule:: orbitect.orbits.family
 ```
 
+## Bifurcations
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.bifurcation
+```
+
 ## Propagation checks
 
 ```{eval-rst}
