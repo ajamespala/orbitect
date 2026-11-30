@@ -36,13 +36,13 @@ src/orbitect/
   orbits/      catalog, correct, continuation, manifolds, poincare
   optimize/    problem, transcriptions, nlp, global, learn
   verify/      propagation, feasibility, pontryagin, benchmarks
-  apps/        trade, two_mode, disposal, coverage, web front end
+  apps/        trade, two_mode, disposal, coverage, discover, web front end
 tests/  docs/  examples/  benchmarks/
 ```
 
 ## Phase specs
 
-Each phase lists what it builds and the gates that close it. Hours are estimates for focused work; roughly 550 in total.
+Each phase lists what it builds and the gates that close it. Hours are estimates for focused work; roughly 630 in total.
 
 ### Phase 0 · Foundations (~6 h, done)
 
@@ -134,6 +134,8 @@ The geometry of three-body space that cheap trajectories ride.
 
 - Zero-velocity surfaces and Hill regions in 3D.
 
+- A searchable atlas: every family member stored with its period, energy, stability and closest passes of the Earth and the Moon, so a later phase can ask for orbits by what they do.
+
 - [ ] Southern L2 halo family continued into the NRHOs, matching JPL members along the way
 
 - [ ] The point where the butterfly family branches off the halo family located
@@ -208,7 +210,39 @@ Find better answers than local solvers do, and test new ideas fairly.
 
 - [ ] Neural warm starts cut solve time across a family of problems, measured on the benchmark
 
-### Phase 8 · Navigation and space domain awareness (~70 h)
+### Phase 8 · Mission-driven orbit discovery (~80 h)
+
+Describe what a mission needs and get orbits and trajectories that fit it, including ones no catalog lists. It stands on Phases 4 to 7 and is not started before them.
+
+- Mission spec: a mission stated as needs, not as a start and a destination. Which bodies, regions or orbits to pass, how close and how slowly, how often the pattern repeats, what each visiting vehicle can spend, the limits to respect and what to minimize. Every entry is a named setting with a default.
+
+- Plain-language front door: a language model may draft the spec from a description. The draft is shown back for approval before any search runs. The model is optional and swappable, and it only writes the spec; the dynamics, the search and every check belong to the engine.
+
+- Candidates, cheapest source first. Members of the family atlas and JPL's catalog that already meet the need. Periodic orbits found fresh by grid search and correction, including resonant, asymmetric and many-revolution ones, and the families that branch from them. Chains built from pieces (arcs of periodic orbits, manifold arcs, lunar flybys) joined by graph search and then smoothed by the optimizer.
+
+- Wider search: global and quality-diversity search, which returns a spread of different good answers instead of one, and a generative model trained on verified solutions that proposes seeds where the grids did not reach.
+
+- One pipeline for every candidate, whatever proposed it: corrected until it closes, optimized, carried into the four-body and ephemeris models, priced for upkeep, and put through the feasibility and Pontryagin reports. A candidate that fails a step is dropped and the reason is kept.
+
+- A trade for the whole mission, not for one transfer. For a repeating transport orbit that means the delta-v each visiting vehicle spends to join and to leave, the timing and relative speed of each meeting, the cycle time and the yearly upkeep, set beside direct transfers of the same cargo over the same number of trips.
+
+- Novelty check: each candidate is compared with the atlas and the catalog by energy, period, stability and shape. The report names the known family it belongs to, or says that none of the sources checked lists it. It never claims more than that.
+
+- In the viewer: describe the mission, review the spec, and browse a ranked gallery of candidates in the rotating and inertial frames, with every meeting marked, the trade table and a pass or fail on each check.
+
+- [ ] With the catalog hidden, the search recovers known orbits from a description alone: a near-rectilinear halo orbit from a lunar-station description and a published Earth-Moon cycler from a transport description
+
+- [ ] Earth-Moon cycler: a repeating orbit that passes low over the Earth and close to the Moon or a lunar orbit family, held in the ephemeris model for at least ten cycles, with joining and leaving delta-v, meeting windows and yearly upkeep reported
+
+- [ ] The cycler set beside direct transfers as propellant over ten trips, counting the mass that stays on the cycler, with a plain statement of whether it wins and for what payload
+
+- [ ] One candidate that neither the catalog nor the atlas lists, periodic to the corrector's tolerance, with its stability reported
+
+- [ ] One mission answered both ways, with a fast, high-energy orbit and a slow, low-energy one, each with and without the vehicles' mass
+
+- [ ] A mission typed into the viewer returns ranked, verified candidates
+
+### Phase 9 · Navigation and space domain awareness (~70 h)
 
 Know where things are, and how well.
 
@@ -223,7 +257,7 @@ Know where things are, and how well.
 
 - [ ] A filter converges on a simulated NRHO tracking pass
 
-### Phase 9 · Product and v1.0 (~60 h)
+### Phase 10 · Product and v1.0 (~60 h)
 
 Make it usable by people who will never read the code.
 
@@ -231,7 +265,7 @@ Make it usable by people who will never read the code.
 
 - A hosted solver, so the public viewer runs live solves with any settings instead of showing precomputed answers.
 
-- Papers and talks drawn from Phases 3, 4 and 7.
+- Papers and talks drawn from Phases 3, 4, 7 and 8.
 
 - [ ] v1.0 published on PyPI
 
@@ -251,6 +285,7 @@ Finding the least-thrust trajectories the dynamics allow runs through every phas
 | 5 | The Sun. Low-energy routes of the weak-stability kind exist only with a fourth body, and a low-energy answer found in the CR3BP has to survive in the real system. |
 | 6 | The trade tools: delta-v against flight time and kind of engine, for any start and destination. |
 | 7 | Global search for the best of all local optima; methods with step limits (sequential convex programming, differential dynamic programming) for very sensitive flights; and robustness, because a trajectory that relies on sensitivity needs navigation to match. |
+| 8 | The orbit itself becomes an unknown. Instead of the cheapest route between two given orbits, the search looks for a repeating or connecting orbit that carries the mission on the dynamics alone, so propellant goes only to the small visiting vehicles and the orbit's upkeep. |
 
 ## Open problems
 
@@ -309,7 +344,12 @@ Each topic lands in the first phase that has the tools it depends on. Manifolds,
 | Differential dynamic programming            | Second-order sweeps along the trajectory                                                        | 7     | Long, many-revolution low-thrust problems                                       |
 | Sequential convex programming               | Repeated convex subproblems inside trust regions                                                | 7     | Fast and reliable; a path to onboard guidance                                   |
 | Robust and stochastic optimization          | Designing for navigation errors and missed thrust                                               | 7     | Electric-propulsion missions lose thrust in flight                              |
-| High-order state transition tensors         | Taylor expansions of the flow beyond the STM                                                    | 7, 8  | Nonlinear uncertainty propagation                                               |
+| High-order state transition tensors         | Taylor expansions of the flow beyond the STM                                                    | 7, 9  | Nonlinear uncertainty propagation                                               |
 | Lagrangian coherent structures              | Ridges of maximum stretching (FTLE fields)                                                      | 7     | Transport barriers where manifolds blur in full ephemeris                       |
 | Scientific machine learning                 | Neural warm starts, surrogates, RL guidance, neural ODEs                                        | 7     | Speed, plus a research angle                                                    |
 | Koopman operator methods                    | Linear representations of nonlinear flows                                                       | 7+    | A research frontier for prediction and control                                  |
+| Cycler orbits                               | Repeating orbits that pass two bodies again and again                                           | 4, 8  | A standing transport between Earth and Moon that small vehicles join and leave  |
+| Periodic orbit search                       | Grids of starting states, each corrected until it closes, without assuming symmetry             | 8     | How orbits are found fresh instead of looked up                                 |
+| Motion primitives and graph search          | Short reusable arcs of orbits and manifolds, chained into a route                               | 8     | Builds a trajectory from pieces no single family contains                       |
+| Quality-diversity search                    | Search that keeps the best answer of each kind, not one overall winner                          | 8     | A gallery of different options to trade, instead of one optimum                 |
+| Generative trajectory models                | Diffusion and similar models trained on solved trajectories                                     | 7, 8  | Seeds in places grids and catalogs do not reach, always re-verified             |
