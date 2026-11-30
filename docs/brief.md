@@ -16,6 +16,8 @@ An open-source, user-friendly toolkit for designing, optimizing and verifying sp
 
 - **Usable by non-specialists.** Pick where you start and where you want to go; get delta-v in m/s, propellant in kg and time in days. Sensible defaults everywhere, plain-language labels, advanced settings hidden until wanted.
 - **Clean, visual interface.** An uncluttered interactive 3D Earth-Moon view with a simple results panel. The front end grows alongside the engine from Phase 2, not left to the end.
+- **Use the dynamics before the engine.** Three-body motion is unstable and sensitive: near a libration-point orbit a small push at the right moment grows on its own. The cheapest trajectories ride that and pay in flight time and navigation precision instead of propellant. So every design question is asked for the least thrust the dynamics allow, and answered as a trade between delta-v, flight time and kind of engine. A direct, high-thrust answer is never presented as the minimum without the low-energy baseline beside it.
+- **Show what each rule costs.** A constraint such as a keepout zone can shut the cheap routes entirely. Results are run and shown with and without it, so its price is visible.
 - **Answers you can trust.** Every result says whether it passed its checks (feasibility, propagation, optimality) in plain words, with the details one click away.
 - **Own engine, GMAT as a cross-check.** Propagation and models are built here; NASA's GMAT is an optional flight-proven engine and side-by-side comparison, so differences point to bugs.
 - **The gap to fill.** STK/Astrogator is powerful but expensive; GMAT is free and flight-proven but hard to use and has no optimality checks.

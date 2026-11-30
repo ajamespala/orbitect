@@ -365,7 +365,7 @@ def _solve_once(
                 # The pass failed or came back dearer: it left the answer it was
                 # refining. Keep that answer and stop. If its mesh still needed
                 # refining for accuracy, say so.
-                rough = errors.max() > 100.0 * mesh_tol or violations.max() > 1.0
+                rough = errors.max() > mesh_tol or violations.max() > 1.0
                 return replace(held, success=False, status=STOPPED) if rough else held
             gained = held.cost - solution.cost >= _BURN_TIMING_GAIN * abs(held.cost)
             idle = 0 if gained else idle + 1

@@ -4,13 +4,15 @@ Architecture, phases, gates and the topic map. Decisions and status live in the 
 
 ## Principles
 
-Every module follows five rules:
+Every module follows seven rules:
 
 - **One model, many solvers.** Dynamics are written once and shared by the propagator, every solver and every check, so a solver comparison is never secretly a model comparison.
 - **Verify before you trust.** Every solution ships with a feasibility report and, for optimal control, an automatic Pontryagin report. Adjoint equations come from the code, never derived by hand.
 - **Mass-agnostic first, mass-aware on demand.** Acceleration and delta-v for early trades; thrust, Isp and mass flow when the vehicle matters.
 - **Cislunar first, not cislunar only.** Two-body, J2 and Lambert sit beside the CR3BP, so LEO and GEO work uses the same tools.
 - **Benchmarks are the backlog.** A solver or feature earns its place by scoring on a shared problem set with published numbers.
+- **Dynamics before the engine.** Three-body motion is unstable and sensitive, and the cheapest trajectories ride that. Each tool looks for the least thrust the dynamics allow and reports the trade between delta-v, flight time and kind of engine, with the low-energy baseline beside any direct answer.
+- **Show what each rule costs.** Results are run with and without constraints such as a keepout zone, so the price of the rule is visible.
 
 ## Architecture
 
@@ -228,6 +230,19 @@ Make it usable by people who will never read the code.
 - [ ] Paper draft: MOONSET re-solved and verified with open tools
 
 - [ ] At least one peer-reviewed paper submitted
+
+## The low-energy thread
+
+Finding the least-thrust trajectories the dynamics allow runs through every phase. What each one adds:
+
+| Phase | What it adds |
+| --- | --- |
+| 2 (done) | The burn scan: flies small burns through the propagator and finds routes of a different kind, such as a 0.5 m/s disposal that takes 94 days. It gives the baseline every optimized answer is compared with. |
+| 3 (done) | The price of every constraint, which says what a keepout zone or a time limit costs; and instant burns, the floor for a direct exit. Refining the long, sensitive flights the scan finds is not solved here; see the open problem below. |
+| 4 | Invariant manifolds of the departure orbit: the directions along which a small push grows, computed instead of scanned. Multiple shooting by revolution, which is the leading candidate for refining long flights. Heteroclinic connections: transfers that cost nothing. |
+| 5 | The Sun. Low-energy routes of the weak-stability kind exist only with a fourth body, and a low-energy answer found in the CR3BP has to survive in the real system. |
+| 6 | The trade tools: delta-v against flight time and kind of engine, for any start and destination. |
+| 7 | Global search for the best of all local optima; methods with step limits (sequential convex programming, differential dynamic programming) for very sensitive flights; and robustness, because a trajectory that relies on sensitivity needs navigation to match. |
 
 ## Open problems
 

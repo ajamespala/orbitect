@@ -29,6 +29,8 @@ James Pala (GitHub: ajamespala). MS Astronautical Engineering, CS undergrad, the
 - Jacobians and adjoints come from code (analytic or autodiff) and are tested against finite differences. Never hand-derive and paste them.
 - Nondimensional units internally, using JPL's Earth-Moon values so catalog orbits load directly: mu = 1.215058560962404e-2, LU = 389703.264829278 km, TU = 382981.289129055 s. Use km, s and kg at the API edge. Every state names its frame (rotating or inertial).
 - Validate against known answers: JPL's Three-Body Periodic Orbits catalog, analytic limits, thesis numbers.
+- Use the dynamics before the engine. Three-body motion is unstable and sensitive, and the cheapest trajectories ride that. Look for the least thrust the dynamics allow, report the trade between delta-v, flight time and kind of engine, and never present a direct answer as the minimum without the low-energy baseline beside it.
+- Run and show results with and without constraints such as the keepout sphere, so the price of the rule is visible.
 - Stack: Python 3.12+ (NumPy 2.5 requires it), NumPy and SciPy; CasADi with IPOPT from Phase 2; JAX later. No proprietary dependencies. GMAT is allowed only as an optional engine and cross-check.
 - Code style: ruff for format and lint, type hints on public functions, docstrings that state units.
 - User-facing design: easy on top, serious underneath. Design the interface for someone who is not an astrodynamicist: sensible defaults, plain-language labels, results in delta-v (m/s), days and kg, a plain pass or fail on every check, and a clean, uncluttered visual front end that grows from Phase 2 on.
