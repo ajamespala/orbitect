@@ -18,38 +18,12 @@ from orbitect.orbits.shooting import PeriodicShooting, SymmetricShooting
 from orbitect.propagate import propagate
 from orbitect.verify import propagation as vp
 
+from orbits_support import hits_the_moon, on_plane
+
 CR = CR3BP(EARTH_MOON.mu)
 MOON_CENTER = np.array([EARTH_MOON.x_secondary, 0.0, 0.0])
 MOON_RADIUS = MOON.radius_km / EARTH_MOON.LU_km
 JPL = sample_family("halo", libration_point=2, branch="S")
-
-
-def on_plane(x0: np.ndarray) -> np.ndarray:
-    return np.array([x0[0], 0.0, x0[2], 0.0, x0[4], 0.0])
-
-
-def hits_the_moon(x0: np.ndarray, period: float) -> bool:
-    return closest_approach(CR, x0, period, MOON_CENTER) < MOON_RADIUS
-
-
-@pytest.fixture(scope="module")
-def halos() -> Family:
-    """The southern L2 halo family, from one orbit near L2 to the lunar surface.
-
-    The start is the catalog member nearest the planar end of the family, where
-    the halos leave the Lyapunov orbits: 15.14 days, starting 40 km below the
-    Moon's orbital plane. Every other member is found by continuation.
-    """
-    start = int(np.argmax(JPL.x0[:, 0]))
-    return continue_family(
-        SymmetricShooting(CR),
-        on_plane(JPL.x0[start]),
-        JPL.period[start],
-        name="halo",
-        toward=("x", -1),
-        step=0.02,
-        stop=hits_the_moon,
-    )
 
 
 # --- Gate 1 ------------------------------------------------------------------------

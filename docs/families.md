@@ -278,6 +278,101 @@ continuation. Doedel and others, "Elemental periodic orbits associated with the
 libration points in the circular restricted 3-body problem", International
 Journal of Bifurcation and Chaos 17 (2007), applies it to these families.
 
+## Where families branch
+
+### Three ways off the unit circle
+
+Along a family the stability indices change continuously. A pair of multipliers
+on the unit circle can only leave it through $+1$, through $-1$, or by colliding
+with the other pair. In terms of the index:
+
+| Along the family | Name | What appears |
+| --- | --- | --- |
+| An index passes $+1$ where the Jacobi constant has an extremum | Fold | Nothing new. The family turns around in energy |
+| An index passes $+1$ elsewhere | Branch point | A second family with the same period crosses this one |
+| An index passes $-1$ | Period doubling | A family with twice the period branches off |
+| The two indices meet and turn complex | Krein collision | No periodic family; motion on tori |
+
+Period doubling is the least obvious and the one that matters most near the
+Moon. An index of $-1$ means there is a deviation $v$ that one revolution turns
+into its opposite, $M v = -v$. Two revolutions bring it back. So close to the
+orbit there are trajectories that close after two turns and not after one: a
+new family, born with exactly twice the period.
+
+`find_bifurcations` locates each of these by solving for the family member whose
+index equals $\pm 1$, and `branch_family` steps off along the new direction and
+continues the family it finds.
+
+```python
+from orbitect.orbits.bifurcation import branch_family, find_bifurcations
+
+# From the reference halo toward the Moon, far enough to pass a period doubling.
+toward_moon = continue_family(
+    SymmetricShooting(model), start, halo.period, name="halo", toward=("x", -1), max_members=10
+)
+for found in find_bifurcations(toward_moon):
+    print(found)
+
+doubling = find_bifurcations(toward_moon)[0]
+butterflies = branch_family(toward_moon, doubling, name="butterfly", max_members=4)
+print(butterflies.period_days)
+```
+
+```text
+period doubling at a period of 6.0919 days, Jacobi constant 3.058022: a family with twice the period branches off
+[12.18405418 12.18637097 12.19407771 12.21157797]
+```
+
+### From L2 to the butterflies
+
+Three families, each found from the one before with nothing but the engine:
+
+| Step | Where | Period | Jacobi constant |
+| --- | --- | --- | --- |
+| Halos leave the planar Lyapunov family (branch point) | $x_0 = 1.180899$, in the plane | 15.1399 days | 3.152119 |
+| Halo family's Jacobi constant turns around (fold) | $x_0 = 1.082868$ | 10.5593 days | 3.015178 |
+| First period doubling of the halos | $x_0 = 1.068770$ | 9.6148 days | 3.017144 |
+| **Butterflies leave the halos (second period doubling)** | $x_0 = 1.011829$, $z_0 = -0.173914$, $v_{y0} = -0.079931$ | **6.0919 days** | **3.058022** |
+
+The last row is where the butterfly family begins: a near-rectilinear halo orbit
+that passes 1,858 km from the Moon's center, 120 km above the surface. JPL's
+shortest-period butterfly has a period of 12.183837 days, twice 6.0919185, and a
+Jacobi constant of 3.05802218 against 3.05802218 here: they agree to 2.5 parts in
+a hundred million and to 6e-9. Continued from that point, the new family passes
+through every JPL butterfly in the stretch followed (to 2e-11) and through the
+shipped butterfly orbit.
+
+The butterflies are not born stable. At the branch point the halo traversed
+twice has an index of exactly $+1$, and the butterflies leave with theirs just
+above it. It climbs past 12 before the family reaches a small stable window near
+16.5 days, which is where the shipped butterfly sits.
+
+### Pitfalls
+
+- **Resolution.** A bifurcation is found where an index is on opposite sides of
+  $\pm 1$ at two neighboring members. Two crossings between the same neighbors
+  cancel and are missed, as is an index that touches the line without crossing.
+  A smaller `max_step` finds them.
+- **Both sides of a period doubling are the same orbits.** A doubled orbit
+  crosses the plane at a right angle twice, once on each side of the parent's
+  crossing. Stepping off either way gives the same family, seen from its other
+  crossing. JPL's butterfly listing itself runs a short way past the branch
+  point for this reason.
+- **A direction that breaks the mirror.** At the halos' first period doubling
+  the new direction has only $y$, $v_x$ and $v_z$: at the halo's starting
+  crossing it is antisymmetric. The doubled orbits then make their right-angle
+  crossings at the halo's *other* crossing, and `branch_family` starts there. At
+  a branch point with such a direction the new family has no mirror symmetry,
+  and the general equations take over.
+- **The size of the first step.** Too small and the corrector slides back onto
+  the parent family, which is also a solution of the doubled equations. Too
+  large and it finds nothing. `branch_family` checks that the first member
+  really left along the new direction and says so if it did not.
+
+Reference: Zimovan-Spreen, Howell and Davis, "Near rectilinear halo orbits and
+nearby higher-period dynamical structures: orbital stability and resonance
+properties", Celestial Mechanics and Dynamical Astronomy 132 (2020).
+
 ## For the front end
 
 Everything on this page is a plain call that returns plain data.
@@ -288,6 +383,8 @@ Everything on this page is a plain call that returns plain data.
 | `continue_family(equations, x0, period, ...)` | A `Family`: `x0`, `period`, `jacobi`, `indices`, `stable`, `arclength`, and `rows()`, one dictionary per member | About 0.3 s a member |
 | `family.member(s)`, `family.at(period_days=...)` | A `PeriodicOrbit`, or a list of them | About 0.5 s |
 | `family.closest_approach_km()` | Nearest pass of the Moon for each member, in km | About 0.05 s a member |
+| `find_bifurcations(family)` | A list of `Bifurcation`: `kind`, `label`, `orbit`, `arclength`, and `summary()` | About 2 s each |
+| `branch_family(family, bifurcation)` | The `Family` that branches off there | As `continue_family` |
 | `sample_family(family, ...)` | Shipped members of one of the 42 Earth-Moon families, with no download | Instant |
 | `list_families()` | The families that `sample_family` accepts | Instant |
 

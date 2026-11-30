@@ -90,7 +90,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-local-folder = ["stub_solver", "tolerances", "toy_models"]
+known-local-folder = ["orbits_support", "stub_solver", "tolerances", "toy_models"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"

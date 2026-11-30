@@ -141,7 +141,7 @@ The geometry of three-body space that cheap trajectories ride.
 
 - [x] Southern L2 halo family continued into the NRHOs, matching JPL members along the way
 
-- [ ] The point where the butterfly family branches off the halo family located
+- [x] The point where the butterfly family branches off the halo family located
 
 - [ ] A zero-Δv L1-to-L2 Lyapunov connection found on a Poincaré section
 
