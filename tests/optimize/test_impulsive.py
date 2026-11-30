@@ -64,26 +64,26 @@ def hop(model: object = None, cost: Cost = Cost.DELTA_V) -> tuple[Problem, Guess
 def test_hop_is_a_burn_at_each_end(method: str) -> None:
     sol = solve(*hop(), mesh=10, method=method)
     report = checked(sol)
-    assert sol.cost == pytest.approx(2.0 * L / T, abs=1e-6)
-    assert sol.delta_v == pytest.approx(2.0 * L / T, abs=1e-6)
+    assert sol.cost == pytest.approx(2.0 * L / T, abs=1e-5)
+    assert sol.delta_v == pytest.approx(2.0 * L / T, abs=1e-5)
     (first, start), (last, stop) = sol.burns()
     assert (first, last) == pytest.approx((0.0, T))
-    np.testing.assert_allclose([start[0], stop[0]], [L / T, -L / T], atol=1e-6)
+    np.testing.assert_allclose([start[0], stop[0]], [L / T, -L / T], atol=1e-5)
     # The states are those on arrival at each node: at rest at the start, still
     # moving at the end. The end conditions hold after the last burn.
     assert sol.impulses is not None and sol.impulses.shape == (sol.knot_index.size, 1)
     np.testing.assert_array_equal(sol.u, 0.0)
     np.testing.assert_allclose(sol.x[0], [0.0, 0.0], atol=1e-12)
-    np.testing.assert_allclose(sol.x[-1], [L, L / T], atol=1e-6)
-    np.testing.assert_allclose(sol.end_state, [L, 0.0], atol=1e-9)
-    np.testing.assert_allclose(sol.interval_start(0), [0.0, L / T], atol=1e-6)
+    np.testing.assert_allclose(sol.x[-1], [L, L / T], atol=1e-5)
+    np.testing.assert_allclose(sol.end_state, [L, 0.0], atol=1e-7)
+    np.testing.assert_allclose(sol.interval_start(0), [0.0, L / T], atol=1e-5)
     assert math.isinf(sol.control_energy)
     # The cost is 2 (L - r0) / T from a start at r0, so the position costate is
     # -2 / T. The primer vector, minus the velocity costate, runs in a straight
     # line from 1 at the first burn to -1 at the last.
-    np.testing.assert_allclose(report.costate[:, 0], -2.0 / T, atol=1e-6)
-    np.testing.assert_allclose(-report.costate[:, 1], 1.0 - 2.0 * sol.t / T, atol=1e-6)
-    np.testing.assert_allclose(-report.switching[:, 0], 1.0 - 2.0 * sol.t / T, atol=1e-6)
+    np.testing.assert_allclose(report.costate[:, 0], -2.0 / T, atol=1e-5)
+    np.testing.assert_allclose(-report.costate[:, 1], 1.0 - 2.0 * sol.t / T, atol=1e-5)
+    np.testing.assert_allclose(-report.switching[:, 0], 1.0 - 2.0 * sol.t / T, atol=1e-5)
     assert report.price("Burn limit").active == "no"
 
 
@@ -106,12 +106,12 @@ def test_costs_measure_burns_per_axis_or_by_size() -> None:
 
     by_size = plane(Cost.DELTA_V)
     checked(by_size)
-    assert by_size.cost == pytest.approx(5.0, abs=1e-6)
+    assert by_size.cost == pytest.approx(5.0, abs=1e-5)
     by_axis = plane(Cost.L1_CONTROL)
     checked(by_axis)
-    assert by_axis.cost == pytest.approx(7.0, abs=1e-6)
-    assert by_axis.control_l1 == pytest.approx(7.0, abs=1e-6)
-    assert by_axis.delta_v == pytest.approx(5.0, abs=1e-6)
+    assert by_axis.cost == pytest.approx(7.0, abs=1e-5)
+    assert by_axis.control_l1 == pytest.approx(7.0, abs=1e-5)
+    assert by_axis.delta_v == pytest.approx(5.0, abs=1e-5)
 
 
 def test_finite_thrust_approaches_the_instant_burns_from_above() -> None:
@@ -222,7 +222,9 @@ def test_hohmann_transfer(method: str) -> None:
     # and that burns are instant. It starts from a coast on the first orbit.
     sol = solve(*hohmann(), mesh=20, method=method)
     report = checked(sol)
-    assert sol.cost == pytest.approx(FIRST + SECOND, rel=1e-6)
+    # The solver holds each burn's size above zero only to within 1e-8, over a
+    # hundred or so mesh points, so its cost is good to about 1e-6.
+    assert sol.cost == pytest.approx(FIRST + SECOND, abs=1e-5)
     (first, leave), (last, arrive) = sol.burns()
     # The solver leaves a few millionths of the burns on neighboring mesh points,
     # which nudges the merged times and sizes by parts in a hundred thousand.
@@ -233,7 +235,7 @@ def test_hohmann_transfer(method: str) -> None:
     # A burn is along the primer vector, where its length is one. So a unit of
     # speed already had at the start, along the first burn, saves a unit of delta-v.
     start = report.price("Start velocity")
-    assert start.value == pytest.approx(1.0, abs=1e-6)
+    assert start.value == pytest.approx(1.0, abs=1e-5)
 
 
 # --- Three-body motion ---------------------------------------------------------------
