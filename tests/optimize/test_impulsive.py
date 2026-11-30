@@ -190,52 +190,100 @@ SECOND = math.sqrt(1.0 / R) * (1.0 - math.sqrt(2.0 / (1.0 + R)))
 HALF_ORBIT = math.pi * (0.5 * (1.0 + R)) ** 1.5
 
 
-def hohmann() -> tuple[Problem, Guess]:
-    circular = [
-        Constraint("Radius", lambda x: x[0] ** 2 + x[1] ** 2 + x[2] ** 2, lower=R**2, upper=R**2),
-        Constraint(
-            "Radial speed", lambda x: x[0] * x[3] + x[1] * x[4] + x[2] * x[5], lower=0.0, upper=0.0
-        ),
-        Constraint("Speed", lambda x: x[3] ** 2 + x[4] ** 2 + x[5] ** 2, lower=1 / R, upper=1 / R),
-    ]
+def hohmann(free_time: bool) -> tuple[Problem, Guess]:
+    """Pose the transfer from the inner circular orbit to the outer one, two ways.
+
+    With the time free, the target is one point of the outer orbit: the one
+    opposite the start, with the orbit's velocity there. Aiming at the orbit as
+    a whole would not do, because a coast on the first orbit before the first
+    burn would then cost nothing, and only the small price on flight time would
+    say when to burn; that solve is slow and can wander. A fixed point leaves
+    one best moment to leave, and the solver has to find how long to take.
+
+    With the time fixed at half an orbit of the transfer ellipse, the target is
+    the outer orbit as a whole, as three end conditions.
+    """
     x0 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
-    problem = Problem(
-        model=ImpulsiveControl(TwoBody()),
-        x0=x0,
-        cost=Cost.DELTA_V,
-        control_lower=-np.ones(3),
-        control_upper=np.ones(3),
-        # Half an orbit of the transfer ellipse. Left free, the flight could
-        # begin with a coast on the first orbit that costs nothing, and the
-        # time of the first burn would be all but undetermined.
-        tf_bounds=(HALF_ORBIT, HALF_ORBIT),
-        terminal=circular,
-    )
-    t = np.linspace(0.0, HALF_ORBIT, 41)
-    coast = propagate(TwoBody(), x0, (0.0, HALF_ORBIT), t_eval=t)
-    return problem, Guess(t, coast.x, np.zeros((41, 3)))
+    settings: dict = {
+        "model": ImpulsiveControl(TwoBody()),
+        "x0": x0,
+        "cost": Cost.DELTA_V,
+        "control_lower": -np.ones(3),
+        "control_upper": np.ones(3),
+    }
+    if free_time:
+        settings |= {
+            "xf": [-R, 0.0, 0.0, 0.0, -math.sqrt(1.0 / R), 0.0],
+            "tf_bounds": (0.5 * HALF_ORBIT, 2.0 * HALF_ORBIT),
+        }
+    else:
+        settings |= {
+            "terminal": [
+                Constraint(
+                    "Radius", lambda x: x[0] ** 2 + x[1] ** 2 + x[2] ** 2, lower=R**2, upper=R**2
+                ),
+                Constraint(
+                    "Radial speed",
+                    lambda x: x[0] * x[3] + x[1] * x[4] + x[2] * x[5],
+                    lower=0.0,
+                    upper=0.0,
+                ),
+                Constraint(
+                    "Speed", lambda x: x[3] ** 2 + x[4] ** 2 + x[5] ** 2, lower=1 / R, upper=1 / R
+                ),
+            ],
+            "tf_bounds": (HALF_ORBIT, HALF_ORBIT),
+        }
+    # The starting guess coasts on the first orbit. With the time free it runs
+    # a fifth longer than the answer.
+    span = (1.2 if free_time else 1.0) * HALF_ORBIT
+    t = np.linspace(0.0, span, 41)
+    coast = propagate(TwoBody(), x0, (0.0, span), t_eval=t)
+    return Problem(**settings), Guess(t, coast.x, np.zeros((41, 3)))
 
 
 @pytest.mark.parametrize("method", METHODS)
-def test_hohmann_transfer(method: str) -> None:
-    # The solver is told where to start, what orbit to reach, how long to take
-    # and that burns are instant. It starts from a coast on the first orbit.
-    sol = solve(*hohmann(), mesh=20, method=method)
+def test_hohmann_transfer_with_the_time_left_to_the_solver(method: str) -> None:
+    # The solver is told where to start, where on the outer orbit to arrive and
+    # that burns are instant. It may take from half to twice the right time, and
+    # it has 21 mesh points where it may burn. It must find two burns, their
+    # sizes and directions, and how long to take.
+    sol = solve(*hohmann(free_time=True), mesh=20, method=method)
     report = checked(sol)
+    # The small price on flight time ends the flight a little early, which
+    # costs a few millionths of delta-v.
+    assert sol.cost == pytest.approx(FIRST + SECOND, abs=5e-5)
+    assert sol.tf == pytest.approx(HALF_ORBIT, rel=5e-3)
+    # The solver may leave a sliver of the first burn, a thousandth of it or so,
+    # on the next mesh point, a twentieth of the flight later. Count it in.
+    (first, leave), (last, arrive) = sol.burns(apart=0.06)
+    assert first == pytest.approx(0.0, abs=0.01 * HALF_ORBIT)
+    assert last == pytest.approx(sol.tf, abs=1e-3)
+    # Both burns are along the motion: +y at the start, -y half an orbit later.
+    np.testing.assert_allclose(leave, [0.0, FIRST, 0.0], atol=1e-3)
+    np.testing.assert_allclose(arrive, [0.0, -SECOND, 0.0], atol=1e-3)
+    # A burn is along the primer vector, where its length is one. So a unit of
+    # speed already had at the start, along the first burn, saves a unit of delta-v.
+    assert report.price("Start velocity").value == pytest.approx(1.0, abs=1e-5)
+    # The flight time was the solver's to choose: neither limit on it is reached.
+    assert report.price("Shortest flight").active == "no"
+    assert report.price("Longest flight").active == "no"
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_hohmann_transfer_in_a_given_time(method: str) -> None:
+    # Told how long to take, and to reach the outer orbit anywhere on it.
+    sol = solve(*hohmann(free_time=False), mesh=20, method=method)
+    checked(sol)
     # The solver holds each burn's size above zero only to within 1e-8, over a
     # hundred or so mesh points, so its cost is good to about 1e-6.
     assert sol.cost == pytest.approx(FIRST + SECOND, abs=1e-5)
     (first, leave), (last, arrive) = sol.burns()
-    # The solver leaves a few millionths of the burns on neighboring mesh points,
-    # which nudges the merged times and sizes by parts in a hundred thousand.
+    # The solver leaves slivers of the burns on other mesh points, which nudges
+    # the listed times and sizes by parts in ten thousand. The cost counts them all.
     assert (first, last) == pytest.approx((0.0, HALF_ORBIT), abs=1e-3)
-    # Both burns are along the motion: +y at the start, -y half an orbit later.
-    np.testing.assert_allclose(leave, [0.0, FIRST, 0.0], atol=5e-5)
-    np.testing.assert_allclose(arrive, [0.0, -SECOND, 0.0], atol=5e-5)
-    # A burn is along the primer vector, where its length is one. So a unit of
-    # speed already had at the start, along the first burn, saves a unit of delta-v.
-    start = report.price("Start velocity")
-    assert start.value == pytest.approx(1.0, abs=1e-5)
+    np.testing.assert_allclose(leave, [0.0, FIRST, 0.0], atol=2e-4)
+    np.testing.assert_allclose(arrive, [0.0, -SECOND, 0.0], atol=2e-4)
 
 
 # --- Three-body motion ---------------------------------------------------------------

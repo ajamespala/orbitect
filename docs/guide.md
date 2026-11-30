@@ -452,10 +452,13 @@ includes the small price on flight time (`time_tiebreak`).
   constant-power engine minimum time is refused for that reason.
 - A limit on the size of an instant burn is a bound for the solver, not a
   modeled engine limit: the Pontryagin report assumes no burn reaches it.
-- Where a coast before the first burn costs nothing, as on a circular orbit with
-  the flight time left free, only the small price on flight time says when to
-  start. Such solves can be slow or wander. Fix the flight time, or fix where the
-  transfer starts.
+- Where a coast before the first burn costs nothing, as when leaving a circular
+  orbit for another with the flight time free, only the small price on flight
+  time says when to start, and such solves can be slow or wander. Aim at a point
+  of the target orbit instead of the orbit as a whole, or fix the flight time.
+- Instant-burn solves need a starting guess of roughly the right duration. In
+  the Hohmann test the solver finds the transfer from a guess 20 percent too
+  long, and fails from one 60 percent too long.
 - Without a keepout sphere, direct-exit solves can fail near the Moon, where the
   dynamics are stiff.
 - The model is the Earth-Moon CR3BP. It has no Sun, which matters beyond about a

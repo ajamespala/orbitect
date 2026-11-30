@@ -418,30 +418,34 @@ class Solution:
         list of (time, velocity change)
             In order of time, nondimensional. The time of a merged burn is the
             average of its parts, weighted by their size. A burn smaller than a
-            thousandth of the total is left out. Empty if the model's burns are
-            not instantaneous.
+            thousandth of the total, with no larger one beside it, is left out.
+            Empty if the model's burns are not instantaneous.
         """
         if self.impulses is None:
             return []
         times = self.knot_times
         size = np.linalg.norm(self.impulses, axis=1)
-        total = float(size.sum())
         window = apart * (self.t[-1] - self.t[0])
+        # Start from the mesh points that hold a real share of the total, and
+        # join those that are close together.
         groups: list[list[int]] = []
-        for index in np.flatnonzero(size > 0.0):
+        for index in np.flatnonzero(size > 1e-3 * float(size.sum())):
             if groups and times[index] - times[groups[-1][-1]] <= window:
                 groups[-1].append(int(index))
             else:
                 groups.append([int(index)])
-        # Leave out what the solver left a hair above zero.
-        return [
-            (
-                float(times[group] @ size[group] / size[group].sum()),
-                np.asarray(self.impulses[group].sum(axis=0)),
+        burns = []
+        for group in groups:
+            # Add the slivers the solver left beside them. Anything further from
+            # a burn than that is what it left a hair above zero, and is dropped.
+            near = (times >= times[group[0]] - window) & (times <= times[group[-1]] + window)
+            burns.append(
+                (
+                    float(times[near] @ size[near] / size[near].sum()),
+                    np.asarray(self.impulses[near].sum(axis=0)),
+                )
             )
-            for group in groups
-            if size[group].sum() > 1e-3 * total
-        ]
+        return burns
 
     @property
     def knot_index(self) -> NDArray[np.intp]:

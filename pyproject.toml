@@ -68,6 +68,9 @@ markers = [
     "network: needs internet access; runs only when ORBITECT_NETWORK_TESTS is set",
 ]
 filterwarnings = ["error"]
+# If one test runs this many seconds, print where it is and carry on. A solve
+# that wanders then shows up in the log by name instead of as a silent stall.
+faulthandler_timeout = 300
 
 [tool.ruff]
 line-length = 99
