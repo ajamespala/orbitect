@@ -5,7 +5,7 @@ from orbitect.core import units
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models import cr3bp
 
-from tolerances import EPS, THESIS_7SIG_RTOL
+from tolerances import EPS, REFERENCE_7SIG_RTOL
 
 MU = EARTH_MOON.mu
 MUS = [MU, 3.0e-6, 0.1, 0.5]
@@ -169,11 +169,11 @@ def test_jacobi_constant_is_stationary_along_the_flow() -> None:
         assert abs(grad_c @ f) <= 16 * EPS * scale
 
 
-def test_jacobi_constant_of_thesis_halo() -> None:
-    # Southern L2 halo from the JPL catalog, as quoted to 7 digits in the MOONSET
-    # thesis (Appendix A): C = 3.051240.
+def test_jacobi_constant_of_the_reference_halo() -> None:
+    # Southern L2 halo from the JPL catalog, to 7 digits:
+    # C = 3.051240.
     x = units.state_to_nd([3.965212e5, 0.0, -6.967025e4, 0.0, -9.481664e-2, 0.0])
-    np.testing.assert_allclose(cr3bp.jacobi_constant(x, MU), 3.051240, rtol=THESIS_7SIG_RTOL)
+    np.testing.assert_allclose(cr3bp.jacobi_constant(x, MU), 3.051240, rtol=REFERENCE_7SIG_RTOL)
 
 
 def test_jacobi_constant_at_l4_and_batching() -> None:

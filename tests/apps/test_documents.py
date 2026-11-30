@@ -159,7 +159,7 @@ def test_solve_summary_has_the_headline_numbers(document: dict, result: MissionR
         "passed": True,
         "verdict": "The trajectory can be flown and is a local optimum",
     }
-    # MOONSET Part 1: 264.6 m/s, 84.4 kg of propellant, 42.5 days (MOONSET page).
+    # The reference escape: 264.6 m/s, 84.4 kg of propellant, 42.5 days (escape page).
     assert summary["delta_v_ms"] == pytest.approx(264.6, abs=0.3)
     assert summary["propellant_kg"] == pytest.approx(84.4, abs=0.1)
     assert summary["duration_days"] == pytest.approx(42.5, abs=0.3)
@@ -233,7 +233,7 @@ def test_solve_prices_say_what_each_limit_costs(document: dict, result: MissionR
     assert result.optimality is not None
     prices = {price["name"]: price for price in document["prices"]}
     assert list(prices) == [price.name for price in result.optimality.prices]
-    # MOONSET page: 0.0070 m/s per km of keepout radius, touched once near day 4.
+    # Escape page: 0.0070 m/s per km of keepout radius, touched once near day 4.
     keepout = prices["Lunar keepout"]
     assert keepout["unit"] == "m/s per km" and keepout["active"].startswith("day 4.")
     assert keepout["value"] == pytest.approx(0.0070, abs=2e-4)
@@ -263,7 +263,7 @@ def test_solve_measures_report_every_measure(document: dict, result: MissionResu
     assert measures["delta_v_ms"] == document["summary"]["delta_v_ms"]
     assert measures["flight_days"] == document["summary"]["duration_days"]
     # The per-axis effort exceeds the delta-v whenever two axes fire together:
-    # 337.5 m/s against 264.7 m/s in the thesis.
+    # 337.5 m/s against 264.7 m/s in the reference.
     assert measures["per_axis_effort_ms"] == pytest.approx(337.5, rel=0.01)
     assert measures["thrust_energy_m2s3"] > 0.0
 
@@ -278,7 +278,7 @@ def test_solve_scene_and_solver_blocks(document: dict, result: MissionResult) ->
     assert solver["converged"] is True and solver["status"] == "Solve_Succeeded"
     assert solver["nodes"] == result.solution.t.size
     assert solver["cost_type"] == "l1_control"
-    assert solver["cost"] == pytest.approx(0.3311, abs=5e-4)  # MOONSET page
+    assert solver["cost"] == pytest.approx(0.3311, abs=5e-4)  # Escape page
 
 
 def test_non_finite_values_never_reach_json(result: MissionResult) -> None:

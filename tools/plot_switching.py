@@ -1,11 +1,11 @@
-"""Draw the MOONSET Part 1 switching-function figure for the docs.
+"""Draw the The reference escape switching-function figure for the docs.
 
 Solves the benchmark, runs the Pontryagin report and plots each axis's switching
 function against the thrust the solver chose. A per-axis fuel cost burns an axis
 only while its switching function is outside the band from -1 to 1.
 
 Usage: python tools/plot_switching.py
-(needs matplotlib; writes docs/images/moonset_switching.png)
+(needs matplotlib; writes docs/images/escape_switching.png)
 """
 
 from pathlib import Path
@@ -18,10 +18,10 @@ import numpy as np
 
 from orbitect.core import units
 from orbitect.optimize import burn_coast_guess, solve
-from orbitect.verify.benchmarks import moonset_problem
+from orbitect.verify.benchmarks import escape_problem
 from orbitect.verify.pontryagin import pontryagin_report
 
-OUT = Path(__file__).resolve().parents[1] / "docs" / "images" / "moonset_switching.png"
+OUT = Path(__file__).resolve().parents[1] / "docs" / "images" / "escape_switching.png"
 
 SERIES = "#257de0"
 INK = "#191919"
@@ -55,7 +55,7 @@ plt.rcParams.update(
 
 
 def main() -> None:
-    problem = moonset_problem()
+    problem = escape_problem()
     solution = solve(problem, burn_coast_guess(problem))
     report = pontryagin_report(solution)
     if not (solution.success and report.passed):

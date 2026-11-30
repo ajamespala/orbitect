@@ -27,6 +27,9 @@ jobs:
 
   test:
     runs-on: ${{ matrix.os }}
+    # The suite takes about ten minutes. A solve that wanders should fail the
+    # job, not hold a runner for hours.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

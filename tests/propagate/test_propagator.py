@@ -14,8 +14,7 @@ from tolerances import EPS
 
 CR = CR3BP(EARTH_MOON.mu)
 
-# Southern L2 halo from the JPL catalog, as quoted to 7 digits in the MOONSET thesis
-# (Appendix A and Table 2.1).
+# Southern L2 halo from the JPL catalog, as quoted to 7 digits in the reference.
 HALO_X0 = units.state_to_nd([3.965212e5, 0.0, -6.967025e4, 0.0, -9.481664e-2, 0.0])
 HALO_PERIOD = float(units.days_to_nd(6.432787))
 HALO_STABILITY_INDEX = 1.189602822223940
@@ -190,8 +189,8 @@ def test_l4_at_rest_stays_put() -> None:
 
 
 def test_halo_reversibility() -> None:
-    # Forward one period, then back. The thesis reports 2.2e-11 for this orbit with
-    # tuned MATLAB ode89; DOP853 at these tolerances measures about 3e-14.
+    # Forward one period, then back. The reference reports 2.2e-11 for this orbit with
+    # a tuned integrator; DOP853 at these tolerances measures about 3e-14.
     fwd = propagate(CR, HALO_X0, (0.0, HALO_PERIOD))
     back = propagate(CR, fwd.x[-1], (HALO_PERIOD, 0.0))
     assert back.t[-1] == 0.0

@@ -40,6 +40,16 @@ trajectory does not reach. Prices refer to what the solver minimized: the
 problem's cost plus, for the fuel costs, the small price on flight time
 (``Problem.time_tiebreak``).
 
+Burns that act in an instant
+----------------------------
+When the control is a velocity change at chosen instants there is no running
+cost, and the thrust law is Lawden's primer vector test. The primer vector
+:math:`p = -q` must never be longer than one, measured the way the cost measures
+a burn, and every burn must be along it at a moment when its length is one. It
+is checked at the nodes and between them. The Hamiltonian is the costate times
+the coasting rate; it keeps its value across a burn only if the burn is timed
+where the primer vector peaks, so a mistimed burn shows up there too.
+
 The state is taken to be positions followed by velocities, and the model's
 dynamics to be linear in the control, as they are for thrust acceleration.
 
@@ -69,6 +79,10 @@ __all__ = ["PontryaginReport", "Price", "pontryagin_report"]
 # Costates of one kind are measured against the largest of that kind, or against
 # this share of the largest costate of any kind if that is larger.
 _SMALL_COSTATE = 1e-3
+
+# Times within each stretch between nodes at which the primer vector of a
+# solution with instantaneous burns is checked.
+_PRIMER_SAMPLES = 3
 
 # A limit counts as reached only where its multiplier is at least this share of
 # its largest multiplier.
@@ -225,7 +239,8 @@ def _minimum_over_controls(
 
     This is the part of the Hamiltonian that depends on the control, minimized as
     Pontryagin's principle requires. :math:`F` is the cost's integrand. For a
-    model that carries mass, :math:`E` is the thrust the vehicle pays for and
+    model that carries mass, :math:`E` is what the vehicle pays for (thrust, or
+    thrust energy :math:`|u|^2 / 2` for an engine at constant power) and
     :math:`c` the mass costate's pull on it; otherwise :math:`c = 0`.
 
     The allowed controls are a box, a ball, or both. Collected, the terms are a
@@ -265,7 +280,15 @@ def _minimum_over_controls(
     if m == 1:
         # In one dimension the magnitude is the absolute value.
         per_axis, magnitude = per_axis + magnitude, np.zeros(count)
-    square = 1.0 if cost is Cost.CONTROL_ENERGY else 0.0
+    # Weight on half the square of the magnitude: the energy cost, and what the
+    # mass costate adds for an engine at constant power.
+    square = np.broadcast_to(
+        (1.0 if cost is Cost.CONTROL_ENERGY else 0.0) + (c if paid == "energy" else 0.0), count
+    )
+    # Where that weight is positive the terms are an upward parabola with a flat
+    # point inside the limits to try; elsewhere the minimum is on a limit or at zero.
+    curved = square > 0.0
+    bend = np.where(curved, square, 1.0)
     constant = 1.0 if cost is Cost.TIME else 0.0
 
     def best(values: list[NDArray[np.float64]]) -> NDArray[np.float64]:
@@ -278,16 +301,16 @@ def _minimum_over_controls(
         weight = per_axis[:, None]
 
         def part(u: NDArray[np.float64]) -> NDArray[np.float64]:
-            return np.asarray(0.5 * square * u * u + weight * np.abs(u) + q * u)
+            return np.asarray(0.5 * square[:, None] * u * u + weight * np.abs(u) + q * u)
 
         low, high = np.broadcast_to(lower, q.shape), np.broadcast_to(upper, q.shape)
         candidates = [part(low), part(high), part(np.clip(0.0, low, high))]
-        if square:
+        if curved.any():
+            flat_up = -(q + weight) / bend[:, None]
+            flat_down = -(q - weight) / bend[:, None]
+            candidates.append(part(np.clip(flat_up, np.maximum(low, 0.0), np.maximum(high, 0.0))))
             candidates.append(
-                part(np.clip(-(q + weight), np.maximum(low, 0.0), np.maximum(high, 0.0)))
-            )
-            candidates.append(
-                part(np.clip(-(q - weight), np.minimum(low, 0.0), np.minimum(high, 0.0)))
+                part(np.clip(flat_down, np.minimum(low, 0.0), np.minimum(high, 0.0)))
             )
         return np.asarray(constant + best(candidates).sum(axis=1))
 
@@ -299,8 +322,8 @@ def _minimum_over_controls(
             return np.asarray(0.5 * square * s * s + (magnitude - size) * s)
 
         candidates = [along(np.zeros(count)), along(np.full(count, radius))]
-        if square:
-            candidates.append(along(np.clip(size - magnitude, 0.0, radius)))
+        if curved.any():
+            candidates.append(along(np.clip((size - magnitude) / bend, 0.0, radius)))
         return np.asarray(constant + best(candidates))
 
     if c.any():
@@ -365,7 +388,8 @@ def _fly_costates(
     time_rate: ca.Function | None,
     rtol: float,
     atol: float,
-) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    inside: int = 0,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
     """Integrate the costate equation across every mesh interval.
 
     Each interval starts from the solver's state and costate at its first mesh
@@ -384,15 +408,30 @@ def _fly_costates(
     drift : numpy.ndarray, shape (N + 1,)
         Change of the Hamiltonian from the start to each node owed to a model
         that depends on time; zero for one that does not.
+    between : numpy.ndarray, shape (samples, n)
+        The flown costate at ``inside`` evenly spaced times within each stretch
+        between two nodes; empty if ``inside`` is zero.
     """
     model = solution.problem.model
     n = model.state_dim
-    t, x = solution.t, solution.x
+    t = solution.t
     knots = solution.knot_index
     costate = np.zeros((t.size, n))
     costate[knots] = duals.costate
     drift = np.zeros(t.size)
     mismatch = np.zeros((knots.size - 1, n))
+    between: list[NDArray[np.float64]] = []
+
+    def fly(
+        flow: _Adjoint, z: NDArray[np.float64], start: float, end: float
+    ) -> NDArray[np.float64]:
+        if not inside:
+            return np.asarray(propagate(flow, z, (start, end), rtol=rtol, atol=atol).x[-1])
+        grid = np.linspace(start, end, inside + 2)
+        flown = propagate(flow, z, (start, end), t_eval=grid, rtol=rtol, atol=atol)
+        between.extend(flown.x[1:-1, n : 2 * n])
+        return np.asarray(flown.x[-1])
+
     for k in range(knots.size - 1):
         first, last = int(knots[k]), int(knots[k + 1])
         flow = _Adjoint(model, time_rate, solution.interval_control(k), solution.interval_paid(k))
@@ -403,10 +442,10 @@ def _fly_costates(
         if any(m.size for m in duals.path_mid):
             middle = 0.5 * float(t[first] + t[last])
             stops.append((middle, None, [float(m[k]) for m in duals.path_mid]))
-        z = np.concatenate([x[first], duals.costate_after[k], [drift[first]]])
+        z = np.concatenate([solution.interval_start(k), duals.costate_after[k], [drift[first]]])
         now = float(t[first])
         for time, node, kicks in sorted(stops, key=lambda stop: stop[0]):
-            z = propagate(flow, z, (now, time), rtol=rtol, atol=atol).x[-1]
+            z = fly(flow, z, now, time)
             before = z[n : 2 * n].copy()
             for gradient, kick in zip(gradients, kicks, strict=True):
                 if kick != 0.0:
@@ -415,10 +454,10 @@ def _fly_costates(
                 costate[node] = 0.5 * (before + z[n : 2 * n])
                 drift[node] = z[-1]
             now = time
-        z = propagate(flow, z, (now, float(t[last])), rtol=rtol, atol=atol).x[-1]
+        z = fly(flow, z, now, float(t[last]))
         mismatch[k] = z[n : 2 * n] - duals.costate_before[k + 1]
         drift[last] = z[-1]
-    return mismatch, costate, drift
+    return mismatch, costate, drift, np.array(between).reshape(-1, n)
 
 
 def _cost_unit(problem: Problem) -> tuple[float, str]:
@@ -620,10 +659,11 @@ def _prices(
         problem.terminal, terminal_gradients, duals.terminal, strict=True
     ):
         single = np.array([multiplier])
-        slack = _slack(constraint, x[-1:], single)
+        end = solution.end_state
+        slack = _slack(constraint, end[None, :], single)
         products.append(_product(single, slack))
         at_limit = bool(abs(multiplier) > slack[0])
-        rate = _margin_rate(constraint, gradient, x[-1])
+        rate = _margin_rate(constraint, gradient, end)
         prices.append(
             Price(
                 constraint.name,
@@ -665,11 +705,21 @@ def _prices(
         component = np.vstack([duals.control, duals.control_between])[order]
         if magnitude is not None and duals.control_norm_between is not None:
             magnitude = np.concatenate([magnitude, duals.control_norm_between])[order]
+    what, scale, unit = "Thrust limit", per_mms2, "mm/s^2"
+    if solution.impulses is not None and duals.impulse is not None:
+        # The control is a velocity change at the mesh points; its bounds limit each burn.
+        times, values, component, magnitude = (
+            solution.knot_times,
+            solution.impulses,
+            duals.impulse,
+            None,
+        )
+        what, scale, unit = "Burn limit", per_ms, "m/s"
     slack_u = np.where(component > 0.0, upper - values, values - lower)
-    limits = [(f"Thrust limit, {axes[i]} axis", component[:, i], slack_u[:, i]) for i in range(m)]
+    limits = [(f"{what}, {axes[i]} axis", component[:, i], slack_u[:, i]) for i in range(m)]
     if magnitude is not None and problem.control_norm_max is not None:
         slack_norm = problem.control_norm_max - np.linalg.norm(values, axis=1)
-        limits.append(("Thrust limit, magnitude", magnitude, slack_norm))
+        limits.append((f"{what}, magnitude", magnitude, slack_norm))
     for name, multipliers, slack in limits:
         products.append(_product(multipliers, slack))
         reached = _reached(multipliers, slack)
@@ -677,8 +727,8 @@ def _prices(
             Price(
                 name,
                 _when(problem, times, reached, multipliers),
-                float(np.abs(multipliers[reached]).sum()) * per_mms2,
-                f"{cost_unit} per mm/s^2",
+                float(np.abs(multipliers[reached]).sum()) * scale,
+                f"{cost_unit} per {unit}",
             )
         )
 
@@ -791,8 +841,16 @@ def pontryagin_report(
     terminal_gradients = [_gradient(constraint, n) for constraint in problem.terminal]
 
     # --- Costate equation -------------------------------------------------------
-    mismatch, lam, accumulated = _fly_costates(
-        solution, duals, path_gradients, time_rate, rtol, atol
+    # For burns that act in an instant the primer vector is also checked
+    # between nodes, where nothing holds it down.
+    mismatch, lam, accumulated, lam_between = _fly_costates(
+        solution,
+        duals,
+        path_gradients,
+        time_rate,
+        rtol,
+        atol,
+        inside=_PRIMER_SAMPLES if solution.impulses is not None else 0,
     )
     both = np.abs(np.vstack([duals.costate_before, duals.costate_after])).max(axis=0)
     # Costates are compared with others of their kind: positions, velocities and,
@@ -818,31 +876,80 @@ def pontryagin_report(
     steady = hamiltonian - accumulated
     fuel_cost = problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V)
     expected = -duals.flight_time - (problem.time_tiebreak if fuel_cost else 0.0)
-    hamiltonian_drift = float(steady.max() - steady.min()) / size
-    hamiltonian_offset = abs(float(hamiltonian[-1]) - expected) / size
+    jumps = solution.jumps
+    if jumps is None:
+        hamiltonian_drift = float(steady.max() - steady.min()) / size
+        hamiltonian_offset = abs(float(hamiltonian[-1]) - expected) / size
+    else:
+        # Burns that act in an instant: there is no running cost, and the
+        # Hamiltonian is the costate times the coasting rate. It has a value on
+        # arrival at each mesh point and another after the burn there. The two
+        # agree when the burn is timed where the primer vector peaks. A burn at
+        # the very start has nothing before it to agree with. Report the value
+        # each interval starts with, and at the end the value on arrival.
+        knots = solution.knot_index
+        after = hamiltonian.copy()
+        for k, node in enumerate(knots[:-1]):
+            after[node] = lam[node] @ model.rhs(float(t[node]), x[node] + jumps[k], u[node])
+        both_sides = np.concatenate([steady[1:], after - accumulated])
+        hamiltonian_drift = float(both_sides.max() - both_sides.min()) / size
+        # Stretching the flight stretches every interval in proportion, so the
+        # price of flight time balances the intervals' values weighted by length.
+        level = float(np.diff(solution.mesh) @ (after - accumulated)[knots[:-1]])
+        hamiltonian_offset = abs(level + float(accumulated[-1]) - expected) / size
+        hamiltonian = after
 
     # --- Thrust law -------------------------------------------------------------
     paid_weight = np.zeros(N + 1)
-    if carries_mass:
+    if jumps is not None and solution.impulses is not None:
+        # The primer vector is minus the switching function. No burn pays for
+        # itself while its length, measured the way the cost measures a burn,
+        # stays within one; a burn is along it where the length is one.
+        burns = solution.impulses
+        kick = np.asarray(model.kick_matrix)  # type: ignore[attr-defined]
+        switching = lam @ kick
+        if problem.cost is Cost.DELTA_V:
+            reach = np.linalg.norm(switching, axis=1)
+            reach_between = np.linalg.norm(lam_between @ kick, axis=1)
+            charged = np.linalg.norm(burns, axis=1)
+        else:
+            reach = np.abs(switching).max(axis=1)
+            reach_between = np.abs(lam_between @ kick).max(axis=1)
+            charged = np.abs(burns).sum(axis=1)
+        control_gap = np.maximum(reach - 1.0, 0.0)
+        total = float(charged.sum())
+        if total > 0.0:
+            at_burns = switching[solution.knot_index]
+            control_gap[solution.knot_index] += (
+                charged + np.sum(at_burns * burns, axis=1)
+            ) / total
+        gap = max(float(control_gap.max()), float(reach_between.max(initial=0.0)) - 1.0)
+    elif carries_mass:
         # The thrust acts through 1 / m, and the mass costate pulls on the thrust
         # paid for.
         pieces = [model.effort_jacobians(float(t[k]), x[k]) for k in range(N + 1)]  # type: ignore[attr-defined]
         switching = np.array([B.T @ lam[k] for k, (B, _) in enumerate(pieces)])
         paid_weight = np.array([e @ lam[k] for k, (_, e) in enumerate(pieces)])
-        spent = np.zeros(N + 1) if solution.paid is None else solution.paid
+        if solution.paid is not None:
+            spent = solution.paid
+        elif model.effort == "energy":  # type: ignore[attr-defined]
+            spent = 0.5 * np.sum(u * u, axis=1)
+        else:
+            spent = np.zeros(N + 1)
     else:
         switching = np.array(
             [model.jacobians(float(t[k]), x[k], u[k])[1].T @ lam[k] for k in range(N + 1)]
         )
         spent = np.zeros(N + 1)
-    at_control = running + np.sum(switching * u, axis=1) + paid_weight * spent
-    control_gap = at_control - _minimum_over_controls(problem, switching, paid_weight)
-    gap = float(control_gap.max()) / size
+    if jumps is None:
+        at_control = running + np.sum(switching * u, axis=1) + paid_weight * spent
+        control_gap = at_control - _minimum_over_controls(problem, switching, paid_weight)
+        gap = float(control_gap.max()) / size
 
     # --- Transversality ---------------------------------------------------------
     end_condition = duals.final_state.copy()
     for gradient, multiplier in zip(terminal_gradients, duals.terminal, strict=True):
-        end_condition += multiplier * _evaluate(gradient, x[-1])
+        end_condition += multiplier * _evaluate(gradient, solution.end_state)
     for gradient, multipliers in zip(path_gradients, duals.path, strict=True):
         end_condition += multipliers[-1] * _evaluate(gradient, x[-1])
     transversality = float((np.abs(duals.costate_before[-1] - end_condition) / kind).max())

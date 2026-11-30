@@ -18,7 +18,7 @@ import pytest
 
 from orbitect.core.systems import EARTH_MOON
 from orbitect.optimize import Constraint, Cost, Guess, Problem, Solution, solve
-from orbitect.verify.benchmarks import moonset_problem
+from orbitect.verify.benchmarks import escape_problem
 
 from toy_models import DoubleIntegrator, rest_to_rest_guess
 
@@ -139,12 +139,12 @@ def test_each_cost_wins_on_its_own_measure() -> None:
     assert fastest.tf < min(fuel.tf, energy.tf)
 
 
-def test_moonset_takes_any_cost_with_either_vehicle() -> None:
-    assert moonset_problem().cost is Cost.L1_CONTROL
-    assert moonset_problem(single_thruster=True).cost is Cost.DELTA_V
+def test_escape_problem_takes_any_cost_with_either_vehicle() -> None:
+    assert escape_problem().cost is Cost.L1_CONTROL
+    assert escape_problem(single_thruster=True).cost is Cost.DELTA_V
     for cost in Cost:
-        assert moonset_problem(cost=cost).cost is cost
-        one_engine = moonset_problem(single_thruster=True, cost=cost)
+        assert escape_problem(cost=cost).cost is cost
+        one_engine = escape_problem(single_thruster=True, cost=cost)
         assert one_engine.cost is cost and one_engine.control_norm_max is not None
 
 

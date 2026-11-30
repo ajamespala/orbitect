@@ -1,4 +1,4 @@
-"""Shared fixtures: one real MOONSET solve for every test of the apps layer."""
+"""Shared fixtures: one real reference solve for every test of the apps layer."""
 
 import pytest
 
@@ -13,5 +13,5 @@ def updates() -> list[Progress]:
 
 @pytest.fixture(scope="session")
 def result(updates: list[Progress]) -> MissionResult:
-    """The default mission, MOONSET Part 1, solved once."""
+    """The default mission, the reference escape, solved once."""
     return fly(Mission(), progress=updates.append)

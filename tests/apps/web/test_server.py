@@ -169,13 +169,13 @@ def test_api_only_app_has_no_viewer(stub: StubSolver) -> None:
         assert bare.get("/api/health").status_code == 200
 
 
-def test_real_solve_end_to_end_reproduces_moonset() -> None:
+def test_real_solve_end_to_end_reproduces_the_reference() -> None:
     with TestClient(create_app()) as real:
         job = real.post("/api/solves", json={}).json()
         done = wait_for(real, job["id"])
     assert done["status"] == "done", done["error"]
     summary = done["result"]["summary"]
-    # MOONSET Part 1: 264.7 m/s in the thesis, 264.6 m/s here.
+    # The reference escape: 264.7 m/s in the reference, 264.6 m/s here.
     assert summary["delta_v_ms"] == pytest.approx(264.7, rel=0.01)
     assert summary["passed"] is True
     assert summary["verdict"] == "The trajectory can be flown and is a local optimum"

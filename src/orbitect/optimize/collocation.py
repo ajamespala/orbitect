@@ -173,12 +173,17 @@ class Guess:
     phase : float
         For a problem with a departure window: where on the unpowered path the
         guess starts, in time units from the problem's ``x0``.
+    impulses : numpy.ndarray, optional
+        For a model whose burns act in an instant: the velocity change at each of
+        the times, shape (k, m); zero where there is no burn. Left out, the
+        guess's thrust ``u`` is gathered into burns at the solver's mesh points.
     """
 
     t: NDArray[np.float64]
     x: NDArray[np.float64]
     u: NDArray[np.float64]
     phase: float = 0.0
+    impulses: NDArray[np.float64] | None = None
 
     def __post_init__(self) -> None:
         t = np.array(self.t, dtype=np.float64)
@@ -190,6 +195,11 @@ class Guess:
             raise ValueError("x and u must have one row per time")
         for name, arr in (("t", t), ("x", x), ("u", u)):
             object.__setattr__(self, name, arr)
+        if self.impulses is not None:
+            impulses = np.array(self.impulses, dtype=np.float64)
+            if impulses.shape != u.shape:
+                raise ValueError(f"impulses must have shape {u.shape}, got {impulses.shape}")
+            object.__setattr__(self, "impulses", impulses)
 
     @property
     def mesh(self) -> NDArray[np.float64]:
@@ -258,6 +268,9 @@ class Duals:
         Multipliers like ``control`` and ``control_norm`` for those coefficients,
         interval after interval, shapes (intervals * points, m) and
         (intervals * points,).
+    impulse : numpy.ndarray, optional
+        For a model whose burns act in an instant: multipliers of the bounds on
+        each burn's components, shape (mesh points, m).
     """
 
     costate_before: NDArray[np.float64]
@@ -274,6 +287,7 @@ class Duals:
     between_map: NDArray[np.float64] | None = None
     control_between: NDArray[np.float64] | None = None
     control_norm_between: NDArray[np.float64] | None = None
+    impulse: NDArray[np.float64] | None = None
 
     @property
     def costate(self) -> NDArray[np.float64]:
@@ -336,6 +350,11 @@ class Solution:
         control is continuous across the mesh. If not, as with Radau points, the
         polynomial through the earlier nodes is carried to the interval's end,
         and the control may jump there.
+    impulses : numpy.ndarray, optional
+        For a model whose burns act in an instant: the velocity change at each
+        mesh point, shape (mesh points, m), nondimensional velocity; zero where
+        there is no burn. ``x`` then holds the state on arrival at each node,
+        before any burn there, and ``u`` is zero. See :meth:`burns`.
     """
 
     problem: Problem
@@ -351,11 +370,82 @@ class Solution:
     knots: NDArray[np.intp] | None = None
     closed: bool = True
     paid: NDArray[np.float64] | None = None
+    impulses: NDArray[np.float64] | None = None
 
     @property
     def tf(self) -> float:
         """Final time, nondimensional."""
         return float(self.t[-1])
+
+    @property
+    def jumps(self) -> NDArray[np.float64] | None:
+        """Change of the state at each mesh point from the burn there, shape (mesh points, n).
+
+        None unless the model's burns act in an instant.
+        """
+        if self.impulses is None:
+            return None
+        kick = np.asarray(self.problem.model.kick_matrix)  # type: ignore[attr-defined]
+        return np.asarray(self.impulses @ kick.T)
+
+    def interval_start(self, interval: int) -> NDArray[np.float64]:
+        """State at the start of one mesh interval, after any burn at that mesh point."""
+        start = self.x[self.knot_index[interval]]
+        jumps = self.jumps
+        return np.array(start) if jumps is None else np.asarray(start + jumps[interval])
+
+    @property
+    def end_state(self) -> NDArray[np.float64]:
+        """Final state, after any burn at the final time."""
+        jumps = self.jumps
+        return np.array(self.x[-1]) if jumps is None else np.asarray(self.x[-1] + jumps[-1])
+
+    def burns(self, apart: float = 0.01) -> list[tuple[float, NDArray[np.float64]]]:
+        """List the burns of a solution whose burns act in an instant.
+
+        The solver may place a burn only at a mesh point, so it splits one whose
+        best time falls between two of them across both. Neighbors are merged
+        back here.
+
+        Parameters
+        ----------
+        apart : float
+            Burns closer together than this fraction of the flight time count
+            as one.
+
+        Returns
+        -------
+        list of (time, velocity change)
+            In order of time, nondimensional. The time of a merged burn is the
+            average of its parts, weighted by their size. A burn smaller than a
+            thousandth of the total, with no larger one beside it, is left out.
+            Empty if the model's burns are not instantaneous.
+        """
+        if self.impulses is None:
+            return []
+        times = self.knot_times
+        size = np.linalg.norm(self.impulses, axis=1)
+        window = apart * (self.t[-1] - self.t[0])
+        # Start from the mesh points that hold a real share of the total, and
+        # join those that are close together.
+        groups: list[list[int]] = []
+        for index in np.flatnonzero(size > 1e-3 * float(size.sum())):
+            if groups and times[index] - times[groups[-1][-1]] <= window:
+                groups[-1].append(int(index))
+            else:
+                groups.append([int(index)])
+        burns = []
+        for group in groups:
+            # Add the slivers the solver left beside them. Anything further from
+            # a burn than that is what it left a hair above zero, and is dropped.
+            near = (times >= times[group[0]] - window) & (times <= times[group[-1]] + window)
+            burns.append(
+                (
+                    float(times[near] @ size[near] / size[near].sum()),
+                    np.asarray(self.impulses[near].sum(axis=0)),
+                )
+            )
+        return burns
 
     @property
     def knot_index(self) -> NDArray[np.intp]:
@@ -497,11 +587,20 @@ class Solution:
 
     def as_guess(self) -> Guess:
         """Return this solution as a starting point for another solve, such as on a finer mesh."""
-        return Guess(self.t, self.x, self.u, self.departure_phase)
+        impulses = None
+        if self.impulses is not None:
+            impulses = np.zeros_like(self.u)
+            impulses[self.knot_index] = self.impulses
+        return Guess(self.t, self.x, self.u, self.departure_phase, impulses)
 
     @property
     def control_l1(self) -> float:
-        r"""Per-axis control effort :math:`\int \sum_i |u_i|\,dt`, nondimensional velocity."""
+        r"""Per-axis control effort :math:`\int \sum_i |u_i|\,dt`, nondimensional velocity.
+
+        For burns that act in an instant, the sum of their components' magnitudes.
+        """
+        if self.impulses is not None:
+            return float(np.abs(self.impulses).sum())
         if self.knots is not None:
             return self._integrate_control(lambda u: np.abs(u).sum(axis=1))
         a, b = np.abs(self.u[:-1]), np.abs(self.u[1:])
@@ -513,7 +612,12 @@ class Solution:
 
     @property
     def delta_v(self) -> float:
-        r"""Delta-v :math:`\int |u|\,dt` (Euclidean norm), nondimensional velocity."""
+        r"""Delta-v :math:`\int |u|\,dt` (Euclidean norm), nondimensional velocity.
+
+        For burns that act in an instant, the sum of their magnitudes.
+        """
+        if self.impulses is not None:
+            return float(np.linalg.norm(self.impulses, axis=1).sum())
         if self.knots is not None:
             return self._integrate_control(lambda u: np.linalg.norm(u, axis=1))
         h = np.diff(self.t)
@@ -532,7 +636,12 @@ class Solution:
 
     @property
     def control_energy(self) -> float:
-        r"""Thrust energy :math:`\int \tfrac12 |u|^2\,dt`, nondimensional."""
+        r"""Thrust energy :math:`\int \tfrac12 |u|^2\,dt`, nondimensional.
+
+        Infinite for burns that act in an instant, unless there are none.
+        """
+        if self.impulses is not None:
+            return math.inf if np.any(self.impulses) else 0.0
         if self.knots is not None:
             return self._integrate_control(lambda u: 0.5 * np.sum(u * u, axis=1))
         a, b = self.u[:-1], self.u[1:]
@@ -869,7 +978,9 @@ class _Controls:
     upper: list[NDArray[np.float64]]
     initial: Callable[[NDArray[np.float64]], list[NDArray[np.float64]]]
     decode: Callable[[NDArray[np.float64]], NDArray[np.float64]]
-    effort: ca.MX | None  # integrand of a cost that is linear in the unknowns
+    # What a fuel cost or a propellant flow charges for at the nodes, 1 x (N + 1).
+    # Linear in the unknowns unless `effort_of` says otherwise.
+    effort: ca.MX | None
     # The same at the solution, from the values of `variables`; None with `effort`.
     paid: Callable[[NDArray[np.float64]], NDArray[np.float64]] | None
     # Constraints the representation needs, by name: (expression, lower, upper).
@@ -883,6 +994,9 @@ class _Controls:
         [NDArray[np.float64], NDArray[np.float64], dict[str, NDArray[np.float64]]],
         tuple[NDArray[np.float64], NDArray[np.float64] | None],
     ]
+    # For an effort that is a function of the control alone, that function, to
+    # evaluate it between nodes. None for one that is linear between nodes.
+    effort_of: Callable[[ca.MX], ca.MX] | None = None
 
 
 def _norm_multipliers(
@@ -1025,10 +1139,27 @@ def _controls(problem: Problem, N: int) -> _Controls:
     A fuel cost needs the thrust it charges for as a smooth expression, and so
     does a model that carries mass, for its propellant flow. One engine pays for
     the thrust's magnitude: a throttle and a direction. A thruster per axis pays
-    for each component's magnitude: positive and negative parts.
+    for each component's magnitude: positive and negative parts. An engine at
+    constant power pays for thrust energy, which is smooth as it stands.
     """
     m = problem.model.control_dim
     paid = getattr(problem.model, "effort", None)
+    if paid == "energy":
+        if problem.cost is not Cost.CONTROL_ENERGY:
+            raise ValueError(
+                "an engine at constant power spends propellant on thrust energy: "
+                "minimize it with Cost.CONTROL_ENERGY, the only cost supported for it"
+            )
+        controls = _direct_controls(problem, N)
+        controls.effort_of = lambda U: 0.5 * ca.sum1(U * U)
+        controls.effort = controls.effort_of(controls.U)
+        if problem.control_norm_max is not None:
+            controls.rows["norm"] = (
+                ca.sum1(controls.U * controls.U).T,
+                np.zeros(N + 1),
+                np.full(N + 1, problem.control_norm_max**2),
+            )
+        return controls
     if m > 1 and (
         (paid == "per_axis" and problem.cost is Cost.DELTA_V)
         or (paid == "magnitude" and problem.cost is Cost.L1_CONTROL)
@@ -1294,6 +1425,12 @@ def solve_on_mesh(
         )
     if method != "hermite_simpson" and degree < 2:
         raise ValueError(f"degree must be at least 2, got {degree}")
+    impulsive = bool(getattr(problem.model, "impulsive", False))
+    if impulsive and problem.cost not in (Cost.L1_CONTROL, Cost.DELTA_V):
+        raise ValueError(
+            "burns that act in an instant need a fuel cost: Cost.DELTA_V for one "
+            "engine, or Cost.L1_CONTROL for a thruster on each axis"
+        )
     t0 = problem.t0
     lower, upper = problem.control_lower, problem.control_upper
 
@@ -1318,8 +1455,23 @@ def solve_on_mesh(
     # --- Unknowns ---------------------------------------------------------------
     X = ca.MX.sym("X", n, P + 1)
     T = ca.MX.sym("T")  # flight time, tf - t0
-    controls = _controls(problem, control_count - 1)
-    U = controls.U
+    X_from = X  # each node as the start of what follows it
+    X_end = X[:, P]
+    if impulsive:
+        # The unknowns are a velocity change at every mesh point, and there is no
+        # thrust between them. X holds the state on arrival at each node. The
+        # interval that starts at a mesh point starts from the state after its
+        # burn, and the end conditions apply after the last burn.
+        controls = _controls(problem, N)
+        U = ca.MX.zeros(m, control_count)
+        lift = ca.mtimes(ca.DM(np.asarray(problem.model.kick_matrix)), controls.U)  # type: ignore[attr-defined]
+        place = np.zeros((N, P + 1))
+        place[np.arange(N), knot_nodes[:-1]] = 1.0
+        X_from = X + ca.mtimes(lift[:, :N], ca.DM(place))
+        X_end = X[:, P] + lift[:, N]
+    else:
+        controls = _controls(problem, control_count - 1)
+        U = controls.U
     window = problem.departure_window
     phase = ca.MX.sym("phase") if window is not None else ca.MX(0.0)
     # Birkhoff's own unknowns: the state's rate of change at every node of every
@@ -1337,7 +1489,9 @@ def solve_on_mesh(
     # --- Dynamics defects and cost ----------------------------------------------
     f = dynamics_function(problem.model)
     fuel_cost = problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V)
-    paid = controls.effort  # the thrust a fuel cost or a propellant flow charges for
+    running_fuel = fuel_cost and not impulsive  # a fuel cost that accrues over time
+    # The thrust a fuel cost or a propellant flow charges for.
+    paid = None if impulsive else controls.effort
     t_nodes = t0 + phase + _row(fractions) * T
     Xb = X[:, 1:]
     Xc = None  # states at interval midpoints, where Hermite-Simpson also has them
@@ -1351,11 +1505,16 @@ def solve_on_mesh(
         pick = np.zeros((P + 1, local.size))
         pick[local, np.arange(local.size)] = 1.0
         select = ca.DM(pick)
+        X_local = ca.mtimes(X, select)
+        if impulsive:
+            first = np.zeros((N, local.size))
+            first[np.arange(N), np.arange(N) * (degree + 1)] = 1.0
+            X_local = X_local + ca.mtimes(lift[:, :N], ca.DM(first))
         F = _rates(
             f,
             local.size,
             ca.mtimes(t_nodes, select),
-            ca.mtimes(X, select),
+            X_local,
             ca.mtimes(U, select),
             None if paid is None else ca.mtimes(paid, select),
         )
@@ -1369,11 +1528,11 @@ def solve_on_mesh(
             rates = slice(k * (degree + 1), (k + 1) * (degree + 1))
             accumulate[rates, k * degree : (k + 1) * degree] = half_length * integration[1:].T
             node_weights[k * degree : (k + 1) * degree + 1] += half_length * quadrature
-        defects = Xb - ca.mtimes(X, ca.DM(start)) - T * ca.mtimes(V, ca.DM(accumulate))
+        defects = Xb - ca.mtimes(X_from, ca.DM(start)) - T * ca.mtimes(V, ca.DM(accumulate))
         defect_owner = np.repeat(np.arange(P) // degree, n)
         dynamics_owner = np.repeat(np.repeat(np.arange(N), degree + 1), n)
         # Lobatto quadrature of the cost, interval by interval.
-        if fuel_cost:
+        if running_fuel:
             assert paid is not None
             J = T * ca.mtimes(paid, ca.DM(node_weights))
         elif problem.cost is Cost.CONTROL_ENERGY:
@@ -1386,7 +1545,7 @@ def solve_on_mesh(
         # integral of the dynamics' interpolant, which is a fixed combination of
         # the dynamics at the interval's points.
         _, quadrature, integration = radau_matrices(degree)
-        F = _rates(f, P, t_nodes[:, :P], X[:, :P], U, paid)
+        F = _rates(f, P, t_nodes[:, :P], X_from[:, :P], U, paid)
         start = np.zeros((P + 1, P))
         start[np.repeat(knot_nodes[:-1], degree), np.arange(P)] = 1.0
         combine = np.kron(np.eye(N), integration.T)
@@ -1394,10 +1553,10 @@ def solve_on_mesh(
         # Half the length of the interval each collocation point belongs to.
         half = _row(np.repeat(0.5 * np.diff(tau), degree))
         scaled = F * ca.repmat(half, n, 1)
-        defects = Xb - ca.mtimes(X, ca.DM(start)) - T * ca.mtimes(scaled, ca.DM(combine))
+        defects = Xb - ca.mtimes(X_from, ca.DM(start)) - T * ca.mtimes(scaled, ca.DM(combine))
         defect_owner = np.repeat(np.arange(P) // degree, n)
         # Radau quadrature, exact for the polynomial integrands of each cost.
-        if fuel_cost:
+        if running_fuel:
             assert paid is not None
             J = T * ca.mtimes(paid * half, weights)
         elif problem.cost is Cost.CONTROL_ENERGY:
@@ -1408,14 +1567,21 @@ def solve_on_mesh(
         h = _row(np.diff(tau)) * T
         H = ca.repmat(h, n, 1)
         F = _rates(f, N + 1, t_nodes, X, U, paid)
-        Xa, Fa, Fb = X[:, :-1], F[:, :-1], F[:, 1:]
+        Xa, Fa, Fb = X_from[:, :-1], F[:, :-1], F[:, 1:]
+        if impulsive:
+            Fa = _rates(f, N, t_nodes[:, :-1], Xa, U[:, :-1], None)
         Xc = 0.5 * (Xa + Xb) + H / 8.0 * (Fa - Fb)
         Uc = 0.5 * (U[:, :-1] + U[:, 1:])
-        paid_c = None if paid is None else 0.5 * (paid[:, :-1] + paid[:, 1:])
+        if paid is None:
+            paid_c = None
+        elif controls.effort_of is not None:
+            paid_c = controls.effort_of(Uc)
+        else:
+            paid_c = 0.5 * (paid[:, :-1] + paid[:, 1:])
         Fc = _rates(f, N, 0.5 * (t_nodes[:, :-1] + t_nodes[:, 1:]), Xc, Uc, paid_c)
         defects = Xb - Xa - H / 6.0 * (Fa + 4.0 * Fc + Fb)
         defect_owner = np.repeat(np.arange(N), n)
-        if fuel_cost:
+        if running_fuel:
             assert paid is not None
             # The integrand is linear in the unknowns on each interval: trapezoid rule.
             effort = paid
@@ -1426,6 +1592,10 @@ def solve_on_mesh(
             J = ca.sum2(h / 6.0 * (energy[:, :-1] + 2.0 * ca.sum1(Uc * Uc) + energy[:, 1:]))
         else:
             J = T
+    if impulsive:
+        # The cost is the sum of the burns.
+        assert controls.effort is not None
+        J = ca.sum2(controls.effort)
     # Prefer the shorter of two equally cheap trajectories; see Problem.time_tiebreak.
     # Only the fuel costs need it: their trajectories end in a coast.
     tiebreak = problem.time_tiebreak if fuel_cost else 0.0
@@ -1438,7 +1608,7 @@ def solve_on_mesh(
     for name, (expression, low, high) in controls.rows.items():
         rows.add(f"control {name}", expression, low, high)
     between = between_map = None
-    if method != "hermite_simpson" and degree <= _MAX_BERNSTEIN_DEGREE:
+    if method != "hermite_simpson" and degree <= _MAX_BERNSTEIN_DEGREE and not impulsive:
         # Hold the control polynomial within its limits between the nodes too,
         # through its Bernstein coefficients; see bernstein_matrix. A coefficient
         # that is the value at a control node is already bounded there: the
@@ -1474,14 +1644,21 @@ def solve_on_mesh(
             rows.add(f"path {index} start", fn(X[:, 0]), constraint.lower, constraint.upper)
     for index, constraint in enumerate(problem.terminal):
         fn = _constraint_function(constraint, n)
-        rows.add(f"terminal {index}", fn(X[:, P]), constraint.lower, constraint.upper)
+        rows.add(f"terminal {index}", fn(X_end), constraint.lower, constraint.upper)
+    if impulsive and problem.xf is not None:
+        # A fixed final state is reached after the last burn, so it is a
+        # constraint and not a bound on the state on arrival.
+        fixed_end = np.flatnonzero(~np.isnan(problem.xf))
+        rows.add(
+            "final state", X_end[fixed_end.tolist()], problem.xf[fixed_end], problem.xf[fixed_end]
+        )
 
     # --- Bounds -----------------------------------------------------------------
     lbx = np.full((P + 1, n), -np.inf)
     ubx = np.full((P + 1, n), np.inf)
     if window is None:
         lbx[0] = ubx[0] = problem.x0
-    if problem.xf is not None:
+    if problem.xf is not None and not impulsive:
         fixed = ~np.isnan(problem.xf)
         lbx[P, fixed] = ubx[P, fixed] = problem.xf[fixed]
     T_lo, T_hi = problem.tf_bounds[0] - t0, problem.tf_bounds[1] - t0
@@ -1511,7 +1688,24 @@ def solve_on_mesh(
         rate_init = np.concatenate(
             [problem.model.rhs(float(times[i]), x_init[i], u_init[i]) for i in local]
         )
-    w0 = np.concatenate([x_init.ravel(), *controls.initial(u_init), tail_init, rate_init])
+    if impulsive:
+        burn_init = np.zeros((N + 1, m))
+        if guess.impulses is not None:
+            # Move each burn of the guess to the nearest mesh point.
+            nearest = np.abs(s[:, None] - tau[None, :]).argmin(axis=1)
+            np.add.at(burn_init, nearest, guess.impulses)
+        else:
+            # Gather the guess's thrust around each mesh point into one burn there.
+            share = np.zeros(N + 1)
+            share[:-1] += 0.5 * np.diff(tau)
+            share[1:] += 0.5 * np.diff(tau)
+            at_mesh = np.column_stack([np.interp(tau, s, guess.u[:, j]) for j in range(m)])
+            burn_init = at_mesh * (share * (guess.t[-1] - guess.t[0]))[:, None]
+        control_init = controls.initial(np.clip(burn_init, lower, upper))
+        u_init = np.zeros_like(u_init)
+    else:
+        control_init = controls.initial(u_init)
+    w0 = np.concatenate([x_init.ravel(), *control_init, tail_init, rate_init])
 
     # --- Solve ------------------------------------------------------------------
     options = {
@@ -1580,6 +1774,8 @@ def solve_on_mesh(
                 owner[rows.blocks[f"path {index} midpoints"]] = np.arange(N)
         for index in range(len(problem.terminal)):
             owner[rows.blocks[f"terminal {index}"]] = N
+        if "final state" in rows.blocks:
+            owner[rows.blocks["final state"]] = N
         if window is not None:
             owner[rows.blocks["departure"]] = -1
         row_weights = ca.MX.sym("weights", rows.size)
@@ -1610,7 +1806,10 @@ def solve_on_mesh(
     final_state = np.zeros(n)
     if problem.xf is not None:
         fixed = ~np.isnan(problem.xf)
-        final_state[fixed] = lam_w[n * P : n * (P + 1)][fixed]
+        if impulsive:
+            final_state[fixed] = lam_g[rows.blocks["final state"]]
+        else:
+            final_state[fixed] = lam_w[n * P : n * (P + 1)][fixed]
     x_sol = values[: n * (P + 1)].reshape(P + 1, n)
     u_sol = controls.decode(values[n * (P + 1) : first_tail])
     control_multipliers, norm_multipliers = controls.multipliers(
@@ -1618,10 +1817,16 @@ def solve_on_mesh(
         lam_w[n * (P + 1) : first_tail],
         {name: lam_g[rows.blocks[f"control {name}"]] for name in controls.rows},
     )
+    impulses = impulse_multipliers = None
+    if impulsive:
+        # What was decoded are the burns, with the multipliers of their limits.
+        impulses, impulse_multipliers = u_sol, control_multipliers
+        u_sol = np.zeros((P + 1, m))
+        control_multipliers, norm_multipliers = np.zeros((P + 1, m)), None
     paid_sol = None
     if getattr(problem.model, "effort", None) is not None and controls.paid is not None:
         paid_sol = controls.paid(values[n * (P + 1) : first_tail])
-    if control_count == P:
+    if control_count == P and not impulsive:
         # The last node carries no control of its own: give it the value the last
         # interval's control polynomial takes there, and no multiplier.
         last = slice(P - degree, P)
@@ -1660,6 +1865,7 @@ def solve_on_mesh(
         final_state=final_state,
         flight_time=float(lam_w[first_tail]),
         departure=0.0 if window is None else float(lam_w[first_tail + 1]),
+        impulse=impulse_multipliers,
     )
 
     flight_time = float(trailing[0])
@@ -1679,4 +1885,5 @@ def solve_on_mesh(
         knots=knots,
         closed=method != "radau",
         paid=paid_sol,
+        impulses=impulses,
     )

@@ -3,15 +3,21 @@ import math
 import numpy as np
 import pytest
 
+from orbitect.core import units
 from orbitect.core.bodies import EARTH
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.base import ControlledModel, Model, SymbolicModel
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import (
+    STANDARD_GRAVITY_MS2,
     AccelerationControl,
+    ImpulsiveControl,
     OpenLoop,
+    PowerLimitedThrust,
     ThrustWithMass,
+    exhaust_velocity,
     propellant_mass,
+    thrust_at_power,
 )
 from orbitect.models.two_body import J2, TwoBody
 from orbitect.propagate import propagate
@@ -120,7 +126,7 @@ def test_zero_control_reproduces_ballistic_propagation() -> None:
 
 
 def test_propellant_mass_is_the_rocket_equation() -> None:
-    # Thesis Table 3.4: 264.7 m/s on 1,000 kg at 3,000 m/s exhaust velocity is
+    # Reference value: 264.7 m/s on 1,000 kg at 3,000 m/s exhaust velocity is
     # 84.4 kg, quoted to three figures (the formula gives 84.45).
     assert propellant_mass(264.7, 1000.0, 3000.0) == pytest.approx(84.4, abs=0.06)
     # Burning ve * ln(2) halves the mass; a small delta-v costs m0 * dv / ve.
@@ -237,3 +243,133 @@ def test_mass_model_is_validated() -> None:
 
     with pytest.raises(ValueError, match="as many velocities"):
         ThrustWithMass(Odd(), EXHAUST)  # type: ignore[arg-type]
+
+
+# --- An electric engine at constant power ------------------------------------------
+
+POWER = 0.7
+
+
+@pytest.mark.parametrize("model", BALLISTIC, ids=lambda m: type(m).__name__)
+def test_constant_power_model_burns_propellant_as_thrust_squared(model: SymbolicModel) -> None:
+    vehicle = PowerLimitedThrust(model, POWER)
+    assert isinstance(vehicle, ControlledModel)
+    assert (vehicle.state_dim, vehicle.control_dim, vehicle.mass_index) == (7, 3, 6)
+    assert vehicle.effort == "energy"
+    for x, u, mass in zip(STATES, CONTROLS, MASSES, strict=True):
+        rate = vehicle.rhs(0.0, np.append(x, mass), u)
+        ballistic = model.rhs(0.0, x)
+        np.testing.assert_allclose(rate[:3], ballistic[:3], rtol=4 * EPS)
+        np.testing.assert_allclose(rate[3:6], ballistic[3:] + u / mass, rtol=8 * EPS, atol=8 * EPS)
+        assert vehicle.spent(u) == pytest.approx(0.5 * u @ u, rel=4 * EPS)
+        assert rate[6] == pytest.approx(-(u @ u) / (2.0 * POWER), rel=4 * EPS)
+        np.testing.assert_allclose(
+            vehicle.equations(0.0, [*x, mass], list(u)), rate, rtol=8 * EPS, atol=8 * EPS
+        )
+
+
+@pytest.mark.parametrize("model", BALLISTIC, ids=lambda m: type(m).__name__)
+def test_constant_power_jacobians_match_finite_differences(model: SymbolicModel) -> None:
+    # Central differences with step h have error O(h^2) plus rounding eps / h:
+    # about 1e-10 relative at h = 1e-6 on these order-one states.
+    vehicle = PowerLimitedThrust(model, POWER)
+    h = 1e-6
+    for x, u, mass in zip(STATES[:8], CONTROLS[:8], MASSES[:8], strict=True):
+        state = np.append(x, mass)
+        A, B = vehicle.jacobians(0.0, state, u)
+        for j in range(7):
+            step = np.zeros(7)
+            step[j] = h
+            slope = (vehicle.rhs(0.0, state + step, u) - vehicle.rhs(0.0, state - step, u)) / (
+                2 * h
+            )
+            np.testing.assert_allclose(A[:, j], slope, rtol=1e-7, atol=1e-8)
+        for j in range(3):
+            step = np.zeros(3)
+            step[j] = h
+            slope = (vehicle.rhs(0.0, state, u + step) - vehicle.rhs(0.0, state, u - step)) / (
+                2 * h
+            )
+            np.testing.assert_allclose(B[:, j], slope, rtol=1e-7, atol=1e-8)
+        # The dynamics are linear in the thrust and in the thrust energy.
+        linear, paid_rate = vehicle.effort_jacobians(0.0, state)
+        np.testing.assert_allclose(
+            vehicle.rhs(0.0, state, u, 0.7),
+            vehicle.rhs(0.0, state, np.zeros(3), 0.0) + linear @ u + 0.7 * paid_rate,
+            rtol=1e-13,
+            atol=1e-13,
+        )
+
+
+def test_constant_power_mass_follows_the_acceleration_squared() -> None:
+    # Along any flight 1 / m grows by the integral of a^2 / (2 p), a = u / m the
+    # acceleration. Steady thrust far from the planet: m falls at u^2 / (2 p).
+    vehicle = PowerLimitedThrust(TwoBody(), POWER)
+    thrust = np.array([0.03, -0.02, 0.01])
+    flown = propagate(
+        OpenLoop(vehicle, lambda t: thrust), [40.0, 0.0, 0.0, 0.0, 0.1, 0.0, 1.0], (0.0, 5.0)
+    )
+    assert flown.x[-1, 6] == pytest.approx(
+        1.0 - 5.0 * (thrust @ thrust) / (2.0 * POWER), rel=1e-13
+    )
+
+
+def test_constant_power_model_is_validated() -> None:
+    with pytest.raises(ValueError, match="specific_power"):
+        PowerLimitedThrust(CR, 0.0)
+
+    class Odd:
+        state_dim = 5
+
+    with pytest.raises(ValueError, match="as many velocities"):
+        PowerLimitedThrust(Odd(), POWER)  # type: ignore[arg-type]
+
+
+def test_engine_helpers() -> None:
+    # 300 s of specific impulse is 2,941.995 m/s of exhaust velocity.
+    assert exhaust_velocity(300.0) == pytest.approx(300.0 * STANDARD_GRAVITY_MS2)
+    assert pytest.approx(9.80665) == STANDARD_GRAVITY_MS2
+    # 5 kW at 60 percent into a 20 km/s jet: T = 2 * 0.6 * 5000 / 20000 = 0.3 N.
+    assert thrust_at_power(5000.0, 20000.0, 0.6) == pytest.approx(0.3)
+    for bad in ((0.0, 2e4, 1.0), (5e3, 0.0, 1.0), (5e3, 2e4, 0.0), (5e3, 2e4, 1.2)):
+        with pytest.raises(ValueError):
+            thrust_at_power(*bad)
+    with pytest.raises(ValueError):
+        exhaust_velocity(0.0)
+    # W/kg is m^2/s^3: an acceleration times a velocity.
+    one = units.specific_power_to_nd(1.0)
+    assert one == pytest.approx(
+        float(units.accel_to_nd(1e-3)) * float(units.velocity_to_nd(1e-3)), rel=1e-14
+    )
+    assert units.specific_power_to_wkg(one) == pytest.approx(1.0, rel=1e-14)
+
+
+# --- Burns that act in an instant ---------------------------------------------------
+
+
+@pytest.mark.parametrize("model", BALLISTIC, ids=lambda m: type(m).__name__)
+def test_instant_burns_change_velocity_and_nothing_else(model: SymbolicModel) -> None:
+    vehicle = ImpulsiveControl(model)
+    assert isinstance(vehicle, ControlledModel)
+    assert vehicle.impulsive
+    assert (vehicle.state_dim, vehicle.control_dim) == (6, 3)
+    np.testing.assert_array_equal(vehicle.kick_matrix, np.vstack([np.zeros((3, 3)), np.eye(3)]))
+    for x, u in zip(STATES, CONTROLS, strict=True):
+        np.testing.assert_array_equal(vehicle.kick(x, u), [*x[:3], *(x[3:] + u)])
+        # Between burns the vehicle coasts, whatever control is passed.
+        np.testing.assert_array_equal(vehicle.rhs(0.0, x, u), model.rhs(0.0, x))
+        np.testing.assert_array_equal(vehicle.rhs(0.0, x), model.rhs(0.0, x))
+        A, B = vehicle.jacobians(0.0, x, u)
+        np.testing.assert_array_equal(A, model.jacobian(0.0, x))
+        np.testing.assert_array_equal(B, np.zeros((6, 3)))
+        np.testing.assert_allclose(
+            vehicle.equations(0.0, list(x), list(u)), model.rhs(0.0, x), rtol=8 * EPS, atol=8 * EPS
+        )
+
+
+def test_instant_burn_model_is_validated() -> None:
+    class Odd:
+        state_dim = 5
+
+    with pytest.raises(ValueError, match="as many velocities"):
+        ImpulsiveControl(Odd())  # type: ignore[arg-type]

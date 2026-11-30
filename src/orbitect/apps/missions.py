@@ -15,7 +15,7 @@ With ``free_departure`` a further solve, started from the first answer, lets the
 trajectory leave from the best point on the orbit instead of its catalog state.
 
 Two destinations are offered, both posed by
-:func:`orbitect.verify.benchmarks.moonset_problem` from any starting orbit:
+:func:`orbitect.verify.benchmarks.escape_problem` from any starting orbit:
 
 ``leave_earth_moon``
     End at least 1.5 million km from the Earth-Moon barycenter, in orbit around
@@ -54,7 +54,7 @@ from orbitect.optimize import (
 )
 from orbitect.optimize.problem import Problem
 from orbitect.orbits.catalog import PeriodicOrbit, list_orbits, load_orbit
-from orbitect.verify.benchmarks import moonset_problem
+from orbitect.verify.benchmarks import escape_problem
 from orbitect.verify.feasibility import FeasibilityReport, feasibility_report
 from orbitect.verify.pontryagin import PontryaginReport, pontryagin_report
 
@@ -85,7 +85,7 @@ MAX_DAYS_RANGE = (2.0, 365.0)
 _SEAL_COAST_DAYS = 6.0
 
 _START_LABELS = {
-    "halo_l2_southern": "L2 halo orbit (MOONSET start)",
+    "halo_l2_southern": "L2 halo orbit",
     "nrho_9_2_l2_southern": "Gateway orbit (9:2 NRHO)",
     "nrho_4_1_l2_southern": "4:1 NRHO",
     "low_prograde_eastern": "Low lunar orbit",
@@ -311,7 +311,7 @@ class Mission:
         """
         if close_corridor is None:
             close_corridor = DESTINATIONS[self.destination].close_corridor
-        return moonset_problem(
+        return escape_problem(
             orbit=self.start,
             a_max_ms2=self.vehicle.acceleration_ms2,
             keepout_km=self.keepout_km,

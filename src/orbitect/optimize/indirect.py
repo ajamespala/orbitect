@@ -372,6 +372,8 @@ def solve_indirect(
     """
     if problem.departure_window is not None:
         raise IndirectError("indirect shooting needs a fixed start")
+    if getattr(problem.model, "impulsive", False):
+        raise IndirectError("indirect shooting does not cover burns that act in an instant")
     if seed.duals is None:
         raise IndirectError("the seed carries no multipliers to start from")
     model = problem.model

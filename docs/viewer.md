@@ -7,7 +7,7 @@ with nothing to install and shows answers computed ahead of time. The full viewe
 runs on your own machine, where a small web server does live solves with the same
 engine as the rest of the package.
 
-![The viewer after solving the MOONSET disposal: a spiral out to 1.5 million km, with delta-v, propellant, flight time and a pass badge](images/viewer.png)
+![The viewer after solving the reference escape: a spiral out to 1.5 million km, with delta-v, propellant, flight time and a pass badge](images/viewer.png)
 
 ## Run it
 
@@ -24,7 +24,7 @@ Nothing is loaded from other sites: three.js is bundled with the package.
 
 - **Start orbit.** One of the nine named orbits shipped with the package. The
   trajectory leaves from the orbit's catalog state, marked Start.
-- **Destination.** Two are on offer, both from the [MOONSET benchmark](moonset.md)
+- **Destination.** Two are on offer, both from the [halo escape example](escape.md)
   and posed from any start:
   - *Leave the Earth-Moon system:* end at least 1.5 million km away, in orbit
     around the Sun.
@@ -53,7 +53,7 @@ Nothing is loaded from other sites: three.js is bundled with the package.
     and tested against Pontryagin's conditions. Passing means small changes
     cannot improve the answer; a different, better trajectory may still exist.
 - **What each limit costs.** For every limit in the problem, how much the flight
-  would save for each unit it were loosened. The MOONSET keep-out zone costs
+  would save for each unit it were loosened. In the default mission the keep-out zone costs
   0.7 m/s per 100 km of radius; a limit the flight never reaches costs nothing.
 - **Every measure of the flight**: delta-v, per-axis thrust effort, thrust energy
   and flight time, whichever one was minimized.
@@ -66,7 +66,7 @@ Nothing is loaded from other sites: three.js is bundled with the package.
 
 ![Close to the Moon on day 2 of the flight: the burn, in amber, carries the spacecraft over the Moon and around the edge of the keep-out zone](images/viewer_departure.png)
 
-The default mission is MOONSET Part 1 and gives the benchmark's answer: 264.6 m/s,
+The default mission is the reference escape and gives its reference answer: 264.6 m/s,
 84.4 kg and 42.5 days, with every check in both reports passed. Letting the solver choose where to
 leave the orbit brings it down to 156.9 m/s. Seven of the nine start orbits solve,
 in 10 seconds to 2 minutes. The low lunar orbit and the butterfly orbit pass inside the
@@ -249,7 +249,7 @@ an exported demo.
 - Live solves run locally. The public demo shows precomputed answers for the
   default spacecraft; a hosted solver is planned for a later phase.
 - Thrust is limited along each axis and the per-axis effort is minimized, as in
-  the MOONSET problem. One steerable engine and the choice of cost are in the
+  the escape reference problem. One steerable engine and the choice of cost are in the
   engine but not yet in the viewer: those solves take minutes and fail more often.
 - Answers are local optima, and the second report says so honestly: it cannot
   rule out a better trajectory elsewhere. The [guide](guide.md) explains how far

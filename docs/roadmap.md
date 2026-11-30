@@ -4,13 +4,17 @@ Architecture, phases, gates and the topic map. Decisions and status live in the 
 
 ## Principles
 
-Every module follows five rules:
+Every module follows nine rules:
 
 - **One model, many solvers.** Dynamics are written once and shared by the propagator, every solver and every check, so a solver comparison is never secretly a model comparison.
 - **Verify before you trust.** Every solution ships with a feasibility report and, for optimal control, an automatic Pontryagin report. Adjoint equations come from the code, never derived by hand.
 - **Mass-agnostic first, mass-aware on demand.** Acceleration and delta-v for early trades; thrust, Isp and mass flow when the vehicle matters.
 - **Cislunar first, not cislunar only.** Two-body, J2 and Lambert sit beside the CR3BP, so LEO and GEO work uses the same tools.
 - **Benchmarks are the backlog.** A solver or feature earns its place by scoring on a shared problem set with published numbers.
+- **Dynamics before the engine.** Three-body motion is unstable and sensitive, and the cheapest trajectories ride that. Each tool looks for the least thrust the dynamics allow and reports the trade between delta-v, flight time and kind of engine, with the low-energy baseline beside any direct answer.
+- **Show what each rule costs.** Results are run with and without constraints such as a keepout zone, so the price of the rule is visible.
+- **General before specific.** A capability is built for any start, destination, vehicle and constraint. A reference problem checks it; it does not shape it.
+- **Test both ends.** Every engine and feature is tested on a direct, high-thrust case and on a long, very-low-delta-v case that rides the dynamics, each with and without the vehicle's mass.
 
 ## Architecture
 
@@ -68,7 +72,7 @@ A trustworthy propagator and orbit library, validated against JPL's catalog.
 
 - Traditional orbits: Kepler propagation, element conversions, Lambert solver.
 
-- [x] All 7 thesis validation orbits reproduce JPL's Jacobi constant and stability index
+- [x] All 7 validation orbits reproduce JPL's Jacobi constant and stability index
 
 - [x] Corrector recovers each symmetric orbit from 7-digit seeds in 2 to 3 iterations
 
@@ -76,29 +80,29 @@ A trustworthy propagator and orbit library, validated against JPL's catalog.
 
 - [x] Lambert solver matches a published test case
 
-### Phase 2 · Optimal control engine and MOONSET re-solve (~40 h, done)
+### Phase 2 · Optimal control engine and its reference problem (~40 h, done)
 
 One way to pose a problem, several ways to solve it, and a report that says whether to trust the answer.
 
 - Problem spec: dynamics, controls bounded per axis or in magnitude, path constraints such as keepout spheres, boundary conditions, free final time and a free point of departure. One phase for now. Every choice is a named setting with a default.
 
-- Costs, chosen by the user: Δv, per-axis L1 (as in MOONSET), thrust energy, minimum time; mass-agnostic acceleration control.
+- Costs, chosen by the user: Δv, per-axis L1, thrust energy, minimum time; mass-agnostic acceleration control.
 
 - Solvers: burn-then-coast shooting and a burn scan to find starting guesses and cheap trajectories; Hermite–Simpson direct collocation on CasADi and IPOPT, with nodes packed into the burn arcs.
 
-- Feasibility report: re-propagate the control, state errors, constraint margins, in the format of the thesis's Table 3.2.
+- Feasibility report: re-propagate the control, state errors, constraint margins.
 
 - First visual front end: a 3D Earth-Moon view where you pick a start orbit and a destination and watch the trajectory appear, with a plain results panel (delta-v in m/s, propellant in kg, time in days, and a pass or fail verification badge).
 
-- [x] MOONSET Part 1 re-solved within 5% of 264.7 m/s with every constraint met
+- [x] Reference escape solved within 5% of 264.7 m/s with every constraint met
 
-- [x] Re-propagated position error at or below the thesis's 51 km average
+- [x] Re-propagated position error at or below 51 km on average
 
-- [x] Part 2 corridor-closing case re-solved (thesis: 283.7 m/s)
+- [x] Corridor-closing case solved (reference: 283.7 m/s)
 
 ### Phase 3 · Pontryagin checks, pseudospectral methods and mass (~60 h, done)
 
-The DIDO-like capability, open and checkable, plus real propulsion.
+Pseudospectral optimal control with costates, open and checkable, plus real propulsion.
 
 - Costate estimates from solver multipliers (covector mapping); adjoint equations from the model's own Jacobian.
 
@@ -112,11 +116,11 @@ The DIDO-like capability, open and checkable, plus real propulsion.
 
 - Thrust and mass: impulsive, finite burn, bang-bang, throttled; thrust, Isp and mass flow; power-limited electric propulsion.
 
-- [x] Three transcriptions agree on MOONSET to within 1%
+- [x] Three transcriptions agree on the reference escape to within 1%
 
-- [x] Every Pontryagin check passes on MOONSET Part 1
+- [x] Every Pontryagin check passes on the reference escape
 
-- [x] Mass-changing MOONSET solved (DIDO would not converge on it in the thesis)
+- [x] Mass-changing escape solved
 
 ### Phase 4 · Orbit families and dynamical structures (~60 h)
 
@@ -152,7 +156,7 @@ Carry designs from the CR3BP into the real Sun–Earth–Moon system.
 
 - [ ] A 9:2 NRHO converged in the ephemeris model over a multi-year span
 
-- [ ] MOONSET disposal re-checked with the Sun: does the closed L2 corridor stay closed?
+- [ ] Reference escape re-checked with the Sun: does the closed L2 corridor stay closed?
 
 - [ ] One propagation matches GMAT to within 1 km after 30 days
 
@@ -164,9 +168,11 @@ The tools people actually use, built on Phases 1 to 5.
 
 - Two-mode trajectory optimizer: chemical and electric thrust sharing one propellant and one power budget.
 
-- Disposal planner: MOONSET generalized to any starting orbit and thrust level.
+- Departure and disposal planner: leaving the Earth-Moon system from any starting orbit at any thrust level.
 
 - Station-keeping Monte Carlo using x-axis crossing control.
+
+- Orbit-to-orbit transfer designer: from any orbit to any other, as a trade of delta-v and propellant against flight time and kind of engine. Low Earth orbit to geostationary; a transfer orbit to a lunar orbit; one libration-point orbit to another; a lunar orbit out of the Earth-Moon system. Each with a direct route and, where the dynamics offer one, a low-energy route.
 
 - Traditional: porkchop plots, Hohmann and bi-elliptic transfers, low-thrust spirals (Edelbaum, Q-law).
 
@@ -176,11 +182,15 @@ The tools people actually use, built on Phases 1 to 5.
 
 - [ ] Trade calculator reproduces a published NRHO transfer and maintenance cost
 
+- [ ] Low Earth orbit to geostationary: the designer reproduces the Hohmann and bi-elliptic delta-v with instant burns and Edelbaum's delta-v with low thrust, and shows the three as one trade against time
+
+- [ ] One transfer between two libration-point orbits found both ways, direct and low-energy, with propellant and flight time for each
+
 ### Phase 7 · Global search, robustness and learning (~80 h)
 
 Find better answers than local solvers do, and test new ideas fairly.
 
-- Benchmark suite with published scores: MOONSET variants, classic transfers, low-thrust spirals.
+- Benchmark suite with published scores: halo escape variants, classic transfers, low-thrust spirals.
 
 - Global search: multi-start, monotonic basin hopping, evolutionary hybrids.
 
@@ -194,7 +204,7 @@ Find better answers than local solvers do, and test new ideas fairly.
 
 - A custom solver: a research track, judged only by the benchmark board.
 
-- [ ] MOONSET global search finds a lower Δv than the local answer, or shows there is none nearby
+- [ ] A global search on the reference escape finds a lower Δv than the local answer, or shows there is none nearby
 
 - [ ] Neural warm starts cut solve time across a family of problems, measured on the benchmark
 
@@ -225,9 +235,22 @@ Make it usable by people who will never read the code.
 
 - [ ] v1.0 published on PyPI
 
-- [ ] Paper draft: MOONSET re-solved and verified with open tools
+- [ ] Paper draft: the reference escape solved and verified with open tools
 
 - [ ] At least one peer-reviewed paper submitted
+
+## The low-energy thread
+
+Finding the least-thrust trajectories the dynamics allow runs through every phase. What each one adds:
+
+| Phase | What it adds |
+| --- | --- |
+| 2 (done) | The burn scan: flies small burns through the propagator and finds routes of a different kind, such as a 0.5 m/s disposal that takes 94 days. It gives the baseline every optimized answer is compared with. |
+| 3 (done) | The price of every constraint, which says what a keepout zone or a time limit costs; instant burns, the floor for a direct exit; and the vehicle's mass, so a low-energy route can be stated in kilograms: 0.5 m/s is 0.17 kg of a 1,000 kg vehicle. Refining the long, sensitive flights the scan finds is not solved here; see the open problem below. |
+| 4 | Invariant manifolds of the departure orbit: the directions along which a small push grows, computed instead of scanned. Multiple shooting by revolution, which is the leading candidate for refining long flights. Heteroclinic connections: transfers that cost nothing. |
+| 5 | The Sun. Low-energy routes of the weak-stability kind exist only with a fourth body, and a low-energy answer found in the CR3BP has to survive in the real system. |
+| 6 | The trade tools: delta-v against flight time and kind of engine, for any start and destination. |
+| 7 | Global search for the best of all local optima; methods with step limits (sequential convex programming, differential dynamic programming) for very sensitive flights; and robustness, because a trajectory that relies on sensitivity needs navigation to match. |
 
 ## Open problems
 
@@ -242,6 +265,7 @@ What is known so far:
 - The seed is not at fault. A 5 m/s, 56-day seed satisfies the solver's discretized equations to 1e-10 before the first iteration, and the solver walks away from it.
 - The flights are very sensitive. On that seed a change at the burn grows about 200,000 times by arrival, so 1 mm/s moves the end point about 1,600 km.
 - Sensitivity alone does not explain it. A 50 m/s, 42-day seed with one close lunar pass and a growth factor near 800 also fails, from a warm and a cold start.
+- The Phase 3 tools do not change this. Radau and Birkhoff transcriptions fail on the 5 m/s seed as Hermite-Simpson does, and so does the same problem posed with instant burns, started from the 0.5 m/s seed.
 - The cause is not pinned down. The leading explanation is that IPOPT's steps have no size limit, and near a close lunar pass the linearized dynamics hold only for very small changes. Every solve that has converged stayed at least 62,000 km from the Moon.
 
 Candidates, in the order the roadmap reaches them:
@@ -250,7 +274,8 @@ Candidates, in the order the roadmap reaches them:
 | --- | --- | --- |
 | Refine a scan candidate's own few numbers (burn time, direction, size, flight time) through the propagator | any | A handful of unknowns and exact dynamics on every trial |
 | Hold collocation near the seed with a penalty that is relaxed in stages | any | Keeps steps where the linearization holds |
-| Pseudospectral and Birkhoff transcriptions, multi-segment meshes, indirect shooting with homotopy | 3 | Better conditioning over long arcs; a smoothed problem to continue from |
+| Pseudospectral and Birkhoff transcriptions, multi-segment meshes | 3 | Tried: they fail in the same way |
+| Indirect shooting with homotopy | 3 | Not tried on these seeds; it integrates from one end, which suits short flights |
 | Multiple shooting by revolution | 4 | Each segment grows errors far less than the whole flight |
 | Sequential convex programming, differential dynamic programming | 7 | Trust regions limit every step |
 
@@ -262,10 +287,10 @@ Each topic lands in the first phase that has the tools it depends on. Manifolds,
 
 | Topic                                       | What it is                                                                                      | Phase | Why it matters here                                                             |
 |---------------------------------------------|-------------------------------------------------------------------------------------------------|-------|---------------------------------------------------------------------------------|
-| Zero-velocity surfaces and Hill regions     | Energy boundaries a coasting spacecraft cannot cross                                            | 1, 4  | The physics behind closing the L2 corridor in MOONSET                             |
+| Zero-velocity surfaces and Hill regions     | Energy boundaries a coasting spacecraft cannot cross                                            | 1, 4  | The physics behind closing the L2 corridor behind a departing spacecraft                             |
 | Lambert's problem and porkchop plots        | Two-point transfers in two-body dynamics                                                        | 1, 6  | The baseline tool for traditional orbits                                        |
 | Direct collocation                          | Turning a trajectory into one large nonlinear program                                           | 2     | The engine inside most modern trajectory optimizers                             |
-| Pseudospectral and Birkhoff methods         | Polynomial transcriptions with built-in costate estimates                                       | 3     | The open replacement for DIDO                                                   |
+| Pseudospectral and Birkhoff methods         | Polynomial transcriptions with built-in costate estimates                                       | 3     | An open pseudospectral optimal control solver                                                   |
 | Pontryagin's principle and covector mapping | Optimality conditions, and how solver multipliers become costates                               | 3     | Automatic evidence that an answer is extremal                                   |
 | Primer vector theory                        | Lawden's conditions for when and where impulsive burns are optimal                              | 3     | Says when to add, move or drop a burn                                           |
 | Indirect methods with homotopy              | Solving the Pontryagin boundary-value problem, easing from smooth to bang-bang                  | 3     | Exact burn-coast structure; a cross-check on direct answers                     |
@@ -276,7 +301,7 @@ Each topic lands in the first phase that has the tools it depends on. Manifolds,
 | Resonant orbits and lunar flybys            | Orbits commensurate with the Moon; gravity assists                                              | 4, 6  | Cheap energy changes and orbit tours                                            |
 | Quasi-periodic orbits and invariant tori    | Lissajous and quasi-halo motion on tori                                                         | 4, 5  | What periodic orbits become in real dynamics                                    |
 | Ballistic lunar transfers                   | Months-long transfers looping through Sun–Earth space                                           | 5, 6  | CAPSTONE-style arrivals for tens of m/s                                         |
-| Model continuation to ephemeris             | Carrying CR3BP solutions into real dynamics                                                     | 5     | Turns thesis-grade results into flight-grade ones                               |
+| Model continuation to ephemeris             | Carrying CR3BP solutions into real dynamics                                                     | 5     | Turns CR3BP results into flight-grade ones                               |
 | Regularization                              | Coordinate changes (Levi-Civita, Kustaanheimo–Stiefel) that remove close-approach singularities | 5     | Accurate low perilune passes and flybys                                         |
 | Station-keeping control                     | x-axis crossing control and Floquet-mode targeting                                              | 6     | Real yearly costs of staying in an orbit                                        |
 | Low-thrust guidance laws                    | Edelbaum, Q-law and Lyapunov control                                                            | 6     | Fast guesses for spirals and the two-mode optimizer                             |

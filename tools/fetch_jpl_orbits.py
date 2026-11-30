@@ -24,8 +24,7 @@ TARGETS: dict[str, tuple[dict[str, str], float, float | None, str]] = {
         6.432787,
         3.051240,
         "Near-rectilinear halo orbit around the L2 point beyond the Moon, passing "
-        "low over the lunar north pole and lingering over the south; the MOONSET "
-        "study's starting orbit.",
+        "low over the lunar north pole and lingering over the south.",
     ),
     "nrho_9_2_l2_southern": (
         {"family": "halo", "libr": "2", "branch": "S"},

@@ -1,4 +1,4 @@
-"""MOONSET re-solved with open solvers: the Phase 2 gates and the Phase 3 optimality gate."""
+"""The escape reference problem re-solved: the Phase 2 gates and the Phase 3 gates."""
 
 import math
 
@@ -9,13 +9,13 @@ from orbitect.core import units
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import propellant_mass
-from orbitect.optimize import Cost, Solution, burn_coast_guess, coast_guess, solve
+from orbitect.optimize import Cost, Guess, Solution, burn_coast_guess, coast_guess, solve
 from orbitect.orbits.catalog import load_orbit
-from orbitect.verify.benchmarks import MOONSET_PART1, MOONSET_PART2, moonset_problem
+from orbitect.verify.benchmarks import ESCAPE_REFERENCE, SEALED_REFERENCE, escape_problem
 from orbitect.verify.feasibility import FeasibilityReport, feasibility_report
 from orbitect.verify.pontryagin import PontryaginReport, pontryagin_report
 
-from tolerances import THESIS_5SIG_RTOL
+from tolerances import REFERENCE_5SIG_RTOL
 
 DAY = float(units.days_to_nd(1.0))
 MS = 1e3 * float(units.velocity_to_kms(1.0))
@@ -23,7 +23,7 @@ MS = 1e3 * float(units.velocity_to_kms(1.0))
 
 @pytest.fixture(scope="module")
 def solution() -> Solution:
-    problem = moonset_problem()
+    problem = escape_problem()
     return solve(problem, burn_coast_guess(problem))
 
 
@@ -32,17 +32,17 @@ def report(solution: Solution) -> FeasibilityReport:
     return feasibility_report(solution)
 
 
-def test_problem_parameters_match_thesis_table_3_1() -> None:
-    p = moonset_problem()
+def test_problem_parameters_match_the_reference() -> None:
+    p = escape_problem()
     keepout, disposed = p.path[0], p.terminal[0]
     # Scaled values quoted to 5 significant figures.
-    np.testing.assert_allclose(p.control_upper, 3.7637e-1, rtol=THESIS_5SIG_RTOL)
+    np.testing.assert_allclose(p.control_upper, 3.7637e-1, rtol=REFERENCE_5SIG_RTOL)
     np.testing.assert_array_equal(p.control_lower, -p.control_upper)
     # The solver's form of a sphere constraint is |r - c|^2 - R^2, so its value at
     # the center is -R^2.
     moon = [1.0 - EARTH_MOON.mu, 0.0, 0.0, 0.0, 0.0, 0.0]
-    assert np.sqrt(-keepout.value(moon)) == pytest.approx(1.5938e-1, rel=THESIS_5SIG_RTOL)
-    assert np.sqrt(-disposed.value(np.zeros(6))) == pytest.approx(3.8491, rel=THESIS_5SIG_RTOL)
+    assert np.sqrt(-keepout.value(moon)) == pytest.approx(1.5938e-1, rel=REFERENCE_5SIG_RTOL)
+    assert np.sqrt(-disposed.value(np.zeros(6))) == pytest.approx(3.8491, rel=REFERENCE_5SIG_RTOL)
     np.testing.assert_array_equal(p.x0, load_orbit("halo_l2_southern").x0)
     assert p.cost is Cost.L1_CONTROL and p.xf is None
     # The start, at apolune, is outside the keepout sphere by about 8,500 km.
@@ -50,49 +50,49 @@ def test_problem_parameters_match_thesis_table_3_1() -> None:
     # Both bodies' surfaces are off limits by default. With no keepout sphere the
     # Moon's own surface takes its place.
     assert [c.name for c in p.path] == ["Lunar keepout", "Earth surface"]
-    bare = moonset_problem(keepout_km=None)
+    bare = escape_problem(keepout_km=None)
     assert [c.name for c in bare.path] == ["Moon surface", "Earth surface"]
     assert bare.path[0].margin(p.x0) == pytest.approx(70_622.0 - 1737.4, abs=5.0)
     with pytest.raises(ValueError, match="Moon's radius"):
-        moonset_problem(keepout_km=1000.0)
+        escape_problem(keepout_km=1000.0)
 
 
 def test_any_orbit_can_be_the_start() -> None:
     dro = load_orbit("distant_retrograde")
-    by_name = moonset_problem(orbit="distant_retrograde")
+    by_name = escape_problem(orbit="distant_retrograde")
     np.testing.assert_array_equal(by_name.x0, dro.x0)
-    np.testing.assert_array_equal(moonset_problem(orbit=dro).x0, dro.x0)
-    # Everything but the start is the thesis problem.
-    thesis = moonset_problem()
-    np.testing.assert_array_equal(by_name.control_upper, thesis.control_upper)
-    assert by_name.tf_bounds == thesis.tf_bounds
-    assert [c.name for c in by_name.path] == [c.name for c in thesis.path]
+    np.testing.assert_array_equal(escape_problem(orbit=dro).x0, dro.x0)
+    # Everything but the start is the reference problem.
+    reference = escape_problem()
+    np.testing.assert_array_equal(by_name.control_upper, reference.control_upper)
+    assert by_name.tf_bounds == reference.tf_bounds
+    assert [c.name for c in by_name.path] == [c.name for c in reference.path]
     assert by_name.path[0].name == "Lunar keepout"
     # A free departure covers the whole orbit when it never enters the sphere.
-    window = moonset_problem(orbit=dro, free_departure=True).departure_window
+    window = escape_problem(orbit=dro, free_departure=True).departure_window
     assert window == pytest.approx((-0.5 * dro.period, 0.5 * dro.period), rel=1e-12)
 
 
 def test_start_inside_the_keepout_sphere_is_refused() -> None:
     # The low lunar orbit lies about 31,000 km from the Moon, inside the sphere.
     with pytest.raises(ValueError, match="Lunar keepout"):
-        moonset_problem(orbit="low_prograde_eastern")
+        escape_problem(orbit="low_prograde_eastern")
     # Without the sphere only the surfaces of the Moon and the Earth are off limits.
-    open_path = moonset_problem(orbit="low_prograde_eastern", keepout_km=None).path
+    open_path = escape_problem(orbit="low_prograde_eastern", keepout_km=None).path
     assert [c.name for c in open_path] == ["Moon surface", "Earth surface"]
     with pytest.raises(KeyError, match="unknown orbit"):
-        moonset_problem(orbit="no_such_orbit")
+        escape_problem(orbit="no_such_orbit")
 
 
-def test_gate_delta_v_within_5_percent_of_the_thesis(solution: Solution) -> None:
+def test_gate_delta_v_within_5_percent_of_the_reference(solution: Solution) -> None:
     assert solution.success, solution.status
-    assert solution.delta_v_ms == pytest.approx(MOONSET_PART1.delta_v_ms, rel=0.05)
+    assert solution.delta_v_ms == pytest.approx(ESCAPE_REFERENCE.delta_v_ms, rel=0.05)
     # In fact both the delta-v and the minimized cost agree to better than 1 percent.
-    assert solution.delta_v_ms == pytest.approx(MOONSET_PART1.delta_v_ms, rel=0.01)
-    assert solution.cost == pytest.approx(MOONSET_PART1.cost, rel=0.01)
+    assert solution.delta_v_ms == pytest.approx(ESCAPE_REFERENCE.delta_v_ms, rel=0.01)
+    assert solution.cost == pytest.approx(ESCAPE_REFERENCE.cost, rel=0.01)
     assert solution.control_l1 == pytest.approx(solution.cost, rel=1e-4)
     # The open solver's optimum is no worse than the published one.
-    assert solution.cost <= MOONSET_PART1.cost
+    assert solution.cost <= ESCAPE_REFERENCE.cost
 
 
 def test_gate_every_constraint_met_on_the_flown_trajectory(report: FeasibilityReport) -> None:
@@ -113,17 +113,17 @@ def test_gate_every_constraint_met_on_the_flown_trajectory(report: FeasibilityRe
     assert abs(report["Lunar keepout"].value) < 1.0  # km, on a 62,112 km sphere
 
 
-def test_gate_flown_position_error_beats_the_thesis(report: FeasibilityReport) -> None:
-    assert report["Average position error"].value <= MOONSET_PART1.average_position_error_km
-    assert report["Endpoint position error"].value <= MOONSET_PART1.endpoint_position_error_km
+def test_gate_flown_position_error_beats_the_reference(report: FeasibilityReport) -> None:
+    assert report["Average position error"].value <= ESCAPE_REFERENCE.average_position_error_km
+    assert report["Endpoint position error"].value <= ESCAPE_REFERENCE.endpoint_position_error_km
     # By a wide margin: under a kilometer over 1.5 million.
     assert report["Average position error"].value < 1.0
     assert report["Endpoint position error"].value < 1.0
 
 
-def test_solution_has_the_thesis_structure(solution: Solution) -> None:
-    # One burn at the start, on +x and -z, then a ballistic flight (thesis Figure
-    # 3.5); about 43 days to reach 1.5 million km.
+def test_solution_has_the_reference_structure(solution: Solution) -> None:
+    # One burn at the start, on +x and -z, then a ballistic flight;
+    # about 43 days to reach 1.5 million km.
     a_max = solution.problem.control_upper[0]
     burning = np.any(np.abs(solution.u) > 1e-3 * a_max, axis=1)
     assert burning[0]
@@ -139,14 +139,14 @@ def test_solution_has_the_thesis_structure(solution: Solution) -> None:
     assert np.mean((level < 1e-3) | (level > 1.0 - 1e-3)) > 0.97
 
 
-def test_propellant_matches_the_thesis(solution: Solution) -> None:
-    # 1,000 kg at 3,000 m/s exhaust velocity: the thesis gives 84.4 kg.
+def test_propellant_matches_the_reference(solution: Solution) -> None:
+    # 1,000 kg at 3,000 m/s exhaust velocity: the reference gives 84.4 kg.
     assert propellant_mass(solution.delta_v_ms, 1000.0, 3000.0) == pytest.approx(
-        MOONSET_PART1.propellant_kg, rel=0.01
+        ESCAPE_REFERENCE.propellant_kg, rel=0.01
     )
 
 
-# --- Phase 3 gate: Part 1 meets Pontryagin's conditions ----------------------------
+# --- Phase 3 gate: the escape meets Pontryagin's conditions ----------------------------
 
 
 @pytest.fixture(scope="module")
@@ -154,7 +154,7 @@ def optimality(solution: Solution) -> PontryaginReport:
     return pontryagin_report(solution)
 
 
-def test_gate_every_pontryagin_check_passes_on_part1(
+def test_gate_every_pontryagin_check_passes_on_the_escape(
     solution: Solution, optimality: PontryaginReport
 ) -> None:
     assert optimality.passed, str(optimality)
@@ -181,7 +181,7 @@ def test_gate_every_pontryagin_check_passes_on_part1(
     )
 
 
-def test_part1_thrust_follows_its_switching_functions(
+def test_escape_thrust_follows_its_switching_functions(
     solution: Solution, optimality: PontryaginReport
 ) -> None:
     # Per-axis fuel cost: an axis burns only while its switching function is
@@ -198,7 +198,7 @@ def test_part1_thrust_follows_its_switching_functions(
     assert q[0, 2] == pytest.approx(2.41, abs=0.02)
 
 
-def test_part1_prices(optimality: PontryaginReport) -> None:
+def test_escape_prices(optimality: PontryaginReport) -> None:
     # The trajectory grazes the keepout sphere once, near day 4.3, and that graze
     # is what the keepout costs: 0.7 m/s per 100 km of radius.
     keepout = optimality.price("Lunar keepout")
@@ -226,14 +226,14 @@ def test_part1_prices(optimality: PontryaginReport) -> None:
     assert optimality.price("Longest flight").value == 0.0
 
 
-def test_part1_keepout_price_predicts_the_re_solved_cost(
+def test_escape_keepout_price_predicts_the_re_solved_cost(
     solution: Solution, optimality: PontryaginReport
 ) -> None:
     # Solve again with the keepout sphere 100 km smaller and 100 km larger. The
     # change in what the solver minimized (the cost plus the small price on flight
     # time) per km is the keepout's price.
     def minimized(keepout_km: float) -> float:
-        again = solve(moonset_problem(keepout_km=keepout_km), solution.as_guess())
+        again = solve(escape_problem(keepout_km=keepout_km), solution.as_guess())
         assert again.success, again.status
         price_on_time = again.problem.time_tiebreak * (again.t[-1] - again.t[0])
         return float((again.cost + price_on_time) * MS)
@@ -246,12 +246,12 @@ def test_part1_keepout_price_predicts_the_re_solved_cost(
 
 
 @pytest.mark.parametrize("method", ["radau", "birkhoff"])
-def test_gate_three_transcriptions_agree_on_part1(solution: Solution, method: str) -> None:
+def test_gate_three_transcriptions_agree_on_the_escape(solution: Solution, method: str) -> None:
     # The same problem from the same crude guess, transcribed with Radau and with
     # Birkhoff collocation, against the Hermite-Simpson solution. The minimized
     # cost agrees to a few parts in a hundred thousand and the delta-v, which is
     # not what was minimized, to 0.1 percent: well inside the gate's 1 percent.
-    problem = moonset_problem()
+    problem = escape_problem()
     other = solve(problem, burn_coast_guess(problem), mesh=30, method=method)
     assert other.success, other.status
     assert other.cost == pytest.approx(solution.cost, rel=1e-3)
@@ -269,14 +269,13 @@ def test_gate_three_transcriptions_agree_on_part1(solution: Solution, method: st
     assert report.price("Lunar keepout").value == pytest.approx(0.00699, rel=0.02)
 
 
-# --- Phase 3 gate: MOONSET with a vehicle that carries its mass --------------------
+# --- Phase 3 gate: escape with a vehicle that carries its mass --------------------
 
 
-def test_gate_mass_changing_moonset_is_solved(solution: Solution) -> None:
-    # The thesis vehicle with its mass in the state: 1 N from a thruster on each
-    # axis, 1,000 kg, 3,000 m/s exhaust velocity. The thesis could not get this
-    # case to converge and took its propellant from the rocket equation instead.
-    problem = moonset_problem(exhaust_velocity_ms=3000.0)
+def test_gate_mass_changing_escape_is_solved(solution: Solution) -> None:
+    # The reference vehicle with its mass in the state: 1 N from a thruster on each
+    # axis, 1,000 kg, 3,000 m/s exhaust velocity.
+    problem = escape_problem(exhaust_velocity_ms=3000.0)
     assert problem.model.state_dim == 7 and problem.x0[6] == 1.0
     heavy = solve(problem, burn_coast_guess(problem), mesh=30, method="radau")
     assert heavy.success, heavy.status
@@ -308,24 +307,24 @@ def test_gate_mass_changing_moonset_is_solved(solution: Solution) -> None:
     assert report.price("Start mass").value == pytest.approx(5.43, rel=0.01)
 
 
-# --- Part 2: close the L2 corridor behind the spacecraft ---------------------------
+# --- The sealed escape: close the L2 corridor behind the spacecraft ---------------------------
 
-PART2_WINDOW_DAYS = (45.0, 51.0)
+SEALED_WINDOW_DAYS = (45.0, 51.0)
 
 
 @pytest.fixture(scope="module")
 def closed(solution: Solution) -> Solution:
     # The corridor-closing burn is cheaper the later it happens, so the problem
     # needs a flight-time window to have an answer. 45 to 51 days selects the
-    # thesis's solution, which closes the corridor near day 47. Start from Part 1
+    # reference's solution, which closes the corridor near day 47. Start from the escape
     # coasted on into the window.
-    low, high = PART2_WINDOW_DAYS
-    problem = moonset_problem(close_corridor=True, min_days=low, max_days=high)
+    low, high = SEALED_WINDOW_DAYS
+    problem = escape_problem(close_corridor=True, min_days=low, max_days=high)
     return solve(problem, coast_guess(solution, 48.0 * DAY))
 
 
-def test_part2_jacobi_target_matches_thesis_table_4_4() -> None:
-    p = moonset_problem(close_corridor=True)
+def test_sealed_escape_jacobi_target_matches_the_reference() -> None:
+    p = escape_problem(close_corridor=True)
     assert [c.name for c in p.terminal] == [
         "Final distance from barycenter",
         "Final Jacobi constant",
@@ -334,18 +333,18 @@ def test_part2_jacobi_target_matches_thesis_table_4_4() -> None:
     assert p.terminal[1].lower == pytest.approx(3.173160460968528, rel=1e-14)
     # The halo starts well below it: the corridor is open on departure.
     assert p.terminal[1].value(p.x0) == pytest.approx(3.0512, abs=1e-4)
-    assert [c.name for c in moonset_problem().terminal] == ["Final distance from barycenter"]
+    assert [c.name for c in escape_problem().terminal] == ["Final distance from barycenter"]
 
 
-def test_gate_part2_delta_v_within_5_percent_of_the_thesis(closed: Solution) -> None:
+def test_gate_sealed_escape_delta_v_within_5_percent_of_the_reference(closed: Solution) -> None:
     assert closed.success, closed.status
-    assert closed.delta_v_ms == pytest.approx(MOONSET_PART2.delta_v_ms, rel=0.05)
-    assert closed.delta_v_ms == pytest.approx(MOONSET_PART2.delta_v_ms, rel=0.01)
-    assert closed.cost == pytest.approx(MOONSET_PART2.cost, rel=0.01)
-    assert closed.cost <= MOONSET_PART2.cost
+    assert closed.delta_v_ms == pytest.approx(SEALED_REFERENCE.delta_v_ms, rel=0.05)
+    assert closed.delta_v_ms == pytest.approx(SEALED_REFERENCE.delta_v_ms, rel=0.01)
+    assert closed.cost == pytest.approx(SEALED_REFERENCE.cost, rel=0.01)
+    assert closed.cost <= SEALED_REFERENCE.cost
 
 
-def test_gate_part2_flown_trajectory_closes_the_corridor(closed: Solution) -> None:
+def test_gate_sealed_escape_flown_trajectory_closes_the_corridor(closed: Solution) -> None:
     report = feasibility_report(closed)
     assert report.passed, str(report)
     assert report["Final Jacobi constant"].passed
@@ -353,11 +352,13 @@ def test_gate_part2_flown_trajectory_closes_the_corridor(closed: Solution) -> No
     cr = CR3BP(EARTH_MOON.mu)
     c_l2 = float(cr.jacobi_constant([*cr.lagrange_points()[1], 0.0, 0.0, 0.0]))
     assert float(cr.jacobi_constant(report.x[-1])) > c_l2 + 0.99e-3
-    assert report["Average position error"].value <= MOONSET_PART2.average_position_error_km
-    assert report["Endpoint position error"].value <= MOONSET_PART2.endpoint_position_error_km
+    assert report["Average position error"].value <= SEALED_REFERENCE.average_position_error_km
+    assert report["Endpoint position error"].value <= SEALED_REFERENCE.endpoint_position_error_km
 
 
-def test_part2_meets_pontryagins_conditions_and_prices_the_corridor(closed: Solution) -> None:
+def test_sealed_escape_meets_pontryagins_conditions_and_prices_the_corridor(
+    closed: Solution,
+) -> None:
     report = pontryagin_report(closed)
     assert report.passed, str(report)
     # Closing the corridor is an end condition on the Jacobi constant, and it has
@@ -372,8 +373,10 @@ def test_part2_meets_pontryagins_conditions_and_prices_the_corridor(closed: Solu
     assert late.any() and np.all(report.switching[late, 1] < -1.0)
 
 
-def test_part2_adds_one_late_burn_to_part1(solution: Solution, closed: Solution) -> None:
-    # Thesis Figure 4.14: the same departure burn, then a short burn on +y near
+def test_sealed_escape_adds_one_late_burn_to_the_escape(
+    solution: Solution, closed: Solution
+) -> None:
+    # The same departure burn, then a short burn on +y near
     # day 47 that slows the spacecraft in the rotating frame and raises its
     # Jacobi constant.
     a_max = closed.problem.control_upper[0]
@@ -393,10 +396,10 @@ def test_part2_adds_one_late_burn_to_part1(solution: Solution, closed: Solution)
 
 
 def test_minimizing_thrust_energy_trades_delta_v_for_a_gentler_burn(solution: Solution) -> None:
-    # The thesis problem with the cost switched to thrust energy, flights capped
-    # at 50 days. The answer must beat the thesis solution on energy and cannot
+    # The reference problem with the cost switched to thrust energy, flights capped
+    # at 50 days. The answer must beat the reference solution on energy and cannot
     # beat it on the per-axis effort that solution minimized.
-    problem = moonset_problem(max_days=50.0, cost=Cost.CONTROL_ENERGY)
+    problem = escape_problem(max_days=50.0, cost=Cost.CONTROL_ENERGY)
     gentle = solve(problem, solution.as_guess())
     assert gentle.success, gentle.status
     assert feasibility_report(gentle).passed
@@ -407,28 +410,28 @@ def test_minimizing_thrust_energy_trades_delta_v_for_a_gentler_burn(solution: So
     assert gentle.delta_v_ms == pytest.approx(272.2, rel=0.01)
 
 
-# --- Beyond the thesis: one engine, and a free point of departure ------------------
+# --- Beyond the reference: one engine, and a free point of departure ------------------
 #
 # These are new results, not reproductions, so the numbers asserted are this
-# project's own, to 1 percent. Flights are capped at 50 days, like the thesis's.
+# project's own, to 1 percent. Flights are capped at 50 days, like the reference's.
 
 CAP_DAYS = 50.0
 
 
 @pytest.fixture(scope="module")
 def free_start(solution: Solution) -> Solution:
-    problem = moonset_problem(max_days=CAP_DAYS, free_departure=True)
+    problem = escape_problem(max_days=CAP_DAYS, free_departure=True)
     return solve(problem, solution.as_guess())
 
 
 @pytest.fixture(scope="module")
 def one_engine(free_start: Solution) -> Solution:
-    problem = moonset_problem(max_days=CAP_DAYS, free_departure=True, single_thruster=True)
+    problem = escape_problem(max_days=CAP_DAYS, free_departure=True, single_thruster=True)
     return solve(problem, free_start.as_guess())
 
 
 def test_departure_window_is_the_part_of_the_halo_outside_the_keepout_sphere() -> None:
-    p = moonset_problem(free_departure=True)
+    p = escape_problem(free_departure=True)
     assert p.departure_window is not None
     early, late = (float(units.time_to_days(v)) for v in p.departure_window)
     # The halo is symmetric about apolune and leaves the sphere 1.31 days either side.
@@ -438,10 +441,10 @@ def test_departure_window_is_the_part_of_the_halo_outside_the_keepout_sphere() -
     for phase in p.departure_window:
         assert keepout.margin(p.start_state(phase)) == pytest.approx(0.0, abs=1e-3)  # km
     # Without the sphere the whole orbit is open: half a period either side.
-    whole = moonset_problem(free_departure=True, keepout_km=None).departure_window
+    whole = escape_problem(free_departure=True, keepout_km=None).departure_window
     assert whole is not None
     assert whole[1] == pytest.approx(0.5 * load_orbit("halo_l2_southern").period, rel=1e-14)
-    assert moonset_problem().departure_window is None
+    assert escape_problem().departure_window is None
 
 
 def test_a_free_start_leaves_early_and_costs_much_less(
@@ -449,7 +452,7 @@ def test_a_free_start_leaves_early_and_costs_much_less(
 ) -> None:
     assert free_start.success, free_start.status
     assert feasibility_report(free_start).passed
-    # Same vehicle and cost as the thesis; only the starting point is freed.
+    # Same vehicle and cost as the reference; only the starting point is freed.
     assert free_start.cost == pytest.approx(0.1561, rel=0.01)
     assert free_start.delta_v_ms == pytest.approx(157.4, rel=0.01)
     assert free_start.delta_v_ms < 0.65 * solution.delta_v_ms
@@ -502,7 +505,7 @@ def test_a_single_one_newton_engine_works_from_a_free_start(one_engine: Solution
     assert report.passed, str(report)
     assert report["Thrust magnitude"].passed
     a_max = one_engine.problem.control_norm_max
-    assert a_max == pytest.approx(3.7637e-1, rel=THESIS_5SIG_RTOL)
+    assert a_max == pytest.approx(3.7637e-1, rel=REFERENCE_5SIG_RTOL)
     assert np.linalg.norm(one_engine.u, axis=1).max() <= a_max * (1.0 + 1e-7)
     assert one_engine.delta_v_ms == pytest.approx(135.9, rel=0.01)
     # The solver's cost is the delta-v, up to how the direction turns between nodes.
@@ -512,10 +515,10 @@ def test_a_single_one_newton_engine_works_from_a_free_start(one_engine: Solution
 
 
 def test_one_engine_at_equal_peak_thrust_beats_the_per_axis_answer(solution: Solution) -> None:
-    # The thesis solution thrusts at 1.41 times a_max while two axes fire. One
+    # The reference solution thrusts at 1.41 times a_max while two axes fire. One
     # engine allowed that same peak, minimizing delta-v from the same fixed start,
     # needs about 229 m/s where the per-axis solution spends 265.
-    problem = moonset_problem(
+    problem = escape_problem(
         max_days=CAP_DAYS, single_thruster=True, a_max_ms2=math.sqrt(2.0) * 1e-3
     )
     sol = solve(problem, solution.as_guess())
@@ -523,3 +526,72 @@ def test_one_engine_at_equal_peak_thrust_beats_the_per_axis_answer(solution: Sol
     assert feasibility_report(sol).passed
     assert sol.delta_v_ms == pytest.approx(228.9, rel=0.01)
     assert sol.delta_v_ms < 0.9 * solution.delta_v_ms
+
+
+# --- Instant burns: the least any engine could spend ----------------------------
+
+
+@pytest.mark.parametrize("single", [True, False], ids=["one engine", "thruster per axis"])
+def test_instant_burns_set_the_floor_for_the_escape(solution: Solution, single: bool) -> None:
+    # With thrust to spare the whole burn collapses into one kick at departure.
+    # The one-engine problem has a second local optimum, a 398 m/s kick, and a
+    # single solve can land on either depending on the mesh and the machine. The
+    # solver runs instant burns from several starts and keeps the cheapest.
+    problem = escape_problem(impulsive=True, single_thruster=single)
+    sol = solve(problem, solution.as_guess(), mesh=30, method="radau")
+    assert sol.success, sol.status
+    flown = feasibility_report(sol)
+    assert flown.passed, str(flown)
+    optimal = pontryagin_report(sol)
+    assert optimal.passed, str(optimal)
+    ((when, change),) = sol.burns()
+    assert when == pytest.approx(0.0, abs=1e-9)
+    if single:
+        # One engine: 163.6 m/s, mostly along +x and down. Finite thrust from the
+        # same start needs 229 m/s at 1.41 N and cannot do it at all at 1 N.
+        assert sol.delta_v_ms == pytest.approx(163.6, rel=2e-3)
+        assert propellant_mass(sol.delta_v_ms, 1000.0, 3000.0) == pytest.approx(53.1, abs=0.1)
+        assert change[0] > 0.0 > change[2]
+    else:
+        # A thruster per axis: one kick along +x of 178.9 m/s, where 1 N on each
+        # axis spends 337 m/s of per-axis effort.
+        assert sol.control_l1_ms == pytest.approx(178.9, rel=2e-3)
+        assert sol.control_l1_ms < 0.6 * solution.control_l1_ms
+        np.testing.assert_allclose(change[1:] * MS, 0.0, atol=1e-3)
+    # The keepout sphere still shapes the path, and has a price.
+    assert optimal.price("Lunar keepout").value > 0.0
+    with pytest.raises(ValueError, match="carry no mass"):
+        escape_problem(impulsive=True, exhaust_velocity_ms=3000.0)
+
+
+def test_one_engine_with_its_mass_spends_a_little_less_than_the_rocket_equation(
+    one_engine: Solution,
+) -> None:
+    # A single 1 N engine from a free start, with the mass in the model. The
+    # starting point is the answer without mass, given the mass history the
+    # rocket equation implies and its acceleration turned into thrust.
+    problem = escape_problem(
+        max_days=CAP_DAYS, free_departure=True, single_thruster=True, exhaust_velocity_ms=3000.0
+    )
+    exhaust = problem.model.exhaust_velocity  # type: ignore[attr-defined]
+    size = np.linalg.norm(one_engine.u, axis=1)
+    spent = np.concatenate(
+        [[0.0], np.cumsum(0.5 * np.diff(one_engine.t) * (size[:-1] + size[1:]))]
+    )
+    mass = np.exp(-spent / exhaust)
+    start = Guess(
+        one_engine.t,
+        np.column_stack([one_engine.x, mass]),
+        one_engine.u * mass[:, None],
+        one_engine.departure_phase,
+    )
+    # Start on the mesh the answer without mass was refined to.
+    sol = solve(problem, start, mesh=start.mesh)
+    assert sol.success, sol.status
+    assert feasibility_report(sol).passed
+    assert pontryagin_report(sol).passed
+    kilograms = 1000.0 * sol.propellant_fraction
+    by_rocket_equation = propellant_mass(one_engine.delta_v_ms, 1000.0, 3000.0)
+    assert by_rocket_equation == pytest.approx(44.3, abs=0.1)
+    assert kilograms == pytest.approx(44.1, abs=0.1)
+    assert kilograms < by_rocket_equation

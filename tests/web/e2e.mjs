@@ -101,12 +101,12 @@ try {
     await shot("1-start");
   });
 
-  await step("the default mission solves to the MOONSET answer and passes", async () => {
+  await step("the default mission solves to the reference answer and passes", async () => {
     await page.click("#solve");
     await page.waitForSelector("#status:not([hidden])");
     assert.ok(await page.isDisabled("#solve"));
     await page.waitForSelector("#result:not([hidden])", { timeout: SOLVE_TIMEOUT_MS });
-    // MOONSET Part 1: 264.7 m/s in the thesis, 264.6 m/s from this engine.
+    // The reference escape: 264.7 m/s in the reference, 264.6 m/s from this engine.
     const deltaV = Number(await text("#delta-v"));
     assert.ok(Math.abs(deltaV - 264.7) / 264.7 < 0.01, `delta-v ${deltaV} m/s`);
     const propellant = Number(await text("#propellant"));
@@ -143,7 +143,7 @@ try {
   await step("the price of each limit is listed", async () => {
     await page.click("#prices summary");
     const keepout = page.locator("#price-rows li", { hasText: "Lunar keepout" });
-    // MOONSET page: the keep-out zone costs 0.0070 m/s per km of radius.
+    // Escape page: the keep-out zone costs 0.0070 m/s per km of radius.
     assert.match(await keepout.textContent(), /0\.00(69|70)\d* m\/s per km/);
     assert.match(await keepout.textContent(), /On the limit: day 4\./);
     const earth = page.locator("#price-rows li", { hasText: "Earth surface" });

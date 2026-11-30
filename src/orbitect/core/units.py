@@ -27,6 +27,8 @@ __all__ = [
     "days_to_nd",
     "length_to_km",
     "length_to_nd",
+    "specific_power_to_nd",
+    "specific_power_to_wkg",
     "state_to_dim",
     "state_to_nd",
     "time_to_days",
@@ -94,6 +96,16 @@ def accel_to_nd(a_kms2: ArrayLike, system: UnitScales = EARTH_MOON) -> FloatOrAr
 def accel_to_kms2(a_nd: ArrayLike, system: UnitScales = EARTH_MOON) -> FloatOrArray:
     """Convert an acceleration from acceleration units to km/s^2."""
     return _scale(a_nd, system.AU_kms2)
+
+
+def specific_power_to_nd(p_wkg: ArrayLike, system: UnitScales = EARTH_MOON) -> FloatOrArray:
+    """Convert power per unit mass from W/kg (m^2/s^3) to nondimensional units."""
+    return _scale(p_wkg, 1e-6 / (system.AU_kms2 * system.VU_kms))
+
+
+def specific_power_to_wkg(p_nd: ArrayLike, system: UnitScales = EARTH_MOON) -> FloatOrArray:
+    """Convert power per unit mass from nondimensional units to W/kg (m^2/s^3)."""
+    return _scale(p_nd, 1e6 * system.AU_kms2 * system.VU_kms)
 
 
 def _split_state(x: ArrayLike) -> NDArray[np.float64]:
