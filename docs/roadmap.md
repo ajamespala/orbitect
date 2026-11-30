@@ -139,7 +139,7 @@ The geometry of three-body space that cheap trajectories ride.
 
 - Offline samples of every Earth-Moon family in JPL's catalog, and a build job that checks them against the live catalog.
 
-- [ ] Southern L2 halo family continued into the NRHOs, matching JPL members along the way
+- [x] Southern L2 halo family continued into the NRHOs, matching JPL members along the way
 
 - [ ] The point where the butterfly family branches off the halo family located
 
