@@ -75,6 +75,27 @@ class Oscillator:
 
 
 @dataclass(frozen=True)
+class Saddle:
+    """A mass balanced on a hilltop, with a force on it: x'' = x + u.
+
+    Left alone at the top it stays; any push grows by a factor of e each time
+    unit. From rest at the top, a push of dv puts it at dv sinh(t).
+    """
+
+    state_dim: int = 2
+    control_dim: int = 1
+
+    def rhs(self, t: float, x: np.ndarray, u: np.ndarray) -> np.ndarray:
+        return np.array([x[1], x[0] + u[0]])
+
+    def jacobians(self, t: float, x: np.ndarray, u: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        return np.array([[0.0, 1.0], [1.0, 0.0]]), np.array([[0.0], [1.0]])
+
+    def equations(self, t: Any, x: Sequence[Any], u: Sequence[Any]) -> tuple[Any, ...]:
+        return x[1], x[0] + u[0]
+
+
+@dataclass(frozen=True)
 class StiffeningSpring:
     """A spring that stiffens with time, with a force on the mass: x'' = -(1 + t / 2) x + u.
 

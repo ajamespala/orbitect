@@ -26,10 +26,12 @@ state; :meth:`BurnScan.rows` reports m/s and days.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -51,6 +53,9 @@ __all__ = ["BurnCandidate", "BurnScan", "ScanError", "scan_burns"]
 # The thrust ramps on and off over this fraction of the burn, so that the control
 # is continuous and the optimizer can represent it exactly.
 _RAMP = 0.02
+
+# How many steps down in size a refinement tries at once before it looks elsewhere.
+_STEPS_DOWN = 3
 
 
 class ScanError(RuntimeError):
@@ -182,6 +187,56 @@ def _fly(
     return False, "timeout", legs, profile
 
 
+def _candidate(
+    problem: Problem,
+    wait: float,
+    direction: NDArray[np.float64],
+    size: float,
+    limit: float,
+    rtol: float,
+    atol: float,
+) -> BurnCandidate | None:
+    """Fly one burn and report it, or None if the vehicle cannot thrust that way."""
+    thrust = _full_thrust(problem, direction)
+    if not thrust > 0.0:
+        return None
+    burn_time = size / thrust / (1.0 - _RAMP)
+    reached, outcome, legs, _ = _fly(
+        problem, wait, thrust * direction, burn_time, limit, rtol, atol
+    )
+    start = problem.t0 + (wait if problem.departure_window is not None else 0.0)
+    stop = legs[-1].t[-1] if legs else start
+    return BurnCandidate(
+        wait=wait,
+        direction=np.array(direction),
+        delta_v=size,
+        thrust=thrust,
+        reached=reached,
+        flight_time=float(stop - start),
+        outcome=outcome,
+    )
+
+
+def _neighbors(
+    problem: Problem, best: BurnCandidate, time_step: float, angle_step: float
+) -> list[tuple[float, NDArray[np.float64]]]:
+    """Return burns a step away from one: earlier, later, and turned each way it can turn."""
+    window = problem.departure_window
+    low, high = (0.0, np.inf) if window is None else window
+    near: list[tuple[float, NDArray[np.float64]]] = [
+        (wait, best.direction)
+        for wait in (best.wait - time_step, best.wait + time_step)
+        if low <= wait <= high
+    ]
+    # The directions at right angles to the burn: the null space of its direction.
+    _, _, rows = np.linalg.svd(best.direction[None, :])
+    for across in rows[1:]:
+        for sign in (1.0, -1.0):
+            turned = best.direction + sign * np.tan(angle_step) * across
+            near.append((best.wait, turned / np.linalg.norm(turned)))
+    return near
+
+
 @dataclass(frozen=True)
 class BurnScan:
     """Everything a scan tried, and what became of it.
@@ -217,6 +272,157 @@ class BurnScan:
             if max_flight_time is None or candidate.flight_time <= max_flight_time:
                 return candidate
         raise ScanError("no candidate in this scan reaches the goal in the time allowed")
+
+    def refine(
+        self,
+        candidate: BurnCandidate,
+        *,
+        max_flight_time: float | None = None,
+        shrink: float = 0.7,
+        min_gain: float = 0.02,
+        time_step: float | None = None,
+        angle_step: float = 0.1,
+        max_trials: int = 300,
+        rtol: float = DEFAULT_RTOL,
+        atol: float = DEFAULT_ATOL,
+    ) -> BurnCandidate:
+        """Shrink a burn that arrives as far as it will go and still arrive in time.
+
+        A scan tries burns on a grid, so the cheapest one it finds is only as
+        good as the grid. This starts from a candidate that arrives and looks
+        for a smaller burn that still does, moving the burn a little earlier or
+        later and turning it a little as needed. Every trial is flown through
+        the propagator, so nothing is linearized: it works where the flight is
+        too sensitive for an optimizer to follow.
+
+        The search is local. It finds the smallest burn near the candidate, not
+        the smallest there is, and the smallest burn depends on the time
+        allowed: the longer the flight may take, the less it takes to start it.
+
+        Parameters
+        ----------
+        candidate : BurnCandidate
+            A candidate of this scan that arrives.
+        max_flight_time : float, optional
+            Longest flight to allow, nondimensional. Defaults to the scan's.
+        shrink : float
+            Factor each step tries to shrink the burn by, between 0 and 1.
+        min_gain : float
+            The search stops when it can no longer shrink the burn by this
+            fraction.
+        time_step : float, optional
+            First step in the time of the burn, nondimensional. Defaults to a
+            two-hundredth of the flight time allowed. It is halved, twice, when
+            no neighbor arrives.
+        angle_step : float
+            First step in the direction of the burn, in radians. Halved likewise.
+        max_trials : int
+            Most trajectories to fly.
+        rtol, atol : float
+            Integrator tolerances. The defaults are the propagator's, so the
+            result is a trajectory :meth:`guess` reproduces.
+
+        Returns
+        -------
+        BurnCandidate
+            The smallest burn found that arrives in time. It is the candidate
+            itself, flown again, if nothing smaller does.
+
+        Raises
+        ------
+        ScanError
+            If the candidate does not arrive in the time allowed when flown at
+            these tolerances.
+        """
+        if not 0.0 < shrink < 1.0:
+            raise ValueError(f"shrink must be between 0 and 1, got {shrink!r}")
+        if not 0.0 < min_gain < 1.0:
+            raise ValueError(f"min_gain must be between 0 and 1, got {min_gain!r}")
+        limit = self.max_flight_time if max_flight_time is None else float(max_flight_time)
+        step = 0.005 * limit if time_step is None else float(time_step)
+        problem = self.problem
+        best = _candidate(
+            problem, candidate.wait, candidate.direction, candidate.delta_v, limit, rtol, atol
+        )
+        if best is None or not best.reached:
+            raise ScanError("the candidate does not arrive in the time allowed")
+        trials = 1
+        factor = shrink
+        while trials < max_trials and 1.0 - factor >= min_gain:
+            size = best.delta_v * factor
+            found: BurnCandidate | None = None
+            # The same burn, only smaller; then its neighbors, nearer each time.
+            for scale in (0.0, 1.0, 0.5, 0.25):
+                if scale == 0.0:
+                    # A few steps down at once: where the motion is unstable, a
+                    # smaller burn can arrive in time when a larger one does not.
+                    points = [
+                        (best.wait, best.direction, size * factor**k) for k in range(_STEPS_DOWN)
+                    ]
+                else:
+                    near = _neighbors(problem, best, scale * step, scale * angle_step)
+                    points = [(wait, direction, size) for wait, direction in near]
+                arrived = []
+                for wait, direction, burn in points[: max_trials - trials]:
+                    tried = _candidate(problem, wait, direction, burn, limit, rtol, atol)
+                    trials += 1
+                    if tried is not None and tried.reached:
+                        arrived.append(tried)
+                if arrived:
+                    # The smallest; of equals, the soonest, which leaves the most room.
+                    found = min(arrived, key=lambda c: (c.delta_v, c.flight_time))
+                    break
+                if trials >= max_trials:
+                    break
+            if found is None:
+                # Too big a step down: try a gentler one.
+                factor = math.sqrt(factor)
+            else:
+                best = found
+        return best
+
+    def trade(self, flight_times: ArrayLike, **settings: Any) -> list[BurnCandidate]:
+        """Return the smallest burn found for each of several limits on flight time.
+
+        Together they are the trade between propellant and time: what waiting
+        longer saves. The limits are taken from the shortest up. Each is
+        refined with :meth:`refine` twice, from the cheapest arrival of this
+        scan within it and from the answer to the limit before, and the
+        smaller result is kept. A longer limit therefore never gets a larger
+        burn.
+
+        Parameters
+        ----------
+        flight_times : array_like
+            Limits on the flight time, nondimensional.
+        **settings
+            Passed to :meth:`refine`.
+
+        Returns
+        -------
+        list of BurnCandidate
+            One per limit that some burn meets, in the order the limits were
+            given. :meth:`rows` turns them into a table.
+        """
+        limits = np.atleast_1d(np.asarray(flight_times, dtype=np.float64))
+        found: dict[int, BurnCandidate] = {}
+        carried: BurnCandidate | None = None
+        for i in np.argsort(limits, kind="stable"):
+            limit = float(limits[i])
+            starts = [] if carried is None else [carried]
+            with contextlib.suppress(ScanError):
+                starts.append(self.cheapest(max_flight_time=limit))
+            # A burn that arrives within a shorter limit arrives within this one too.
+            for start in starts:
+                try:
+                    refined = self.refine(start, max_flight_time=limit, **settings)
+                except ScanError:
+                    # A scanned arrival can fail when flown again more tightly.
+                    continue
+                if int(i) not in found or refined.delta_v < found[int(i)].delta_v:
+                    found[int(i)] = refined
+            carried = found.get(int(i), carried)
+        return [found[i] for i in sorted(found)]
 
     def frontier(self) -> list[BurnCandidate]:
         """Return the arrivals that no other arrival beats on both delta-v and flight time.

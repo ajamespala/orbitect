@@ -183,6 +183,19 @@ the wrong time shows up as a primer vector longer than one somewhere else.
 | `max_flight_time` | the problem's limit | Longest flight to allow. Cheap trajectories are often slow |
 | `rtol`, `atol` | 1e-10, 1e-12 | Integrator tolerances for the search |
 
+A scan's `refine(candidate)` shrinks a burn that arrives, and `trade(flight_times)`
+does so for several limits on flight time.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `max_flight_time` | the scan's limit | Longest flight to allow. The smallest burn depends on it |
+| `shrink` | 0.7 | Factor each step tries to shrink the burn by |
+| `min_gain` | 0.02 | Stop when the burn can no longer shrink by this fraction |
+| `time_step` | 1/200 of the limit | First step in the time of the burn; halved twice when nothing nearby arrives |
+| `angle_step` | 0.1 rad | First step in the direction of the burn; halved likewise |
+| `max_trials` | 300 | Most trajectories to fly |
+| `rtol`, `atol` | the propagator's tightest | Integrator tolerances, so the result is a trajectory `guess` reproduces |
+
 ### The solve: `solve`
 
 | Setting | Default | Meaning |
@@ -381,6 +394,41 @@ drifts out. The scan gives three things:
   always costs more delta-v.
 - **A seed.** `nudges.guess(candidate)` is a starting point for `solve`.
 
+The scan tries burns on a grid, so its cheapest arrival is only as good as the
+grid. Two more calls take it further:
+
+```python
+quick = nudges.cheapest(max_flight_time=60 * day)  # 5 m/s, out in 56 days
+# A short search. Left alone, each flies up to 300 trajectories.
+patient = nudges.refine(quick, shrink=1 / 1.834, max_trials=12)
+curve = nudges.trade(np.array([60, 100]) * day, shrink=1 / 1.834, max_trials=12)
+for row in nudges.rows([quick, patient, *curve]):
+    print(f"{row['delta_v_ms']:5.2f} m/s, arriving on day {row['flight_days']:.0f}")
+```
+
+`refine` starts from a burn that arrives and looks for a smaller one that still
+does within the time allowed, here the scan's 100 days. It moves the burn a
+little earlier or later and turns it a little as needed. Every trial is flown
+through the propagator, so it works on flights too sensitive for the optimizer
+to follow. `trade` does this for several limits on flight time and returns the
+smallest burn found for each: what waiting longer saves.
+
+Where the motion is unstable there is no smallest burn. A push grows on its own,
+so the longer the flight may take, the less it takes to start it. This halo
+multiplies a small deviation by 1.834 on each revolution of 6.4 days, so the
+burn falls about tenfold for every 24 days allowed. The answer to "how little
+can it cost?" is that curve, not a number.
+
+`shrink` is the step down in size the search tries. Leaving a periodic orbit,
+one over the orbit's multiplier is a good choice, as above: a burn that much
+smaller grows to the same size one revolution later and leaves by much the same
+path. The default of 0.7 suits problems with no such rhythm.
+
+The search is local, and the set of burns that arrive is ragged where the
+motion is this sensitive. It finds a small burn near the one it starts from,
+not the smallest there is, it can do better with more trials or another start,
+and it does not check Pontryagin's conditions.
+
 Scans apply to any problem with a goal region: escapes, arrivals at a target zone,
 or changes of energy. They are not limited to disposal.
 
@@ -448,7 +496,8 @@ includes the small price on flight time (`time_tiebreak`).
 ## Known limits
 
 - Seeds for long, low-energy flights do not yet converge in the optimizer. The
-  scan finds and verifies them; refining them is parked as an
+  scan finds them and shrinks them one burn at a time through the propagator; a
+  full optimization of them is parked as an
   [open problem](https://github.com/ajamespala/orbitect/blob/main/docs/roadmap.md#open-problems) for the methods of later phases.
 - Solves for a single steerable engine are the slowest and least robust.
 - Minimum time with a mass in the model and a thrust reversal: the trajectory is
