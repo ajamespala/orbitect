@@ -253,6 +253,7 @@ def solve(
     max_seconds: float | None = None,
     verbose: bool = False,
     callback: Callable[[Solution, float], None] | None = None,
+    warm_start: bool = False,
 ) -> Solution:
     """Solve a problem by collocation, refining the mesh until it is accurate.
 
@@ -290,6 +291,12 @@ def solve(
     callback : callable, optional
         Called after each successful solve with the solution and its largest
         interval error.
+    warm_start : bool
+        Set when the guess already solves a nearby problem, such as the same
+        trajectory under another cost. The first solve then stays close to it
+        instead of first pushing every variable away from its bounds, which can
+        carry a solve to a different local optimum. Pass the guess's own mesh
+        with it.
 
     Returns
     -------
@@ -317,6 +324,7 @@ def solve(
         max_iter=max_iter,
         max_seconds=left(),
         verbose=verbose,
+        warm_start=warm_start,
     )
     for remaining in range(max_refinements, -1, -1):
         if not solution.success:

@@ -286,6 +286,9 @@ def test_a_solution_restarts_from_its_own_burns() -> None:
     again = solve_on_mesh(sol.problem, guess, mesh=sol.mesh, warm_start=True)
     assert again.success and again.iterations < sol.iterations
     assert again.cost == pytest.approx(sol.cost, abs=1e-8)
+    # The refining solve takes the same setting for its first pass.
+    refined = solve(sol.problem, guess, mesh=sol.mesh, warm_start=True)
+    assert refined.success and refined.cost == pytest.approx(sol.cost, abs=1e-8)
     with pytest.raises(ValueError, match="impulses must have shape"):
         Guess(sol.t, sol.x, sol.u, impulses=np.zeros((3, 1)))
 
