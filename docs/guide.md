@@ -66,6 +66,8 @@ The disposal problem from the MOONSET benchmark, with its choices exposed.
 | `close_corridor` | off | Also require a final Jacobi constant that seals the L2 corridor |
 | `corridor_margin` | 0.001 | How far above L2's Jacobi constant the final value must be |
 | `exhaust_velocity_ms` | none | Carry the vehicle's mass, with this exhaust velocity. `a_max_ms2` is then thrust per unit of initial mass; see below |
+| `impulsive` | off | Treat every burn as an instant change of velocity; see below. `a_max_ms2` then plays no part |
+| `max_burn_ms` | 1,000 | With `impulsive`: the largest velocity change of one burn on each axis, m/s |
 
 ### Any problem: `Problem`
 
@@ -77,7 +79,7 @@ model. `problem.replace(...)` changes any setting on an existing problem.
 | `model` | The dynamics; any controlled model |
 | `x0` | Starting state |
 | `cost` | `Cost.DELTA_V`, `Cost.L1_CONTROL`, `Cost.CONTROL_ENERGY` or `Cost.TIME` |
-| `control_lower`, `control_upper` | Limits on each thrust component |
+| `control_lower`, `control_upper` | Limits on each thrust component. For instant burns, on each burn's velocity change |
 | `control_norm_max` | Limit on the thrust magnitude, for one steerable engine |
 | `tf_bounds` | Shortest and longest flight. Equal values fix the flight time |
 | `path` | Constraints that hold all the way, such as keepout spheres and surface floors |
@@ -119,6 +121,53 @@ same thrust accelerates the vehicle harder.
 Pontryagin report adds the price of the starting mass. `Cost.TIME` works as
 before. Thrust energy is refused as a cost, because it charges for net thrust
 only and a vehicle with opposing thrusters could shed mass for nothing.
+
+With a mass the cost is exact propellant. For one engine,
+
+$$
+J = \int_{t_0}^{t_f} \lvert u \rvert \, dt = v_e \, \bigl(1 - m(t_f)\bigr),
+\qquad \dot m = -\frac{\lvert u \rvert}{v_e},
+$$
+
+with $u$ the thrust per unit of initial mass, $m$ the mass as a fraction of its
+start and $v_e$ the exhaust velocity. A thruster on each axis has
+$\sum_i \lvert u_i \rvert$ in place of $\lvert u \rvert$.
+
+### Other engines
+
+Two more models cover engines that the two above do not.
+
+| | `PowerLimitedThrust` | `ImpulsiveControl` |
+| --- | --- | --- |
+| Engine | Electric, running at constant power and free to trade thrust against exhaust velocity | Any engine whose burns are short next to the flight, so each counts as an instant |
+| State | Positions, velocities, mass fraction | Positions, velocities |
+| Control | Thrust per unit of initial mass | A velocity change at each instant the solver picks |
+| Its propellant | `Cost.CONTROL_ENERGY`, divided by the specific power | The sum of the burns, through the rocket equation |
+| Costs it takes | `Cost.CONTROL_ENERGY` | `Cost.DELTA_V` for one engine, `Cost.L1_CONTROL` for a thruster per axis |
+
+**Constant power.** Thrust $T$ at exhaust velocity $v_e$ takes jet power
+$T v_e / 2$. An engine held at power $P$ therefore spends propellant at
+$T^2 / 2P$, so its propellant is thrust energy and not thrust. One consequence
+is exact: with no thrust limit in the way, the best trajectory does not depend
+on the mass at all. It is the one that minimizes thrust energy for a vehicle
+with no mass in the model, and $1/m$ grows by that energy over the specific
+power. `units.specific_power_to_nd` converts W/kg of jet power. An electric
+engine with a fixed exhaust velocity is a `ThrustWithMass` whose thrust limit is
+`thrust_at_power(power_w, ve_ms, efficiency)`.
+
+**Instant burns.** The vehicle coasts, and at instants the solver picks its
+velocity changes at once. The solver may put a burn at any mesh point and
+decides how many there are; most mesh points get none. Mesh refinement then
+closes in on each burn to time it. `solution.burns()` lists them, and
+`solution.x` holds the state on arrival at each node, before any burn there.
+The delta-v gives the propellant through the rocket equation exactly, so no
+mass is carried. This is the limit of an engine with thrust to spare, and no
+finite thrust can do better.
+
+For instant burns the Pontryagin report's thrust law is the primer vector test:
+the primer vector (minus the velocity costate) must never be longer than one,
+and each burn must be along it at a moment when its length is one. A burn at
+the wrong time shows up as a primer vector longer than one somewhere else.
 
 ### The scan: `scan_burns`
 
@@ -231,6 +280,44 @@ flights short enough that the end still responds smoothly to the start. The
 MOONSET disposal fails both tests: it grazes the keepout sphere and runs for
 forty days through sensitive dynamics. Use it where it applies as an independent
 check on a direct answer and to get exact switch times.
+
+### The same transfer with other engines
+
+The transfer above, with burns that act in an instant and then with an electric
+engine at constant power:
+
+```python
+from orbitect.core import units
+from orbitect.models.thrust import ImpulsiveControl, PowerLimitedThrust
+
+# Instant burns of up to 1 km/s on each axis, one engine.
+instant = transfer.replace(
+    model=ImpulsiveControl(model),
+    cost=Cost.DELTA_V,
+    control_lower=-np.ones(3),
+    control_upper=np.ones(3),
+)
+kicks = solve(instant, easy.as_guess(), method="radau", mesh=10)
+for when, change in kicks.burns():
+    size = 1e3 * units.velocity_to_kms(np.linalg.norm(change))
+    print(f"day {units.time_to_days(when):.2f}: {size:.1f} m/s")
+print(feasibility_report(kicks).passed, pontryagin_report(kicks).passed)
+
+# 5 W of jet power per kg of vehicle. The state gains the mass.
+electric = transfer.replace(
+    model=PowerLimitedThrust(model, units.specific_power_to_nd(5.0)),
+    cost=Cost.CONTROL_ENERGY,
+    x0=[*halo.x0, 1.0],
+    xf=[*transfer.xf, np.nan],
+)
+start = Guess(easy.t, np.column_stack([easy.x, np.ones(easy.t.size)]), easy.u)
+gentle = solve(electric, start)
+print(f"{100 * gentle.propellant_fraction:.1f} percent of the mass is propellant")
+print(feasibility_report(gentle).passed, pontryagin_report(gentle).passed)
+```
+
+The instant version is two burns, one at each end, and costs less delta-v than
+the thrusters did.
 
 ### The check: `feasibility_report`
 
@@ -358,6 +445,12 @@ includes the small price on flight time (`time_tiebreak`).
   scan finds and verifies them; refining them is parked as an
   [open problem](https://github.com/ajamespala/orbitect/blob/main/docs/roadmap.md#open-problems) for the methods of later phases.
 - Solves for a single steerable engine are the slowest and least robust.
+- Minimum time with a mass in the model and a thrust reversal: the trajectory is
+  sound and passes the feasibility report, but the solver's multipliers at the
+  reversal are not reliable, so the Pontryagin report can fail it. For the
+  constant-power engine minimum time is refused for that reason.
+- A limit on the size of an instant burn is a bound for the solver, not a
+  modeled engine limit: the Pontryagin report assumes no burn reaches it.
 - Without a keepout sphere, direct-exit solves can fail near the Moon, where the
   dynamics are stiff.
 - The model is the Earth-Moon CR3BP. It has no Sun, which matters beyond about a

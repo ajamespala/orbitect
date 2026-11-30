@@ -12,8 +12,10 @@ re-propagation check. Phase 3 is complete: every solve returns its costates, an
 automatic Pontryagin report checks the answer against the conditions for a local
 optimum and prices each limit in the problem (the MOONSET keepout sphere costs
 0.7 m/s per 100 km of radius), three transcriptions agree on the benchmark to
-0.1 percent, the vehicle's mass can be carried in the model, and indirect shooting
-gives exact switch times where it applies. Beyond the published cases, the engine solves for a
+0.1 percent, the vehicle's mass can be carried in the model, indirect shooting
+gives exact switch times where it applies, and the engine can be a thruster of
+fixed exhaust velocity, an electric engine at constant power or burns that act in
+an instant. Beyond the published cases, the engine solves for a
 single steerable engine, a free point of departure and a choice of costs, and a
 burn scan finds disposals from the same orbit for under 1 m/s when given time.
 Phase 1, core dynamics, is complete and validated against JPL. Nothing here is
@@ -49,7 +51,7 @@ conditions for a local optimum, with the price of every limit. Details are in
 - `orbitect.orbits.jpl`: download any orbit family from JPL's catalog and pick a member by period, Jacobi constant or stability.
 - `orbitect.orbits.correct`: differential corrector that turns an approximate state into a periodic orbit.
 - `orbitect.models.two_body`: two-body and J2 models for Earth orbits, on the same model interface.
-- `orbitect.models.thrust`: thrust added to any model, as an acceleration or as a force on a vehicle that carries its mass, and open-loop flight of a control history.
+- `orbitect.models.thrust`: thrust added to any model, as an acceleration, as a force on a vehicle that carries its mass, as an electric engine at constant power or as burns that act in an instant, and open-loop flight of a control history.
 - `orbitect.optimize.symbolic`: the same model equations as CasADi functions, so the optimizer and the propagator share one set of dynamics.
 - `orbitect.optimize.problem`: how a trajectory problem is posed: dynamics, controls bounded per axis or in magnitude, path and terminal constraints, cost, free final time and a free point of departure.
 - `orbitect.optimize.collocation`: direct collocation solved with IPOPT through CasADi, with three transcriptions: Hermite-Simpson, Radau and Birkhoff.

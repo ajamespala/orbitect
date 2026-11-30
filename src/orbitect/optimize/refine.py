@@ -84,7 +84,7 @@ def inspect_intervals(
         paid = solution.interval_paid(k)
         _, states = propagate_pieces(
             problem.model,
-            solution.x[knots[k]],
+            solution.interval_start(k),
             mesh[k : k + 2],
             [solution.interval_control(k)],
             paid=None if paid is None else [paid],
@@ -114,6 +114,10 @@ def switch_intervals(solution: Solution) -> NDArray[np.bool_]:
     Returns
     -------
     numpy.ndarray of bool, shape (N,)
+        For burns that act in an instant: True on both sides of every mesh point
+        inside the flight that holds a burn larger than 5 percent of the largest.
+        Refining there pins down when each burn happens.
+
         For a control that is linear between nodes: True where some component
         changes by more than 5 percent of its allowed range across the interval.
 
@@ -129,6 +133,14 @@ def switch_intervals(solution: Solution) -> NDArray[np.bool_]:
     lower, upper = problem.control_lower, problem.control_upper
     span = upper - lower
     intervals = solution.knot_index.size - 1
+    if solution.impulses is not None:
+        size = np.linalg.norm(solution.impulses, axis=1)
+        firing = size > _SWITCH_FRACTION * size.max()
+        # A burn at the very start or end is timed already. If it belonged a
+        # little inside the flight, part of it would sit on the next mesh point.
+        firing[0] = firing[-1] = False
+        beside: NDArray[np.bool_] = firing[:-1] | firing[1:]
+        return beside
     nodes = [solution.control_nodes(k)[1] for k in range(intervals)]
     if solution.knots is None or problem.cost is Cost.L1_CONTROL:
         change = np.array([np.ptp(values, axis=0) for values in nodes])

@@ -9,7 +9,7 @@ from orbitect.core import units
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import propellant_mass
-from orbitect.optimize import Cost, Solution, burn_coast_guess, coast_guess, solve
+from orbitect.optimize import Cost, Guess, Solution, burn_coast_guess, coast_guess, solve
 from orbitect.orbits.catalog import load_orbit
 from orbitect.verify.benchmarks import MOONSET_PART1, MOONSET_PART2, moonset_problem
 from orbitect.verify.feasibility import FeasibilityReport, feasibility_report
@@ -523,3 +523,69 @@ def test_one_engine_at_equal_peak_thrust_beats_the_per_axis_answer(solution: Sol
     assert feasibility_report(sol).passed
     assert sol.delta_v_ms == pytest.approx(228.9, rel=0.01)
     assert sol.delta_v_ms < 0.9 * solution.delta_v_ms
+
+
+# --- Instant burns: the least any engine could spend ----------------------------
+
+
+@pytest.mark.parametrize("single", [True, False], ids=["one engine", "thruster per axis"])
+def test_instant_burns_set_the_floor_for_part1(solution: Solution, single: bool) -> None:
+    # With thrust to spare the whole burn collapses into one kick at departure.
+    problem = moonset_problem(impulsive=True, single_thruster=single)
+    sol = solve(problem, solution.as_guess(), mesh=30, method="radau")
+    assert sol.success, sol.status
+    flown = feasibility_report(sol)
+    assert flown.passed, str(flown)
+    optimal = pontryagin_report(sol)
+    assert optimal.passed, str(optimal)
+    ((when, change),) = sol.burns()
+    assert when == pytest.approx(0.0, abs=1e-9)
+    if single:
+        # One engine: 163.6 m/s, mostly along +x and down. Finite thrust from the
+        # same start needs 229 m/s at 1.41 N and cannot do it at all at 1 N.
+        assert sol.delta_v_ms == pytest.approx(163.6, rel=2e-3)
+        assert propellant_mass(sol.delta_v_ms, 1000.0, 3000.0) == pytest.approx(53.1, abs=0.1)
+        assert change[0] > 0.0 > change[2]
+    else:
+        # A thruster per axis: one kick along +x of 178.9 m/s, where 1 N on each
+        # axis spends 337 m/s of per-axis effort.
+        assert sol.control_l1_ms == pytest.approx(178.9, rel=2e-3)
+        assert sol.control_l1_ms < 0.6 * solution.control_l1_ms
+        np.testing.assert_allclose(change[1:] * MS, 0.0, atol=1e-3)
+    # The keepout sphere still shapes the path, and has a price.
+    assert optimal.price("Lunar keepout").value > 0.0
+    with pytest.raises(ValueError, match="carry no mass"):
+        moonset_problem(impulsive=True, exhaust_velocity_ms=3000.0)
+
+
+def test_one_engine_with_its_mass_spends_a_little_less_than_the_rocket_equation(
+    one_engine: Solution,
+) -> None:
+    # A single 1 N engine from a free start, with the mass in the model. The
+    # starting point is the answer without mass, given the mass history the
+    # rocket equation implies and its acceleration turned into thrust.
+    problem = moonset_problem(
+        max_days=CAP_DAYS, free_departure=True, single_thruster=True, exhaust_velocity_ms=3000.0
+    )
+    exhaust = problem.model.exhaust_velocity  # type: ignore[attr-defined]
+    size = np.linalg.norm(one_engine.u, axis=1)
+    spent = np.concatenate(
+        [[0.0], np.cumsum(0.5 * np.diff(one_engine.t) * (size[:-1] + size[1:]))]
+    )
+    mass = np.exp(-spent / exhaust)
+    start = Guess(
+        one_engine.t,
+        np.column_stack([one_engine.x, mass]),
+        one_engine.u * mass[:, None],
+        one_engine.departure_phase,
+    )
+    # Start on the mesh the answer without mass was refined to.
+    sol = solve(problem, start, mesh=start.mesh)
+    assert sol.success, sol.status
+    assert feasibility_report(sol).passed
+    assert pontryagin_report(sol).passed
+    kilograms = 1000.0 * sol.propellant_fraction
+    by_rocket_equation = propellant_mass(one_engine.delta_v_ms, 1000.0, 3000.0)
+    assert by_rocket_equation == pytest.approx(44.3, abs=0.1)
+    assert kilograms == pytest.approx(44.1, abs=0.1)
+    assert kilograms < by_rocket_equation

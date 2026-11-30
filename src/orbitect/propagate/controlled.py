@@ -89,6 +89,7 @@ def propagate_pieces(
     controls: Sequence[Callable[[float], NDArray[np.float64]]],
     *,
     paid: Sequence[Callable[[float], float]] | None = None,
+    jumps: ArrayLike | None = None,
     samples: int = 1,
     rtol: float = DEFAULT_RTOL,
     atol: float = DEFAULT_ATOL,
@@ -109,6 +110,10 @@ def propagate_pieces(
     paid : sequence of callables, length k - 1, optional
         For a model that carries mass: the thrust paid for on each piece, as a
         function of time, when it is commanded separately from the thrust.
+    jumps : array_like, shape (k - 1, n), optional
+        A change of state applied at the start of each piece, such as a burn
+        that acts in an instant. The stored state at each of ``t`` is the one
+        on arrival, before the jump there.
     samples : int
         Number of states stored per interval. 1 stores the bounding times only;
         more adds evenly spaced points inside each interval.
@@ -131,10 +136,15 @@ def propagate_pieces(
         raise ValueError(f"samples must be at least 1, got {samples}")
 
     state = np.array(x0, dtype=np.float64)
+    kicks = None if jumps is None else np.asarray(jumps, dtype=np.float64)
+    if kicks is not None and kicks.shape != (len(controls), state.size):
+        raise ValueError(f"jumps must have shape {(len(controls), state.size)}, got {kicks.shape}")
     times = [nodes[:1]]
     states = [state[None, :]]
     for k, control in enumerate(controls):
         ta, tb = nodes[k], nodes[k + 1]
+        if kicks is not None:
+            state = state + kicks[k]
         grid = np.linspace(ta, tb, samples + 1)
         grid[-1] = tb
         flown = OpenLoop(model, control, None if paid is None else paid[k])

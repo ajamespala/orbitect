@@ -359,6 +359,61 @@ parts in a billion above off. It charges propellant for that, so the feasibility
 check flies the thrust and the propellant flow exactly as the solver commanded
 them. Over the forty-day coast it comes to less than a gram.
 
+### One engine, with its mass
+
+The same accounting for one engine that can point anywhere, which spends
+propellant on the magnitude of its thrust. All at 3,000 m/s and 1,000 kg.
+
+| Vehicle | Start | Mass left out, then the rocket equation | Mass in the model |
+| --- | --- | --- | --- |
+| Thruster per axis, 1 N each | apolune | 106.2 kg | 102.9 kg |
+| One engine, up to 1 N along each axis | apolune | 78.1 kg | 77.2 kg |
+| One engine, 1.41 N | apolune | 73.5 kg | 72.6 kg |
+| One engine, 1 N | free | 44.3 kg | 44.1 kg |
+
+The second row reads the thesis's limits as the components of a single
+thruster: each component may reach 1 N, so the engine gives up to 1.73 N on a
+diagonal, and the cost is the delta-v. That trajectory needs 243.9 m/s where the
+per-axis answer has 264.6 m/s. In every row the mass in the model saves a little,
+because the vehicle is lighter by the end of the burn.
+
+## Instant burns: the least any engine could spend
+
+Give the engine thrust to spare and each burn shrinks to an instant. That is the
+limit of the finite-thrust problem, and nothing with less thrust can beat it.
+
+```python
+import numpy as np
+
+instant_problem = moonset_problem(impulsive=True, single_thruster=True)
+instant = solve(instant_problem, solution.as_guess(), mesh=30, method="radau")
+
+for when, change in instant.burns():
+    size = 1e3 * units.velocity_to_kms(np.linalg.norm(change))
+    print(f"day {units.time_to_days(when):.2f}: one burn of {size:.1f} m/s")
+print(feasibility_report(instant).passed, pontryagin_report(instant).passed)
+```
+
+The solver may put a burn at any point of its mesh and chooses to use one: a
+single kick at departure, after which the spacecraft coasts out past the keepout
+sphere and away.
+
+| Vehicle | Thrust | What it spends | Propellant at 3,000 m/s |
+| --- | --- | --- | --- |
+| Thruster per axis | 1 N each (thesis problem) | 336.9 m/s per-axis effort | 106.2 kg |
+| Thruster per axis | instant | 178.9 m/s | 57.9 kg |
+| One engine | 1.41 N | 229.0 m/s | 73.5 kg |
+| One engine | instant | 163.6 m/s | 53.1 kg |
+
+So from apolune, with the keepout sphere, no engine leaves for less than 163.6
+m/s. The low-thrust answers spend 40 to 90 percent more than the floor. The
+difference is gravity loss: a 1 N engine needs two and a half days to deliver
+the same push, and the Moon pulls the spacecraft back the whole time.
+
+For instant burns the Pontryagin report checks the primer vector: it must never
+be longer than one, and a burn must be along it where its length is one. Both
+hold here, and the report prices the keepout sphere as before.
+
 ## Choosing what to minimize
 
 What counts as the best trajectory depends on what is being minimized, and that is
@@ -396,8 +451,7 @@ measure it minimized:
 Minimizing energy throttles the engine instead of running it flat out: it never
 exceeds 89 percent of full thrust, burns for longer, and spends a third more
 delta-v than the delta-v optimum. Minimizing time runs the engine at full thrust
-all the way. Propellant mass will join this list when the model carries the
-spacecraft's mass.
+all the way.
 
 ## A far cheaper way out
 

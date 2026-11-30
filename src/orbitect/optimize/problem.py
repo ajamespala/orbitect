@@ -244,7 +244,8 @@ class Problem:
         What to minimize. The choice is the user's: it should match how the
         vehicle spends propellant, or the question being asked.
     control_lower, control_upper : array_like, shape (m,)
-        Bounds on each control component.
+        Bounds on each control component. For a model whose burns act in an
+        instant the control is a velocity change, and these bound each burn.
     control_norm_max : float, optional
         Bound on the Euclidean magnitude of the control, for a single engine that
         can point anywhere. It applies together with the component bounds.

@@ -1,9 +1,6 @@
 """Optimal control of a vehicle that carries its mass, against the rocket equation."""
 
 import math
-from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import Any
 
 import numpy as np
 import pytest
@@ -17,7 +14,7 @@ from orbitect.propagate import propagate_control, propagate_pieces
 from orbitect.verify.feasibility import feasibility_report
 from orbitect.verify.pontryagin import _minimum_over_controls, pontryagin_report
 
-from toy_models import FreeParticle
+from toy_models import FreeParticle, FreePlane
 
 # A point on a line in free space must gain 0.4 of speed. However it thrusts, the
 # rocket equation fixes what that costs: the mass falls to exp(-0.4 / ve), and the
@@ -150,24 +147,6 @@ def test_costs_that_do_not_fit_a_vehicle_with_mass_are_refused() -> None:
 
 
 # --- The thrust law with a pull on the thrust paid for -----------------------------
-
-
-@dataclass(frozen=True)
-class FreePlane:
-    """A point in the plane with nothing acting on it."""
-
-    state_dim: int = 4
-
-    def rhs(self, t: float, x: np.ndarray) -> np.ndarray:
-        return np.array([x[2], x[3], 0.0, 0.0])
-
-    def jacobian(self, t: float, x: np.ndarray) -> np.ndarray:
-        A = np.zeros((4, 4))
-        A[0, 2] = A[1, 3] = 1.0
-        return A
-
-    def equations(self, t: Any, x: Sequence[Any]) -> tuple[Any, ...]:
-        return x[2], x[3], 0.0 * x[0], 0.0 * x[0]
 
 
 CASES = {

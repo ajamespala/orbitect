@@ -108,3 +108,37 @@ class FreeParticle:
 
     def equations(self, t: Any, x: Sequence[Any]) -> tuple[Any, ...]:
         return x[1], 0.0 * x[0]
+
+
+@dataclass(frozen=True)
+class FreePlane:
+    """A point in the plane with nothing acting on it. A ballistic model to add thrust to."""
+
+    state_dim: int = 4
+
+    def rhs(self, t: float, x: np.ndarray) -> np.ndarray:
+        return np.array([x[2], x[3], 0.0, 0.0])
+
+    def jacobian(self, t: float, x: np.ndarray) -> np.ndarray:
+        A = np.zeros((4, 4))
+        A[0, 2] = A[1, 3] = 1.0
+        return A
+
+    def equations(self, t: Any, x: Sequence[Any]) -> tuple[Any, ...]:
+        return x[2], x[3], 0.0 * x[0], 0.0 * x[0]
+
+
+@dataclass(frozen=True)
+class Spring:
+    """A mass on a spring with nothing else acting on it: x'' = -x. A ballistic model."""
+
+    state_dim: int = 2
+
+    def rhs(self, t: float, x: np.ndarray) -> np.ndarray:
+        return np.array([x[1], -x[0]])
+
+    def jacobian(self, t: float, x: np.ndarray) -> np.ndarray:
+        return np.array([[0.0, 1.0], [-1.0, 0.0]])
+
+    def equations(self, t: Any, x: Sequence[Any]) -> tuple[Any, ...]:
+        return x[1], -x[0]

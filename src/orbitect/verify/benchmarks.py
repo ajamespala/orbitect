@@ -33,7 +33,7 @@ from orbitect.core import units
 from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
-from orbitect.models.thrust import AccelerationControl, ThrustWithMass
+from orbitect.models.thrust import AccelerationControl, ImpulsiveControl, ThrustWithMass
 from orbitect.optimize.problem import Constraint, Cost, Problem, outside_sphere, surface_floors
 from orbitect.orbits.catalog import PeriodicOrbit, load_orbit
 from orbitect.propagate.propagator import propagate
@@ -104,6 +104,8 @@ def moonset_problem(
     free_departure: bool = False,
     cost: Cost | None = None,
     exhaust_velocity_ms: float | None = None,
+    impulsive: bool = False,
+    max_burn_ms: float = 1000.0,
 ) -> Problem:
     """Build the MOONSET disposal problem: Part 1, or Part 2 with ``close_corridor``.
 
@@ -150,6 +152,14 @@ def moonset_problem(
         acceleration grows as propellant is spent, and the fuel costs measure
         propellant. The thesis could not get this case to converge and quotes
         its propellant at 3,000 m/s from the rocket equation instead.
+    impulsive : bool
+        Treat every burn as an instant change of velocity: the limit of an engine
+        with thrust to spare. ``a_max_ms2`` then plays no part, and the cost is
+        the sum of the burns: their magnitudes with ``single_thruster``, their
+        per-axis components otherwise.
+    max_burn_ms : float
+        With ``impulsive``: the largest velocity change of one burn on each axis,
+        in m/s. It only needs to be comfortably more than any burn expected.
 
     Returns
     -------
@@ -159,8 +169,9 @@ def moonset_problem(
     Raises
     ------
     ValueError
-        If the orbit's starting state is inside the keepout sphere, or the orbit
-        belongs to another system.
+        If the orbit's starting state is inside the keepout sphere, the orbit
+        belongs to another system, or ``impulsive`` is combined with
+        ``exhaust_velocity_ms``.
     """
     system = EARTH_MOON
     if isinstance(orbit, str):
@@ -222,8 +233,16 @@ def moonset_problem(
                 propagate(cr3bp, orbit.x0, (0.0, end), events=[clearance]).t[-1] for end in window
             ]
             window = (float(crossings[0]), float(crossings[1]))
-    model: AccelerationControl | ThrustWithMass = AccelerationControl(cr3bp)
+    model: AccelerationControl | ThrustWithMass | ImpulsiveControl = AccelerationControl(cr3bp)
     x0 = np.array(orbit.x0)
+    if impulsive:
+        if exhaust_velocity_ms is not None:
+            raise ValueError(
+                "instant burns carry no mass: their delta-v gives the propellant "
+                "through the rocket equation exactly"
+            )
+        model = ImpulsiveControl(cr3bp)
+        a_max = float(units.velocity_to_nd(max_burn_ms * 1e-3, system))
     if exhaust_velocity_ms is not None:
         model = ThrustWithMass(
             cr3bp,
@@ -237,7 +256,7 @@ def moonset_problem(
         cost=cost or (Cost.DELTA_V if single_thruster else Cost.L1_CONTROL),
         control_lower=-a_max * np.ones(3),
         control_upper=a_max * np.ones(3),
-        control_norm_max=a_max if single_thruster else None,
+        control_norm_max=a_max if single_thruster and not impulsive else None,
         departure_window=window,
         tf_bounds=(
             float(units.days_to_nd(min_days, system)),

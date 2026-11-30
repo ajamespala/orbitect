@@ -180,16 +180,20 @@ def feasibility_report(
     origin = problem.start_state(solution.departure_phase)
     knots = solution.knot_index
     pieces, paid = solution.flight_pieces()
+    # Burns that act in an instant are applied as the propagator reaches them.
+    jumps = solution.jumps
     t, x = propagate_pieces(
         problem.model,
         origin,
         solution.knot_times,
         pieces,
         paid=paid,
+        jumps=None if jumps is None else jumps[:-1],
         samples=samples,
         rtol=rtol,
         atol=atol,
     )
+    end = x[-1] if jumps is None else x[-1] + jumps[-1]
     at_nodes = x[::samples]
     solved = solution.x[knots]
     component_margins, magnitude_margins = solution.control_margins()
@@ -199,22 +203,41 @@ def feasibility_report(
     checks.append(Check("Initial state error", f"<= {_START_TOL:.0e}", start, start <= _START_TOL))
 
     for constraint in problem.terminal:
-        margin = float(constraint.margin(x[-1]))
+        margin = float(constraint.margin(end))
         label = f"{constraint.name}: margin at the end{_unit(constraint)}"
         checks.append(Check(label, _limit(constraint), margin, margin >= -constraint.tolerance))
 
     control_margin = float(component_margins.min())
     to_ms2 = 1e3 * float(units.accel_to_kms2(1.0, scales))
-    checks.append(
-        Check(
-            "Control bounds: smallest margin [m/s^2]",
-            f">= {-_BOUND_TOL * to_ms2:.2g}",
-            control_margin * to_ms2,
-            control_margin >= -_BOUND_TOL,
+    if solution.impulses is not None:
+        # The control is a velocity change, and its bounds limit each burn.
+        burns = solution.impulses
+        burn_margin = float(
+            np.minimum(burns - problem.control_lower, problem.control_upper - burns).min()
         )
-    )
+        if problem.control_norm_max is not None:
+            sizes = np.linalg.norm(burns, axis=1)
+            burn_margin = min(burn_margin, float(problem.control_norm_max - sizes.max()))
+        to_ms = 1e3 * float(units.velocity_to_kms(1.0, scales))
+        checks.append(
+            Check(
+                "Burn limits: smallest margin [m/s]",
+                f">= {-_BOUND_TOL * to_ms:.2g}",
+                burn_margin * to_ms,
+                burn_margin >= -_BOUND_TOL,
+            )
+        )
+    else:
+        checks.append(
+            Check(
+                "Control bounds: smallest margin [m/s^2]",
+                f">= {-_BOUND_TOL * to_ms2:.2g}",
+                control_margin * to_ms2,
+                control_margin >= -_BOUND_TOL,
+            )
+        )
 
-    if problem.control_norm_max is not None:
+    if problem.control_norm_max is not None and solution.impulses is None:
         size_margin = float(magnitude_margins.min())
         checks.append(
             Check(
