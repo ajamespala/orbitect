@@ -205,7 +205,10 @@ def hohmann() -> tuple[Problem, Guess]:
         cost=Cost.DELTA_V,
         control_lower=-np.ones(3),
         control_upper=np.ones(3),
-        tf_bounds=(0.5 * HALF_ORBIT, 2.0 * HALF_ORBIT),
+        # Half an orbit of the transfer ellipse. Left free, the flight could
+        # begin with a coast on the first orbit that costs nothing, and the
+        # time of the first burn would be all but undetermined.
+        tf_bounds=(HALF_ORBIT, HALF_ORBIT),
         terminal=circular,
     )
     t = np.linspace(0.0, HALF_ORBIT, 41)
@@ -213,22 +216,20 @@ def hohmann() -> tuple[Problem, Guess]:
     return problem, Guess(t, coast.x, np.zeros((41, 3)))
 
 
-@pytest.mark.parametrize("method", ["radau", "birkhoff"])
+@pytest.mark.parametrize("method", METHODS)
 def test_hohmann_transfer(method: str) -> None:
-    # The solver is told only where to start, what orbit to reach and that burns
-    # are instant. It starts from a coast on the first orbit.
+    # The solver is told where to start, what orbit to reach, how long to take
+    # and that burns are instant. It starts from a coast on the first orbit.
     sol = solve(*hohmann(), mesh=20, method=method)
     report = checked(sol)
-    # The small price on flight time ends the flight half a percent early, which
-    # costs a few parts in a hundred thousand of delta-v.
-    assert sol.cost == pytest.approx(FIRST + SECOND, rel=1e-4)
-    assert sol.tf == pytest.approx(HALF_ORBIT, rel=0.01)
+    assert sol.cost == pytest.approx(FIRST + SECOND, rel=1e-6)
     (first, leave), (last, arrive) = sol.burns()
-    assert (first, last) == pytest.approx((0.0, sol.tf), abs=1e-3)
+    # The solver leaves a few millionths of the burns on neighboring mesh points,
+    # which nudges the merged times and sizes by parts in a hundred thousand.
+    assert (first, last) == pytest.approx((0.0, HALF_ORBIT), abs=1e-3)
     # Both burns are along the motion: +y at the start, -y half an orbit later.
-    assert leave[1] == pytest.approx(FIRST, rel=1e-3)
-    assert arrive[1] == pytest.approx(-SECOND, rel=1e-3)
-    assert abs(leave[0]) < 2e-3 and abs(arrive[0]) < 2e-3
+    np.testing.assert_allclose(leave, [0.0, FIRST, 0.0], atol=5e-5)
+    np.testing.assert_allclose(arrive, [0.0, -SECOND, 0.0], atol=5e-5)
     # A burn is along the primer vector, where its length is one. So a unit of
     # speed already had at the start, along the first burn, saves a unit of delta-v.
     start = report.price("Start velocity")

@@ -417,29 +417,30 @@ class Solution:
         -------
         list of (time, velocity change)
             In order of time, nondimensional. The time of a merged burn is the
-            average of its parts, weighted by their size. Anything smaller than
-            a hundred-thousandth of the total is left out. Empty if the model's
-            burns are not instantaneous.
+            average of its parts, weighted by their size. A burn smaller than a
+            thousandth of the total is left out. Empty if the model's burns are
+            not instantaneous.
         """
         if self.impulses is None:
             return []
         times = self.knot_times
         size = np.linalg.norm(self.impulses, axis=1)
-        # Leave out what the solver left a hair above zero.
-        firing = np.flatnonzero(size > 1e-5 * max(float(size.sum()), 1e-300))
+        total = float(size.sum())
         window = apart * (self.t[-1] - self.t[0])
         groups: list[list[int]] = []
-        for index in firing:
+        for index in np.flatnonzero(size > 0.0):
             if groups and times[index] - times[groups[-1][-1]] <= window:
                 groups[-1].append(int(index))
             else:
                 groups.append([int(index)])
+        # Leave out what the solver left a hair above zero.
         return [
             (
                 float(times[group] @ size[group] / size[group].sum()),
                 np.asarray(self.impulses[group].sum(axis=0)),
             )
             for group in groups
+            if size[group].sum() > 1e-3 * total
         ]
 
     @property
