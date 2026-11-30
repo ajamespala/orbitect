@@ -513,7 +513,9 @@ through the propagator. Two vehicles, each searched on its own:
 
 There is no smallest burn. The halo multiplies a small deviation by 1.834 on
 each revolution of 6.4 days, which is tenfold every 24 days, so a burn ten times
-smaller reaches the same size 24 days later and leaves by much the same path.
+smaller reaches the same size 24 days later. The deviation also switches sides
+of the orbit on every revolution, because the halo's multiplier is negative
+(see [orbit families and stability](families.md)).
 The table falls about tenfold every 29 days in its first column. The question
 "how little can leaving cost?" has a curve for an answer, and the designer
 chooses a point on it.
