@@ -324,6 +324,13 @@ class Solution:
         included. Within an interval the control is the polynomial through that
         interval's control nodes. The default, every node, makes the control
         linear between nodes, which is Hermite-Simpson's.
+    paid : numpy.ndarray, optional
+        For a model that carries mass: the thrust the vehicle pays for at each
+        node, shape (N + 1,), as the solver commanded it. It is at least the
+        thrust delivered and exceeds it only minutely, where the solver leaves
+        an opposing thruster a hair above off; between nodes it follows the same
+        polynomial as the control. Flying it, rather than recomputing it from the
+        thrust, flies exactly what the solver optimized.
     closed : bool
         Whether an interval's last node is one of its control nodes. If so the
         control is continuous across the mesh. If not, as with Radau points, the
@@ -343,6 +350,7 @@ class Solution:
     duals: Duals | None = None
     knots: NDArray[np.intp] | None = None
     closed: bool = True
+    paid: NDArray[np.float64] | None = None
 
     @property
     def tf(self) -> float:
@@ -378,22 +386,32 @@ class Solution:
         is the one to fly through the propagator as a check.
         """
         nodes, values = self.control_nodes(interval)
-        if nodes.size == 1:
-            return lambda time: values[0]
-        if nodes.size == 2:
-            start, first = nodes[0], values[0]
-            slope = (values[1] - first) / (nodes[1] - start)
-            return lambda time: np.asarray(first + (time - start) * slope)
-        weights = _barycentric_weights(nodes)
+        return _polynomial(nodes, values)
 
-        def polynomial(time: float) -> NDArray[np.float64]:
-            gap = time - nodes
-            if np.any(gap == 0.0):
-                return np.asarray(values[int(np.argmin(np.abs(gap)))])
-            ratio = weights / gap
-            return np.asarray(ratio @ values / ratio.sum())
+    def interval_paid(self, interval: int) -> Callable[[float], float] | None:
+        """Thrust paid for on one mesh interval, as a function of time, or None.
 
-        return polynomial
+        See ``paid``. It follows the same polynomial as the control.
+        """
+        if self.paid is None:
+            return None
+        index = self.knot_index
+        last = index[interval + 1] + (1 if self.closed else 0)
+        history = _polynomial(self.t[index[interval] : last], self.paid[index[interval] : last])
+        return lambda time: float(history(time))
+
+    def flight_pieces(
+        self,
+    ) -> tuple[
+        list[Callable[[float], NDArray[np.float64]]], list[Callable[[float], float]] | None
+    ]:
+        """Control and thrust paid for on every mesh interval, to fly through the propagator."""
+        intervals = range(self.knot_index.size - 1)
+        controls = [self.interval_control(k) for k in intervals]
+        if self.paid is None:
+            return controls, None
+        paid = [self.interval_paid(k) for k in intervals]
+        return controls, [piece for piece in paid if piece is not None]
 
     def control(self, t: ArrayLike) -> NDArray[np.float64]:
         """Control at times ``t``, held at its end values outside the flight.
@@ -528,6 +546,14 @@ class Solution:
         scales = self.problem.scales
         return self.control_energy * (1e3 * scales.AU_kms2) ** 2 * scales.TU_s
 
+    @property
+    def propellant_fraction(self) -> float | None:
+        """Share of the initial mass spent as propellant; None if the model carries no mass."""
+        index = getattr(self.problem.model, "mass_index", None)
+        if index is None:
+            return None
+        return float(1.0 - self.x[-1, index] / self.x[0, index])
+
     def measures(self) -> dict[str, float | str]:
         """Every measure of this trajectory, in engineering units.
 
@@ -538,15 +564,22 @@ class Solution:
         -------
         dict
             ``minimized`` (the cost's plain-language name), ``delta_v_ms``,
-            ``per_axis_effort_ms``, ``thrust_energy_m2s3`` and ``flight_days``.
+            ``per_axis_effort_ms``, ``thrust_energy_m2s3`` and ``flight_days``,
+            and for a model that carries mass ``propellant_fraction``.
         """
-        return {
+        measures: dict[str, float | str] = {
             "minimized": self.problem.cost.label,
             "delta_v_ms": self.delta_v_ms,
             "per_axis_effort_ms": self.control_l1_ms,
             "thrust_energy_m2s3": self.control_energy_m2s3,
             "flight_days": self.duration_days,
         }
+        spent = self.propellant_fraction
+        if spent is not None:
+            # With a mass the control is thrust per unit of initial mass, so the
+            # two figures above are total impulse per unit of initial mass.
+            measures["propellant_fraction"] = spent
+        return measures
 
     @property
     def delta_v_ms(self) -> float:
@@ -567,6 +600,28 @@ class Solution:
     def duration_days(self) -> float:
         """Flight time in days."""
         return float(units.time_to_days(self.t[-1] - self.t[0], self.problem.scales))
+
+
+def _polynomial(
+    nodes: NDArray[np.float64], values: NDArray[np.float64]
+) -> Callable[[float], NDArray[np.float64]]:
+    """Return the polynomial through values at nodes, as a function of time."""
+    if nodes.size == 1:
+        return lambda time: values[0]
+    if nodes.size == 2:
+        start, first = nodes[0], values[0]
+        slope = (values[1] - first) / (nodes[1] - start)
+        return lambda time: np.asarray(first + (time - start) * slope)
+    weights = _barycentric_weights(nodes)
+
+    def evaluate(time: float) -> NDArray[np.float64]:
+        gap = time - nodes
+        if np.any(gap == 0.0):
+            return np.asarray(values[int(np.argmin(np.abs(gap)))])
+        ratio = weights / gap
+        return np.asarray(ratio @ values / ratio.sum())
+
+    return evaluate
 
 
 def _barycentric_weights(nodes: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -815,6 +870,8 @@ class _Controls:
     initial: Callable[[NDArray[np.float64]], list[NDArray[np.float64]]]
     decode: Callable[[NDArray[np.float64]], NDArray[np.float64]]
     effort: ca.MX | None  # integrand of a cost that is linear in the unknowns
+    # The same at the solution, from the values of `variables`; None with `effort`.
+    paid: Callable[[NDArray[np.float64]], NDArray[np.float64]] | None
     # Constraints the representation needs, by name: (expression, lower, upper).
     rows: dict[str, tuple[ca.MX, NDArray[np.float64], NDArray[np.float64]]]
     # Maps the control at some points and the multipliers of `variables` and of
@@ -850,6 +907,7 @@ def _direct_controls(problem: Problem, N: int) -> _Controls:
         initial=lambda u: [u.ravel()],
         decode=lambda values: values.reshape(N + 1, m),
         effort=None,
+        paid=None,
         rows={},
         multipliers=lambda u, variables, rows: (
             variables.reshape(-1, m),
@@ -889,6 +947,7 @@ def _split_controls(problem: Problem, N: int) -> _Controls:
         initial=lambda u: [np.maximum(u, 0.0).ravel(), np.maximum(-u, 0.0).ravel()],
         decode=decode,
         effort=ca.sum1(P + Q),
+        paid=lambda values: np.asarray(values.reshape(2, N + 1, m).sum(axis=(0, 2))),
         rows={},
         multipliers=multipliers,
     )
@@ -954,17 +1013,40 @@ def _throttle_controls(problem: Problem, N: int) -> _Controls:
         initial=initial,
         decode=decode,
         effort=G,
+        paid=lambda values: np.asarray(values[: N + 1]),
         rows=rows,
         multipliers=multipliers,
     )
 
 
 def _controls(problem: Problem, N: int) -> _Controls:
-    """Choose the control representation that makes the problem's cost smooth."""
+    """Choose the control representation that makes the problem smooth.
+
+    A fuel cost needs the thrust it charges for as a smooth expression, and so
+    does a model that carries mass, for its propellant flow. One engine pays for
+    the thrust's magnitude: a throttle and a direction. A thruster per axis pays
+    for each component's magnitude: positive and negative parts.
+    """
     m = problem.model.control_dim
-    if problem.cost is Cost.DELTA_V and m > 1:
+    paid = getattr(problem.model, "effort", None)
+    if m > 1 and (
+        (paid == "per_axis" and problem.cost is Cost.DELTA_V)
+        or (paid == "magnitude" and problem.cost is Cost.L1_CONTROL)
+    ):
+        raise ValueError(
+            "the cost and the model's thrusters disagree on what propellant is spent on: "
+            "use Cost.DELTA_V with one engine and Cost.L1_CONTROL with a thruster per axis"
+        )
+    if paid is not None and problem.cost is Cost.CONTROL_ENERGY:
+        # Thrust energy charges for net thrust only, so a vehicle could shed mass
+        # for nothing by firing opposing thrusters, and the optimum does.
+        raise ValueError(
+            "thrust energy is not supported as a cost for a model that carries mass; "
+            "minimize propellant with Cost.DELTA_V or Cost.L1_CONTROL, or time with Cost.TIME"
+        )
+    if m > 1 and (problem.cost is Cost.DELTA_V or paid == "magnitude"):
         return _throttle_controls(problem, N)
-    if problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V):
+    if problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V) or paid is not None:
         # With one control component the magnitude is the absolute value.
         controls = _split_controls(problem, N)
     else:
@@ -976,6 +1058,14 @@ def _controls(problem: Problem, N: int) -> _Controls:
             np.full(N + 1, problem.control_norm_max**2),
         )
     return controls
+
+
+def _rates(f: ca.Function, count: int, t: ca.MX, x: ca.MX, u: ca.MX, paid: ca.MX | None) -> ca.MX:
+    """Evaluate the dynamics at ``count`` points, with the thrust paid for where needed."""
+    if f.n_in() == 3:
+        return f.map(count)(t, x, u)
+    assert paid is not None
+    return f.map(count)(t, x, u, paid)
 
 
 def _between_rows(
@@ -1049,7 +1139,8 @@ def minimize_over_controls(
 ) -> NDArray[np.float64]:
     r"""Minimize :math:`F(u) + q \cdot u` over a problem's allowed controls.
 
-    :math:`F` is the integrand of the problem's cost. The controls are represented
+    :math:`F` is the integrand of the problem's cost. It does not include what a
+    model that carries mass adds through its propellant flow. The controls are represented
     exactly as in the transcription, so the allowed set is the one the solver
     used. The program is convex in the control, and IPOPT solves it once for each
     row of ``q``.
@@ -1074,7 +1165,8 @@ def minimize_over_controls(
     begin = np.asarray(start, dtype=np.float64).reshape(-1, m)
     controls = _controls(problem, 0)
     U = controls.U
-    if controls.effort is not None:
+    if problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V):
+        assert controls.effort is not None
         cost = controls.effort
     elif problem.cost is Cost.CONTROL_ENERGY:
         cost = 0.5 * ca.sumsqr(U)
@@ -1244,6 +1336,8 @@ def solve_on_mesh(
 
     # --- Dynamics defects and cost ----------------------------------------------
     f = dynamics_function(problem.model)
+    fuel_cost = problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V)
+    paid = controls.effort  # the thrust a fuel cost or a propellant flow charges for
     t_nodes = t0 + phase + _row(fractions) * T
     Xb = X[:, 1:]
     Xc = None  # states at interval midpoints, where Hermite-Simpson also has them
@@ -1257,8 +1351,13 @@ def solve_on_mesh(
         pick = np.zeros((P + 1, local.size))
         pick[local, np.arange(local.size)] = 1.0
         select = ca.DM(pick)
-        F = f.map(local.size)(
-            ca.mtimes(t_nodes, select), ca.mtimes(X, select), ca.mtimes(U, select)
+        F = _rates(
+            f,
+            local.size,
+            ca.mtimes(t_nodes, select),
+            ca.mtimes(X, select),
+            ca.mtimes(U, select),
+            None if paid is None else ca.mtimes(paid, select),
         )
         dynamics = V - F
         start = np.zeros((P + 1, P))
@@ -1274,8 +1373,9 @@ def solve_on_mesh(
         defect_owner = np.repeat(np.arange(P) // degree, n)
         dynamics_owner = np.repeat(np.repeat(np.arange(N), degree + 1), n)
         # Lobatto quadrature of the cost, interval by interval.
-        if controls.effort is not None:
-            J = T * ca.mtimes(controls.effort, ca.DM(node_weights))
+        if fuel_cost:
+            assert paid is not None
+            J = T * ca.mtimes(paid, ca.DM(node_weights))
         elif problem.cost is Cost.CONTROL_ENERGY:
             J = T * ca.mtimes(0.5 * ca.sum1(U * U), ca.DM(node_weights))
         else:
@@ -1286,7 +1386,7 @@ def solve_on_mesh(
         # integral of the dynamics' interpolant, which is a fixed combination of
         # the dynamics at the interval's points.
         _, quadrature, integration = radau_matrices(degree)
-        F = f.map(P)(t_nodes[:, :P], X[:, :P], U)
+        F = _rates(f, P, t_nodes[:, :P], X[:, :P], U, paid)
         start = np.zeros((P + 1, P))
         start[np.repeat(knot_nodes[:-1], degree), np.arange(P)] = 1.0
         combine = np.kron(np.eye(N), integration.T)
@@ -1297,8 +1397,9 @@ def solve_on_mesh(
         defects = Xb - ca.mtimes(X, ca.DM(start)) - T * ca.mtimes(scaled, ca.DM(combine))
         defect_owner = np.repeat(np.arange(P) // degree, n)
         # Radau quadrature, exact for the polynomial integrands of each cost.
-        if controls.effort is not None:
-            J = T * ca.mtimes(controls.effort * half, weights)
+        if fuel_cost:
+            assert paid is not None
+            J = T * ca.mtimes(paid * half, weights)
         elif problem.cost is Cost.CONTROL_ENERGY:
             J = T * ca.mtimes(0.5 * ca.sum1(U * U) * half, weights)
         else:
@@ -1306,16 +1407,18 @@ def solve_on_mesh(
     else:
         h = _row(np.diff(tau)) * T
         H = ca.repmat(h, n, 1)
-        F = f.map(N + 1)(t_nodes, X, U)
+        F = _rates(f, N + 1, t_nodes, X, U, paid)
         Xa, Fa, Fb = X[:, :-1], F[:, :-1], F[:, 1:]
         Xc = 0.5 * (Xa + Xb) + H / 8.0 * (Fa - Fb)
         Uc = 0.5 * (U[:, :-1] + U[:, 1:])
-        Fc = f.map(N)(0.5 * (t_nodes[:, :-1] + t_nodes[:, 1:]), Xc, Uc)
+        paid_c = None if paid is None else 0.5 * (paid[:, :-1] + paid[:, 1:])
+        Fc = _rates(f, N, 0.5 * (t_nodes[:, :-1] + t_nodes[:, 1:]), Xc, Uc, paid_c)
         defects = Xb - Xa - H / 6.0 * (Fa + 4.0 * Fc + Fb)
         defect_owner = np.repeat(np.arange(N), n)
-        if controls.effort is not None:
+        if fuel_cost:
+            assert paid is not None
             # The integrand is linear in the unknowns on each interval: trapezoid rule.
-            effort = controls.effort
+            effort = paid
             J = ca.sum2(h * 0.5 * (effort[:, :-1] + effort[:, 1:]))
         elif problem.cost is Cost.CONTROL_ENERGY:
             # The integrand is quadratic on each interval, so Simpson's rule is exact.
@@ -1325,7 +1428,6 @@ def solve_on_mesh(
             J = T
     # Prefer the shorter of two equally cheap trajectories; see Problem.time_tiebreak.
     # Only the fuel costs need it: their trajectories end in a coast.
-    fuel_cost = problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V)
     tiebreak = problem.time_tiebreak if fuel_cost else 0.0
     objective = J + tiebreak * T
 
@@ -1516,12 +1618,18 @@ def solve_on_mesh(
         lam_w[n * (P + 1) : first_tail],
         {name: lam_g[rows.blocks[f"control {name}"]] for name in controls.rows},
     )
+    paid_sol = None
+    if getattr(problem.model, "effort", None) is not None and controls.paid is not None:
+        paid_sol = controls.paid(values[n * (P + 1) : first_tail])
     if control_count == P:
         # The last node carries no control of its own: give it the value the last
         # interval's control polynomial takes there, and no multiplier.
         last = slice(P - degree, P)
         carry = _lagrange_matrix(fractions[last], fractions[P:]) @ u_sol[last]
         u_sol = np.vstack([u_sol, carry])
+        if paid_sol is not None:
+            reach = _lagrange_matrix(fractions[last], fractions[P:]) @ paid_sol[last]
+            paid_sol = np.append(paid_sol, reach)
         control_multipliers = np.vstack([control_multipliers, np.zeros((1, m))])
         if norm_multipliers is not None:
             norm_multipliers = np.append(norm_multipliers, 0.0)
@@ -1570,4 +1678,5 @@ def solve_on_mesh(
         duals=duals,
         knots=knots,
         closed=method != "radau",
+        paid=paid_sol,
     )

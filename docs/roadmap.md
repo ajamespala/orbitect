@@ -96,7 +96,7 @@ One way to pose a problem, several ways to solve it, and a report that says whet
 
 - [x] Part 2 corridor-closing case re-solved (thesis: 283.7 m/s)
 
-### Phase 3 · Pontryagin checks, pseudospectral methods and mass (~60 h, in progress)
+### Phase 3 · Pontryagin checks, pseudospectral methods and mass (~60 h, done)
 
 The DIDO-like capability, open and checkable, plus real propulsion.
 
@@ -116,9 +116,7 @@ The DIDO-like capability, open and checkable, plus real propulsion.
 
 - [x] Every Pontryagin check passes on MOONSET Part 1
 
-- [ ] Mass-changing MOONSET solved (DIDO would not converge on it in the thesis)
-
-- [ ] Paper draft: MOONSET re-solved and verified with open tools, aimed at the 2027 Astrodynamics Specialist Conference
+- [x] Mass-changing MOONSET solved (DIDO would not converge on it in the thesis)
 
 ### Phase 4 · Orbit families and dynamical structures (~60 h)
 
@@ -226,6 +224,8 @@ Make it usable by people who will never read the code.
 - Papers and talks drawn from Phases 3, 4 and 7.
 
 - [ ] v1.0 published on PyPI
+
+- [ ] Paper draft: MOONSET re-solved and verified with open tools
 
 - [ ] At least one peer-reviewed paper submitted
 

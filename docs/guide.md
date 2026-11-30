@@ -65,6 +65,7 @@ The disposal problem from the MOONSET benchmark, with its choices exposed.
 | `free_departure` | off | Leave from anywhere on the orbit outside the keepout sphere, instead of from apolune |
 | `close_corridor` | off | Also require a final Jacobi constant that seals the L2 corridor |
 | `corridor_margin` | 0.001 | How far above L2's Jacobi constant the final value must be |
+| `exhaust_velocity_ms` | none | Carry the vehicle's mass, with this exhaust velocity. `a_max_ms2` is then thrust per unit of initial mass; see below |
 
 ### Any problem: `Problem`
 
@@ -96,6 +97,28 @@ model. `problem.replace(...)` changes any setting on an existing problem.
 
 `problem.with_cost(...)` re-poses a problem under another cost, and
 `solution.measures()` reports all four measures for any answer.
+
+### A vehicle that carries its mass
+
+By default the control is an acceleration and the answer is a delta-v, which any
+vehicle can turn into propellant with the rocket equation. That is exact when
+the burn is short and approximate when it is not: as propellant is spent the
+same thrust accelerates the vehicle harder.
+
+`ThrustWithMass` puts the mass in the model. It wraps any ballistic model, as
+`AccelerationControl` does, and takes an exhaust velocity.
+
+| | `AccelerationControl` | `ThrustWithMass` |
+| --- | --- | --- |
+| State | Positions, velocities | Positions, velocities, mass as a fraction of the initial mass |
+| Control | Thrust acceleration | Thrust per unit of initial mass: the acceleration it gives a full vehicle |
+| A fuel cost measures | Delta-v, or per-axis effort | Propellant: the cost is the propellant fraction times the exhaust velocity |
+| `thrusters` | | `"single"`: one engine, pays for the thrust's magnitude; use `Cost.DELTA_V`. `"per_axis"`: a thruster on each axis, pays for each component; use `Cost.L1_CONTROL` |
+
+`solution.propellant_fraction` is the share of the initial mass spent, and the
+Pontryagin report adds the price of the starting mass. `Cost.TIME` works as
+before. Thrust energy is refused as a cost, because it charges for net thrust
+only and a vehicle with opposing thrusters could shed mass for nothing.
 
 ### The scan: `scan_burns`
 
@@ -145,11 +168,76 @@ transcriptions share the dynamics model and nothing else about how the
 trajectory is represented, so an answer they agree on does not depend on that
 choice.
 
+### Indirect shooting: `solve_indirect`
+
+The three transcriptions are direct methods: they optimize a discretized
+trajectory. `solve_indirect` solves Pontryagin's conditions themselves. It
+integrates the state and its costate from the start, with the thrust chosen at
+every instant by the thrust law, and adjusts the starting costate until the end
+conditions are met. Thrust switches fall at their exact times, because they are
+computed from the costate and not resolved on a mesh.
+
+It needs a starting costate, and takes it from a direct solution:
+
+```python
+from orbitect.core.systems import EARTH_MOON
+from orbitect.models.cr3bp import CR3BP
+from orbitect.models.thrust import AccelerationControl
+from orbitect.optimize import Cost, Guess, Problem, solve_indirect
+from orbitect.orbits.catalog import load_orbit
+from orbitect.propagate import propagate
+
+# A short transfer off the halo to a nearby state, with a thruster on each axis.
+model = CR3BP(EARTH_MOON.mu)
+halo = load_orbit("halo_l2_southern")
+times = np.linspace(0.0, 0.4, 25)
+coast = propagate(model, halo.x0, (0.0, 0.4), t_eval=times)
+transfer = Problem(
+    model=AccelerationControl(model),
+    x0=halo.x0,
+    xf=coast.x[-1] + [0.02, -0.01, 0.015, 0.03, 0.02, -0.01],
+    cost=Cost.L1_CONTROL,
+    control_lower=-0.6 * np.ones(3),
+    control_upper=0.6 * np.ones(3),
+    tf_bounds=(0.4, 0.4),
+)
+drift = Guess(times, coast.x, np.zeros((25, 3)))
+
+easy = solve(transfer.with_cost(Cost.CONTROL_ENERGY), drift)  # smooth, quick
+exact = solve_indirect(transfer, easy)
+
+print(exact.status, f"{exact.control_l1_ms:.2f} m/s")
+print(feasibility_report(exact).passed, pontryagin_report(exact).passed)
+```
+
+The seed here solves the same problem under thrust energy, which is smooth and
+easy. From it the solver tightens a smoothed thrust law step by step until it is
+the exact on-or-off law of the fuel cost. A seed that already solves the problem
+itself is polished directly, in a few iterations. The result is an ordinary
+solution with a mesh point at every switch, and both reports apply to it.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `seed` | required | A direct solution of the problem, or of the problem under `Cost.CONTROL_ENERGY` |
+| `smoothing` | 1 down to 0 in ten steps from a thrust-energy seed; 0 otherwise | Smoothing levels to solve at, from 1 (thrust energy) to 0 (the exact cost) |
+| `tol` | 1e-9 | Largest acceptable miss in the end conditions |
+| `intervals` | 40 | About how many mesh intervals the returned solution has |
+
+It covers the per-axis fuel cost with per-axis limits, the delta-v cost with a
+magnitude limit, both with or without a mass, and thrust energy without one. It
+does not cover minimum time, a free point of departure, or a trajectory that
+reaches a path constraint, and because it integrates from one end it suits
+flights short enough that the end still responds smoothly to the start. The
+MOONSET disposal fails both tests: it grazes the keepout sphere and runs for
+forty days through sensitive dynamics. Use it where it applies as an independent
+check on a direct answer and to get exact switch times.
+
 ### The check: `feasibility_report`
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `position_tol`, `velocity_tol` | 1e-4 (39 km, 0.1 m/s for Earth-Moon) | Largest acceptable gap between the solver's trajectory and the flown one |
+| `mass_tol` | 1e-6 | With a mass: largest gap in the final mass, as a fraction of the initial mass |
 | `samples` | 4 | Points checked inside each mesh interval |
 | Each constraint's `tolerance` | 1e-6 (0.39 km for Earth-Moon) | Violation still counted as met on the flown path |
 

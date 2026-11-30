@@ -15,6 +15,7 @@ from orbitect.optimize.collocation import (
     solve_on_mesh,
 )
 from orbitect.optimize.guess import GuessError, burn_coast_guess, coast_guess
+from orbitect.optimize.indirect import IndirectError, solve_indirect
 from orbitect.optimize.problem import (
     Constraint,
     Cost,
@@ -34,6 +35,7 @@ __all__ = [
     "Duals",
     "Guess",
     "GuessError",
+    "IndirectError",
     "Problem",
     "ScanError",
     "Solution",
@@ -43,6 +45,7 @@ __all__ = [
     "outside_sphere",
     "scan_burns",
     "solve",
+    "solve_indirect",
     "solve_on_mesh",
     "surface_floors",
 ]

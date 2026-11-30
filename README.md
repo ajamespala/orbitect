@@ -8,10 +8,12 @@ three-body dynamics at the core. The name is a placeholder.
 sits on top of it. Direct collocation on CasADi and IPOPT reproduces the MOONSET
 disposal benchmark (264.6 m/s against the published 264.7 m/s) and its
 corridor-closing variant to 0.4 percent, and both pass an independent
-re-propagation check. Phase 3 has begun: every solve now returns its costates, and
-an automatic Pontryagin report checks the answer against the conditions for a local
+re-propagation check. Phase 3 is complete: every solve returns its costates, an
+automatic Pontryagin report checks the answer against the conditions for a local
 optimum and prices each limit in the problem (the MOONSET keepout sphere costs
-0.7 m/s per 100 km of radius). Beyond the published cases, the engine solves for a
+0.7 m/s per 100 km of radius), three transcriptions agree on the benchmark to
+0.1 percent, the vehicle's mass can be carried in the model, and indirect shooting
+gives exact switch times where it applies. Beyond the published cases, the engine solves for a
 single steerable engine, a free point of departure and a choice of costs, and a
 burn scan finds disposals from the same orbit for under 1 m/s when given time.
 Phase 1, core dynamics, is complete and validated against JPL. Nothing here is
@@ -47,10 +49,11 @@ conditions for a local optimum, with the price of every limit. Details are in
 - `orbitect.orbits.jpl`: download any orbit family from JPL's catalog and pick a member by period, Jacobi constant or stability.
 - `orbitect.orbits.correct`: differential corrector that turns an approximate state into a periodic orbit.
 - `orbitect.models.two_body`: two-body and J2 models for Earth orbits, on the same model interface.
-- `orbitect.models.thrust`: a control acceleration added to any model, and open-loop flight of a control history.
+- `orbitect.models.thrust`: thrust added to any model, as an acceleration or as a force on a vehicle that carries its mass, and open-loop flight of a control history.
 - `orbitect.optimize.symbolic`: the same model equations as CasADi functions, so the optimizer and the propagator share one set of dynamics.
 - `orbitect.optimize.problem`: how a trajectory problem is posed: dynamics, controls bounded per axis or in magnitude, path and terminal constraints, cost, free final time and a free point of departure.
 - `orbitect.optimize.collocation`: direct collocation solved with IPOPT through CasADi, with three transcriptions: Hermite-Simpson, Radau and Birkhoff.
+- `orbitect.optimize.indirect`: indirect shooting on Pontryagin's conditions, seeded by a direct solution, with smoothing and homotopy from thrust energy to the fuel cost.
 - `orbitect.optimize.refine`: mesh refinement that adds nodes until the solution matches the propagator, respects its constraints between nodes and resolves its thrust switches.
 - `orbitect.verify.feasibility`: flies a solution's control through the propagator and gives a pass or fail on every constraint and on the state error.
 - `orbitect.verify.pontryagin`: checks a solution against Pontryagin's conditions for a local optimum, from costates mapped out of the solver's multipliers, and gives the price of every limit: m/s per km of keepout, per day of flight time, per unit of thrust.

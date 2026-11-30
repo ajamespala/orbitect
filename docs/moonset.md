@@ -317,6 +317,48 @@ Three things stand out.
   m/s). This is evidence, not proof. From a free start the same engine needs only
   135.9 m/s.
 
+## With the vehicle's mass
+
+Every number above treats thrust as an acceleration and leaves the vehicle's mass
+out, which is how the thesis posed the problem; it reports that with the mass in
+the model its solver would not converge. Here the mass is one more state:
+
+```python
+heavy_problem = moonset_problem(exhaust_velocity_ms=3000)
+heavy = solve(heavy_problem, burn_coast_guess(heavy_problem), mesh=30, method="radau")
+
+print(f"{1000 * heavy.propellant_fraction:.1f} kg of 1,000 kg is propellant")
+print(feasibility_report(heavy).passed, pontryagin_report(heavy).passed)
+```
+
+The vehicle is the same: 1 N from a thruster on each axis, 1,000 kg at the start,
+3,000 m/s exhaust velocity. The thrust limit is now a force, so the acceleration
+it gives grows as propellant is spent.
+
+| | Mass left out, then the rocket equation | Mass in the model |
+| --- | --- | --- |
+| Propellant | 106.2 kg | 102.9 kg |
+| Thrust on $+x$ until | day 2.44 | day 2.29 |
+| Thrust on $-z$ until | day 1.42 | day 1.26 |
+| Flight time | 42.5 days | 42.6 days |
+| Price of the keepout sphere | 0.0070 m/s per km | 0.0058 m/s per km |
+| Feasibility and Pontryagin reports | pass | pass |
+
+The first column applies the rocket equation to the per-axis effort of the
+solution above, which is what a thruster on each axis spends propellant on. With
+the mass in the model the burn is shorter and uses 3 percent less: the vehicle
+is lighter by the end of the burn, so the same thrust does more. All three
+transcriptions give 102.9 kg.
+
+The report also prices the starting mass. Each extra kilogram carried at the
+start costs 0.18 kg of propellant.
+
+One detail of the bookkeeping. With a thruster on each axis the solver holds the
+two directions of each axis as separate thrusters, and leaves the idle one a few
+parts in a billion above off. It charges propellant for that, so the feasibility
+check flies the thrust and the propellant flow exactly as the solver commanded
+them. Over the forty-day coast it comes to less than a gram.
+
 ## Choosing what to minimize
 
 What counts as the best trajectory depends on what is being minimized, and that is

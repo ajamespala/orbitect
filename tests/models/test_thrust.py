@@ -7,7 +7,12 @@ from orbitect.core.bodies import EARTH
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.base import ControlledModel, Model, SymbolicModel
 from orbitect.models.cr3bp import CR3BP
-from orbitect.models.thrust import AccelerationControl, OpenLoop, propellant_mass
+from orbitect.models.thrust import (
+    AccelerationControl,
+    OpenLoop,
+    ThrustWithMass,
+    propellant_mass,
+)
 from orbitect.models.two_body import J2, TwoBody
 from orbitect.propagate import propagate
 
@@ -127,3 +132,108 @@ def test_propellant_mass_is_the_rocket_equation() -> None:
     for bad in ((-1.0, 1000.0, 3000.0), (1.0, 0.0, 3000.0), (1.0, 1000.0, 0.0)):
         with pytest.raises(ValueError):
             propellant_mass(*bad)
+
+
+# --- Thrust on a vehicle that carries its mass ------------------------------------
+
+EXHAUST = 3.0  # exhaust velocity, in the model's velocity units
+MASSES = RNG.uniform(0.5, 1.0, size=20)
+
+
+@pytest.mark.parametrize("thrusters", ["single", "per_axis"])
+@pytest.mark.parametrize("model", BALLISTIC, ids=lambda m: type(m).__name__)
+def test_mass_model_adds_thrust_over_mass_and_burns_propellant(
+    model: SymbolicModel, thrusters: str
+) -> None:
+    vehicle = ThrustWithMass(model, EXHAUST, thrusters)
+    assert isinstance(vehicle, ControlledModel)
+    assert (vehicle.state_dim, vehicle.control_dim, vehicle.mass_index) == (7, 3, 6)
+    assert vehicle.effort == ("magnitude" if thrusters == "single" else "per_axis")
+    for x, u, mass in zip(STATES, CONTROLS, MASSES, strict=True):
+        rate = vehicle.rhs(0.0, np.append(x, mass), u)
+        ballistic = model.rhs(0.0, x)
+        np.testing.assert_allclose(rate[:3], ballistic[:3], rtol=4 * EPS)
+        np.testing.assert_allclose(rate[3:6], ballistic[3:] + u / mass, rtol=8 * EPS, atol=8 * EPS)
+        paid = np.linalg.norm(u) if thrusters == "single" else np.abs(u).sum()
+        assert vehicle.spent(u) == pytest.approx(paid, rel=4 * EPS)
+        assert rate[6] == pytest.approx(-paid / EXHAUST, rel=4 * EPS)
+        # Thrust paid for can be commanded on its own: opposing thrusters that
+        # fire together pay for more than they deliver.
+        wasteful = vehicle.rhs(0.0, np.append(x, mass), u, paid + 0.25)
+        np.testing.assert_array_equal(wasteful[:6], rate[:6])
+        assert wasteful[6] == pytest.approx(-(paid + 0.25) / EXHAUST, rel=4 * EPS)
+        # The symbolic form, given the thrust paid for, is the same expression.
+        np.testing.assert_allclose(
+            vehicle.equations(0.0, [*x, mass], list(u), paid), rate, rtol=8 * EPS, atol=8 * EPS
+        )
+
+
+@pytest.mark.parametrize("thrusters", ["single", "per_axis"])
+@pytest.mark.parametrize("model", BALLISTIC, ids=lambda m: type(m).__name__)
+def test_mass_model_jacobians_match_finite_differences(
+    model: SymbolicModel, thrusters: str
+) -> None:
+    # The thrust paid for has a kink at zero thrust, so a complex step does not
+    # apply. Central differences with step h have error O(h^2) plus rounding
+    # eps / h: about 1e-10 relative at h = 1e-6 on these order-one states.
+    vehicle = ThrustWithMass(model, EXHAUST, thrusters)
+    h = 1e-6
+    for x, u, mass in zip(STATES[:8], CONTROLS[:8], MASSES[:8], strict=True):
+        state = np.append(x, mass)
+        A, B = vehicle.jacobians(0.0, state, u)
+        for j in range(7):
+            step = np.zeros(7)
+            step[j] = h
+            slope = (vehicle.rhs(0.0, state + step, u) - vehicle.rhs(0.0, state - step, u)) / (
+                2 * h
+            )
+            np.testing.assert_allclose(A[:, j], slope, rtol=1e-7, atol=1e-8)
+        for j in range(3):
+            step = np.zeros(3)
+            step[j] = h
+            slope = (vehicle.rhs(0.0, state, u + step) - vehicle.rhs(0.0, state, u - step)) / (
+                2 * h
+            )
+            np.testing.assert_allclose(B[:, j], slope, rtol=1e-7, atol=1e-8)
+        # The dynamics are linear in the thrust and in the thrust paid for.
+        linear, paid_rate = vehicle.effort_jacobians(0.0, state)
+        np.testing.assert_allclose(linear[3:6], np.eye(3) / mass, rtol=4 * EPS)
+        np.testing.assert_array_equal(paid_rate[:6], 0.0)
+        assert paid_rate[6] == pytest.approx(-1.0 / EXHAUST)
+        np.testing.assert_allclose(
+            vehicle.rhs(0.0, state, u, 0.7),
+            vehicle.rhs(0.0, state, np.zeros(3), 0.0) + linear @ u + 0.7 * paid_rate,
+            rtol=1e-13,
+            atol=1e-13,
+        )
+
+
+def test_mass_model_reproduces_the_rocket_equation() -> None:
+    # In two-body motion far from the planet gravity is negligible over a short
+    # burn; a steady thrust then changes the speed by ve ln(m0 / m), whatever the
+    # thrust level. Here the check is exact because it compares the velocity
+    # gained with the same burn flown without gravity's change: the mass history.
+    vehicle = ThrustWithMass(TwoBody(), EXHAUST, "single")
+    thrust = np.array([0.02, 0.0, 0.0])
+    flown = propagate(
+        OpenLoop(vehicle, lambda t: thrust), [40.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], (0.0, 5.0)
+    )
+    final_mass = flown.x[-1, 6]
+    # The mass falls at |thrust| / ve exactly.
+    assert final_mass == pytest.approx(1.0 - 5.0 * 0.02 / EXHAUST, rel=1e-13)
+    # Gravity at 40 radii pulls back at 1 / 1600; the rest is the rocket equation.
+    gained = flown.x[-1, 3] + 5.0 / 1600.0
+    assert gained == pytest.approx(EXHAUST * math.log(1.0 / final_mass), rel=1e-3)
+
+
+def test_mass_model_is_validated() -> None:
+    with pytest.raises(ValueError, match="exhaust_velocity"):
+        ThrustWithMass(CR, 0.0)
+    with pytest.raises(ValueError, match="thrusters"):
+        ThrustWithMass(CR, EXHAUST, "both")
+
+    class Odd:
+        state_dim = 5
+
+    with pytest.raises(ValueError, match="as many velocities"):
+        ThrustWithMass(Odd(), EXHAUST)  # type: ignore[arg-type]
