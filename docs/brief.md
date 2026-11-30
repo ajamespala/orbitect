@@ -89,7 +89,20 @@ The optimal control engine is proven when open solvers reproduce the reference a
 
 As of Nov 30, 2026. Phases 0, 1, 2 and 3 are done: the Phase 2 engine with all
 three of its gates closed, the first visual front end, and Phase 3 with all three
-of its gates closed.
+of its gates closed. Phase 4 is under way, with two of its three gates closed.
+
+Phase 4, so far:
+
+- Stability of any periodic orbit: signed stability indices from traces of the monodromy matrix, a plain verdict on each pair of multipliers, and the directions along which a deviation grows and decays. The reference halo's multiplier is -1.834: a deviation grows 1.834 times a revolution and switches sides of the orbit each time.
+- Periodic orbits as roots of shooting equations, with one or several arcs, for orbits with a mirror symmetry and for any orbit of an autonomous model. Continuation by pseudo-arclength or natural-parameter steps, and families that can be searched by period, Jacobi constant or position.
+- Southern L2 halo family continued from one orbit at its planar end, through the fold in its Jacobi constant, into the near-rectilinear halo orbits and down to the lunar surface: 54 members in 16 seconds. All 34 members of JPL's sample above the surface lie on it, to 7e-12 in state and period. That closes the first gate.
+- Bifurcations located along any family: folds, branch points and period doublings. The butterfly family leaves the halo family at its second period doubling, at a period of 6.0919 days and a Jacobi constant of 3.058022, 120 km above the lunar surface. JPL's shortest-period butterfly has twice that period to 2.5e-8, and the family continued from the branch point passes through JPL's butterflies. That closes the second gate.
+- A family atlas computed from the model alone, for any mass ratio: Lyapunov orbits from the linearization at a libration point, halos from the Lyapunov family's branch point, butterflies from the halos' period doubling, distant retrograde and resonant orbits from two-body seeds. Each matches JPL's catalog.
+- Which starting orbits a keepout sphere allows. For the 62,112 km sphere: no southern L2 halo or butterfly stays outside it. Wide distant retrograde orbits do, and are stable. So do L2 Lyapunov orbits reaching less than 3,010 km beyond L2, which are far more unstable than the halos: a deviation grows tenfold every 4.7 days.
+- A few members of every Earth-Moon family in JPL's catalog ship with the package (42 families and branches), and a build job checks them against the live catalog.
+- Found on the way: JPL's halo family continues to 29 km from the Moon's center, far underground, where a half orbit multiplies a rounding error by ten million and the corrector needs a looser tolerance. Splitting the orbit into equal-time arcs does not help there, because one close pass holds all the sensitivity.
+
+Still to come in Phase 4: invariant manifolds, Poincaré sections and heteroclinic connections (the third gate), zero-velocity surfaces in 3D, and multiple shooting by revolution on the long low-energy seeds.
 
 Phase 3:
 
@@ -139,4 +152,4 @@ Phase 1:
 - Two-body and J2 models conserve energy and angular momentum to 1e-12, and J2 nodal drift matches first-order theory.
 - Orbital elements, Kepler propagation and the Lambert solver match published textbook cases.
 
-Phase 3 is complete: all three of its gates are closed and every item of its roadmap entry is built. One limit found on the way: with a mass in the model, a minimum-time solve that reverses its thrust gives multipliers the Pontryagin report cannot rely on at the reversal, though the trajectory is sound. Next is Phase 4, orbit families and dynamical structures, which has not been started.
+Phase 3 is complete: all three of its gates are closed and every item of its roadmap entry is built. One limit found on the way: with a mass in the model, a minimum-time solve that reverses its thrust gives multipliers the Pontryagin report cannot rely on at the reversal, though the trajectory is sound. Phase 4, orbit families and dynamical structures, is under way; see the top of this section.
