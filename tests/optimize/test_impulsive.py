@@ -17,6 +17,7 @@ from orbitect.optimize import (
     IndirectError,
     Problem,
     Solution,
+    refine,
     solve,
     solve_indirect,
     solve_on_mesh,
@@ -157,12 +158,13 @@ def test_refinement_finds_when_to_burn(method: str) -> None:
     checked(sol)
     assert sol.cost == pytest.approx(1.0, abs=1e-5)
     ((when, change),) = sol.burns()
-    # The mesh was refined around the burn down to the switch resolution, a
-    # thousandth of the flight.
-    assert when == pytest.approx(math.pi / 2.0, abs=3e-3)
+    # The mesh is refined around the burn while that still lowers the cost by a
+    # ten-thousandth. Mistiming a burn costs only in proportion to the square
+    # of the error, so that leaves the time good to a fraction of a percent of
+    # the flight and the cost good to a few millionths.
+    assert when == pytest.approx(math.pi / 2.0, abs=6e-3)
     assert change[0] == pytest.approx(-1.0, abs=1e-3)
-    assert np.diff(sol.mesh).min() <= 1e-3
-    # Mistiming a burn costs only in proportion to the square of the error.
+    assert np.diff(sol.mesh).min() < 0.02
     assert sol.cost - 1.0 < 1e-5
 
 
@@ -374,3 +376,120 @@ def test_what_does_not_fit_instant_burns_is_refused() -> None:
             solve_on_mesh(problem.with_cost(cost), guess, mesh=6)
     with pytest.raises(IndirectError, match="instant"):
         solve_indirect(problem, solve_on_mesh(problem, guess, mesh=6))
+
+
+# --- Several starts, and refinement that knows when to stop ---------------------------
+
+
+def test_several_starts_keep_the_cheapest_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    problem, guess = hop()
+    # By default an instant-burn problem is solved from three starts.
+    plans: list[tuple[Cost, bool]] = []
+    once = refine._solve_once
+
+    def spy(problem: Problem, *args: object, **settings: object) -> Solution:
+        plans.append((problem.cost, bool(settings.get("warm_start", False))))
+        return once(problem, *args, **settings)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(refine, "_solve_once", spy)
+    best = solve(problem, guess, mesh=10)
+    assert best.cost == pytest.approx(2.0 * L / T, abs=1e-5)
+    # With one control component there is no per-axis variant: the guess as
+    # given, then two finer meshes.
+    assert plans == [(Cost.DELTA_V, False)] * 3
+    # One engine in the plane: the per-axis answer is solved first and then
+    # used, warm, as a start for the real cost.
+    plans.clear()
+    plane = Problem(
+        model=ImpulsiveControl(FreePlane()),
+        x0=[0.0, 0.0, 0.0, 0.0],
+        xf=[3.0, 4.0, 0.0, 0.0],
+        cost=Cost.DELTA_V,
+        control_lower=[-5.0, -5.0],
+        control_upper=[5.0, 5.0],
+        tf_bounds=(2.0, 2.0),
+    )
+    t = np.linspace(0.0, 2.0, 11)
+    start = Guess(t, np.column_stack([1.5 * t, 2.0 * t, 0.0 * t, 0.0 * t]), np.zeros((11, 2)))
+    assert solve(plane, start, mesh=8).cost == pytest.approx(5.0, abs=1e-5)
+    assert plans == [
+        (Cost.DELTA_V, False),
+        (Cost.L1_CONTROL, False),
+        (Cost.DELTA_V, True),
+        (Cost.DELTA_V, False),
+    ]
+    # One start, or a warm start, solves once.
+    for settings in ({"starts": 1}, {"warm_start": True}):
+        plans.clear()
+        solve(problem, guess, mesh=10, **settings)
+        assert len(plans) == 1
+    # A dear answer loses to a cheap one, and one that did not converge loses to both.
+    cheap = once(problem, guess, 10)
+    answers = iter(
+        [
+            dataclasses.replace(cheap, cost=9.0),
+            dataclasses.replace(cheap, cost=0.1, success=False, status="Failed"),
+            cheap,
+        ]
+    )
+    monkeypatch.setattr(refine, "_solve_once", lambda *args, **settings: next(answers))
+    assert solve(problem, guess, mesh=10) is cheap
+    # Several starts are for instant burns only.
+    with pytest.raises(ValueError, match="at least 1"):
+        solve(problem, guess, starts=0)
+    finite, finite_guess = hop(DoubleIntegrator())
+    with pytest.raises(ValueError, match="instant"):
+        solve(finite, finite_guess, starts=2)
+    # A finer mesh has half as many intervals again, or every interval cut in two.
+    assert refine._finer(10) == 15
+    np.testing.assert_allclose(refine._finer([0.0, 0.4, 1.0]), [0.0, 0.2, 0.4, 0.7, 1.0])
+
+
+def test_refinement_stops_when_a_pass_leaves_its_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A refinement pass that fails is not retried from a cold start, which for
+    # instant burns sends the solve wandering. The answer it started from comes
+    # back, and it is not called a success if its mesh was still too coarse.
+    problem, guess = hohmann(free_time=False)
+    on_mesh = refine.solve_on_mesh
+    calls: list[bool] = []
+
+    def failing(*args: object, **settings: object) -> Solution:
+        calls.append(bool(settings.get("warm_start", False)))
+        result = on_mesh(*args, **settings)  # type: ignore[arg-type]
+        if len(calls) == 1:
+            return result
+        return dataclasses.replace(result, success=False, status="Restoration_Failed")
+
+    monkeypatch.setattr(refine, "solve_on_mesh", failing)
+    stopped = solve(problem, guess, mesh=20, starts=1)
+    assert calls == [False, True]
+    assert not stopped.success and stopped.status == refine.STOPPED
+    assert stopped.t.size == 21
+    # The same happens to a pass that comes back dearer.
+    calls.clear()
+
+    def dearer(*args: object, **settings: object) -> Solution:
+        calls.append(bool(settings.get("warm_start", False)))
+        result = on_mesh(*args, **settings)  # type: ignore[arg-type]
+        return result if len(calls) == 1 else dataclasses.replace(result, cost=2.0 * result.cost)
+
+    monkeypatch.setattr(refine, "solve_on_mesh", dearer)
+    assert solve(problem, guess, mesh=20, starts=1).status == refine.STOPPED
+    assert calls == [False, True]
+
+
+@pytest.mark.parametrize("method", ["radau", "birkhoff"])
+def test_a_free_coast_before_the_first_burn_does_not_spoil_the_delta_v(method: str) -> None:
+    # Aimed at the outer orbit as a whole with the time free, a coast on the
+    # first orbit costs nothing, so when to leave is all but undetermined. The
+    # delta-v is still Hohmann's, and the transfer still takes half an orbit of
+    # the ellipse, whenever it begins.
+    fixed, _ = hohmann(free_time=False)
+    problem = fixed.replace(tf_bounds=(0.5 * HALF_ORBIT, 2.0 * HALF_ORBIT))
+    t = np.linspace(0.0, 0.8 * HALF_ORBIT, 41)
+    coast = propagate(TwoBody(), problem.x0, (0.0, t[-1]), t_eval=t)
+    sol = solve(problem, Guess(t, coast.x, np.zeros((41, 3))), mesh=20, method=method)
+    checked(sol)
+    assert sol.cost == pytest.approx(FIRST + SECOND, abs=5e-5)
+    (first, _), (last, _) = sol.burns(apart=0.06)
+    assert last - first == pytest.approx(HALF_ORBIT, rel=5e-3)

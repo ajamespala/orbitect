@@ -528,24 +528,14 @@ def test_one_engine_at_equal_peak_thrust_beats_the_per_axis_answer(solution: Sol
 # --- Instant burns: the least any engine could spend ----------------------------
 
 
-@pytest.fixture(scope="module")
-def instant_per_axis(solution: Solution) -> Solution:
-    return solve(moonset_problem(impulsive=True), solution.as_guess(), mesh=30, method="radau")
-
-
 @pytest.mark.parametrize("single", [True, False], ids=["one engine", "thruster per axis"])
-def test_instant_burns_set_the_floor_for_part1(
-    solution: Solution, instant_per_axis: Solution, single: bool
-) -> None:
+def test_instant_burns_set_the_floor_for_part1(solution: Solution, single: bool) -> None:
     # With thrust to spare the whole burn collapses into one kick at departure.
-    sol = instant_per_axis
-    if single:
-        # One-engine solves are sensitive to where they start: from the
-        # low-thrust answer this one can land on a different local optimum, a
-        # 398 m/s kick, depending on the mesh and the machine. The per-axis kick
-        # is already a trajectory of this problem, so start there and stay close.
-        problem = moonset_problem(impulsive=True, single_thruster=True)
-        sol = solve(problem, sol.as_guess(), mesh=sol.mesh, method="radau", warm_start=True)
+    # The one-engine problem has a second local optimum, a 398 m/s kick, and a
+    # single solve can land on either depending on the mesh and the machine. The
+    # solver runs instant burns from several starts and keeps the cheapest.
+    problem = moonset_problem(impulsive=True, single_thruster=single)
+    sol = solve(problem, solution.as_guess(), mesh=30, method="radau")
     assert sol.success, sol.status
     flown = feasibility_report(sol)
     assert flown.passed, str(flown)

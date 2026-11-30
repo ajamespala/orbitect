@@ -385,10 +385,8 @@ limit of the finite-thrust problem, and nothing with less thrust can beat it.
 ```python
 import numpy as np
 
-# A thruster per axis first, then one engine starting from that answer.
-kick = solve(moonset_problem(impulsive=True), solution.as_guess(), mesh=30, method="radau")
 instant_problem = moonset_problem(impulsive=True, single_thruster=True)
-instant = solve(instant_problem, kick.as_guess(), mesh=kick.mesh, method="radau", warm_start=True)
+instant = solve(instant_problem, solution.as_guess(), mesh=30, method="radau")
 
 for when, change in instant.burns():
     size = 1e3 * units.velocity_to_kms(np.linalg.norm(change))
@@ -416,11 +414,15 @@ For instant burns the Pontryagin report checks the primer vector: it must never
 be longer than one, and a burn must be along it where its length is one. Both
 hold here, and the report prices the keepout sphere as before.
 
-These are local optima like every other answer on this page, and the one-engine
-solve is sensitive to where it starts. Started from the low-thrust answer it
-sometimes settles on a different single kick of 398 m/s, which also passes both
-reports. Starting it from the per-axis kick with `warm_start=True`, as above,
-gives 163.6 m/s on every mesh and transcription tried.
+This problem has more than one local optimum. Besides the 163.6 m/s kick there
+is another single kick, of 398 m/s in a different direction, that also passes
+both reports, and which of the two a single solve reaches can depend on the
+mesh and even the machine. So for instant burns `solve` runs from several
+starts and keeps the cheapest answer that can be flown: the guess as given, the
+answer for a thruster on each axis, and a finer mesh. That gives 163.6 m/s on
+every mesh and transcription tried here. It lowers the chance of a poor local
+optimum without ruling one out; a search built to find the best of all is
+planned for a later phase.
 
 ## Choosing what to minimize
 

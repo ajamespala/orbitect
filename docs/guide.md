@@ -158,7 +158,10 @@ engine with a fixed exhaust velocity is a `ThrustWithMass` whose thrust limit is
 **Instant burns.** The vehicle coasts, and at instants the solver picks its
 velocity changes at once. The solver may put a burn at any mesh point and
 decides how many there are; most mesh points get none. Mesh refinement then
-closes in on each burn to time it. `solution.burns()` lists them, and
+closes in on each burn to time it, for as long as that lowers the cost by a
+ten-thousandth. These problems often have several local optima, so `solve`
+runs from three different starts and keeps the cheapest answer that can be
+flown. `solution.burns()` lists the burns, and
 `solution.x` holds the state on arrival at each node, before any burn there.
 The delta-v gives the propellant through the rocket equation exactly, so no
 mass is carried. This is the limit of an engine with thrust to spare, and no
@@ -192,6 +195,7 @@ the wrong time shows up as a primer vector longer than one somewhere else.
 | `tol`, `max_iter` | 1e-8, 3000 | IPOPT's convergence tolerance and iteration limit |
 | `max_seconds` | none | Wall-clock limit on the whole solve. If it runs out, the result is marked as failed with the status `Maximum_WallTime_Exceeded` |
 | `warm_start` | off | For a guess that already solves a nearby problem, such as the same trajectory for another vehicle. The first solve then stays close to it. Pass the guess's own mesh too: `solve(problem, other.as_guess(), mesh=other.mesh, warm_start=True)` |
+| `starts` | 3 for instant burns, 1 otherwise | For instant burns: how many different starts to solve from, keeping the cheapest answer that can be flown. It takes that many times as long |
 
 ### Three transcriptions
 
@@ -454,11 +458,16 @@ includes the small price on flight time (`time_tiebreak`).
   modeled engine limit: the Pontryagin report assumes no burn reaches it.
 - Where a coast before the first burn costs nothing, as when leaving a circular
   orbit for another with the flight time free, only the small price on flight
-  time says when to start, and such solves can be slow or wander. Aim at a point
+  time says when to start. The delta-v comes out right, but such solves are
+  slow and the flight may begin with a coast it does not need. Aim at a point
   of the target orbit instead of the orbit as a whole, or fix the flight time.
 - Instant-burn solves need a starting guess of roughly the right duration. In
   the Hohmann test the solver finds the transfer from a guess 20 percent too
-  long, and fails from one 60 percent too long.
+  long, and can fail or return a dearer answer from one 60 percent too long.
+  The Pontryagin report flags the dearer ones.
+- Several starts make a poor local optimum less likely, not impossible. Finding
+  the best of all optima is the job of the global search planned for a later
+  phase.
 - Without a keepout sphere, direct-exit solves can fail near the Moon, where the
   dynamics are stiff.
 - The model is the Earth-Moon CR3BP. It has no Sun, which matters beyond about a

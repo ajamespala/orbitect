@@ -25,9 +25,11 @@ so a violation :math:`v` calls for :math:`\lceil (v / \text{tol})^{1/2} \rceil`.
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -37,7 +39,14 @@ from orbitect.optimize.problem import Cost, Problem
 from orbitect.propagate.controlled import propagate_pieces
 from orbitect.propagate.propagator import DEFAULT_ATOL, DEFAULT_RTOL
 
-__all__ = ["inspect_intervals", "interval_errors", "refine_mesh", "solve", "switch_intervals"]
+__all__ = [
+    "STOPPED",
+    "inspect_intervals",
+    "interval_errors",
+    "refine_mesh",
+    "solve",
+    "switch_intervals",
+]
 
 # An interval holds a switch when a control component moves by more than this
 # fraction of its allowed range across it.
@@ -45,6 +54,28 @@ _SWITCH_FRACTION = 0.05
 
 # A control node is on a limit when it is within this share of the limit's range.
 _ON_LIMIT = 1e-4
+
+# For burns that act in an instant: a refinement pass starts from a solution, so
+# it should settle quickly and cost about the same. One that needs more
+# iterations than this, or comes back dearer than the best pass so far by more
+# than this fraction, has left the answer it was refining.
+_BURN_PASS_ITERATIONS = 500
+_BURN_COST_RISE = 1e-3
+
+# And refining the mesh around a burn, to time it better, stops once this many
+# passes in a row have each lowered the cost by less than this fraction. Where
+# the timing of a burn hardly matters to the cost, chasing it is work without
+# end. One such pass is not enough to tell: a burn can sit still on its mesh
+# point until the points beside it are close enough for it to step across.
+_BURN_TIMING_GAIN = 1e-4
+_BURN_IDLE_PASSES = 2
+
+# The status of a solve whose refinement stopped before the mesh was accurate.
+STOPPED = "Refinement_Stopped"
+
+# With several starts: an answer counts as one that can be flown if the propagator
+# reproduces every mesh interval this closely, nondimensional.
+_FLOWN_TOL = 1e-6
 
 
 def inspect_intervals(
@@ -237,6 +268,110 @@ def refine_mesh(
     return refined
 
 
+def _solve_once(
+    problem: Problem,
+    guess: Guess,
+    mesh: ArrayLike | int = 60,
+    *,
+    method: str = "hermite_simpson",
+    degree: int = 4,
+    mesh_tol: float = 1e-9,
+    switch_resolution: float = 1e-3,
+    max_refinements: int = 10,
+    max_intervals: int = 5000,
+    tol: float = 1e-8,
+    max_iter: int = 3000,
+    max_seconds: float | None = None,
+    verbose: bool = False,
+    callback: Callable[[Solution, float], None] | None = None,
+    warm_start: bool = False,
+) -> Solution:
+    """Solve from one starting point, refining the mesh; see :func:`solve`."""
+    started = time.monotonic()
+
+    def left() -> float | None:
+        """Seconds left of the limit, or None if there is none."""
+        return None if max_seconds is None else max_seconds - (time.monotonic() - started)
+
+    def out_of_time(latest: Solution) -> Solution:
+        return replace(latest, success=False, status=TIMED_OUT)
+
+    impulsive = bool(getattr(problem.model, "impulsive", False))
+    idle = 0  # refinement passes in a row that hardly lowered the cost
+    lowest = math.inf  # cheapest pass so far
+    solution = solve_on_mesh(
+        problem,
+        guess,
+        mesh,
+        method=method,
+        degree=degree,
+        tol=tol,
+        # A warm start is from a solution, like a refinement pass.
+        max_iter=min(max_iter, _BURN_PASS_ITERATIONS) if impulsive and warm_start else max_iter,
+        max_seconds=left(),
+        verbose=verbose,
+        warm_start=warm_start,
+    )
+    for remaining in range(max_refinements, -1, -1):
+        if not solution.success:
+            return solution
+        errors, violations = inspect_intervals(solution)
+        if callback is not None:
+            callback(solution, float(errors.max()))
+        refined = refine_mesh(
+            solution.mesh,
+            errors,
+            mesh_tol,
+            violations=violations,
+            switches=switch_intervals(solution) if idle < _BURN_IDLE_PASSES else None,
+            switch_resolution=switch_resolution,
+            order={"radau": 2 * degree, "birkhoff": 2 * degree + 1}.get(method, 5),
+        )
+        if (
+            refined.size == solution.mesh.size
+            or remaining == 0
+            or refined.size - 1 > max_intervals
+        ):
+            return solution
+        previous = solution.as_guess()
+        held = solution
+        lowest = min(lowest, held.cost)
+        # A warm start can stall where a cold start from the same point does not.
+        # Not for burns that act in an instant: a cold start pushes every
+        # candidate burn off zero at once and sends the solve wandering, so
+        # their passes are warm-started only and limited in iterations.
+        for warm in (True,) if impulsive else (True, False):
+            seconds = left()
+            if seconds is not None and seconds <= 0.0:
+                # The mesh still needed refining, so the answer so far is not one.
+                return out_of_time(solution)
+            solution = solve_on_mesh(
+                problem,
+                previous,
+                refined,
+                tol=tol,
+                max_iter=min(max_iter, _BURN_PASS_ITERATIONS) if impulsive else max_iter,
+                max_seconds=seconds,
+                verbose=verbose,
+                warm_start=warm,
+                method=method,
+                degree=degree,
+            )
+            if solution.success or solution.status == TIMED_OUT:
+                break
+        if impulsive and solution.status != TIMED_OUT:
+            lost = solution.cost > lowest + _BURN_COST_RISE * abs(lowest)
+            if not solution.success or lost:
+                # The pass failed or came back dearer: it left the answer it was
+                # refining. Keep that answer and stop. If its mesh still needed
+                # refining for accuracy, say so.
+                rough = errors.max() > 100.0 * mesh_tol or violations.max() > 1.0
+                return replace(held, success=False, status=STOPPED) if rough else held
+            gained = held.cost - solution.cost >= _BURN_TIMING_GAIN * abs(held.cost)
+            idle = 0 if gained else idle + 1
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
 def solve(
     problem: Problem,
     guess: Guess,
@@ -254,6 +389,7 @@ def solve(
     verbose: bool = False,
     callback: Callable[[Solution, float], None] | None = None,
     warm_start: bool = False,
+    starts: int | None = None,
 ) -> Solution:
     """Solve a problem by collocation, refining the mesh until it is accurate.
 
@@ -298,74 +434,116 @@ def solve(
         carry a solve to a different local optimum. Pass the guess's own mesh
         with it.
 
+    starts : int, optional
+        For burns that act in an instant: how many different starts to solve
+        from, keeping the cheapest answer that can be flown. These problems
+        often have more than one local optimum, and which one a single solve
+        reaches can depend on the mesh and even the machine. The starts are
+        the guess as given; for one engine, the answer for a thruster on each
+        axis, which is quick and steady; and the guess on finer meshes. The
+        default is 3 for such problems and 1 otherwise. With ``warm_start`` the
+        guess is taken as it stands and solved once.
+
     Returns
     -------
     Solution
-        The last solution. Solves after the first are warm-started from the
-        previous solution, and retried once from a cold start if that fails. If a
-        solve still fails it is returned at once with ``success`` False.
+        The last solution, or with several starts the cheapest that can be
+        flown. Solves after the first are warm-started from the previous
+        solution, and retried once from a cold start if that fails. If a solve
+        still fails it is returned at once with ``success`` False. For burns
+        that act in an instant, refining the mesh around a burn to time it
+        better stops once two passes in a row have each lowered the cost by
+        less than a ten-thousandth, and a pass that fails, needs more than 500
+        iterations or comes back dearer ends the refinement: the
+        answer it started from is returned, with ``success`` False and the
+        status ``"Refinement_Stopped"`` if its mesh was not yet accurate.
+
+    Notes
+    -----
+    Several starts lower the chance of a poor local optimum; they do not rule
+    one out. The Pontryagin report checks the answer that comes back.
     """
-    started = time.monotonic()
-
-    def left() -> float | None:
-        """Seconds left of the limit, or None if there is none."""
-        return None if max_seconds is None else max_seconds - (time.monotonic() - started)
-
-    def out_of_time(latest: Solution) -> Solution:
-        return replace(latest, success=False, status=TIMED_OUT)
-
-    solution = solve_on_mesh(
-        problem,
-        guess,
-        mesh,
-        method=method,
-        degree=degree,
-        tol=tol,
-        max_iter=max_iter,
-        max_seconds=left(),
-        verbose=verbose,
-        warm_start=warm_start,
-    )
-    for remaining in range(max_refinements, -1, -1):
-        if not solution.success:
-            return solution
-        errors, violations = inspect_intervals(solution)
-        if callback is not None:
-            callback(solution, float(errors.max()))
-        refined = refine_mesh(
-            solution.mesh,
-            errors,
-            mesh_tol,
-            violations=violations,
-            switches=switch_intervals(solution),
-            switch_resolution=switch_resolution,
-            order={"radau": 2 * degree, "birkhoff": 2 * degree + 1}.get(method, 5),
+    impulsive = bool(getattr(problem.model, "impulsive", False))
+    count = (3 if impulsive else 1) if starts is None else int(starts)
+    if count < 1:
+        raise ValueError(f"starts must be at least 1, got {starts!r}")
+    if count > 1 and not impulsive:
+        raise ValueError("several starts are for burns that act in an instant")
+    settings: dict[str, Any] = {
+        "method": method,
+        "degree": degree,
+        "mesh_tol": mesh_tol,
+        "switch_resolution": switch_resolution,
+        "max_refinements": max_refinements,
+        "max_intervals": max_intervals,
+        "tol": tol,
+        "max_iter": max_iter,
+        "verbose": verbose,
+        "callback": callback,
+    }
+    if count == 1 or warm_start:
+        return _solve_once(
+            problem, guess, mesh, max_seconds=max_seconds, warm_start=warm_start, **settings
         )
-        if (
-            refined.size == solution.mesh.size
-            or remaining == 0
-            or refined.size - 1 > max_intervals
-        ):
-            return solution
-        previous = solution.as_guess()
-        for warm_start in (True, False):
-            # A warm start can stall where a cold start from the same point does not.
-            seconds = left()
-            if seconds is not None and seconds <= 0.0:
-                # The mesh still needed refining, so the answer so far is not one.
-                return out_of_time(solution)
-            solution = solve_on_mesh(
-                problem,
-                previous,
-                refined,
-                tol=tol,
-                max_iter=max_iter,
-                max_seconds=seconds,
-                verbose=verbose,
-                warm_start=warm_start,
-                method=method,
-                degree=degree,
-            )
-            if solution.success or solution.status == TIMED_OUT:
+
+    started = time.monotonic()
+    # One engine: the same problem for a thruster on each axis has a cost that is
+    # linear in its unknowns, solves quickly and lands in the same place on every
+    # machine. Its answer is a trajectory of this problem too, so start there.
+    plans = ["as given"]
+    if problem.cost is Cost.DELTA_V and problem.model.control_dim > 1:
+        plans.append("per axis first")
+    plans = plans[:count]
+    plans += ["finer mesh"] * (count - len(plans))
+    runs: list[Solution] = []
+    finer = mesh
+    for index, plan in enumerate(plans):
+        seconds = None
+        if max_seconds is not None:
+            # Share what is left evenly among the starts still to run.
+            seconds = (max_seconds - (time.monotonic() - started)) / (len(plans) - index)
+            if seconds <= 0.0:
                 break
-    raise AssertionError("unreachable")  # pragma: no cover
+        if plan == "as given":
+            runs.append(_solve_once(problem, guess, mesh, max_seconds=seconds, **settings))
+        elif plan == "per axis first":
+            half = None if seconds is None else 0.5 * seconds
+            by_axis = _solve_once(
+                problem.with_cost(Cost.L1_CONTROL), guess, mesh, max_seconds=half, **settings
+            )
+            if by_axis.success:
+                runs.append(
+                    _solve_once(
+                        problem,
+                        by_axis.as_guess(),
+                        by_axis.mesh,
+                        max_seconds=half,
+                        warm_start=True,
+                        **settings,
+                    )
+                )
+        else:
+            finer = _finer(finer)
+            runs.append(_solve_once(problem, guess, finer, max_seconds=seconds, **settings))
+    converged = [run for run in runs if run.success]
+    flown = [run for run in converged if _flies(run)]
+    for group in (flown, converged):
+        if group:
+            return min(group, key=lambda run: run.cost)
+    if runs:
+        return runs[0]
+    return _solve_once(problem, guess, mesh, max_seconds=max_seconds, **settings)
+
+
+def _finer(mesh: ArrayLike | int) -> NDArray[np.float64] | int:
+    """Return a mesh with half as many intervals again, or twice as many if it is uneven."""
+    if isinstance(mesh, int):
+        return mesh + max(mesh // 2, 1)
+    tau = np.asarray(mesh, dtype=np.float64)
+    return np.sort(np.concatenate([tau, 0.5 * (tau[:-1] + tau[1:])]))
+
+
+def _flies(solution: Solution) -> bool:
+    """Whether the propagator reproduces a solution and keeps it inside its path limits."""
+    errors, violations = inspect_intervals(solution)
+    return bool(errors.max() <= _FLOWN_TOL and violations.max() <= 1.0)
