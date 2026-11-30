@@ -6,7 +6,10 @@ import numpy as np
 import pytest
 
 from orbitect.core.systems import EARTH_MOON
+from orbitect.models.cr3bp import CR3BP
 from orbitect.orbits import jpl
+from orbitect.propagate import propagate
+from orbitect.verify import propagation as vp
 
 SAMPLE = json.loads((Path(__file__).parent / "data" / "halo_l2_s_sample.json").read_text())
 
@@ -119,3 +122,89 @@ def test_live_catalog_matches_shipped_orbit(cache: Path) -> None:
     np.testing.assert_array_equal(live.x0, shipped.x0)
     with pytest.raises(jpl.CatalogError, match="rejected"):
         jpl.fetch_family("halo", system="earth-moon", libration_point=9, branch="S")
+
+
+# --- Shipped samples of every family ---------------------------------------------
+
+SHIPPED = jpl.list_families()
+
+
+def _label(key: tuple[str, int | None, str | None]) -> str:
+    return "-".join(str(part) for part in key if part is not None)
+
+
+def test_every_catalog_family_is_shipped() -> None:
+    assert len(SHIPPED) == 42
+    assert {family for family, _, _ in SHIPPED} == set(jpl.FAMILIES)
+    for family, point, branch in SHIPPED:
+        sample = jpl.sample_family(family, libration_point=point, branch=branch)
+        assert sample.system == EARTH_MOON
+        assert (sample.family, sample.libration_point, sample.branch) == (family, point, branch)
+        assert len(sample) >= 8
+        assert sample.x0.shape == (len(sample), 6)
+        # The catalog lists a family by rising Jacobi constant, and the sample keeps
+        # that order.
+        assert np.all(np.diff(sample.jacobi) >= 0.0)
+
+
+def test_northern_and_southern_branches_mirror_each_other() -> None:
+    mirror = np.array([1.0, 1.0, -1.0, 1.0, 1.0, -1.0])
+    for family, point in (("halo", 1), ("halo", 2), ("halo", 3), ("butterfly", None)):
+        north = jpl.sample_family(family, libration_point=point, branch="N")
+        south = jpl.sample_family(family, libration_point=point, branch="S")
+        # Two southern branches carry more members, for the tests that follow them.
+        # The first and last members of a family are always kept.
+        ends = [0, -1]
+        np.testing.assert_array_equal(north.x0[ends] * mirror, south.x0[ends])
+        np.testing.assert_array_equal(north.period[ends], south.period[ends])
+        if len(north) == len(south):
+            np.testing.assert_array_equal(north.x0 * mirror, south.x0)
+
+
+def test_sample_family_names_the_choices_when_there_is_no_match() -> None:
+    with pytest.raises(KeyError, match="unknown family 'spiral'"):
+        jpl.sample_family("spiral")
+    with pytest.raises(KeyError, match=r"shipped \(libration_point, branch\) pairs"):
+        jpl.sample_family("halo", libration_point=4, branch="S")
+
+
+@pytest.mark.parametrize("key", SHIPPED, ids=_label)
+def test_shipped_members_reproduce_the_catalog(key: tuple[str, int | None, str | None]) -> None:
+    model = CR3BP(EARTH_MOON.mu)
+    sample = jpl.sample_family(key[0], libration_point=key[1], branch=key[2])
+    # JPL publishes 15 significant digits of the Jacobi constant; measured worst
+    # case 1.0e-14 (a distant retrograde orbit with a constant of 4.6).
+    assert np.abs(model.jacobi_constant(sample.x0) - sample.jacobi).max() < 3e-14
+    for i in range(len(sample)):
+        flown = propagate(model, sample.x0[i], (0.0, sample.period[i]), stm=True)
+        assert flown.stm is not None
+        # Measured worst case 4.6e-7, on the largest L2 Lyapunov orbit, which
+        # multiplies an error by 727 each revolution. Most close to 1e-9.
+        assert np.abs(flown.x[-1] - sample.x0[i]).max() < 5e-6
+        # Measured worst case 7e-3, on orbits that pass close to a body, where the
+        # last published digit of the state matters. Most match to 1e-8.
+        index = vp.stability_index(flown.stm[-1])
+        np.testing.assert_allclose(index, sample.stability[i], rtol=3e-2)
+
+
+@pytest.mark.network
+@pytest.mark.skipif(not os.environ.get("ORBITECT_NETWORK_TESTS"), reason="needs JPL access")
+@pytest.mark.parametrize(
+    "key", [("halo", 2, "S"), ("butterfly", None, "S"), ("dro", None, None), ("lyapunov", 1, None)]
+)
+def test_shipped_members_are_the_live_catalog_members(
+    cache: Path, key: tuple[str, int | None, str | None]
+) -> None:
+    from importlib import resources
+
+    text = resources.files("orbitect.orbits.data").joinpath("jpl_families.json").read_text()
+    entry = next(
+        e
+        for e in json.loads(text)["families"]
+        if (e["family"], e["libration_point"], e["branch"]) == key
+    )
+    live = jpl.fetch_family(key[0], libration_point=key[1], branch=key[2])
+    shipped = jpl.sample_family(key[0], libration_point=key[1], branch=key[2])
+    assert len(live) == entry["catalog_size"]
+    np.testing.assert_array_equal(live.x0[entry["index"]], shipped.x0)
+    np.testing.assert_array_equal(live.period[entry["index"]], shipped.period)

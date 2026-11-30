@@ -6,6 +6,11 @@ systems. :func:`fetch_family` downloads one family and returns an
 period, Jacobi constant or stability index you want. Downloads are cached on disk,
 so each family is fetched once.
 
+A few members of every Earth-Moon family ship with the package and need no
+connection: :func:`list_families` names the families and :func:`sample_family`
+returns the shipped members of one. ``tools/fetch_jpl_families.py`` regenerates
+that file.
+
 API documentation: https://ssd-api.jpl.nasa.gov/doc/periodic_orbits.html
 """
 
@@ -18,6 +23,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from functools import cache
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -25,10 +32,21 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orbitect.core import units
-from orbitect.core.systems import System
+from orbitect.core.systems import EARTH_MOON, System
 from orbitect.orbits.catalog import PeriodicOrbit
 
-__all__ = ["FAMILIES", "CatalogError", "OrbitFamily", "cache_dir", "fetch_family", "parse_family"]
+__all__ = [
+    "FAMILIES",
+    "CatalogError",
+    "OrbitFamily",
+    "cache_dir",
+    "fetch_family",
+    "list_families",
+    "parse_family",
+    "sample_family",
+]
+
+_SAMPLE_FILE = "jpl_families.json"
 
 API_URL = "https://ssd-api.jpl.nasa.gov/periodic_orbits.api"
 
@@ -267,3 +285,81 @@ def fetch_family(
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(reply))
     return result
+
+
+@cache
+def _samples() -> dict[tuple[str, int | None, str | None], OrbitFamily]:
+    text = resources.files("orbitect.orbits.data").joinpath(_SAMPLE_FILE).read_text()
+    document: dict[str, Any] = json.loads(text)
+    system = document["system"]
+    # The file's constants must be the ones the package uses, or states would not
+    # mean the same thing.
+    if (
+        float(system["mass_ratio"]) != EARTH_MOON.mu
+        or float(system["lunit_km"]) != EARTH_MOON.LU_km
+        or float(system["tunit_s"]) != EARTH_MOON.TU_s
+    ):
+        raise ValueError("family sample constants do not match EARTH_MOON")
+    column = {name: j for j, name in enumerate(document["fields"])}
+    state = [column[name] for name in ("x", "y", "z", "vx", "vy", "vz")]
+    samples = {}
+    for entry in document["families"]:
+        rows = np.array([[float(value) for value in row] for row in entry["members"]])
+        key = (entry["family"], entry["libration_point"], entry["branch"])
+        samples[key] = OrbitFamily(
+            family=entry["family"],
+            system=EARTH_MOON,
+            libration_point=entry["libration_point"],
+            branch=entry["branch"],
+            x0=rows[:, state],
+            period=rows[:, column["period"]],
+            jacobi=rows[:, column["jacobi"]],
+            stability=rows[:, column["stability"]],
+        )
+    return samples
+
+
+def list_families() -> list[tuple[str, int | None, str | None]]:
+    """Return every Earth-Moon family with shipped members.
+
+    Each entry is ``(family, libration_point, branch)``, the arguments
+    :func:`sample_family` and :func:`fetch_family` take. The libration point and
+    the branch are ``None`` where the family has none.
+    """
+    return list(_samples())
+
+
+def sample_family(
+    family: str, *, libration_point: int | None = None, branch: str | None = None
+) -> OrbitFamily:
+    """Return the shipped members of one Earth-Moon family. Needs no connection.
+
+    The members are a few of the catalog's, spread evenly through the family in
+    the catalog's own order (by Jacobi constant) and stored exactly as JPL
+    publishes them. :func:`fetch_family` downloads the whole family.
+
+    Parameters
+    ----------
+    family : str
+        One of :data:`FAMILIES`.
+    libration_point : int, optional
+        Lagrange point, where the family has one.
+    branch : str, optional
+        Branch label, where the family has one; see :func:`fetch_family`.
+
+    Raises
+    ------
+    KeyError
+        If no such family is shipped; the message lists the choices for ``family``.
+    """
+    samples = _samples()
+    key = (family, libration_point, branch)
+    if key not in samples:
+        shipped = [(point, label) for name, point, label in samples if name == family]
+        if not shipped:
+            raise KeyError(f"unknown family {family!r}; choose from {sorted(FAMILIES)}")
+        raise KeyError(
+            f"no {family!r} family with libration_point={libration_point!r} and "
+            f"branch={branch!r}; shipped (libration_point, branch) pairs: {shipped}"
+        )
+    return samples[key]

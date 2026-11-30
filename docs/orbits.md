@@ -39,6 +39,27 @@ Other systems work the same way, for example
 `fetch_family("halo", system="sun-earth", libration_point=2, branch="N")`. Each
 family carries the constants JPL uses for its system.
 
+## A few of every family, offline
+
+A few members of every Earth-Moon family in the catalog ship with the package:
+42 families and branches, from halos and Lyapunov orbits at L1, L2 and L3 to
+butterflies, dragonflies, distant retrograde orbits and eleven resonances.
+`list_families` names them and `sample_family` returns the shipped members of
+one, spread evenly through the family. Nothing is downloaded.
+
+```python
+from orbitect.orbits.jpl import list_families, sample_family
+
+for family, libration_point, branch in list_families():
+    print(family, libration_point, branch)
+
+butterflies = sample_family("butterfly", branch="N")
+orbit = butterflies.closest(period_days=14.0)
+```
+
+A sample has the same form as a downloaded family, so `closest` and indexing
+work on it. Use `fetch_family` when you need a member the sample does not hold.
+
 ## Sharpening or adjusting an orbit
 
 `correct_symmetric` turns an approximate state into a periodic orbit. It can also

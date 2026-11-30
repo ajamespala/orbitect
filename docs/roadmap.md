@@ -2,6 +2,11 @@
 
 Architecture, phases, gates and the topic map. Decisions and status live in the [project brief](brief.md). The name is a placeholder.
 
+The work runs on two tracks at once. The engine phases below build the
+dynamics, the solvers and the checks. The [front end track](#front-end-track)
+builds the viewer on top of them, in its own sessions, and never waits for an
+engine phase to finish.
+
 ## Principles
 
 Every module follows nine rules:
@@ -36,13 +41,13 @@ src/orbitect/
   orbits/      catalog, correct, continuation, manifolds, poincare
   optimize/    problem, transcriptions, nlp, global, learn
   verify/      propagation, feasibility, pontryagin, benchmarks
-  apps/        trade, two_mode, disposal, coverage, web front end
+  apps/        trade, two_mode, disposal, coverage; apps/web is the front end track's
 tests/  docs/  examples/  benchmarks/
 ```
 
 ## Phase specs
 
-Each phase lists what it builds and the gates that close it. Hours are estimates for focused work; roughly 550 in total.
+Each phase lists what it builds and the gates that close it. Hours are estimates for focused work; roughly 550 in total. Viewer work is not in these phases; it is the [front end track](#front-end-track).
 
 ### Phase 0 · Foundations (~6 h, done)
 
@@ -92,8 +97,6 @@ One way to pose a problem, several ways to solve it, and a report that says whet
 
 - Feasibility report: re-propagate the control, state errors, constraint margins.
 
-- First visual front end: a 3D Earth-Moon view where you pick a start orbit and a destination and watch the trajectory appear, with a plain results panel (delta-v in m/s, propellant in kg, time in days, and a pass or fail verification badge).
-
 - [x] Reference escape solved within 5% of 264.7 m/s with every constraint met
 
 - [x] Re-propagated position error at or below 51 km on average
@@ -133,6 +136,8 @@ The geometry of three-body space that cheap trajectories ride.
 - Invariant manifolds of periodic orbits, Poincaré sections, heteroclinic connections.
 
 - Zero-velocity surfaces and Hill regions in 3D.
+
+- Offline samples of every Earth-Moon family in JPL's catalog, and a build job that checks them against the live catalog.
 
 - [ ] Southern L2 halo family continued into the NRHOs, matching JPL members along the way
 
@@ -227,9 +232,7 @@ Know where things are, and how well.
 
 Make it usable by people who will never read the code.
 
-- Web app for trades, a stable Python API, versioned docs.
-
-- A hosted solver, so the public viewer runs live solves with any settings instead of showing precomputed answers.
+- A stable Python API, versioned docs.
 
 - Papers and talks drawn from Phases 3, 4 and 7.
 
@@ -238,6 +241,42 @@ Make it usable by people who will never read the code.
 - [ ] Paper draft: the reference escape solved and verified with open tools
 
 - [ ] At least one peer-reviewed paper submitted
+
+## Front end track
+
+The viewer is built in its own sessions, in parallel with the engine phases. It
+owns `src/orbitect/apps/web`, the JSON documents in `src/orbitect/apps/documents.py`
+and the browser tests. Engine sessions do not edit those. The split works because
+the engine keeps a contract.
+
+**What the engine provides, in every phase:**
+
+- Every capability is a plain Python call that returns a result object. Nothing
+  is reachable only from a script, a test or a plot.
+- Result objects hold arrays in nondimensional units with the frame named, and
+  give the same data in km, m/s, days and kg through named properties and a
+  `rows()` or `summary()` method whose keys end in their unit.
+- Every check comes with a plain pass or fail and a one-line label.
+- Every choice is a named setting with a default, listed in the docs.
+- Long computations can be time-limited and report progress.
+- Each engine phase's docs page ends with a "For the front end" section: the
+  calls to make, what they return and how long they take.
+
+**Stages.** Each needs only the engine phase named, and can start as soon as that
+phase's objects exist.
+
+| Stage | Needs | What it builds |
+| --- | --- | --- |
+| F1 (done) | Phases 2, 3 | A 3D Earth-Moon view: pick a start orbit and a destination, watch the trajectory appear, and read delta-v in m/s, propellant in kg, time in days and a pass or fail badge, with the feasibility and Pontryagin reports and the price of each limit. Live solves locally, and a static demo with precomputed answers |
+| F2 | Phases 2, 3 | The trade view: delta-v and propellant against flight time for every kind of answer (direct, instant burns, low-energy), with and without each constraint, side by side. More destinations, single-engine and mass-carrying vehicles |
+| F3 | Phase 4 | An orbit browser: every family as a ribbon of orbits to slide along, colored by stability, with the keepout sphere shown and branch points marked. Manifold tubes, Poincaré sections with their intersections, zero-velocity surfaces that open and close with the Jacobi constant |
+| F4 | Phase 5 | A model switch (CR3BP, with the Sun, full ephemeris) and dates on the time axis |
+| F5 | Phase 6 | The mission design apps as pages: trade calculator, transfer designer, disposal planner, station-keeping budgets |
+| F6 | Phase 8 | Tracking coverage and navigation uncertainty drawn on the trajectory |
+| F7 | Phase 9 | A hosted solver, so the public viewer runs live solves with any settings instead of showing precomputed answers; the polished web app for v1.0 |
+
+- [x] F1: the reference escape solved and checked in the browser
+- [ ] F3: slide along the halo family into the NRHOs and see the butterfly branch leave it
 
 ## The low-energy thread
 
