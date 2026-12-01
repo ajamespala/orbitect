@@ -1,11 +1,13 @@
 """Invariant manifolds: the frame that moves with an orbit, and the tubes that leave it."""
 
 import math
+import time
 
 import numpy as np
 import pytest
 
 from orbitect.core import units
+from orbitect.core.progress import ProgressUpdate
 from orbitect.core.systems import EARTH_MOON
 from orbitect.orbits.catalog import load_orbit
 from orbitect.orbits.manifolds import (
@@ -308,3 +310,27 @@ def test_manifold_refuses_bad_requests() -> None:
         with pytest.raises(ValueError, match=message):
             manifold(CR, HALO.x0, HALO.period, **settings)  # type: ignore[arg-type]
     assert math.isfinite(floquet_frame(CR, HALO.x0, HALO.period, samples=4).gain.max())
+
+
+# --- Progress and time limits ------------------------------------------------------
+
+
+def test_manifold_reports_each_trajectory_and_stops_at_its_limit() -> None:
+    seen: list[ProgressUpdate] = []
+    tube = manifold(CR, HALO.x0, HALO.period, duration=1.0, starts=4, progress=seen.append)
+    assert tube.complete
+    assert [update.done for update in seen] == list(range(1, 9))
+    assert all(update.total == 8 for update in seen)
+    assert seen[-1].message == "trajectory 8 of 8: timeout"
+
+    def slow(update: ProgressUpdate) -> None:
+        time.sleep(0.05)
+
+    part = manifold(
+        CR, HALO.x0, HALO.period, duration=1.0, starts=20, max_seconds=0.2, progress=slow
+    )
+    assert not part.complete
+    assert 0 < len(part) < 40
+    # Each one flown has an outcome, a start and a flight, as in a full tube.
+    assert len(part.outcomes) == len(part.trajectories) == part.starts.shape[0] == len(part)
+    assert len(part.rows()) == len(part)

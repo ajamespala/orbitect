@@ -37,6 +37,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orbitect.core import units
+from orbitect.core.progress import ProgressCallback, Watch
 from orbitect.models.thrust import OpenLoop
 from orbitect.optimize.collocation import Guess
 from orbitect.optimize.problem import Problem
@@ -249,11 +250,15 @@ class BurnScan:
         Every candidate, in the order tried.
     max_flight_time : float
         Longest flight the scan allowed, nondimensional.
+    complete : bool
+        False if a time limit ended the scan before every candidate was flown.
+        The candidates it holds are then the ones it got to.
     """
 
     problem: Problem
     candidates: tuple[BurnCandidate, ...]
     max_flight_time: float
+    complete: bool = True
 
     def arrivals(self) -> list[BurnCandidate]:
         """Candidates that reached the goal, cheapest first, then fastest."""
@@ -542,6 +547,8 @@ def scan_burns(
     max_flight_time: float | None = None,
     rtol: float = 1e-10,
     atol: float = 1e-12,
+    max_seconds: float | None = None,
+    progress: ProgressCallback | None = None,
 ) -> BurnScan:
     """Try one burn of each size at each time, and see which trajectories arrive.
 
@@ -568,6 +575,12 @@ def scan_burns(
     rtol, atol : float
         Integrator tolerances. Looser than the propagator's defaults, for speed;
         :meth:`BurnScan.guess` re-flies a chosen candidate tightly.
+    max_seconds : float, optional
+        Wall-clock limit in seconds. The scan stops within one candidate of it
+        and returns what it has flown, with ``complete`` False.
+    progress : callable, optional
+        Called with a :class:`~orbitect.core.progress.ProgressUpdate` after each
+        candidate is flown.
 
     Returns
     -------
@@ -600,8 +613,14 @@ def scan_burns(
     elif directions != "velocity":
         raise ValueError(f"directions must be 'velocity' or an array, got {directions!r}")
 
+    watch = Watch(max_seconds, progress)
+    per_time = 2 if fixed is None else len(fixed)
+    total = int(times.size * per_time * sizes.size)
+    complete = True
     candidates: list[BurnCandidate] = []
     for wait in times:
+        if not complete:
+            break
         if fixed is None:
             # The velocity where the burn begins sets the two directions to try.
             at_burn = problem.start_state(float(wait))
@@ -615,6 +634,9 @@ def scan_burns(
             if not thrust > 0.0:
                 continue
             for size in sizes:
+                if watch.expired:
+                    complete = False
+                    break
                 burn_time = float(size) / thrust / (1.0 - _RAMP)
                 reached, outcome, legs, _ = _fly(
                     problem, float(wait), thrust * direction, burn_time, limit, rtol, atol
@@ -632,4 +654,5 @@ def scan_burns(
                         outcome=outcome,
                     )
                 )
-    return BurnScan(problem, tuple(candidates), float(limit))
+                watch.tell(len(candidates), total, f"burn {len(candidates)} of {total}: {outcome}")
+    return BurnScan(problem, tuple(candidates), float(limit), complete)

@@ -795,6 +795,10 @@ Everything on this page is a plain call that returns plain data.
 | `sample_family(family, ...)` | Shipped members of one of the 42 Earth-Moon families, with no download | Instant |
 | `list_families()` | The families that `sample_family` accepts | Instant |
 
+`continue_family`, `compute_family` and `manifold` take `max_seconds` and
+`progress`, as described in the [guide](guide.md). A family or a tube cut short
+by its limit has `complete` False and holds what was reached.
+
 A family is a ribbon of orbits: draw each member from its state and period
 (propagate one period), color it by `stable` or by its stability index, and use
 `arclength` as the slider that moves along the family. `family.member(s)` gives

@@ -690,6 +690,84 @@ class Solution:
             measures["propellant_fraction"] = spent
         return measures
 
+    def summary(self) -> dict[str, Any]:
+        """Headline numbers of the solve, for a table or a front end.
+
+        Keys that hold a physical quantity end in its unit.
+
+        Returns
+        -------
+        dict
+            Everything :meth:`measures` reports, and with it: ``converged`` and
+            ``status`` (the solver's own account), ``iterations``, ``nodes`` and
+            ``mesh_intervals``, ``cost`` (the minimized quantity, nondimensional),
+            ``departure_days``, and for burns that act in an instant ``burns``,
+            a list of ``t_days``, ``delta_v_ms`` (the velocity change on each
+            axis) and ``size_ms``. ``converged`` says the solver finished; it
+            does not say the trajectory can be flown or is optimal, which the
+            two reports do.
+        """
+        scales = self.problem.scales
+        summary: dict[str, Any] = {
+            "converged": bool(self.success),
+            "status": self.status,
+            "iterations": int(self.iterations),
+            "nodes": int(self.t.size),
+            "mesh_intervals": int(self.mesh.size - 1),
+            "cost": float(self.cost),
+            **self.measures(),
+            "departure_days": self.departure_phase_days,
+        }
+        if self.impulses is not None:
+            to_ms = 1e3 * float(units.velocity_to_kms(1.0, scales))
+            summary["burns"] = [
+                {
+                    "t_days": float(units.time_to_days(when - self.t[0], scales)),
+                    "delta_v_ms": [float(v) * to_ms for v in change],
+                    "size_ms": float(np.linalg.norm(change)) * to_ms,
+                }
+                for when, change in self.burns()
+            ]
+        return summary
+
+    def rows(self) -> list[dict[str, Any]]:
+        """One plain dictionary per node, for a table or a front end.
+
+        Returns
+        -------
+        list of dict
+            ``t_days`` from the start of the flight; ``state`` and ``control``
+            as the solver holds them, nondimensional; ``acceleration_ms2``, the
+            control in m/s^2 (for a model that carries mass, thrust per unit of
+            initial mass); for a state of six or more components
+            ``position_km`` and ``velocity_kms`` in the frame of the state; and
+            for a model that carries mass ``mass_fraction``. These are the
+            solver's nodes; the flown trajectory is in the feasibility report.
+        """
+        scales = self.problem.scales
+        days = np.asarray(units.time_to_days(self.t - self.t[0], scales))
+        to_ms2 = 1e3 * float(units.accel_to_kms2(1.0, scales))
+        mass = getattr(self.problem.model, "mass_index", None)
+        rows = []
+        for k in range(self.t.size):
+            row: dict[str, Any] = {
+                "t_days": float(days[k]),
+                "state": [float(v) for v in self.x[k]],
+                "control": [float(v) for v in self.u[k]],
+                "acceleration_ms2": [float(v) * to_ms2 for v in self.u[k]],
+            }
+            if self.x.shape[1] >= 6:
+                row["position_km"] = [
+                    float(v) for v in np.asarray(units.length_to_km(self.x[k, :3], scales))
+                ]
+                row["velocity_kms"] = [
+                    float(v) for v in np.asarray(units.velocity_to_kms(self.x[k, 3:6], scales))
+                ]
+            if mass is not None:
+                row["mass_fraction"] = float(self.x[k, mass] / self.x[0, mass])
+            rows.append(row)
+        return rows
+
     @property
     def delta_v_ms(self) -> float:
         """Delta-v (Euclidean norm of the control acceleration, integrated), in m/s."""
