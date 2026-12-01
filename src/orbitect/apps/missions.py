@@ -29,6 +29,12 @@ The vehicle is mass-agnostic: thrust divided by mass is held as a constant limit
 on the acceleration along each rotating-frame axis, and the cost is the per-axis
 control effort. Propellant comes from the rocket equation afterward, applied to
 the delta-v of the solution.
+
+The same module prepares orbit families for a browser. :func:`browse_family`
+takes one of the families in :func:`family_infos`, puts its members in order
+along the family, and measures each: its path over one period, its stability and
+its closest pass of the Moon. The result is a :class:`FamilyRibbon`, a set of
+orbits to draw side by side and slide along.
 """
 
 from __future__ import annotations
@@ -36,12 +42,17 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import cache
+from itertools import pairwise
 
 import numpy as np
+from numpy.typing import NDArray
 
 from orbitect.core import units
 from orbitect.core.bodies import MOON
+from orbitect.models.base import Model
+from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import propellant_mass
 from orbitect.optimize import (
     TIMED_OUT,
@@ -54,15 +65,23 @@ from orbitect.optimize import (
 )
 from orbitect.optimize.problem import Problem
 from orbitect.orbits.catalog import PeriodicOrbit, list_orbits, load_orbit
+from orbitect.orbits.family import closest_approach
+from orbitect.orbits.jpl import list_families, sample_family
+from orbitect.orbits.stability import Floquet, floquet
+from orbitect.propagate.propagator import propagate
 from orbitect.verify.benchmarks import escape_problem
 from orbitect.verify.feasibility import FeasibilityReport, feasibility_report
 from orbitect.verify.pontryagin import PontryaginReport, pontryagin_report
 
 __all__ = [
+    "DEFAULT_FAMILY",
     "DESTINATIONS",
     "MAX_DAYS_RANGE",
     "MOON_RADIUS_KM",
     "Destination",
+    "FamilyInfo",
+    "FamilyMember",
+    "FamilyRibbon",
     "Mission",
     "MissionError",
     "MissionResult",
@@ -70,8 +89,11 @@ __all__ = [
     "Progress",
     "TimeLimitError",
     "Vehicle",
+    "browse_family",
+    "family_infos",
     "fly",
     "moon_distance_km",
+    "orbit_path",
     "start_label",
 ]
 
@@ -323,24 +345,28 @@ class Mission:
 
 @dataclass(frozen=True)
 class Progress:
-    """One update from a running solve.
+    """One update from a running solve or other long computation.
 
     Attributes
     ----------
     stage : str
-        ``"guess"``, ``"optimize"`` or ``"verify"``.
+        ``"guess"``, ``"optimize"`` or ``"verify"`` for a solve; ``"measure"``
+        while a family's orbits are measured.
     message : str
         A plain sentence fragment saying what is happening.
     delta_v_ms : float or None
         Delta-v of the latest trajectory, in m/s, once there is one.
     nodes : int or None
         Mesh points in the latest trajectory.
+    fraction : float or None
+        Share of the work done so far, from 0 to 1, where that is known.
     """
 
     stage: str
     message: str
     delta_v_ms: float | None = None
     nodes: int | None = None
+    fraction: float | None = None
 
 
 @dataclass(frozen=True)
@@ -517,3 +543,373 @@ def fly(
         # No multipliers to work from: the answer stands on its feasibility alone.
         optimality = None
     return MissionResult(mission, solution, report, optimality)
+
+
+# --- Orbit families, for a browser ----------------------------------------------------
+
+
+@dataclass(frozen=True)
+class FamilyInfo:
+    """One family of periodic orbits, as a menu shows it.
+
+    Attributes
+    ----------
+    id : str
+        Identifier used in requests, such as ``"halo-l2-s"``.
+    label : str
+        Short display name.
+    description : str
+        One or two plain sentences.
+    group : str
+        Heading the family is listed under, such as ``"Around L2"``.
+    family : str
+        The engine's name for the family.
+    libration_point : int or None
+        Lagrange point the family belongs to, where it has one.
+    branch : str or None
+        The engine's branch label, where the family has one.
+    members : int
+        Number of shipped members.
+    period_days : tuple of float
+        Shortest and longest period among them, in days.
+    """
+
+    id: str
+    label: str
+    description: str
+    group: str
+    family: str
+    libration_point: int | None
+    branch: str | None
+    members: int = 0
+    period_days: tuple[float, float] = (0.0, 0.0)
+
+
+DEFAULT_FAMILY = "halo-l2-s"
+"""The family a browser opens on: the southern L2 halos, which run into the NRHOs."""
+
+_POINT_PLACE = {
+    1: "L1, between the Earth and the Moon",
+    2: "L2, beyond the far side of the Moon",
+    3: "L3, on the far side of the Earth from the Moon",
+    4: "L4, 60 degrees ahead of the Moon on its orbit",
+    5: "L5, 60 degrees behind the Moon on its orbit",
+}
+_HEMISPHERE = {"N": "northern", "S": "southern"}
+_SIDE = {"N": "north", "S": "south"}
+_MOON_GROUP = "Around the Moon"
+_RESONANT_GROUP = "In step with the Moon"
+
+
+def _family_info(family: str, point: int | None, branch: str | None) -> FamilyInfo:
+    """Return the plain-language entry for one of the engine's families."""
+    parts = [family, f"l{point}" if point else "", branch.lower() if branch else ""]
+    identifier = "-".join(part for part in parts if part)
+    place = _POINT_PLACE.get(point or 0, "")
+    group = f"Around L{point}" if point in (1, 2, 3) else "Around L4 and L5"
+    half = _HEMISPHERE.get(branch or "", "")
+    side = _SIDE.get(branch or "", "")
+    if family == "halo":
+        label = f"L{point} halo orbits, {half}"
+        text = (
+            f"Three-dimensional loops around {place}, reaching furthest {side} of the "
+            "plane of the Moon's orbit."
+        )
+        if point == 2:
+            text += (
+                " Toward the Moon they stretch into the near-rectilinear halo orbits "
+                "(NRHOs), which pass close over one of its poles."
+            )
+    elif family == "lyapunov":
+        label = f"L{point} Lyapunov orbits"
+        text = f"Flat loops around {place}, in the plane of the Moon's orbit."
+    elif family == "vertical":
+        label = f"L{point} vertical orbits"
+        text = (
+            f"Figure-eight loops centered on {place}, swinging far above and below "
+            "the plane of the Moon's orbit."
+        )
+    elif family == "axial":
+        label = f"L{point} axial orbits"
+        text = f"Tilted loops around {place}, between its flat orbits and its vertical ones."
+    elif family == "longp":
+        label = f"L{point} long-period orbits"
+        text = f"Slow, wide loops around {place}. One lap takes three to four months."
+    elif family == "short":
+        label = f"L{point} short-period orbits"
+        text = f"Loops around {place} that take about a month a lap."
+    elif family == "butterfly":
+        label, group = f"Butterfly orbits, {half}", _MOON_GROUP
+        text = (
+            "Figure-eight orbits with two wings that meet over the Moon. They branch "
+            "off the L2 halo family where it comes closest to the Moon."
+        )
+    elif family == "dragonfly":
+        label, group = f"Dragonfly orbits, {half}", _MOON_GROUP
+        text = (
+            "Three-dimensional orbits with several lobes that pass the Moon on both "
+            f"sides, reaching furthest {side} of the plane of its orbit."
+        )
+    elif family == "dro":
+        label, group = "Distant retrograde orbits", _MOON_GROUP
+        text = (
+            "Wide orbits around the Moon, flown against the direction the Moon moves. "
+            "Most are stable: a small error in position or speed stays small."
+        )
+    elif family == "dpo":
+        label, group = "Distant prograde orbits", _MOON_GROUP
+        text = "Orbits around the Moon in the direction the Moon moves, out toward L1 and L2."
+    elif family == "lpo":
+        label = f"Low prograde orbits, {'eastern' if branch == 'E' else 'western'}"
+        group = _MOON_GROUP
+        text = "Orbits close around the Moon in the direction the Moon moves."
+    elif family == "resonant" and branch is not None and len(branch) == 2:
+        laps, months = int(branch[0]), int(branch[1])
+        label, group = f"{laps}:{months} resonant orbits", _RESONANT_GROUP
+        text = (
+            f"Orbits around the Earth that make {laps} {'lap' if laps == 1 else 'laps'} "
+            f"for every {months} of the Moon's, so the same pattern repeats."
+        )
+    else:
+        label, group = identifier.replace("-", " ").capitalize(), "Other"
+        text = ""
+    return FamilyInfo(identifier, label, text, group, family, point, branch)
+
+
+@cache
+def family_infos() -> dict[str, FamilyInfo]:
+    """Return every family with shipped members, keyed by id, in menu order."""
+    infos = {}
+    for family, point, branch in list_families():
+        sample = sample_family(family, libration_point=point, branch=branch)
+        days = sample.period_days
+        info = _family_info(family, point, branch)
+        infos[info.id] = replace(
+            info, members=len(sample), period_days=(float(days.min()), float(days.max()))
+        )
+    return infos
+
+
+def orbit_path(
+    model: Model, x0: NDArray[np.float64], period: float, *, points: int = 361
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Return one period of an orbit, sampled evenly along its path.
+
+    Even spacing in distance, not time, keeps a fast pass close to a body as
+    smooth on screen as the slow far side.
+
+    Parameters
+    ----------
+    model : Model
+        Dynamics the orbit is periodic in.
+    x0 : numpy.ndarray
+        A state on the orbit, nondimensional, rotating frame.
+    period : float
+        The orbit's period, nondimensional time.
+    points : int
+        Number of samples; the first and last are one period apart.
+
+    Returns
+    -------
+    t : numpy.ndarray
+        Times of the samples, nondimensional, from 0 to the period, shape (points,).
+    x : numpy.ndarray
+        States at those times, shape (points, d).
+    """
+    if points < 2:
+        raise ValueError(f"points must be at least 2, got {points}")
+    span = (0.0, float(period))
+    # Measure distance along the path on a fine grid, then pick the times at which
+    # the spacecraft has covered equal shares of it.
+    fine = np.linspace(*span, 40 * points)
+    path = propagate(model, x0, span, t_eval=fine).x[:, :3]
+    covered = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))])
+    times = np.interp(np.linspace(0.0, covered[-1], points), covered, fine)
+    times[0], times[-1] = span
+    flown = propagate(model, x0, span, t_eval=times)
+    return flown.t, flown.x
+
+
+@dataclass(frozen=True)
+class FamilyMember:
+    """One orbit of a family, measured for drawing.
+
+    Attributes
+    ----------
+    orbit : PeriodicOrbit
+        The orbit.
+    arclength : float
+        Distance along the family from its first member, nondimensional.
+    stability : Floquet
+        The orbit's linear stability.
+    moon_closest_km : float
+        Closest pass of the Moon's center over one period, in km.
+    t : numpy.ndarray
+        Times along one period, nondimensional, evenly spaced in distance along
+        the path, shape (n,).
+    x : numpy.ndarray
+        States at those times, nondimensional, rotating frame, shape (n, 6).
+    """
+
+    orbit: PeriodicOrbit
+    arclength: float
+    stability: Floquet
+    moon_closest_km: float
+    t: NDArray[np.float64]
+    x: NDArray[np.float64]
+
+
+@dataclass(frozen=True)
+class FamilyRibbon:
+    """A family of orbits in order along the family, each measured for drawing.
+
+    Attributes
+    ----------
+    info : FamilyInfo
+        Which family, with its plain-language name.
+    source : str
+        Where the members come from: ``"catalog"`` for the shipped samples of
+        JPL's catalog.
+    members : tuple of FamilyMember
+        The orbits, in order along the family.
+    """
+
+    info: FamilyInfo
+    source: str
+    members: tuple[FamilyMember, ...]
+
+    def __len__(self) -> int:
+        return len(self.members)
+
+    def outside(self, radius_km: float) -> list[bool]:
+        """Whether each member stays outside a sphere of this radius around the Moon."""
+        return [member.moon_closest_km > radius_km for member in self.members]
+
+
+def _along_family(points: NDArray[np.float64]) -> list[int]:
+    """Return the order that visits the points as one continuous curve.
+
+    The shipped members of a family come sorted by Jacobi constant. Where the
+    Jacobi constant turns around along a family, that order hops between the two
+    sides of the turn. A family is a curve, so its natural order is the shortest
+    path through its members: built here by always stepping to the nearest member
+    not yet visited, from every possible first member, then improved by reversing
+    stretches while that shortens it.
+    """
+    count = len(points)
+    if count < 3:
+        return list(range(count))
+    gaps = np.linalg.norm(points[:, None, :] - points[None, :, :], axis=2)
+
+    def length(order: list[int]) -> float:
+        return float(sum(gaps[a, b] for a, b in pairwise(order)))
+
+    best: list[int] = []
+    for first in range(count):
+        order, left = [first], set(range(count)) - {first}
+        while left:
+            nearest = min(left, key=lambda k: gaps[order[-1], k])
+            order.append(nearest)
+            left.remove(nearest)
+        if not best or length(order) < length(best):
+            best = order
+    improved = True
+    while improved:
+        improved = False
+        for i in range(count - 1):
+            for j in range(i + 1, count):
+                trial = best[:i] + best[i : j + 1][::-1] + best[j + 1 :]
+                if length(trial) < length(best) - 1e-12:
+                    best, improved = trial, True
+    return best
+
+
+def browse_family(
+    family_id: str = DEFAULT_FAMILY,
+    *,
+    points: int = 181,
+    progress: Callable[[Progress], None] | None = None,
+    time_limit_s: float | None = None,
+) -> FamilyRibbon:
+    """Prepare a family of orbits for drawing: order its members and measure each.
+
+    The members are the shipped samples of JPL's catalog. They are put in order
+    along the family, which the samples themselves are not. The family starts at
+    its small end: for a family around a libration point or the Moon, the member
+    that strays least from it; for the resonant orbits, the one with the largest
+    Jacobi constant. Distance along the family is measured between neighbors in
+    their starting state and period, nondimensional.
+
+    Parameters
+    ----------
+    family_id : str
+        A key of :func:`family_infos`.
+    points : int
+        Samples along each orbit's path.
+    progress : callable, optional
+        Called with a :class:`Progress` before each member is measured.
+    time_limit_s : float, optional
+        Give up once this many seconds have passed.
+
+    Returns
+    -------
+    FamilyRibbon
+
+    Raises
+    ------
+    MissionError
+        If there is no family with that id.
+    TimeLimitError
+        If the time limit runs out.
+    """
+    infos = family_infos()
+    if family_id not in infos:
+        raise MissionError("unknown_family", f"There is no orbit family named {family_id!r}.")
+    info = infos[family_id]
+    started = time.monotonic()
+    sample = sample_family(info.family, libration_point=info.libration_point, branch=info.branch)
+    order = _along_family(np.column_stack([sample.x0, sample.period]))
+    model = CR3BP(sample.system.mu)
+    moon = np.array([sample.system.x_secondary, 0.0, 0.0])
+
+    members: list[FamilyMember] = []
+    travelled = 0.0
+    for count, index in enumerate(order):
+        if time_limit_s is not None and time.monotonic() - started > time_limit_s:
+            raise TimeLimitError(time_limit_s)
+        if progress is not None:
+            message = f"Measuring orbit {count + 1} of {len(order)}"
+            progress(Progress("measure", message, fraction=count / len(order)))
+        orbit = sample[index]
+        if members:
+            before = members[-1].orbit
+            step = np.append(orbit.x0 - before.x0, orbit.period - before.period)
+            travelled += float(np.linalg.norm(step))
+        t, x = orbit_path(model, orbit.x0, orbit.period, points=points)
+        nearest = closest_approach(model, orbit.x0, orbit.period, moon)
+        members.append(
+            FamilyMember(
+                orbit=orbit,
+                arclength=travelled,
+                stability=floquet(model, orbit.x0, orbit.period, directions=False),
+                moon_closest_km=float(units.length_to_km(nearest, sample.system)),
+                t=t,
+                x=x,
+            )
+        )
+
+    # Which end is the small one, and so the start.
+    home: NDArray[np.float64] | None = None
+    if info.libration_point is not None:
+        home = model.lagrange_points()[info.libration_point - 1]
+    elif info.group == _MOON_GROUP:
+        home = moon
+    first, last = members[0], members[-1]
+    if home is None:
+        backward = first.orbit.jacobi < last.orbit.jacobi
+    else:
+        reach = [float(np.linalg.norm(m.x[:, :3] - home, axis=1).max()) for m in (first, last)]
+        backward = reach[0] > reach[1]
+    if backward:
+        members = [replace(m, arclength=travelled - m.arclength) for m in reversed(members)]
+    return FamilyRibbon(info, "catalog", tuple(members))

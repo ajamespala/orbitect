@@ -8,22 +8,25 @@ from fastapi.testclient import TestClient
 
 from orbitect import __version__
 from orbitect.apps.documents import (
+    FAMILIES_SCHEMA,
+    FAMILY_SCHEMA,
     OPTIONS_SCHEMA,
     ORBIT_SCHEMA,
     SOLVE_SCHEMA,
+    families_document,
     mission_document,
     options_document,
 )
 from orbitect.apps.missions import Mission
 from orbitect.apps.web.server import STATIC_DIR, create_app
 
-from stub_solver import StubSolver
+from stub_solver import StubBrowser, StubSolver
 
 
-def wait_for(client: TestClient, job_id: str, timeout: float = 120.0) -> dict:
+def wait_for(client: TestClient, job_id: str, timeout: float = 120.0, at: str = "solves") -> dict:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        job = client.get(f"/api/solves/{job_id}").json()
+        job = client.get(f"/api/{at}/{job_id}").json()
         if job["status"] in ("done", "failed"):
             return job
         time.sleep(0.01)
@@ -31,8 +34,8 @@ def wait_for(client: TestClient, job_id: str, timeout: float = 120.0) -> dict:
 
 
 @pytest.fixture
-def client(stub: StubSolver) -> Iterator[TestClient]:
-    with TestClient(create_app(solver=stub)) as client:
+def client(stub: StubSolver, stub_browser: StubBrowser) -> Iterator[TestClient]:
+    with TestClient(create_app(solver=stub, browser=stub_browser)) as client:
         yield client
     stub.gate.set()
 
@@ -152,6 +155,103 @@ def test_too_many_waiting_solves_is_a_429(client: TestClient, stub: StubSolver) 
     response = client.post("/api/solves", json={"options": {"max_days": 99}})
     assert response.status_code == 429
     assert response.json()["error"]["code"] == "busy"
+
+
+def test_families_are_listed(client: TestClient) -> None:
+    response = client.get("/api/families")
+    assert response.status_code == 200
+    assert response.json() == families_document()
+    assert response.json()["schema"] == FAMILIES_SCHEMA
+
+
+def test_family_is_a_job_that_ends_in_a_family_document(
+    client: TestClient, stub_browser: StubBrowser
+) -> None:
+    response = client.post("/api/jobs", json={"kind": "family", "request": {"id": "dro"}})
+    assert response.status_code == 202
+    queued = response.json()
+    assert queued["kind"] == "family"
+    assert queued["request"] == {"id": "dro", "source": "catalog"}
+    done = wait_for(client, queued["id"], at="jobs")
+    assert done["status"] == "done" and done["error"] is None
+    assert done["result"]["schema"] == FAMILY_SCHEMA and len(done["result"]["members"]) == 8
+    assert done["progress"]["fraction"] == 0.25
+    # Asked again, the family comes from the finished job.
+    again = client.post("/api/jobs", json={"kind": "family", "request": {"id": "dro"}}).json()
+    assert again["id"] == queued["id"] and again["status"] == "done"
+    assert stub_browser.calls == ["dro"]
+
+
+def test_family_request_defaults_to_the_opening_family(
+    client: TestClient, stub_browser: StubBrowser
+) -> None:
+    job = client.post("/api/jobs", json={"kind": "family"}).json()
+    assert job["request"] == {"id": "halo-l2-s", "source": "catalog"}
+    wait_for(client, job["id"], at="jobs")
+    assert stub_browser.calls == ["halo-l2-s"]
+
+
+def test_solve_through_the_jobs_endpoint_is_the_same_job(
+    client: TestClient, stub: StubSolver
+) -> None:
+    body = {"start": "distant_retrograde"}
+    by_kind = client.post("/api/jobs", json={"kind": "solve", "request": body})
+    assert by_kind.status_code == 202 and by_kind.json()["kind"] == "solve"
+    direct = client.post("/api/solves", json=body).json()
+    assert direct["id"] == by_kind.json()["id"]
+    # Either address finds it.
+    assert wait_for(client, direct["id"], at="jobs")["result"]["schema"] == SOLVE_SCHEMA
+    assert client.get(f"/api/solves/{direct['id']}").json()["status"] == "done"
+    assert len(stub.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("body", "code", "words"),
+    [
+        ({"kind": "family", "request": {"id": "atlantis"}}, "unknown_family", "'atlantis'"),
+        ({"kind": "family", "request": {"source": "guesswork"}}, "invalid_request", "source"),
+        ({"kind": "family", "request": {"start": "dro"}}, "invalid_request", "start"),
+        ({"kind": "horoscope"}, "invalid_request", "kind"),
+        ({"request": {"id": "dro"}}, "invalid_request", "kind"),
+        ({"kind": "solve", "request": {"start": "atlantis"}}, "unknown_start", "'atlantis'"),
+    ],
+)
+def test_bad_jobs_are_422_with_a_reason(
+    client: TestClient, stub_browser: StubBrowser, body: dict, code: str, words: str
+) -> None:
+    response = client.post("/api/jobs", json=body)
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == code and words in error["message"]
+    assert stub_browser.calls == []
+
+
+def test_family_that_fails_carries_its_reason(client: TestClient) -> None:
+    job = client.post("/api/jobs", json={"kind": "family", "request": {"id": "short-l5"}}).json()
+    failed = wait_for(client, job["id"], at="jobs")
+    assert failed["status"] == "failed" and failed["error"]["code"] == "time_limit"
+
+
+def test_unknown_job_is_a_404(client: TestClient) -> None:
+    response = client.get("/api/jobs/nope")
+    assert response.status_code == 404
+    assert response.json()["error"] == {
+        "code": "unknown_job",
+        "message": "There is no job with that id.",
+    }
+
+
+def test_real_family_end_to_end() -> None:
+    with TestClient(create_app()) as real:
+        job = real.post("/api/jobs", json={"kind": "family", "request": {"id": "lyapunov-l3"}})
+        done = wait_for(real, job.json()["id"], at="jobs")
+    assert done["status"] == "done", done["error"]
+    family = done["result"]
+    assert family["label"] == "L3 Lyapunov orbits" and family["summary"]["members"] == 8
+    assert done["progress"]["message"] == "Measuring orbit 8 of 8"
+    # L3 is on the far side of the Earth, so the small end of its family is the
+    # whole Earth-Moon distance and more from the Moon.
+    assert family["members"][0]["moon_closest_km"] > 500_000.0
 
 
 def test_viewer_is_served_at_the_root(client: TestClient) -> None:

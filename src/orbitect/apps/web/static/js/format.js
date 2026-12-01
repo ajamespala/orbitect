@@ -53,3 +53,11 @@ export function formatElapsed(seconds) {
   if (whole < 60) return `${whole} s`;
   return `${Math.floor(whole / 60)} min ${whole % 60} s`;
 }
+
+/** A length of time as a person says it: "4.9 days", "5 months", "8 years". */
+export function formatSpan(days) {
+  if (days === null || days === undefined || !Number.isFinite(days)) return DASH;
+  if (days < 100) return `${formatNumber(days, days < 10 ? 1 : 0)} days`;
+  if (days < 730) return `${formatNumber(days / 30.44, 0)} months`;
+  return `${formatNumber(days / 365.25, 0)} years`;
+}

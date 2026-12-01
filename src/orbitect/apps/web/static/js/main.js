@@ -1,6 +1,8 @@
-// Wiring: the form poses a mission, the API solves it, the panel and the 3D view show it.
+// Wiring: the form poses a mission, the API solves it, the panel and the 3D view show
+// it. A second tab hands the panel and the view to the orbit browser.
 
 import { createApi, createStaticApi } from "./api.js";
+import { createBrowser } from "./browse.js";
 import {
   formatElapsed,
   formatLimit,
@@ -27,6 +29,8 @@ const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matc
 const form = $("mission");
 
 const state = {
+  mode: "mission", // "mission" plans a flight; "orbits" browses families
+  browser: null,
   options: null,
   solve: null, // the orbitect.solve/1 document on show
   pending: null, // AbortController of the solve being waited for
@@ -138,7 +142,7 @@ function clearResult() {
   if (viewer) {
     viewer.setTrajectory(null);
     viewer.setTarget(0, "");
-    viewer.setInsets({ bottom: 0 });
+    measurePanel();
   }
 }
 
@@ -188,7 +192,7 @@ function reportElement(report) {
   return details;
 }
 
-function showResult(solve) {
+function showResult(solve, { reveal = true } = {}) {
   const { summary, reports, prices, measures, solver, request, control } = solve;
   $("badge").className = `badge ${summary.passed ? "pass" : "fail"}`;
   $("badge-mark").textContent = summary.passed ? "PASS" : "FAIL";
@@ -240,7 +244,9 @@ function showResult(solve) {
     `${solver.method} · ${formatNumber(solver.nodes, 0)} points · ` +
     `${solver.converged ? "converged" : `stopped: ${solver.status}`}`;
   $("result").hidden = false;
-  $("result").scrollIntoView({ block: "nearest", behavior: reducedMotion ? "auto" : "smooth" });
+  if (reveal) {
+    $("result").scrollIntoView({ block: "nearest", behavior: reducedMotion ? "auto" : "smooth" });
+  }
 
   // Timeline: burns as blocks along the scrubber.
   const end = summary.duration_days;
@@ -257,7 +263,7 @@ function showResult(solve) {
   $("fit-flight").disabled = false;
 
   if (viewer) {
-    viewer.setInsets({ bottom: window.innerHeight - $("timeline").getBoundingClientRect().top });
+    measurePanel();
     viewer.setTarget(
       solve.scene.target.radius_km,
       `${formatNumber(solve.scene.target.radius_km / 1e6, 1)} million km`,
@@ -266,7 +272,7 @@ function showResult(solve) {
     viewer.fit("flight");
   }
   // Watch it appear: the path draws itself from the start, then waits at the end.
-  if (reducedMotion) {
+  if (reducedMotion || !reveal) {
     setTime(end);
   } else {
     state.revealing = true;
@@ -344,7 +350,8 @@ async function solve() {
     state.solve = result;
     showStatus("");
     $("solve").disabled = false;
-    showResult(result);
+    // An answer that arrives while the orbit browser is open waits for the way back.
+    if (state.mode === "mission") showResult(result);
   } catch (error) {
     if (error.name === "AbortError" || state.pending !== pending) return;
     state.pending = null;
@@ -356,15 +363,62 @@ async function solve() {
 
 // --- Start up ------------------------------------------------------------------------------
 
+/** Tell the view how much of the screen the panel and the bar along the bottom cover. */
 function measurePanel() {
   if (!viewer) return;
   const panel = $("panel").getBoundingClientRect();
   // Docked at the side on wide screens, a sheet along the bottom on narrow ones.
   const side = panel.width < window.innerWidth * 0.7;
+  const bar = [$("timeline"), $("along")].find((element) => !element.hidden);
+  const barTop = bar ? bar.getBoundingClientRect().top : window.innerHeight;
   viewer.setInsets({
     left: side ? panel.right : 0,
-    bottom: side ? viewer.insets.bottom : window.innerHeight - panel.top,
+    bottom: window.innerHeight - (side ? barTop : Math.min(barTop, panel.top)),
   });
+}
+
+// --- Two modes -----------------------------------------------------------------------------
+
+/** The address says which tab is open, so a link can point at a family. */
+function modeFromAddress() {
+  const match = /^#orbits(?:\/([\w-]+))?$/.exec(window.location.hash);
+  return match ? { mode: "orbits", family: match[1] ?? null } : { mode: "mission", family: null };
+}
+
+function writeAddress(family = null) {
+  const hash = state.mode === "orbits" ? `#orbits${family ? `/${family}` : ""}` : "";
+  if (hash !== window.location.hash) {
+    window.history.replaceState(null, "", hash || window.location.pathname + window.location.search);
+  }
+}
+
+async function setMode(mode, family = null) {
+  state.mode = mode;
+  document.body.dataset.mode = mode;
+  for (const name of ["mission", "orbits"]) {
+    $(`tab-${name}`).setAttribute("aria-selected", String(name === mode));
+    $(`${name}-pane`).hidden = name !== mode;
+  }
+  if (mode === "orbits") {
+    // Hand the view over: the flight and its start orbit come back with the other tab.
+    setPlaying(false);
+    stopReveal();
+    $("timeline").hidden = true;
+    if (viewer) {
+      viewer.setTrajectory(null);
+      viewer.setTarget(0, "");
+      viewer.setStartOrbit(null);
+    }
+    writeAddress(family);
+    await state.browser.enter(family);
+  } else {
+    state.browser.leave();
+    writeAddress();
+    drawKeepout();
+    if (state.solve) showResult(state.solve, { reveal: false });
+    await drawStartOrbit({ refit: state.solve ? false : "animate" });
+    measurePanel();
+  }
 }
 
 async function start() {
@@ -394,8 +448,23 @@ async function start() {
     viewer.onTick = tick;
     measurePanel();
   }
-  drawKeepout();
-  await drawStartOrbit({ refit: "jump" });
+  state.browser = createBrowser({
+    api,
+    viewer,
+    options,
+    onChange: (family) => writeAddress(family),
+    onLayout: measurePanel,
+  });
+  const opening = modeFromAddress();
+  if (opening.mode === "orbits") {
+    if (viewer) viewer.fit("system", { animate: false });
+    await setMode("orbits", opening.family);
+  } else {
+    drawKeepout();
+    await drawStartOrbit({ refit: "jump" });
+  }
+  $("tab-mission").addEventListener("click", () => state.mode !== "mission" && setMode("mission"));
+  $("tab-orbits").addEventListener("click", () => state.mode !== "orbits" && setMode("orbits"));
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();

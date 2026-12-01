@@ -1,16 +1,20 @@
-"""A small in-memory queue that runs solves in the background.
+"""A small in-memory queue that runs long computations in the background.
 
-A solve takes from a few seconds to a minute, too long to hold a web request
-open. The API hands each one to a :class:`JobQueue` and lets the client poll.
+A solve takes from a few seconds to a minute, and measuring a family of orbits a
+few seconds: too long to hold a web request open. The API hands each one to a
+:class:`JobQueue` as a :class:`Task` and lets the client poll.
 
-One worker thread runs solves one at a time, so two never compete for the CPU.
-Asking again for a mission that is queued, running or done returns the same job,
-which makes a repeated request free. Finished jobs are kept up to a limit and the
-oldest are dropped first.
+A task has a kind (``"solve"``, ``"family"``), the request that poses it and a
+function that runs it to a JSON document. One worker thread runs tasks one at a
+time, so two never compete for the CPU. Each runs under a time limit and reports
+progress. Asking again for a request that is queued, running or done returns the
+same job, which makes a repeated request free. Finished jobs are kept up to a
+limit and the oldest are dropped first.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -21,10 +25,33 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol
 
-from orbitect.apps.documents import mission_document, solve_document
-from orbitect.apps.missions import Mission, MissionError, MissionResult, Progress, fly
+from orbitect.apps.documents import (
+    family_document,
+    family_request_document,
+    mission_document,
+    solve_document,
+)
+from orbitect.apps.missions import (
+    FamilyRibbon,
+    Mission,
+    MissionError,
+    MissionResult,
+    Progress,
+    browse_family,
+    family_infos,
+    fly,
+)
 
-__all__ = ["Job", "JobQueue", "QueueFullError", "Solver"]
+__all__ = [
+    "Browser",
+    "Job",
+    "JobQueue",
+    "QueueFullError",
+    "Solver",
+    "Task",
+    "family_task",
+    "solve_task",
+]
 
 _LOG = logging.getLogger(__name__)
 
@@ -45,36 +72,103 @@ class Solver(Protocol):
         ...
 
 
+class Browser(Protocol):
+    """Anything that prepares a family the way ``browse_family`` does."""
+
+    def __call__(
+        self,
+        family_id: str,
+        *,
+        progress: Callable[[Progress], None] | None = ...,
+        time_limit_s: float | None = ...,
+    ) -> FamilyRibbon:
+        """Measure the family's orbits, reporting progress, within the time limit."""
+        ...
+
+
+@dataclass(frozen=True)
+class Task:
+    """One piece of work for the queue.
+
+    Attributes
+    ----------
+    kind : str
+        What sort of work: ``"solve"`` or ``"family"``.
+    request : dict
+        The request that poses it, as JSON. Two tasks of one kind with equal
+        requests are the same work.
+    run : callable
+        ``run(progress, time_limit_s)`` does the work and returns the result as
+        a JSON document. It calls ``progress`` with a :class:`Progress` as it
+        goes and gives up, raising a :class:`MissionError`, at the time limit.
+    """
+
+    kind: str
+    request: dict[str, Any]
+    run: Callable[[Callable[[Progress], None], float], dict[str, Any]]
+
+    @property
+    def key(self) -> tuple[str, str]:
+        """What makes two tasks the same work."""
+        return self.kind, json.dumps(self.request, sort_keys=True)
+
+
+def solve_task(mission: Mission, solver: Solver = fly) -> Task:
+    """Return the task that solves a mission to an ``orbitect.solve/1`` document."""
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        return solve_document(solver(mission, progress=progress, time_limit_s=time_limit_s))
+
+    return Task("solve", mission_document(mission), run)
+
+
+def family_task(family_id: str, browser: Browser = browse_family) -> Task:
+    """Return the task that measures a family to an ``orbitect.family/1`` document.
+
+    Raises
+    ------
+    MissionError
+        If there is no family with that id.
+    """
+    if family_id not in family_infos():
+        raise MissionError("unknown_family", f"There is no orbit family named {family_id!r}.")
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        return family_document(browser(family_id, progress=progress, time_limit_s=time_limit_s))
+
+    return Task("family", family_request_document(family_id), run)
+
+
 class QueueFullError(RuntimeError):
-    """Too many solves are already waiting."""
+    """Too many jobs are already waiting."""
 
 
 class _StoppedError(Exception):
-    """Raised inside a solve to abandon it when the queue closes."""
+    """Raised inside a task to abandon it when the queue closes."""
 
 
 @dataclass
 class Job:
-    """One solve and where it stands.
+    """One task and where it stands.
 
     Attributes
     ----------
     id : str
         Opaque identifier.
-    mission : Mission
-        What is being solved.
+    task : Task
+        The work.
     status : str
         ``"queued"``, ``"running"``, ``"done"`` or ``"failed"``.
     progress : Progress or None
-        The latest update from the solve.
+        The latest update from the work.
     result : dict or None
-        The ``orbitect.solve/1`` document, once done.
+        The result document, once done.
     error : dict or None
         ``{"code", "message"}`` in plain words, if failed.
     """
 
     id: str
-    mission: Mission
+    task: Task
     status: str = QUEUED
     progress: Progress | None = None
     result: dict[str, Any] | None = None
@@ -95,8 +189,9 @@ class Job:
             elapsed = (self.finished or time.monotonic()) - self.started
         return {
             "id": self.id,
+            "kind": self.task.kind,
             "status": self.status,
-            "request": mission_document(self.mission),
+            "request": self.task.request,
             "progress": None if self.progress is None else asdict(self.progress),
             "elapsed_s": elapsed,
             "result": self.result,
@@ -105,14 +200,12 @@ class Job:
 
 
 class JobQueue:
-    """Run solves one at a time in a background thread.
+    """Run tasks one at a time in a background thread.
 
     Parameters
     ----------
-    solver : Solver
-        Solves a mission. Defaults to :func:`orbitect.apps.missions.fly`.
     time_limit_s : float
-        Longest a solve may run, in seconds.
+        Longest a task may run, in seconds.
     max_waiting : int
         Most jobs that may be queued or running at once.
     max_kept : int
@@ -121,36 +214,34 @@ class JobQueue:
 
     def __init__(
         self,
-        solver: Solver = fly,
         *,
         time_limit_s: float = 180.0,
         max_waiting: int = 8,
         max_kept: int = 32,
     ) -> None:
-        self._solver = solver
         self._time_limit_s = time_limit_s
         self._max_waiting = max_waiting
         self._max_kept = max_kept
         self._jobs: OrderedDict[str, Job] = OrderedDict()
         self._lock = threading.Lock()
         self._closed = threading.Event()
-        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orbitect-solve")
+        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="orbitect-job")
 
-    def submit(self, mission: Mission) -> Job:
-        """Queue a mission, or return the job already covering it.
+    def submit(self, task: Task) -> Job:
+        """Queue a task, or return the job already covering the same work.
 
         Raises
         ------
         QueueFullError
-            If too many solves are already waiting.
+            If too many jobs are already waiting.
         """
         with self._lock:
             for job in self._jobs.values():
-                if job.mission == mission and job.status != FAILED:
+                if job.task.key == task.key and job.status != FAILED:
                     return job
             if sum(job.active for job in self._jobs.values()) >= self._max_waiting:
-                raise QueueFullError("too many solves are waiting")
-            job = Job(uuid.uuid4().hex, mission)
+                raise QueueFullError("too many jobs are waiting")
+            job = Job(uuid.uuid4().hex, task)
             self._jobs[job.id] = job
             self._forget_old()
         self._worker.submit(self._run, job)
@@ -167,10 +258,10 @@ class JobQueue:
             return job.document()
 
     def close(self) -> None:
-        """Stop accepting work, drop queued solves and abandon the running one.
+        """Stop accepting work, drop queued jobs and abandon the running one.
 
-        The running solve stops at its next progress update, so shutting down does
-        not wait out a long solve.
+        The running job stops at its next progress update, so shutting down does
+        not wait out a long computation.
         """
         self._closed.set()
         self._worker.shutdown(wait=False, cancel_futures=True)
@@ -192,20 +283,19 @@ class JobQueue:
         result: dict[str, Any] | None = None
         error: dict[str, str] | None = None
         try:
-            solved = self._solver(job.mission, progress=progress, time_limit_s=self._time_limit_s)
-            result = solve_document(solved)
+            result = job.task.run(progress, self._time_limit_s)
         except MissionError as failure:
             error = {"code": failure.code, "message": failure.message}
         except _StoppedError:
             error = {
                 "code": "stopped",
-                "message": "The server shut down before the solve finished.",
+                "message": "The server shut down before the work finished.",
             }
         except Exception:
-            _LOG.exception("solve %s stopped unexpectedly", job.id)
+            _LOG.exception("%s job %s stopped unexpectedly", job.task.kind, job.id)
             error = {
                 "code": "internal_error",
-                "message": "The solver stopped unexpectedly. The server log has the details.",
+                "message": "The work stopped unexpectedly. The server log has the details.",
             }
         with self._lock:
             job.result, job.error = result, error
