@@ -34,8 +34,8 @@ def wait_for(client: TestClient, job_id: str, timeout: float = 120.0, at: str = 
 
 
 @pytest.fixture
-def client(stub: StubSolver, stub_browser: StubBrowser) -> Iterator[TestClient]:
-    with TestClient(create_app(solver=stub, browser=stub_browser)) as client:
+def client(stub: StubSolver, stub_browser: StubBrowser, flier) -> Iterator[TestClient]:
+    with TestClient(create_app(solver=stub, browser=stub_browser, flier=flier)) as client:
         yield client
     stub.gate.set()
 
@@ -251,6 +251,66 @@ def test_computed_family_request_reaches_the_browser(
     other = client.post("/api/jobs", json=body).json()
     assert other["request"] == {"id": "dro", "source": "computed", "branch": [], "max_members": 60}
     assert other["id"] != job["id"]
+
+
+HALO_STATE = [1.0174951904669771, 0.0, -0.17877768687660633, 0.0, -0.09318115295200154, 0.0]
+
+
+def test_tubes_are_a_job_that_ends_in_a_manifold_document(client: TestClient, flier) -> None:
+    asked = {"state_nd": HALO_STATE, "period_days": 6.43, "kind": "stable", "name": "A halo"}
+    response = client.post("/api/jobs", json={"kind": "manifold", "request": asked})
+    assert response.status_code == 202
+    job = response.json()
+    assert job["kind"] == "manifold"
+    assert job["request"] == {**asked, "days": 120.0, "starts": 24}
+    done = wait_for(client, job["id"], at="jobs")
+    assert done["status"] == "done" and done["result"]["schema"] == "orbitect.manifold/1"
+    assert flier.asked == [
+        {
+            "state": HALO_STATE,
+            "period_days": 6.43,
+            "kind": "stable",
+            "days": 120.0,
+            "starts": 24,
+            "name": "A halo",
+            "progress": flier.asked[0]["progress"],
+            "time_limit_s": 180.0,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("request_body", "code", "words"),
+    [
+        ({"period_days": 6.43}, "invalid_request", "state_nd"),
+        ({"state_nd": HALO_STATE[:5], "period_days": 6.43}, "invalid_request", "state_nd"),
+        ({"state_nd": HALO_STATE}, "invalid_request", "period_days"),
+        (
+            {"state_nd": HALO_STATE, "period_days": 6.43, "kind": "sideways"},
+            "invalid_request",
+            "kind",
+        ),
+        (
+            {"state_nd": HALO_STATE, "period_days": 6.43, "days": 1000},
+            "invalid_value",
+            "between 5 and 365 days",
+        ),
+        (
+            {"state_nd": HALO_STATE, "period_days": 6.43, "starts": 1},
+            "invalid_value",
+            "between 4 and 60",
+        ),
+        ({"state_nd": HALO_STATE, "period_days": -2}, "invalid_value", "positive"),
+    ],
+)
+def test_bad_tubes_requests_are_422_with_a_reason(
+    client: TestClient, flier, request_body: dict, code: str, words: str
+) -> None:
+    response = client.post("/api/jobs", json={"kind": "manifold", "request": request_body})
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == code and words in error["message"]
+    assert flier.asked == []
 
 
 def test_family_that_fails_carries_its_reason(client: TestClient) -> None:

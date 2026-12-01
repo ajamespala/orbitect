@@ -43,6 +43,7 @@ from orbitect.apps.missions import (
     Progress,
     Tubes,
     browse_family,
+    check_tubes,
     family_infos,
     fly,
     fly_tubes,
@@ -199,9 +200,15 @@ def manifold_task(
 ) -> Task:
     """Return the task that flies an orbit's tubes to an ``orbitect.manifold/1`` document.
 
-    The settings are those of :func:`orbitect.apps.missions.fly_tubes`, which
-    checks them when the task runs. ``flier`` stands in for it in tests.
+    The settings are those of :func:`orbitect.apps.missions.fly_tubes`.
+    ``flier`` stands in for it in tests.
+
+    Raises
+    ------
+    MissionError
+        If a setting is out of range.
     """
+    check_tubes(state, period_days, kind=kind, days=days, starts=starts)
 
     def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
         tubes = flier(

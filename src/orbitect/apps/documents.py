@@ -49,7 +49,7 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.interpolate import CubicHermiteSpline
+from scipy.interpolate import BPoly
 
 from orbitect import __version__
 from orbitect.apps.missions import (
@@ -578,6 +578,7 @@ _OFF_ORBIT_KM = 1000.0
 
 
 def _drawn(
+    model: CR3BP,
     t: NDArray[np.float64],
     x: NDArray[np.float64],
     orbit: NDArray[np.float64],
@@ -588,8 +589,10 @@ def _drawn(
 
     A propagated trajectory holds the integrator's own steps, which are days
     apart where the motion is slow. Straight lines between them would cut
-    corners, so the path is first filled in between steps with the cubic that
-    matches the position and velocity at both ends. The laps it spends on its
+    corners, so the path is first filled in between steps with the fifth-order
+    curve that matches the position, the velocity and the model's own
+    acceleration at both ends; that follows the true path to a few km. The laps
+    it spends on its
     orbit are then dropped: the path starts where it is first
     ``_OFF_ORBIT_KM`` from the orbit's own path. What is left is sampled evenly
     in distance travelled divided by distance from ``center``, which keeps the
@@ -598,6 +601,8 @@ def _drawn(
 
     Parameters
     ----------
+    model : CR3BP
+        The dynamics the trajectory was flown in, for its acceleration.
     t, x : numpy.ndarray
         The trajectory's times, shape (n,), and states, shape (n, 6), in the
         order flown.
@@ -609,7 +614,9 @@ def _drawn(
         Most points to return.
     """
     order = np.argsort(t)
-    curve = CubicHermiteSpline(t[order], x[order, :3], x[order, 3:6])
+    pull = np.array([model.rhs(0.0, state)[3:6] for state in x[order]])
+    known = np.stack([x[order, :3], x[order, 3:6], pull], axis=1)
+    curve = BPoly.from_derivatives(t[order], known)
     # Eight points to a step, in the order flown.
     fine = np.concatenate(
         [np.linspace(a, b, 8, endpoint=False) for a, b in pairwise(t)] + [t[-1:]]
@@ -664,10 +671,16 @@ def manifold_document(tubes: Tubes, *, points: int = 200) -> dict[str, Any]:
     orbit, flown = tubes.orbit, tubes.manifold
     labels = {key: label.format(days=tubes.days) for key, label in _ENDINGS[tubes.kind].items()}
     rows = flown.rows()
+    model = CR3BP(system.mu)
     moon = np.array([system.x_secondary, 0.0, 0.0])
+    # The orbit's path, filled in between its samples, to measure how far a
+    # trajectory has moved off it.
+    along = np.arange(len(tubes.x))
+    finer = np.linspace(0.0, along[-1], 12 * len(along))
+    beside = np.column_stack([np.interp(finer, along, tubes.x[:, k]) for k in range(3)])
     trajectories = []
     for row, path, closest in zip(rows, flown.trajectories, tubes.moon_closest_km, strict=True):
-        drawn_t, drawn_x = _drawn(path.t, path.x, tubes.x[:, :3], moon, points)
+        drawn_t, drawn_x = _drawn(model, path.t, path.x, beside, moon, points)
         times = np.asarray(units.time_to_days(drawn_t, system))
         positions = np.asarray(units.length_to_km(drawn_x, system))
         trajectories.append(

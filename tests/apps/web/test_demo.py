@@ -18,11 +18,13 @@ from orbitect.apps.web import STATIC_DIR
 from orbitect.apps.web.demo import (
     DEMO_COMPUTED,
     DEMO_SCHEMA,
+    DEMO_TUBES,
     MODE_TAG,
     computed_key,
     export_demo,
     main,
     solve_key,
+    tubes_key,
 )
 from orbitect.orbits.catalog import list_orbits
 
@@ -39,15 +41,17 @@ def strict(path: Path) -> dict:
 
 
 @pytest.fixture
-def site(tmp_path: Path, stub: StubSolver, stub_browser: StubBrowser) -> Path:
+def site(tmp_path: Path, stub: StubSolver, stub_browser: StubBrowser, flier) -> Path:
     lines: list[str] = []
     export_demo(
         tmp_path,
         starts=["halo_l2_southern", "low_prograde_eastern"],
         families=["dro", "short-l5"],
         computed=["halo-l2-s", "halo-l2-s.2"],
+        tubes=["dro.m3", "short-l5.m0"],
         solver=stub,
         browser=stub_browser,
+        flier=flier,
         log=lines.append,
     )
     (tmp_path / "log.txt").write_text("\n".join(lines))
@@ -144,6 +148,28 @@ def test_site_has_the_computed_families_asked_for(site: Path, stub_browser: Stub
     assert DEMO_COMPUTED == ("halo-l2-s", "halo-l2-s.2", "lyapunov-l2", "lyapunov-l2.0")
 
 
+def test_site_has_the_tubes_asked_for(site: Path, ribbon: FamilyRibbon, flier) -> None:
+    manifest = strict(site / "demo/manifest.json")
+    assert list(manifest["tubes"]) == [
+        "dro.m3.unstable",
+        "dro.m3.stable",
+        "short-l5.m0.unstable",
+        "short-l5.m0.stable",
+    ]
+    assert manifest["tubes"]["dro.m3.stable"] == {"file": "tubes/dro.m3.stable.json"}
+    assert strict(site / "demo/tubes/dro.m3.unstable.json")["schema"] == "orbitect.manifold/1"
+    # Tubes of a family that could not be measured carry the family's reason.
+    assert manifest["tubes"]["short-l5.m0.unstable"]["error"]["code"] == "time_limit"
+    # Each is flown from the orbit as the family's document has it, both ways.
+    member = ribbon.members[3]
+    assert [asked["kind"] for asked in flier.asked] == ["unstable", "stable"]
+    assert flier.asked[0]["state"] == list(member.orbit.x0)
+    assert flier.asked[0]["period_days"] == member.orbit.period_days
+    assert flier.asked[0]["name"] == "Distant retrograde orbits, orbit 4"
+    assert tubes_key("halo-l2-s", 32, "stable") == "halo-l2-s.m32.stable"
+    assert DEMO_TUBES == ("halo-l2-s.m0", "halo-l2-s.m32")
+
+
 NOTHING_FOUND = {
     "error": {
         "code": "no_trajectory",
@@ -195,7 +221,8 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
 
 def test_export_reports_each_solve_and_can_be_repeated(site: Path, stub: StubSolver) -> None:
     log = (site / "log.txt").read_text().splitlines()
-    assert len(log) == 8
+    assert len(log) == 10
+    assert log[8].startswith("tubes dro.m3.unstable: 16 trajectories")
     assert log[6].startswith("computed halo-l2-s: 8 orbits")
     assert log[7].startswith("computed halo-l2-s.2: 8 orbits")
     assert log[0].startswith("halo_l2_southern -> leave_earth_moon: 264.6 m/s, pass")
@@ -231,6 +258,11 @@ def test_unknown_start_is_refused_before_anything_is_written(
     for key in ("atlantis", "halo-l2-s.two", "halo-l2-s/2"):
         with pytest.raises(KeyError, match="unknown computed family"):
             export_demo(target, starts=[], families=[], computed=[key], solver=stub)
+    for key in ("atlantis.m0", "dro", "dro.mx"):
+        with pytest.raises(KeyError, match="for tubes"):
+            export_demo(target, starts=[], families=["dro"], computed=[], tubes=[key], solver=stub)
+    with pytest.raises(KeyError, match="need the family 'dro'"):
+        export_demo(target, starts=[], families=[], computed=[], tubes=["dro.m0"], solver=stub)
     assert not target.exists() and stub.calls == []
 
 
@@ -246,6 +278,7 @@ def test_command_line_exports_the_chosen_starts(
             "solves": {"a|b": {"file": "x"}, "c|d": {"error": {}}},
             "families": {"dro": {"file": "y"}},
             "computed": {"dro": {"error": {}}},
+            "tubes": {"dro.m0.unstable": {"file": "z"}},
         }
 
     monkeypatch.setattr("orbitect.apps.web.demo.export_demo", fake_export)
@@ -256,11 +289,12 @@ def test_command_line_exports_the_chosen_starts(
         "starts": ["halo_l2_southern", "lyapunov_l1"],
         "families": ["dro"],
         "computed": None,
+        "tubes": None,
         "time_limit_s": 300.0,
         "jobs": 1,
     }
-    wrote = "Wrote 1 of 2 solves, 1 of 1 orbit families and 0 of 1 computed families to"
-    assert f"{wrote} {tmp_path}" in capsys.readouterr().out
+    wrote = "Wrote 1 of 2 solves, 1 of 1 orbit families, 0 of 1 computed families and 1 of 1"
+    assert f"{wrote} sets of tubes to {tmp_path}" in capsys.readouterr().out
     # With no --start and no --family, everything is included.
     main([str(tmp_path), "--time-limit", "45", "--jobs", "4"])
     assert asked["starts"] is None and asked["families"] is None
@@ -268,8 +302,10 @@ def test_command_line_exports_the_chosen_starts(
     # Computed families can be chosen, or switched off.
     main([str(tmp_path), "--computed", "halo-l2-s", "--computed", "halo-l2-s.2"])
     assert asked["computed"] == ["halo-l2-s", "halo-l2-s.2"]
-    main([str(tmp_path), "--computed", "none"])
-    assert asked["computed"] == []
+    main([str(tmp_path), "--computed", "none", "--tubes", "none"])
+    assert asked["computed"] == [] and asked["tubes"] == []
+    main([str(tmp_path), "--tubes", "halo-l2-s.m32"])
+    assert asked["tubes"] == ["halo-l2-s.m32"]
 
 
 def test_demo_module_does_not_need_the_web_extra() -> None:

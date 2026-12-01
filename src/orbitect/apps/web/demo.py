@@ -380,6 +380,7 @@ def export_demo(
     for name, member in chosen_tubes:
         for kind in TUBE_KINDS:
             key = tubes_key(name, member, kind)
+            flown[key] = {}  # keeps the manifest in the order asked
             entry = ribbons.get(name, {})
             if "file" not in entry:
                 flown[key] = {"error": entry.get("error")}

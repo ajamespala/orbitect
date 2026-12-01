@@ -112,6 +112,7 @@ __all__ = [
     "Tubes",
     "Vehicle",
     "browse_family",
+    "check_tubes",
     "family_infos",
     "fly",
     "fly_tubes",
@@ -1339,9 +1340,23 @@ class Tubes:
 
 def _in_range(label: str, value: float, low: float, high: float, unit: str) -> None:
     if not (math.isfinite(value) and low <= value <= high):
-        raise MissionError(
-            "invalid_value", f"{label} must be between {low:g} and {high:g} {unit}."
-        )
+        span = f"between {low:g} and {high:g} {unit}".strip()
+        raise MissionError("invalid_value", f"{label} must be {span}.")
+
+
+def check_tubes(
+    state: Sequence[float], period_days: float, *, kind: str, days: float, starts: int
+) -> None:
+    """Raise a :class:`MissionError` if a request for an orbit's tubes cannot be posed."""
+    if kind not in TUBE_KINDS:
+        raise MissionError("invalid_value", f"A tube is one of {TUBE_KINDS}.")
+    _in_range("The flight of each trajectory", days, *TUBE_DAYS_RANGE, "days")
+    _in_range("The number of starting points", starts, *TUBE_STARTS_RANGE, "")
+    x0 = np.asarray(state, dtype=np.float64)
+    if x0.shape != (6,) or not np.all(np.isfinite(x0)):
+        raise MissionError("invalid_value", "An orbit's state is six finite numbers.")
+    if not (math.isfinite(period_days) and period_days > 0.0):
+        raise MissionError("invalid_value", "An orbit's period must be a positive number.")
 
 
 def fly_tubes(
@@ -1402,15 +1417,8 @@ def fly_tubes(
     TimeLimitError
         If the time limit runs out.
     """
-    if kind not in TUBE_KINDS:
-        raise MissionError("invalid_value", f"A tube is one of {TUBE_KINDS}.")
-    _in_range("The flight of each trajectory", days, *TUBE_DAYS_RANGE, "days")
-    _in_range("The number of starting points", starts, *TUBE_STARTS_RANGE, "")
+    check_tubes(state, period_days, kind=kind, days=days, starts=starts)
     x0 = np.asarray(state, dtype=np.float64)
-    if x0.shape != (6,) or not np.all(np.isfinite(x0)):
-        raise MissionError("invalid_value", "An orbit's state is six finite numbers.")
-    if not (math.isfinite(period_days) and period_days > 0.0):
-        raise MissionError("invalid_value", "An orbit's period must be a positive number.")
     system = EARTH_MOON
     model = CR3BP(system.mu)
     period = float(units.days_to_nd(period_days, system))
