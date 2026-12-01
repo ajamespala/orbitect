@@ -8,7 +8,13 @@ import pytest
 from orbitect.core import units
 from orbitect.core.systems import EARTH_MOON
 from orbitect.orbits.catalog import load_orbit
-from orbitect.orbits.manifolds import FloquetFrame, floquet_frame, fly_to_regions, manifold
+from orbitect.orbits.manifolds import (
+    FloquetFrame,
+    SphereRegion,
+    floquet_frame,
+    fly_to_regions,
+    manifold,
+)
 from orbitect.propagate import propagate
 
 from orbits_support import CR, MOON_CENTER
@@ -179,6 +185,20 @@ def test_fly_to_regions_reports_how_a_flight_ends() -> None:
     assert outcome == "Far from the start" and flown.t[-1] == 0.0
     # With nothing to stop it, it flies the whole time.
     assert fly_to_regions(CR, start, 0.3)[0] == "timeout"
+
+
+def test_sphere_region_is_the_outside_of_a_sphere_unless_told_otherwise() -> None:
+    outside = SphereRegion("Keepout", [1.0, 0.0, 0.0], 0.5)
+    inside = SphereRegion("Goal", [1.0, 0.0, 0.0], 0.5, inside=True)
+    states = np.array([[1.0, 0.0, 0.0, 9.0, 9.0, 9.0], [3.0, 0.0, 0.0, 0.0, 0.0, 0.0]])
+    np.testing.assert_allclose(outside.margin(states), [-0.5, 1.5])
+    np.testing.assert_allclose(inside.margin(states), [0.5, -1.5])
+    assert outside.margin(states[1]) == pytest.approx(1.5)
+    # It works wherever regions are asked for.
+    outcome, _ = fly_to_regions(
+        CR, HALO.x0, 1.0, stay_in=[SphereRegion("Near", HALO.x0[:3], 0.01, inside=True)]
+    )
+    assert outcome == "Near"
 
 
 # --- Manifolds ---------------------------------------------------------------------

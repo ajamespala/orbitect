@@ -630,6 +630,148 @@ and Mission Design*, chapter 4. Gómez, Koon, Lo, Marsden, Masdemont and Ross,
 "Connecting orbits and invariant manifolds in the spatial restricted three-body
 problem", Nonlinearity 17 (2004), for the spatial case.
 
+## Sections and free transfers
+
+### Turning a flow into points
+
+Comparing whole trajectories is the hard way to find where two families of them
+meet. A *Poincaré section* is a surface the flow crosses, and the idea is to
+record only the crossings. A trajectory becomes a sequence of points, and a tube
+of trajectories becomes a curve.
+
+Take the plane through the Moon at right angles to the Earth-Moon line,
+$x = 1 - \mu$. In the planar problem at a fixed Jacobi constant $C$, a crossing
+of it is described completely by two numbers, $(y, v_y)$: the plane fixes $x$,
+and the Jacobi constant gives the last component,
+
+$$
+v_x = \pm\sqrt{2\,\Omega(x, y) - C - v_y^2},
+$$
+
+with the sign set by the direction of the crossing. So two trajectories at the
+same Jacobi constant that cross at the same $(y, v_y)$ are the same trajectory.
+
+### Where two manifolds meet
+
+A trajectory on the unstable manifold of one orbit came from that orbit. A
+trajectory on the stable manifold of another will arrive at that one. A
+trajectory on both does both, without thrust: a *heteroclinic connection*, a
+transfer that costs nothing.
+
+On the section each manifold is a curve, labeled by the phase of its orbit that
+each trajectory left from or arrives at: $P_u(\tau_1)$ and $P_s(\tau_2)$. A
+connection is a pair of phases at which the curves meet,
+
+$$
+P_s(\tau_2) - P_u(\tau_1) = 0 ,
+$$
+
+two equations in two unknowns. `find_connections` flies both manifolds to the
+section, finds where the two curves come closest, and refines each place with
+Gauss-Newton steps. The derivative of a crossing with respect to its start is
+the state transition matrix with the crossing's own timing taken out, so that
+the result stays on the plane:
+
+$$
+\frac{\partial P}{\partial x_0}
+= \left( I - \frac{f\, n^{\mathsf T}}{n \cdot f} \right) \Phi(t_c, 0),
+$$
+
+with $f$ the rate of change of the state at the crossing and $n$ the plane's
+normal.
+
+```python
+from orbitect.orbits.connections import find_connections
+from orbitect.orbits.manifolds import SphereRegion
+from orbitect.orbits.poincare import Section
+
+
+def lyapunov_orbit(point, jacobi):
+    family = compute_family(
+        "lyapunov",
+        libration_point=point,
+        stability=False,
+        stop=lambda x0, period: bool(model.jacobi_constant(x0) < jacobi - 0.01),
+    )
+    return family.at(jacobi=jacobi)[0]
+
+
+moon = [EARTH_MOON.x_secondary, 0.0, 0.0]
+through_moon = Section(
+    "x", EARTH_MOON.x_secondary, direction=1, keep=lambda state: bool(state[1] < 0.0)
+)
+surface = SphereRegion("Moon surface", moon, 1737.4 / EARTH_MOON.LU_km)
+found = find_connections(
+    model,
+    lyapunov_orbit(1, 3.15),
+    lyapunov_orbit(2, 3.15),
+    through_moon,
+    duration=30 * day,
+    samples=60,
+    candidates=2,
+    stay_in=[surface],
+)
+for transfer in found:
+    print(transfer, f"with {transfer.delta_v_ms:.1e} m/s at the section")
+```
+
+### An L1 Lyapunov orbit to an L2 Lyapunov orbit, for nothing
+
+At a Jacobi constant of 3.15, below L2's 3.1722 so that the way past both points
+is open, the L1 orbit has a period of 12.61 days and the L2 orbit 15.16. Their
+manifolds cross the plane through the Moon, below it, in two curves that
+intersect:
+
+| | First transfer | Second transfer |
+| --- | --- | --- |
+| Crossing of the plane, from the Moon's center | 30,644 km | 19,170 km |
+| Flight time, 20 km off one orbit to 20 km off the other | 28.22 days | 28.28 days |
+| To the section, then from it | 12.3 + 15.9 days | 12.3 + 16.0 days |
+| Gap between the two legs at the section | 0.08 mm | 0.11 mm |
+| Burn that would close it | 4 nm/s | 8 nm/s |
+| Flown in one piece from its start: miss at the end | 16 m | 70 m |
+
+The last row is the check that matters. Only the starting state is kept, 20 km
+from the L1 orbit; it is flown for 28 days with no burn and no knowledge of the
+arrival leg, and it ends beside the L2 orbit where the arrival leg said it
+would. A third crossing of the curves exists too, on a trajectory that passes
+124 km from the Moon's center; the lunar surface rules it out.
+
+An exact connection takes forever, since it leaves its first orbit and reaches
+its second only in the limit. The 28 days is the time between a step of 20 km
+off each orbit. Start and end four times closer and the same transfers take 5.3
+days longer, which is exactly the time the two orbits need to grow a deviation
+fourfold.
+
+With the 62,112 km keepout sphere there is no such transfer. Both pass 19,000 to
+31,000 km from the Moon, and the L1 orbit itself lies inside the sphere.
+
+### Pitfalls
+
+- **One Jacobi constant.** The two orbits must share it, or no point of the
+  section belongs to both manifolds. Arriving at the L2 orbit with 3.16 instead
+  of 3.15 costs at least 11 m/s, the price of that change in energy at the
+  crossing's speed. `find_connections` then returns the closest approach of the
+  two manifolds, with its gap and its burn stated: a place to start an
+  optimizer from, not a transfer.
+- **A step off the orbit changes the Jacobi constant.** By the square of the
+  step, which is small but enough to keep two legs from meeting to better than
+  a metre. Each start has its speed trimmed to put it back on its orbit's
+  value, a change of the same order as the step's own error.
+- **The plane passes through the Moon.** Trajectories that cross it close to the
+  Moon's center are collisions, with enormous speeds. Name the surface as a
+  region to stay out of.
+- **Three dimensions.** For halos the section has four free coordinates, and two
+  curves in four dimensions generally miss. A free transfer between two halos
+  is the exception; expect a small burn.
+- **Which crossing.** A manifold crosses a plane many times. The first crossing
+  gives the shortest transfers; later ones give others, and the cut grows
+  ragged quickly.
+
+Reference: Koon, Lo, Marsden and Ross, "Heteroclinic connections between
+periodic orbits and resonance transitions in celestial mechanics", Chaos 10
+(2000).
+
 ## For the front end
 
 Everything on this page is a plain call that returns plain data.
@@ -647,6 +789,9 @@ Everything on this page is a plain call that returns plain data.
 | `floquet_frame(model, x0, period)` | A `FloquetFrame`: growing and decaying directions, `gain` and `best_push` at each phase, and `rows()` | About 1 s |
 | `manifold(model, x0, period, kind=..., duration=...)` | A `Manifold`: one `Trajectory` per start, `outcomes`, `closest_approach_km()` and `rows()` | About 0.1 s a trajectory |
 | `map_departures(problem, period)` | A `DepartureMap`: `rows()`, `aims(max_flight_time)`, `predict(...)`, and `trade(flight_times)`, which returns a `BurnScan` | About 10 s, then 1 s an aim |
+| `crossings(model, start, section, duration)` | Every crossing of a plane along a flight: `time` and `state` | Under 0.1 s |
+| `cut_manifold(model, tube, section, duration)` | A `Cut`: where each trajectory of a manifold crosses the plane, and `rows()` | About 0.1 s a trajectory |
+| `find_connections(model, orbit_a, orbit_b, section, duration=...)` | A list of `Connection`: `summary()`, `is_free()`, `delta_v_ms`, `flight_days`, and `fly(model)` for the path | 10 to 30 s |
 | `sample_family(family, ...)` | Shipped members of one of the 42 Earth-Moon families, with no download | Instant |
 | `list_families()` | The families that `sample_family` accepts | Instant |
 
@@ -660,6 +805,11 @@ A manifold is a set of trajectories to draw as a tube; color each by its
 effective a burn is there and which way to point it, which is an arrow and a
 color along the orbit. A departure map's `trade` returns the same `BurnScan`
 the viewer already knows how to show.
+
+A section is a plot of its own: each cut is a curve in the plane of two
+coordinates, and a connection is a point where two curves cross. `Cut.rows()`
+gives the points, and `Connection.fly(model)` gives the path to draw in the 3D
+view.
 
 Each mode's `kind` is one of `center`, `saddle`, `flip_saddle` or `spiral`, and
 its `label` is the plain-language version. `Floquet.summary()` is ready to send
