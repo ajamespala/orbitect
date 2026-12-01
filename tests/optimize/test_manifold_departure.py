@@ -2,11 +2,13 @@
 
 import dataclasses
 import math
+import time
 
 import numpy as np
 import pytest
 
 from orbitect.core import units
+from orbitect.core.progress import ProgressUpdate
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
 from orbitect.optimize import ScanError
@@ -266,3 +268,28 @@ def test_bad_requests_are_refused() -> None:
     stable = escape_problem(orbit="distant_retrograde", keepout_km=None)
     with pytest.raises(ValueError, match="no single growing direction"):
         map_departures(stable, load_orbit("distant_retrograde").period)
+
+
+# --- Progress and time limits ------------------------------------------------------
+
+
+def test_map_reports_each_trajectory_and_stops_at_its_limit() -> None:
+    problem = escape_problem(keepout_km=None, max_days=150)
+    seen: list[ProgressUpdate] = []
+    small = map_departures(problem, HALO.period, samples=2, progress=seen.append)
+    assert small.complete
+    assert [update.done for update in seen] == [1, 2, 3, 4]
+    assert all(update.total == 4 for update in seen)
+    assert seen[-1].message == f"departure 4: {small.outcomes[-1]}"
+
+    def slow(update: ProgressUpdate) -> None:
+        time.sleep(0.5)
+
+    part = map_departures(problem, HALO.period, samples=6, max_seconds=1.0, progress=slow)
+    assert not part.complete
+    # Every amplitude is still listed; those not reached say so and are never aimed at.
+    assert part.amplitudes.size == 12
+    not_flown = [outcome == "not flown" for outcome in part.outcomes]
+    assert 0 < sum(not_flown) < 12
+    assert not part.reached[np.array(not_flown)].any()
+    assert all(aim.amplitude in part.amplitudes[part.reached] for aim in part.aims(150 * DAY))

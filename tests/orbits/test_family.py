@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from orbitect.core.bodies import MOON
+from orbitect.core.progress import ProgressUpdate
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
 from orbitect.orbits.catalog import load_orbit
@@ -316,3 +317,48 @@ def test_continue_family_needs_a_model() -> None:
 
     with pytest.raises(ValueError, match="give the model"):
         continue_family(Bare(), [0.0], 1.0)  # type: ignore[arg-type]
+
+
+# --- Progress and time limits ------------------------------------------------------
+
+
+def test_family_reports_each_member_with_its_period() -> None:
+    shipped = load_orbit("halo_l2_southern")
+    seen: list[ProgressUpdate] = []
+    family = continue_family(
+        SymmetricShooting(CR),
+        on_plane(shipped.x0),
+        shipped.period,
+        name="halo",
+        toward=("x", -1),
+        both_ways=True,
+        max_members=3,
+        progress=seen.append,
+    )
+    assert family.complete
+    # Three each way with the start shared: five members, each reported once.
+    assert len(family) == 5
+    assert [update.done for update in seen] == [1, 2, 3, 4, 5]
+    assert seen[0].message == f"halo member 1: period {shipped.period_days:.3f} days"
+    assert all(update.total is None for update in seen)
+    # Stability is worked out as each member is found, so it is all there.
+    assert family.indices is not None and family.indices.shape == (5, 2)
+
+
+def test_family_stops_at_its_time_limit_with_what_it_found() -> None:
+    shipped = load_orbit("halo_l2_southern")
+    family = continue_family(
+        SymmetricShooting(CR),
+        on_plane(shipped.x0),
+        shipped.period,
+        toward=("x", -1),
+        max_members=400,
+        max_seconds=1.0,
+    )
+    assert not family.complete
+    assert family.reason == "the time limit of 1 s was reached"
+    assert 1 <= len(family) < 400
+    # A partial family is a real one: its members close and have their stability.
+    assert family.indices is not None and family.indices.shape == (len(family), 2)
+    assert vp.periodicity_error(CR, family.x0[-1], family.period[-1]) < 1e-9
+    assert len(family.rows()) == len(family)

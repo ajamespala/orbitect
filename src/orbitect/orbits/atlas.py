@@ -37,6 +37,7 @@ already computed is not computed again.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections.abc import Callable
 from typing import Any
@@ -45,6 +46,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orbitect.core.bodies import EARTH, MOON
+from orbitect.core.progress import ProgressCallback, TimeLimitReachedError, Watch
 from orbitect.core.systems import EARTH_MOON, System
 from orbitect.models.cr3bp import CR3BP
 from orbitect.orbits.bifurcation import branch_family, find_bifurcations
@@ -235,6 +237,8 @@ def compute_family(
     amplitude: float | None = None,
     start_radius_km: float = 20_000.0,
     eccentricity: float = 0.35,
+    max_seconds: float | None = None,
+    progress: ProgressCallback | None = None,
 ) -> Family:
     """Compute a family of periodic orbits of a three-body system from its model.
 
@@ -280,6 +284,15 @@ def compute_family(
         For resonant orbits: eccentricity of the two-body ellipse the walk
         starts from. The family is walked both ways from it.
 
+    max_seconds : float, optional
+        Wall-clock limit in seconds, for the whole call, parents included. If it
+        runs out while the family asked for is being walked, the family is
+        returned as far as it got, with ``complete`` False.
+    progress : callable, optional
+        Called with a :class:`~orbitect.core.progress.ProgressUpdate` after each
+        member is found, of a parent family or of the one asked for; the message
+        names the family.
+
     Returns
     -------
     Family
@@ -288,6 +301,9 @@ def compute_family(
     ------
     ValueError
         If the family is not in the atlas, or an argument it needs is missing.
+    TimeLimitReachedError
+        If the time limit runs out while a parent family is still being walked,
+        so that there is nothing of the family asked for to return.
     """
     if family not in ATLAS_FAMILIES:
         raise ValueError(f"unknown family {family!r}; choose from {list(ATLAS_FAMILIES)}")
@@ -296,13 +312,35 @@ def compute_family(
         radii_km = (EARTH.radius_km, MOON.radius_km)
     surface = _surface_stop(model, system, radii_km)
     halt = _either(surface, stop)
+    watch = Watch(max_seconds, progress)
     walk: dict[str, Any] = {
         "system": system,
         "step": step,
         "max_step": max_step,
         "tol": tol,
         "stability": stability,
+        "progress": progress,
     }
+
+    def parent_family(kind: str, **settings: Any) -> Family:
+        found = compute_family(
+            kind,
+            system=system,
+            radii_km=radii_km,
+            step=step,
+            max_step=max_step,
+            tol=tol,
+            amplitude=amplitude,
+            max_seconds=watch.remaining,
+            progress=progress,
+            **settings,
+        )
+        if not found.complete:
+            raise TimeLimitReachedError(
+                f"{watch.reason} while the {kind} family was still being walked to the "
+                f"point where the {family} family leaves it"
+            )
+        return found
 
     if family == "lyapunov":
         point = _libration_point(libration_point)
@@ -311,15 +349,19 @@ def compute_family(
             gap = min(abs(center - system.x_primary), abs(center - system.x_secondary))
             amplitude = 1e-3 * gap
         state, period = lyapunov_seed(model, point, amplitude)
-        return continue_family(
-            SymmetricShooting(model, planar=True),
-            state,
-            period,
-            name="lyapunov",
-            toward=("x", 1 if state[0] > center else -1),
-            stop=halt,
-            max_members=max_members,
-            **walk,
+        return _limit_named(
+            watch,
+            continue_family(
+                SymmetricShooting(model, planar=True),
+                state,
+                period,
+                name="lyapunov",
+                toward=("x", 1 if state[0] > center else -1),
+                stop=halt,
+                max_members=max_members,
+                max_seconds=watch.remaining,
+                **walk,
+            ),
         )
 
     if family == "halo":
@@ -332,29 +374,24 @@ def compute_family(
                 indices = stability_indices(monodromy(model, x0, period))
                 return bool(indices[1].real > 1.0)
 
-            lyapunovs = compute_family(
-                "lyapunov",
-                system=system,
-                libration_point=point,
-                radii_km=radii_km,
-                stop=crossed,
-                max_members=200,
-                step=step,
-                max_step=max_step,
-                tol=tol,
-                amplitude=amplitude,
+            lyapunovs = parent_family(
+                "lyapunov", libration_point=point, stop=crossed, max_members=200
             )
         branches = [item for item in find_bifurcations(lyapunovs) if item.kind == "branch"]
         if not branches:
             raise ValueError("the Lyapunov family does not reach the point where halos leave it")
-        return branch_family(
-            lyapunovs,
-            branches[0],
-            offset=side * 1e-3,
-            name="halo",
-            stop=halt,
-            max_members=max_members,
-            **{key: value for key, value in walk.items() if key != "system"},
+        return _limit_named(
+            watch,
+            branch_family(
+                lyapunovs,
+                branches[0],
+                offset=side * 1e-3,
+                name="halo",
+                stop=halt,
+                max_members=max_members,
+                max_seconds=watch.remaining,
+                **{key: value for key, value in walk.items() if key != "system"},
+            ),
         )
 
     if family == "butterfly":
@@ -363,18 +400,7 @@ def compute_family(
             raise ValueError("the butterfly family grows from the L2 halos")
         halos = parent
         if halos is None:
-            halos = compute_family(
-                "halo",
-                system=system,
-                libration_point=2,
-                branch=branch,
-                radii_km=radii_km,
-                max_members=400,
-                step=step,
-                max_step=max_step,
-                tol=tol,
-                amplitude=amplitude,
-            )
+            halos = parent_family("halo", libration_point=2, branch=branch, max_members=400)
         elif side * halos.x0[0, 2] < 0.0:
             raise ValueError("the parent halo family is on the other side of the plane")
         doublings = [item for item in find_bifurcations(halos) if item.kind == "period_doubling"]
@@ -382,43 +408,63 @@ def compute_family(
             raise ValueError(
                 "the halo family does not reach the period doubling where butterflies leave it"
             )
-        return branch_family(
-            halos,
-            doublings[-1],
-            offset=-1e-3,
-            name="butterfly",
-            stop=halt,
-            max_members=max_members,
-            **{key: value for key, value in walk.items() if key != "system"},
+        return _limit_named(
+            watch,
+            branch_family(
+                halos,
+                doublings[-1],
+                offset=-1e-3,
+                name="butterfly",
+                stop=halt,
+                max_members=max_members,
+                max_seconds=watch.remaining,
+                **{key: value for key, value in walk.items() if key != "system"},
+            ),
         )
 
     if family == "dro":
         state, period = retrograde_seed(system.mu, start_radius_km / system.LU_km)
-        return continue_family(
-            SymmetricShooting(model, planar=True),
-            state,
-            period,
-            name="dro",
-            toward=("x", -1),
-            stop=halt,
-            max_members=max_members,
-            **walk,
+        return _limit_named(
+            watch,
+            continue_family(
+                SymmetricShooting(model, planar=True),
+                state,
+                period,
+                name="dro",
+                toward=("x", -1),
+                stop=halt,
+                max_members=max_members,
+                max_seconds=watch.remaining,
+                **walk,
+            ),
         )
 
     if branch is None or len(branch) != 2 or not branch.isdigit():
         raise ValueError('give the resonance as two digits, such as branch="31" for 3:1')
     state, period = resonant_seed(system.mu, int(branch[0]), int(branch[1]), eccentricity)
-    return continue_family(
-        SymmetricShooting(model, planar=True),
-        state,
-        period,
-        name=f"resonant {branch[0]}:{branch[1]}",
-        toward=("x", -1),
-        both_ways=True,
-        stop=halt,
-        max_members=max_members,
-        **walk,
+    return _limit_named(
+        watch,
+        continue_family(
+            SymmetricShooting(model, planar=True),
+            state,
+            period,
+            name=f"resonant {branch[0]}:{branch[1]}",
+            toward=("x", -1),
+            both_ways=True,
+            stop=halt,
+            max_members=max_members,
+            max_seconds=watch.remaining,
+            **walk,
+        ),
     )
+
+
+def _limit_named(watch: Watch, family: Family) -> Family:
+    """Give a family cut short the limit its caller set, not the share a walk was handed."""
+    if family.complete:
+        return family
+    curve = dataclasses.replace(family.curve, reason=watch.reason)
+    return dataclasses.replace(family, curve=curve)
 
 
 def _libration_point(libration_point: int | None) -> int:
