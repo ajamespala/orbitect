@@ -1,6 +1,6 @@
 # Project brief
 
-The source of truth for what this project is, the decisions behind it and where it stands. Architecture and phase details are in the [roadmap](roadmap.md). As of Nov 30, 2026.
+The source of truth for what this project is, the decisions behind it and where it stands. Architecture and phase details are in the [roadmap](roadmap.md). As of Dec 1, 2026.
 
 ## Mission
 
@@ -90,11 +90,11 @@ The optimal control engine is proven when open solvers reproduce the reference a
 
 ## Status
 
-As of Nov 30, 2026. Phases 0, 1, 2 and 3 are done: the Phase 2 engine with all
+As of Dec 1, 2026. Phases 0, 1, 2, 3 and 4 are done: the Phase 2 engine with all
 three of its gates closed, the first visual front end, and Phase 3 with all three
-of its gates closed. Phase 4 is under way, with all three of its gates closed and two of its items still to build.
+of its gates closed. Phase 4 is complete: all three of its gates are closed and every item of its roadmap entry is built. Phase 5 has not started.
 
-Phase 4, so far:
+Phase 4:
 
 - Stability of any periodic orbit: signed stability indices from traces of the monodromy matrix, a plain verdict on each pair of multipliers, and the directions along which a deviation grows and decays. The reference halo's multiplier is -1.834: a deviation grows 1.834 times a revolution and switches sides of the orbit each time.
 - Periodic orbits as roots of shooting equations, with one or several arcs, for orbits with a mirror symmetry and for any orbit of an autonomous model. Continuation by pseudo-arclength or natural-parameter steps, and families that can be searched by period, Jacobi constant or position.
@@ -109,7 +109,9 @@ Phase 4, so far:
 - A few members of every Earth-Moon family in JPL's catalog ship with the package (42 families and branches), and a build job checks them against the live catalog.
 - Found on the way: JPL's halo family continues to 29 km from the Moon's center, far underground, where a half orbit multiplies a rounding error by ten million and the corrector needs a looser tolerance. Splitting the orbit into equal-time arcs does not help there, because one close pass holds all the sensitivity.
 
-Still to come in Phase 4: zero-velocity surfaces in 3D, and multiple shooting by revolution on the long low-energy seeds.
+- Hill regions and zero-velocity surfaces, in any plane and as a mesh in space: where a coast can and cannot be at a given Jacobi constant, and which of the five gateways are open. Every southern L2 halo has the way out past L2 open before any burn; a low prograde orbit must first lower its Jacobi constant by 0.0105. Below L4's value nothing in the orbital plane is forbidden, but in space the forbidden region never goes away: for the reference halo it starts 254,000 km up the axis the system turns about.
+- Multiple shooting, for flights too sensitive for collocation: arcs flown by the propagator and made to join, nodes placed so that no arc grows a change more than a set factor, a burn at every node or a thrust held over each arc, with or without the vehicle's mass. Both long seeds that collocation could not refine now reach local optima that pass the feasibility report: the 5 m/s, 56-day departure becomes one 3.23 m/s burn at perilune, and the 50 m/s, 42-day one becomes 13.3 m/s. On direct exits it matches collocation: 163.6 m/s with the keepout sphere and 149.2 without for instant burns, and within 0.15% of it for a 1.41 N engine, at 229.3 m/s, and 218.0 m/s with that engine's mass. That closes the open problem for burns that act in an instant.
+- Still open, and recorded in the roadmap: with an engine of limited thrust the long flights are improved and stay flyable (5 m/s to 3.90, and to 3.29 with the mass) but had not reached a local optimum in ten minutes; an instant-burn optimum does not yet start an engine's solve; and refinement stays local, so the far cheaper flights that leave revolutions later are still found by the scan and the departure map.
 
 Phase 3:
 
@@ -159,4 +161,4 @@ Phase 1:
 - Two-body and J2 models conserve energy and angular momentum to 1e-12, and J2 nodal drift matches first-order theory.
 - Orbital elements, Kepler propagation and the Lambert solver match published textbook cases.
 
-Phase 3 is complete: all three of its gates are closed and every item of its roadmap entry is built. One limit found on the way: with a mass in the model, a minimum-time solve that reverses its thrust gives multipliers the Pontryagin report cannot rely on at the reversal, though the trajectory is sound. Phase 4, orbit families and dynamical structures, is under way; see the top of this section.
+Phase 3 is complete: all three of its gates are closed and every item of its roadmap entry is built. One limit found on the way: with a mass in the model, a minimum-time solve that reverses its thrust gives multipliers the Pontryagin report cannot rely on at the reversal, though the trajectory is sound. Phase 4, orbit families and dynamical structures, is complete; see the top of this section.

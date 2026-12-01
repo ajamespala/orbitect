@@ -13,12 +13,18 @@ from collections.abc import Callable, Sequence
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+from scipy.integrate import solve_ivp
 
 from orbitect.models.base import ControlledModel
 from orbitect.models.thrust import OpenLoop
-from orbitect.propagate.propagator import DEFAULT_ATOL, DEFAULT_RTOL, propagate
+from orbitect.propagate.propagator import (
+    DEFAULT_ATOL,
+    DEFAULT_RTOL,
+    PropagationError,
+    propagate,
+)
 
-__all__ = ["propagate_control", "propagate_pieces"]
+__all__ = ["propagate_control", "propagate_held", "propagate_pieces"]
 
 
 def propagate_control(
@@ -153,3 +159,91 @@ def propagate_pieces(
         times.append(leg.t[1:])
         states.append(leg.x[1:])
     return np.concatenate(times), np.concatenate(states)
+
+
+def propagate_held(
+    model: ControlledModel,
+    x0: ArrayLike,
+    u: ArrayLike,
+    t_span: tuple[float, float],
+    *,
+    t_eval: ArrayLike | None = None,
+    control_sensitivity: bool = True,
+    rtol: float = DEFAULT_RTOL,
+    atol: float = DEFAULT_ATOL,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    r"""Integrate a controlled model under a held control, with its sensitivities.
+
+    Beside the state this integrates how the state depends on where it started
+    and on the control: the state transition matrix :math:`\Phi = \partial
+    x(t) / \partial x_0` and :math:`\Psi = \partial x(t) / \partial u`, from
+
+    .. math::
+
+        \dot\Phi = A\,\Phi, \qquad \dot\Psi = A\,\Psi + B,
+
+    with ``A`` and ``B`` the model's own Jacobians along the path. These are
+    what a shooting method needs to correct an arc.
+
+    Parameters
+    ----------
+    model : ControlledModel
+        The dynamics.
+    x0 : array_like, shape (n,)
+        State at ``t_span[0]``, nondimensional.
+    u : array_like, shape (m,)
+        Control, held constant over the whole span.
+    t_span : tuple of float
+        Start and end times, nondimensional.
+    t_eval : array_like, optional
+        Times at which to store the results. Defaults to the end time only.
+    control_sensitivity : bool
+        Whether to integrate :math:`\Psi`. Left out it is returned as zeros,
+        which is exact for a model whose control plays no part between burns.
+    rtol, atol : float
+        Integrator tolerances.
+
+    Returns
+    -------
+    times : numpy.ndarray, shape (k,)
+    states : numpy.ndarray, shape (k, n)
+    stm : numpy.ndarray, shape (k, n, n)
+    control_stm : numpy.ndarray, shape (k, n, m)
+
+    Raises
+    ------
+    PropagationError
+        If the integrator stops before the final time.
+    """
+    n, m = model.state_dim, model.control_dim
+    start = np.array(x0, dtype=np.float64)
+    held = np.array(u, dtype=np.float64)
+    if start.shape != (n,) or held.shape != (m,):
+        raise ValueError(f"x0 must have shape ({n},) and u shape ({m},)")
+    t0, tf = float(t_span[0]), float(t_span[1])
+    grid = np.array([tf]) if t_eval is None else np.asarray(t_eval, dtype=np.float64)
+    width = n + (m if control_sensitivity else 0)
+
+    def augmented(t: float, y: NDArray[np.float64]) -> NDArray[np.float64]:
+        x = y[:n]
+        A, B = model.jacobians(t, x, held)
+        rate = A @ y[n:].reshape(n, width)
+        if control_sensitivity:
+            rate[:, n:] += B
+        return np.concatenate([model.rhs(t, x, held), rate.ravel()])
+
+    y0 = np.concatenate([start, np.eye(n, width).ravel()])
+    if not np.all(np.isfinite(start)):
+        raise PropagationError("the starting state is not finite")
+    # A flight into a body overflows before the integrator gives up. That is
+    # reported below as a failure, not as a warning.
+    with np.errstate(all="ignore"):
+        sol = solve_ivp(
+            augmented, (t0, tf), y0, method="DOP853", t_eval=grid, rtol=rtol, atol=atol
+        )
+    if sol.status < 0 or not np.all(np.isfinite(sol.y)):
+        raise PropagationError(f"integration failed at t = {sol.t[-1]!r}: {sol.message}")
+    y = sol.y.T
+    both = y[:, n:].reshape(-1, n, width)
+    control_stm = both[:, :, n:].copy() if control_sensitivity else np.zeros((len(y), n, m))
+    return sol.t, y[:, :n].copy(), both[:, :, :n].copy(), control_stm
