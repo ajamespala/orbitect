@@ -61,6 +61,8 @@ try {
   chosen.push("--family", "halo-l2-s", "--family", "dro");
   // And the halos computed from the model, with the butterflies that leave them.
   chosen.push("--computed", "halo-l2-s", "--computed", "halo-l2-s.2");
+  // And the tubes of one near-rectilinear halo orbit, leaving and arriving.
+  chosen.push("--tubes", "halo-l2-s.m32");
   const exported = spawnSync(PYTHON, ["-m", "orbitect.apps.web.demo", site, ...chosen], {
     stdio: "inherit",
   });
@@ -152,6 +154,33 @@ try {
       await page.waitForTimeout(1500);
       await page.screenshot({ path: `${SHOTS}/demo-family.png` });
     }
+  });
+
+  await step("an orbit's tubes are in the demo, and an orbit without them says so", async () => {
+    await page.click("#tubes-show");
+    await page.waitForSelector("#tubes-error:not([hidden])");
+    assert.match(await text("#tubes-error"), /tubes are not part of the demo/);
+    await page.evaluate(() => {
+      const slider = document.getElementById("along-slider");
+      slider.value = 2.05;
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      slider.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    assert.equal(await text("#member-title"), "Orbit 33 of 41");
+    await page.click("#tubes-show");
+    await page.waitForSelector("#tubes-result:not([hidden])");
+    const zone = page.locator('#tubes-endings tr[data-ending="keepout"] td');
+    assert.deepEqual(await zone.allTextContents(), ["Enters the keep-out zone", "48", "–"]);
+    assert.match(await text("#tubes-push"), /along the direction of travel/);
+    await page.click("#tubes-stable");
+    await page.waitForFunction(
+      () => /drift onto this orbit/.test(document.getElementById("tubes-lead").textContent),
+    );
+    if (SHOTS) {
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: `${SHOTS}/demo-tubes.png` });
+    }
+    await page.click("#tubes-hide");
   });
 
   await step("the keep-out zone can be moved in the demo: nothing is recomputed", async () => {
