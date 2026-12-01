@@ -33,7 +33,7 @@ James Pala (GitHub: ajamespala). MS Astronautical Engineering, CS undergrad, the
 - Run and show results with and without constraints such as the keepout sphere, so the price of the rule is visible.
 - General before specific. The reference problem is a starting point and a check, not the product. Build each capability for any start, destination, vehicle and constraint: orbit to orbit (LEO to GEO, between lunar and libration-point orbits) as well as departures. The answer to a design question is a trade: delta-v and propellant against flight time, kind of engine and each constraint.
 - Test both ends. Every engine and feature is tested on a direct, high-thrust case and on a long, very-low-delta-v case that rides the dynamics, each with and without the vehicle's mass.
-- Stack: Python 3.12+ (NumPy 2.5 requires it), NumPy and SciPy; CasADi with IPOPT from Phase 2; JAX later. No proprietary dependencies. GMAT is allowed only as an optional engine and cross-check.
+- Stack: Python 3.12+ (NumPy 2.5 requires it), NumPy and SciPy; CasADi with IPOPT from Phase 2; JAX later. No proprietary dependencies. GMAT is allowed only as an optional engine and cross-check, and PSOPT only as an optional cross-check for the optimizer.
 - Code style: ruff for format and lint, type hints on public functions, docstrings that state units.
 - User-facing design: easy on top, serious underneath. Design the interface for someone who is not an astrodynamicist: sensible defaults, plain-language labels, results in delta-v (m/s), days and kg, a plain pass or fail on every check, and a clean, uncluttered visual front end that grows from Phase 2 on.
 

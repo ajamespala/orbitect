@@ -47,7 +47,7 @@ tests/  docs/  examples/  benchmarks/
 
 ## Phase specs
 
-Each phase lists what it builds and the gates that close it. Hours are estimates for focused work; roughly 630 in total. Viewer work is not in these phases; it is the [front end track](#front-end-track).
+Each phase lists what it builds and the gates that close it. Hours are estimates for focused work; roughly 695 in total. Viewer work is not in these phases; it is the [front end track](#front-end-track).
 
 ### Phase 0 · Foundations (~6 h, done)
 
@@ -145,7 +145,7 @@ The geometry of three-body space that cheap trajectories ride.
 
 - [x] A zero-Δv L1-to-L2 Lyapunov connection found on a Poincaré section
 
-### Phase 5 · Higher-fidelity models (~70 h)
+### Phase 5 · Higher-fidelity models (~75 h)
 
 Carry designs from the CR3BP into the real Sun–Earth–Moon system.
 
@@ -167,7 +167,7 @@ Carry designs from the CR3BP into the real Sun–Earth–Moon system.
 
 - [ ] One propagation matches GMAT to within 1 km after 30 days
 
-### Phase 6 · Mission design applications (~80 h)
+### Phase 6 · Mission design applications (~105 h)
 
 The tools people actually use, built on Phases 1 to 5.
 
@@ -207,11 +207,13 @@ The tools people actually use, built on Phases 1 to 5.
 
 - [ ] One sizing trade: the thrust level chosen by the solver for the least propellant within a flight-time limit, confirmed by solving at fixed thrust levels on either side
 
-### Phase 7 · Global search, robustness and learning (~80 h)
+### Phase 7 · Global search, robustness and learning (~105 h)
 
 Find better answers than local solvers do, and test new ideas fairly.
 
 - Benchmark suite with published scores: halo escape variants, classic transfers, low-thrust spirals, and textbook optimal control problems with published answers (Bryson-Denham, the Goddard rocket, the hypersensitive problem, Betts's low-thrust orbit transfer), so the engine is scored on the same problems as other packages.
+
+- PSOPT as an optional outside cross-check on the benchmark problems, as GMAT is for propagation. Its Python interface takes the same symbolic dynamics the engine uses, so a difference between the two is a difference between solvers, never between models. It is never required.
 
 - Global search: multi-start, monotonic basin hopping, evolutionary hybrids.
 
@@ -273,7 +275,7 @@ Describe what a mission needs and get orbits and trajectories that fit it, inclu
 
 - [ ] One Python call takes a mission spec and returns ranked, verified candidates with the trade table, ready for the front end
 
-### Phase 9 · Navigation and space domain awareness (~70 h)
+### Phase 9 · Navigation and space domain awareness (~75 h)
 
 Know where things are, and how well.
 
@@ -290,7 +292,7 @@ Know where things are, and how well.
 
 - [ ] A filter converges on a simulated NRHO tracking pass
 
-### Phase 10 · Product and v1.0 (~60 h)
+### Phase 10 · Product and v1.0 (~65 h)
 
 Make it usable by people who will never read the code.
 
