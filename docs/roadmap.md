@@ -153,6 +153,8 @@ Carry designs from the CR3BP into the real Sun–Earth–Moon system.
 
 - Lunar gravity harmonics, solar radiation pressure, regularized integration for close approaches.
 
+- Smooth building blocks for models: interpolation tables in one and two dimensions, and smooth versions of steps, signs and absolute values, each evaluated on numbers and on symbols alike. They carry the Earth's and the Moon's shadow for radiation pressure and solar-electric power here, and engine performance tables in Phase 6.
+
 - Time scales: UTC, TT, TDB, and lunar time once NASA's Coordinated Lunar Time strategy (due by Dec 31, 2026) is public.
 
 - Model continuation from CR3BP to four-body to ephemeris by multiple shooting.
@@ -173,6 +175,16 @@ The tools people actually use, built on Phases 1 to 5.
 
 - Two-mode trajectory optimizer: chemical and electric thrust sharing one propellant and one power budget.
 
+- Several phases in one problem. Each phase has its own model, vehicle, controls, cost and limits, and phases are joined by linkage conditions on state, mass and time. A coast between burns, a change of engine, a dropped stage, a flyby and a change of dynamics model are all phases. The transfer designer and the two-mode optimizer stand on this.
+
+- Constants the solver chooses once for the whole flight: thrust level, engine power, exhaust velocity, propellant load or departure date, as real numbers or as whole ones (how many engines, how many revolutions). A trajectory solve becomes a vehicle sizing trade.
+
+- Limits on a whole flight and at a point inside it: a propellant or energy budget, total time with the engine on, time spent inside a region, and conditions at an interior time such as passing a point or meeting another vehicle.
+
+- Engines that only switch: on-or-off thrust, fixed throttle steps and the choice of which engine fires. The choice is relaxed to a smooth problem and rounded back (outer convexification with sum-up rounding), then flown and checked like any other answer.
+
+- Automatic scaling of variables, constraints and cost, from their bounds and from derivatives at the starting guess, so a problem far from unit size, such as a low Earth orbit in Earth-Moon units, needs no hand tuning. Every scale factor stays a named setting.
+
 - Departure and disposal planner: leaving the Earth-Moon system from any starting orbit at any thrust level.
 
 - Station-keeping Monte Carlo using x-axis crossing control.
@@ -191,17 +203,29 @@ The tools people actually use, built on Phases 1 to 5.
 
 - [ ] One transfer between two libration-point orbits found both ways, direct and low-energy, with propellant and flight time for each
 
+- [ ] One transfer solved as several phases, with a coast, two kinds of engine and a propellant budget shared between them, agreeing with the one-phase answer where the two overlap
+
+- [ ] One sizing trade: the thrust level chosen by the solver for the least propellant within a flight-time limit, confirmed by solving at fixed thrust levels on either side
+
 ### Phase 7 · Global search, robustness and learning (~80 h)
 
 Find better answers than local solvers do, and test new ideas fairly.
 
-- Benchmark suite with published scores: halo escape variants, classic transfers, low-thrust spirals.
+- Benchmark suite with published scores: halo escape variants, classic transfers, low-thrust spirals, and textbook optimal control problems with published answers (Bryson-Denham, the Goddard rocket, the hypersensitive problem, Betts's low-thrust orbit transfer), so the engine is scored on the same problems as other packages.
 
 - Global search: multi-start, monotonic basin hopping, evolutionary hybrids.
 
 - More local methods: differential dynamic programming, sequential convex programming.
 
+- Integrated residuals as a further transcription, sharing the problem, the costates and both reports with the others. It bounds the error in the dynamics over each interval instead of only at mesh points, and its interval boundaries can be unknowns, so a boundary lands on each thrust switch. That is a second try at free switch times, which collocation with movable mesh points did not deliver.
+
+- A second nonlinear programming engine behind the same interface, one that limits the size of each step, so a solve that fails in IPOPT can be tried another way.
+
+- An accuracy report beside the feasibility and Pontryagin reports: where on the trajectory the discretization error is largest, whether that stretch is smooth and needs a higher order or holds a switch and needs a split, and the mesh, the error and the time taken at every refinement pass.
+
 - Robust design: uncertainty, missed-thrust events, high-order state transition tensors.
+
+- Robust optimal control by scenarios: one thrust plan that has to work across a set of cases (thrust level, burn errors, a late start), with the worst case found and added until none breaks the plan. The user chooses what to minimize (the nominal cost, the average, the average with its spread, or the bad tail), and the answer comes with a certificate from flying every case through the propagator.
 
 - Learning: neural-network warm starts, surrogate models for fast trades, reinforcement-learning guidance experiments.
 
@@ -212,6 +236,10 @@ Find better answers than local solvers do, and test new ideas fairly.
 - [ ] A global search on the reference escape finds a lower Δv than the local answer, or shows there is none nearby
 
 - [ ] Neural warm starts cut solve time across a family of problems, measured on the benchmark
+
+- [ ] Every textbook benchmark problem solved to its published answer, with both reports passed
+
+- [ ] One robust transfer that still arrives across a stated spread of thrust and burn errors, set beside the nominal answer so the price of robustness is visible
 
 ### Phase 8 · Mission-driven orbit discovery (~80 h)
 
@@ -251,6 +279,8 @@ Know where things are, and how well.
 
 - Orbit determination: batch least squares, extended and unscented Kalman filters, covariance propagation.
 
+- Parameter estimation with the optimizer's own transcriptions: fit a model's constants (thrust level, radiation-pressure coefficient, the size of a maneuver) to sampled measurements, with covariance, standard errors and confidence bounds on each estimate.
+
 - Tracking coverage and custody tool: sensors, visibility, uncertainty growth between sightings.
 
 - Lunar navigation coverage and DOP; horizon-based optical navigation.
@@ -265,6 +295,10 @@ Know where things are, and how well.
 Make it usable by people who will never read the code.
 
 - A stable Python API, versioned docs.
+
+- A method chooser: the tool picks the transcription, the mesh and the solver from the problem's features and says why, so nobody has to know the methods to get a good answer. Every choice stays a named setting.
+
+- Export of any result table to CSV and LaTeX, for reports and papers.
 
 - Papers and talks drawn from Phases 3, 4, 7 and 8.
 
@@ -373,6 +407,9 @@ Each topic lands in the first phase that has the tools it depends on. Manifolds,
 | Pontryagin's principle and covector mapping | Optimality conditions, and how solver multipliers become costates                               | 3     | Automatic evidence that an answer is extremal                                   |
 | Primer vector theory                        | Lawden's conditions for when and where impulsive burns are optimal                              | 3     | Says when to add, move or drop a burn                                           |
 | Indirect methods with homotopy              | Solving the Pontryagin boundary-value problem, easing from smooth to bang-bang                  | 3     | Exact burn-coast structure; a cross-check on direct answers                     |
+| Multi-phase problems and linkages           | A flight split into legs with their own models and engines, joined by continuity conditions     | 6     | Coasts, engine changes, dropped stages and flybys in one solve                  |
+| Outer convexification and sum-up rounding   | Relaxing an on-or-off or either-or choice to a smooth problem, then rounding it back            | 6     | Engines that cannot throttle, and which of two engines fires                    |
+| Integrated residual methods                 | Bounding the error in the dynamics over each interval instead of at points                      | 7     | Feasibility between mesh points, and switch times as unknowns                   |
 | Floquet theory and bifurcations             | Stability of periodic orbits and where families branch                                          | 4     | NRHOs and butterflies branch off the halo family                                |
 | Continuation methods                        | Marching a solution along a parameter such as energy or thrust                                  | 4     | Builds orbit families and rescues hard solves                                   |
 | Invariant manifolds                         | Tubes of trajectories flowing toward or away from an unstable orbit                             | 4     | Near-free transfers; transit through the L2 corridor happens inside these tubes |
