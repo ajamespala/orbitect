@@ -64,6 +64,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orbitect.core import units
+from orbitect.core.progress import ProgressCallback, Watch
 from orbitect.core.systems import EARTH_MOON, UnitScales
 from orbitect.models.base import Model
 from orbitect.orbits.stability import Floquet, floquet
@@ -439,6 +440,9 @@ class Manifold:
         name of the region it left.
     system : UnitScales
         Unit scales, for reporting.
+    complete : bool
+        False if a time limit ended the work before every start was flown. The
+        trajectories it holds are then the ones it got to.
     """
 
     kind: Kind
@@ -449,6 +453,7 @@ class Manifold:
     trajectories: tuple[Trajectory, ...]
     outcomes: tuple[str, ...]
     system: UnitScales = EARTH_MOON
+    complete: bool = True
 
     def __len__(self) -> int:
         return len(self.trajectories)
@@ -501,6 +506,8 @@ def manifold(
     system: UnitScales = EARTH_MOON,
     rtol: float = 1e-10,
     atol: float = 1e-12,
+    max_seconds: float | None = None,
+    progress: ProgressCallback | None = None,
 ) -> Manifold:
     """Fly the stable or unstable manifold of a periodic orbit.
 
@@ -541,6 +548,12 @@ def manifold(
         Unit scales, for ``offset_km`` and for reporting.
     rtol, atol : float
         Integrator tolerances for the flights.
+    max_seconds : float, optional
+        Wall-clock limit in seconds. The work stops within one trajectory of it
+        and returns those flown, with ``complete`` False.
+    progress : callable, optional
+        Called with a :class:`~orbitect.core.progress.ProgressUpdate` after each
+        trajectory is flown.
 
     Returns
     -------
@@ -564,9 +577,17 @@ def manifold(
     )
     span = duration if kind == "unstable" else -duration
 
+    watch = Watch(max_seconds, progress)
+    total = starts * len(sides)
+    complete = True
     phases, signs, states, flights, outcomes = [], [], [], [], []
     for k in range(starts):
+        if not complete:
+            break
         for side in sides:
+            if watch.expired:
+                complete = False
+                break
             start = frame.states[k] + side * step * directions[k]
             outcome, flown = fly_to_regions(
                 model, start, span, stay_in=stay_in, reach=reach, rtol=rtol, atol=atol
@@ -576,6 +597,7 @@ def manifold(
             states.append(start)
             flights.append(flown)
             outcomes.append(outcome)
+            watch.tell(len(flights), total, f"trajectory {len(flights)} of {total}: {outcome}")
     return Manifold(
         kind,
         frame,
@@ -585,4 +607,5 @@ def manifold(
         tuple(flights),
         tuple(outcomes),
         system,
+        complete,
     )

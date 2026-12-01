@@ -1,11 +1,14 @@
 """The burn scan: one burn at many places, flown through the propagator."""
 
+import itertools
 import math
+import time
 
 import numpy as np
 import pytest
 
 from orbitect.core import units
+from orbitect.core.progress import ProgressUpdate
 from orbitect.core.systems import EARTH_MOON
 from orbitect.optimize import (
     Constraint,
@@ -496,3 +499,53 @@ def test_waiting_longer_buys_a_smaller_burn_at_the_rate_the_halo_is_unstable() -
     # The smaller burn is a trajectory like any other: flown again, it arrives.
     flown = scan.guess(refined)
     assert flown.t[-1] - flown.t[0] == pytest.approx(refined.flight_time, abs=1e-6)
+
+
+# --- Progress and time limits ------------------------------------------------------
+
+
+def test_scan_reports_progress_after_every_candidate() -> None:
+    seen: list[ProgressUpdate] = []
+    scan = scan_burns(
+        drift_problem(), delta_vs=[0.05, 0.1, 0.4], waits=[0.0, 1.0], progress=seen.append
+    )
+    assert scan.complete
+    assert [update.done for update in seen] == list(range(1, 13))
+    assert all(update.total == 12 for update in seen)
+    assert seen[-1].fraction == 1.0
+    # The message says how each one ended, as the candidate itself does.
+    for update, candidate in zip(seen, scan.candidates, strict=True):
+        assert update.message == f"burn {update.done} of 12: {candidate.outcome}"
+    assert all(a.elapsed_s <= b.elapsed_s for a, b in itertools.pairwise(seen))
+
+
+def test_scan_stops_at_its_time_limit_and_says_so() -> None:
+    # A limit that has run out before the first candidate: nothing is flown.
+    cut = scan_burns(
+        drift_problem(), delta_vs=[0.05, 0.1, 0.4], waits=[0.0, 1.0], max_seconds=1e-9
+    )
+    assert not cut.complete
+    assert cut.candidates == ()
+    # Stopped part of the way through by a clock that the callback runs down.
+    seen: list[ProgressUpdate] = []
+
+    def slow(update: ProgressUpdate) -> None:
+        seen.append(update)
+        time.sleep(0.02)
+
+    part = scan_burns(
+        drift_problem(),
+        delta_vs=[0.05, 0.1, 0.4],
+        waits=[0.0, 1.0],
+        max_seconds=0.05,
+        progress=slow,
+    )
+    assert not part.complete
+    assert 0 < len(part.candidates) < 12
+    assert len(seen) == len(part.candidates)
+    # What it did fly is as good as in a full scan.
+    full = scan_burns(drift_problem(), delta_vs=[0.05, 0.1, 0.4], waits=[0.0, 1.0])
+    for flown, same in zip(part.candidates, full.candidates, strict=False):
+        assert flown.outcome == same.outcome and flown.flight_time == same.flight_time
+    with pytest.raises(ValueError, match="max_seconds must be positive"):
+        scan_burns(drift_problem(), delta_vs=[0.1], waits=[0.0], max_seconds=0.0)

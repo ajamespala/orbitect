@@ -61,6 +61,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import casadi as ca
 import numpy as np
@@ -170,6 +171,48 @@ class PontryaginReport:
             if price.name.startswith(name):
                 return price
         raise KeyError(name)
+
+    def rows(self) -> list[dict[str, Any]]:
+        """One plain dictionary per check: ``name``, ``desired``, ``value`` and ``passed``.
+
+        Each value is a fraction of the size of the quantities involved, so it
+        has no unit.
+        """
+        return [check.row() for check in self.checks]
+
+    def price_rows(self) -> list[dict[str, Any]]:
+        """One plain dictionary per limit: ``name``, ``active``, ``value`` and ``unit``.
+
+        Prices come in different units, such as m/s per km and m/s per day, so
+        each row names its own.
+        """
+        return [
+            {"name": p.name, "active": p.active, "value": float(p.value), "unit": p.unit}
+            for p in self.prices
+        ]
+
+    def summary(self) -> dict[str, Any]:
+        """Return the report as plain data, for a table or a front end.
+
+        Returns
+        -------
+        dict
+            ``passed`` and ``verdict`` (the answer to "is it a local optimum?"
+            in a sentence); ``checks``, the rows; ``prices``, what each limit
+            costs; and ``hamiltonian_expected``, the value the Hamiltonian
+            should hold, nondimensional.
+        """
+        return {
+            "passed": self.passed,
+            "verdict": (
+                "The trajectory meets Pontryagin's conditions for a local optimum"
+                if self.passed
+                else "One or more of Pontryagin's conditions is not met"
+            ),
+            "checks": self.rows(),
+            "prices": self.price_rows(),
+            "hamiltonian_expected": float(self.hamiltonian_expected),
+        }
 
     def __str__(self) -> str:
         rows = [("Test", "Desired", "Value", "Status")]
