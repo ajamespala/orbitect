@@ -1,4 +1,4 @@
-"""The web API: pose a mission, run the solve in the background, fetch the answer.
+"""The web API: pose a mission or pick a family, run the work in the background, fetch the answer.
 
 Endpoints, all JSON:
 
@@ -8,13 +8,18 @@ Endpoints, all JSON:
     What can be chosen and how to draw the system (``orbitect.options/1``).
 ``GET /api/orbits/{name}``
     One period of a start orbit (``orbitect.orbit/1``).
-``POST /api/solves``
-    Queue a solve. The body names a start, a destination and, optionally, the
-    vehicle and limits; anything left out takes its default. Answers 202 with a
-    job.
-``GET /api/solves/{id}``
-    The job: ``queued``, ``running`` with the latest progress, ``done`` with an
-    ``orbitect.solve/1`` result, or ``failed`` with a reason in plain words.
+``GET /api/families``
+    The families of orbits that can be browsed (``orbitect.families/1``).
+``POST /api/jobs``
+    Queue a piece of work. The body gives its ``kind`` and a ``request``:
+    ``"solve"`` with a mission, or ``"family"`` with a family's id. Anything left
+    out takes its default. Answers 202 with a job.
+``GET /api/jobs/{id}``
+    The job: ``queued``, ``running`` with the latest progress, ``done`` with a
+    result (``orbitect.solve/1`` or ``orbitect.family/1``), or ``failed`` with a
+    reason in plain words.
+``POST /api/solves``, ``GET /api/solves/{id}``
+    The same queue for solves alone: the body is the mission itself.
 
 Everything else is the viewer's static files. Errors come back as
 ``{"error": {"code", "message"}}``.
@@ -25,7 +30,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -34,12 +39,27 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from orbitect import __version__
-from orbitect.apps.documents import options_document, orbit_document
-from orbitect.apps.missions import Mission, MissionError, Vehicle, fly
+from orbitect.apps.documents import families_document, options_document, orbit_document
+from orbitect.apps.missions import (
+    DEFAULT_FAMILY,
+    Mission,
+    MissionError,
+    Vehicle,
+    browse_family,
+    fly,
+)
 from orbitect.apps.web import STATIC_DIR
-from orbitect.apps.web.jobs import JobQueue, QueueFullError, Solver
+from orbitect.apps.web.jobs import (
+    Browser,
+    JobQueue,
+    QueueFullError,
+    Solver,
+    Task,
+    family_task,
+    solve_task,
+)
 
-__all__ = ["STATIC_DIR", "SolveRequest", "create_app"]
+__all__ = ["STATIC_DIR", "FamilyRequest", "SolveRequest", "create_app"]
 
 _DEFAULT = Mission()
 
@@ -94,12 +114,48 @@ class SolveRequest(BaseModel):
         )
 
 
+class FamilyRequest(BaseModel):
+    """A family of orbits to measure for browsing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(default=DEFAULT_FAMILY, description="A family id from /api/families.")
+    source: Literal["catalog"] = Field(
+        default="catalog", description="Where the members come from: the shipped catalog samples."
+    )
+
+
+class SolveJob(BaseModel):
+    """A solve, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["solve"]
+    request: SolveRequest = SolveRequest()
+
+
+class FamilyJob(BaseModel):
+    """A family of orbits, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["family"]
+    request: FamilyRequest = FamilyRequest()
+
+
+JobRequest = Annotated[SolveJob | FamilyJob, Field(discriminator="kind")]
+
+
 def _error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
 
 
 def create_app(
-    *, solver: Solver = fly, time_limit_s: float = 180.0, static_dir: Path | None = STATIC_DIR
+    *,
+    solver: Solver = fly,
+    browser: Browser = browse_family,
+    time_limit_s: float = 180.0,
+    static_dir: Path | None = STATIC_DIR,
 ) -> FastAPI:
     """Build the web application.
 
@@ -107,8 +163,10 @@ def create_app(
     ----------
     solver : Solver
         What solves a mission. Tests pass a stand-in; the default is the real one.
+    browser : Browser
+        What measures a family of orbits. Tests pass a stand-in.
     time_limit_s : float
-        Longest a solve may run, in seconds.
+        Longest one job may run, in seconds.
     static_dir : Path or None
         Folder with the viewer's files, served at ``/``. None serves the API only.
 
@@ -117,7 +175,7 @@ def create_app(
     fastapi.FastAPI
         The application. Each one owns its own job queue.
     """
-    queue = JobQueue(solver, time_limit_s=time_limit_s)
+    queue = JobQueue(time_limit_s=time_limit_s)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -127,7 +185,7 @@ def create_app(
     app = FastAPI(
         title="Orbitect",
         version=__version__,
-        summary="Pose a mission, run the solve, fetch a checked trajectory.",
+        summary="Pose a mission or pick a family of orbits, run the work, fetch the answer.",
         lifespan=lifespan,
     )
 
@@ -158,21 +216,40 @@ def create_app(
         except KeyError:
             return _error(404, "unknown_orbit", f"There is no orbit named {name!r}.")
 
+    @app.get("/api/families")
+    def families() -> dict[str, Any]:
+        return families_document()
+
+    def start(task: Task) -> dict[str, Any] | JSONResponse:
+        try:
+            job = queue.submit(task)
+        except QueueFullError:
+            return _error(429, "busy", "Too much work is waiting. Try again in a minute.")
+        return queue.document(job)
+
+    def look_up(job_id: str, what: str = "job") -> dict[str, Any] | JSONResponse:
+        job = queue.get(job_id)
+        if job is None:
+            return _error(404, f"unknown_{what}", f"There is no {what} with that id.")
+        return queue.document(job)
+
+    @app.post("/api/jobs", status_code=202, response_model=None)
+    def start_job(body: JobRequest) -> dict[str, Any] | JSONResponse:
+        if isinstance(body, FamilyJob):
+            return start(family_task(body.request.id, browser))
+        return start(solve_task(body.request.mission(), solver))
+
+    @app.get("/api/jobs/{job_id}", response_model=None)
+    def get_job(job_id: str) -> dict[str, Any] | JSONResponse:
+        return look_up(job_id)
+
     @app.post("/api/solves", status_code=202, response_model=None)
     def start_solve(request: SolveRequest) -> dict[str, Any] | JSONResponse:
-        mission = request.mission()
-        try:
-            job = queue.submit(mission)
-        except QueueFullError:
-            return _error(429, "busy", "Too many solves are waiting. Try again in a minute.")
-        return queue.document(job)
+        return start(solve_task(request.mission(), solver))
 
     @app.get("/api/solves/{job_id}", response_model=None)
     def get_solve(job_id: str) -> dict[str, Any] | JSONResponse:
-        job = queue.get(job_id)
-        if job is None:
-            return _error(404, "unknown_solve", "There is no solve with that id.")
-        return queue.document(job)
+        return look_up(job_id, "solve")
 
     if static_dir is not None:
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="viewer")

@@ -1,6 +1,6 @@
-// Where answers come from. Two clients with the same three calls:
+// Where answers come from. Two clients with the same calls:
 //
-//   createApi        the live solve API: queue a solve and wait for its answer.
+//   createApi        the live API: queue a solve or a family and wait for its answer.
 //   createStaticApi  a demo: precomputed answers read from files beside the page.
 
 /** A failure with a short code and a sentence fit to show a person. */
@@ -15,6 +15,8 @@ export class ApiError extends Error {
 const OFFLINE = "The solver could not be reached. Check that orbitect-web is still running.";
 const NOT_IN_DEMO =
   "This mission is not part of the demo. Install Orbitect and run orbitect-web to solve it.";
+const FAMILY_NOT_IN_DEMO =
+  "This family is not part of the demo. Install Orbitect and run orbitect-web to see it.";
 const DEMO_BROKEN = "The demo's files could not be loaded. Try reloading the page.";
 
 function abortError() {
@@ -59,37 +61,44 @@ export function createApi({
     return body;
   }
 
+  /**
+   * Post a job and wait for it. Calls onUpdate with each job snapshot. Resolves
+   * with the result document; rejects with an ApiError if the job fails, or with
+   * an AbortError if signal aborts (the server keeps working and remembers the
+   * answer).
+   */
+  async function run(path, body, { onUpdate = () => {}, signal } = {}) {
+    const aborted = () => {
+      if (signal && signal.aborted) throw abortError();
+    };
+    let job = await request(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+    for (;;) {
+      aborted();
+      onUpdate(job);
+      if (job.status === "done") return job.result;
+      if (job.status === "failed") throw new ApiError(job.error.code, job.error.message);
+      await sleep(pollMs);
+      aborted();
+      job = await request(`${path}/${job.id}`, { signal });
+    }
+  }
+
   return {
     mode: "live",
     options: () => request("options"),
     orbit: (id) => request(`orbits/${encodeURIComponent(id)}`),
+    families: () => request("families"),
 
-    /**
-     * Queue a solve and wait for it. Calls onUpdate with each job snapshot.
-     * Resolves with the solve document; rejects with an ApiError if the solve
-     * fails, or with an AbortError if signal aborts (the server keeps working
-     * and remembers the answer).
-     */
-    async solve(mission, { onUpdate = () => {}, signal } = {}) {
-      const aborted = () => {
-        if (signal && signal.aborted) throw abortError();
-      };
-      let job = await request("solves", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(mission),
-        signal,
-      });
-      for (;;) {
-        aborted();
-        onUpdate(job);
-        if (job.status === "done") return job.result;
-        if (job.status === "failed") throw new ApiError(job.error.code, job.error.message);
-        await sleep(pollMs);
-        aborted();
-        job = await request(`solves/${job.id}`, { signal });
-      }
-    },
+    /** Queue a solve and wait for its orbitect.solve/1 document. */
+    solve: (mission, watch) => run("solves", mission, watch),
+
+    /** Queue a family of orbits and wait for its orbitect.family/1 document. */
+    family: (id, watch) => run("jobs", { kind: "family", request: { id } }, watch),
   };
 }
 
@@ -119,6 +128,19 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
     mode: "demo",
     options: async () => (options ??= await read("options.json")),
     orbit: (id) => read(`orbits/${encodeURIComponent(id)}.json`),
+    families: () => read("families.json"),
+
+    async family(id, { onUpdate = () => {}, signal } = {}) {
+      manifest ??= await read("manifest.json");
+      if (signal && signal.aborted) throw abortError();
+      const entry = (manifest.families ?? {})[id];
+      if (!entry) throw new ApiError("not_in_demo", FAMILY_NOT_IN_DEMO);
+      if (entry.error) throw new ApiError(entry.error.code, entry.error.message);
+      const result = await read(entry.file);
+      if (signal && signal.aborted) throw abortError();
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
 
     async solve(mission, { onUpdate = () => {}, signal } = {}) {
       options ??= await read("options.json");
