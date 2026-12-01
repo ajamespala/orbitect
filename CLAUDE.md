@@ -15,7 +15,7 @@ James Pala (GitHub: ajamespala). MS Astronautical Engineering, CS undergrad, the
 
 ## How we work
 
-- Learn, then build. Before a new concept, give a short, rigorous explainer (equations, intuition, pitfalls, one key reference) and wait for my go-ahead before large changes.
+- Learn, then build. Before a new concept, write a short, rigorous explainer (equations, intuition, pitfalls, one key reference). Do not pause for a go-ahead: build straight through, and end with a summary that lists the concepts explained and every decision I need to make.
 - Build from scratch, in small steps. Every change ships with tests. Run them and show the results before saying anything works.
 - Explain the design before writing code. When I ask to write a piece myself, give me the interface and the tests, not the implementation.
 - Flag errors in my reasoning or my thesis plainly. When there's a choice, give a recommendation.
