@@ -41,7 +41,7 @@ src/orbitect/
   orbits/      catalog, correct, continuation, manifolds, poincare
   optimize/    problem, transcriptions, nlp, global, learn
   verify/      propagation, feasibility, pontryagin, benchmarks
-  apps/        trade, two_mode, disposal, coverage, discover; apps/web is the front end track's
+  apps/        trade, two_mode, disposal, coverage, discover; apps/web, documents and missions are the front end track's
 tests/  docs/  examples/  benchmarks/
 ```
 
@@ -277,9 +277,11 @@ Make it usable by people who will never read the code.
 ## Front end track
 
 The viewer is built in its own sessions, in parallel with the engine phases. It
-owns `src/orbitect/apps/web`, the JSON documents in `src/orbitect/apps/documents.py`
-and the browser tests. Engine sessions do not edit those. The split works because
-the engine keeps a contract.
+owns `src/orbitect/apps/web`, the JSON documents in `src/orbitect/apps/documents.py`,
+the browser tests and `src/orbitect/apps/missions.py`, the adapter that turns a
+person's choices into engine calls. Engine sessions do not edit those. The
+mission design apps of Phase 6 are the engine's. The split works because the
+engine keeps a contract.
 
 **What the engine provides, in every phase:**
 
@@ -309,6 +311,7 @@ phase's objects exist.
 | F8 | Phase 10 | A hosted solver, so the public viewer runs live solves with any settings instead of showing precomputed answers; the polished web app for v1.0 |
 
 - [x] F1: the reference escape solved and checked in the browser
+- [ ] F2: the escape from the reference halo as one chart of delta-v and propellant against flight time, with the direct, instant-burn and low-energy answers side by side, each with and without the keepout sphere and each with a pass or fail
 - [ ] F3: slide along the halo family into the NRHOs and see the butterfly branch leave it
 - [ ] F6: a mission typed into the viewer returns ranked, verified candidates
 
