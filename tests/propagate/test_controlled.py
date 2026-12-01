@@ -1,12 +1,19 @@
 import math
+from typing import Any
 
 import numpy as np
 import pytest
 
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
-from orbitect.models.thrust import AccelerationControl
-from orbitect.propagate import propagate, propagate_control
+from orbitect.models.thrust import AccelerationControl, ImpulsiveControl, ThrustWithMass
+from orbitect.propagate import (
+    PropagationError,
+    propagate,
+    propagate_control,
+    propagate_held,
+    propagate_pieces,
+)
 
 from toy_models import DoubleIntegrator
 
@@ -69,3 +76,67 @@ def test_inputs_are_validated() -> None:
     assert math.isfinite(
         propagate_control(model, [0.0, 0.0], [0.0, 1.0], np.ones((2, 1)))[1][-1, 0]
     )
+
+
+# --- A held control with its sensitivities ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    "vehicle",
+    ["acceleration", "mass", "instant burns"],
+)
+def test_held_control_sensitivities_match_finite_differences(vehicle: str) -> None:
+    # The state transition matrix and the sensitivity to the control come from
+    # the model's own Jacobians. Check both against central differences over
+    # most of a revolution of a halo, under a thrust of about 50 micro-g.
+    model: Any
+    x0 = HALO
+    if vehicle == "acceleration":
+        model = AccelerationControl(CR)
+    elif vehicle == "mass":
+        model, x0 = ThrustWithMass(CR, 3.0), np.append(HALO, 1.0)
+    else:
+        model = ImpulsiveControl(CR)
+    u = np.array([2e-2, -1e-2, 1.5e-2])
+    span = (0.3, 2.3)
+    times, states, stm, control_stm = propagate_held(model, x0, u, span, t_eval=[1.0, 2.3])
+    np.testing.assert_array_equal(times, [1.0, 2.3])
+    assert states.shape == (2, x0.size) and stm.shape == (2, x0.size, x0.size)
+    assert control_stm.shape == (2, x0.size, 3)
+    step = 1e-6
+
+    def end(start: np.ndarray, control: np.ndarray) -> np.ndarray:
+        return propagate_held(model, start, control, span)[1][-1]
+
+    by_state = np.column_stack(
+        [(end(x0 + d, u) - end(x0 - d, u)) / (2 * step) for d in step * np.eye(x0.size)]
+    )
+    by_control = np.column_stack(
+        [(end(x0, u + d) - end(x0, u - d)) / (2 * step) for d in step * np.eye(3)]
+    )
+    # Measured 2e-9 and 1e-8 of the largest entry.
+    np.testing.assert_allclose(stm[-1], by_state, atol=1e-7 * np.abs(by_state).max())
+    np.testing.assert_allclose(control_stm[-1], by_control, atol=1e-7 * np.abs(stm[-1]).max())
+    if vehicle == "instant burns":
+        # Between burns the control plays no part.
+        np.testing.assert_array_equal(control_stm, 0.0)
+        skipped = propagate_held(model, x0, u, span, control_sensitivity=False)
+        np.testing.assert_array_equal(skipped[3], 0.0)
+        np.testing.assert_allclose(skipped[1][-1], states[-1], atol=1e-11)
+    else:
+        assert np.abs(control_stm[-1]).max() > 0.1
+
+
+def test_held_control_matches_the_piecewise_propagator_and_validates_inputs() -> None:
+    model = AccelerationControl(CR)
+    u = np.array([1e-2, 0.0, -2e-2])
+    _, held, _, _ = propagate_held(model, HALO, u, (0.0, 1.5))
+    _, pieces = propagate_pieces(model, HALO, [0.0, 1.5], [lambda t: u])
+    np.testing.assert_allclose(held[-1], pieces[-1], atol=1e-11)
+    with pytest.raises(ValueError, match="shape"):
+        propagate_held(model, HALO[:5], u, (0.0, 1.0))
+    with pytest.raises(ValueError, match="shape"):
+        propagate_held(model, HALO, u[:2], (0.0, 1.0))
+    # A state that is not a number cannot be flown, and says so.
+    with pytest.raises(PropagationError):
+        propagate_held(model, np.full(6, np.nan), u, (0.0, 1.0))

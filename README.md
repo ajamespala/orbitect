@@ -65,6 +65,7 @@ conditions for a local optimum, with the price of every limit. Details are in
 - `orbitect.optimize.symbolic`: the same model equations as CasADi functions, so the optimizer and the propagator share one set of dynamics.
 - `orbitect.optimize.problem`: how a trajectory problem is posed: dynamics, controls bounded per axis or in magnitude, path and terminal constraints, cost, free final time and a free point of departure.
 - `orbitect.optimize.collocation`: direct collocation solved with IPOPT through CasADi, with three transcriptions: Hermite-Simpson, Radau and Birkhoff.
+- `orbitect.optimize.multishoot`: multiple shooting, for flights too sensitive for collocation: arcs flown by the propagator and made to join, nodes placed so that no arc grows a change too much, instant burns at the nodes or a thrust held over each arc, with or without the vehicle's mass.
 - `orbitect.optimize.indirect`: indirect shooting on Pontryagin's conditions, seeded by a direct solution, with smoothing and homotopy from thrust energy to the fuel cost.
 - `orbitect.optimize.refine`: mesh refinement that adds nodes until the solution matches the propagator, respects its constraints between nodes and resolves its thrust switches.
 - `orbitect.verify.feasibility`: flies a solution's control through the propagator and gives a pass or fail on every constraint and on the state error.
