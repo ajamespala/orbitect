@@ -50,9 +50,11 @@ export function decades(values) {
   const low = Math.floor(Math.log10(Math.min(...values)));
   const high = Math.ceil(Math.log10(Math.max(...values)));
   const top = high === low ? low + 1 : high;
+  // Written as text and read back, a power of ten is exact; 10 ** -4 is not quite.
+  const ten = (power) => Number(`1e${power}`);
   const ticks = [];
-  for (let power = low; power <= top; power += 1) ticks.push(10 ** power);
-  return { min: 10 ** low, max: 10 ** top, ticks };
+  for (let power = low; power <= top; power += 1) ticks.push(ten(power));
+  return { min: ten(low), max: ten(top), ticks };
 }
 
 /** A time axis from zero to past the longest flight, in steps of 10, 20 or 30 days. */
