@@ -331,6 +331,16 @@ engine keeps a contract.
 - Long computations can be time-limited and report progress.
 - Each engine phase's docs page ends with a "For the front end" section: the
   calls to make, what they return and how long they take.
+- Each call in those sections gets a row in the viewer's coverage table when it
+  is added, marked with the stage that will show it.
+
+**Everything the engine can do, the viewer can show.** The [viewer page](viewer.md)
+keeps a coverage table: one row for each call in the engine's "For the front end"
+sections, with the view that shows it, the stage that will, or the reason it
+stays out. A test compares the table with those sections and fails when a call
+has no row, so an engine feature cannot land without a place in the viewer. The
+table is the one file both tracks edit: the engine adds the row, the front end
+fills in the view.
 
 **Stages.** Each needs only the engine phase named, and can start as soon as that
 phase's objects exist.
@@ -338,10 +348,10 @@ phase's objects exist.
 | Stage | Needs | What it builds |
 | --- | --- | --- |
 | F1 (done) | Phases 2, 3 | A 3D Earth-Moon view: pick a start orbit and a destination, watch the trajectory appear, and read delta-v in m/s, propellant in kg, time in days and a pass or fail badge, with the feasibility and Pontryagin reports and the price of each limit. Live solves locally, and a static demo with precomputed answers |
-| F2 | Phases 2, 3 | The trade view: delta-v and propellant against flight time for every kind of answer (direct, instant burns, low-energy), with and without each constraint, side by side. More destinations, single-engine and mass-carrying vehicles |
-| F3 | Phase 4 | An orbit browser: every family as a ribbon of orbits to slide along, colored by stability, with the keepout sphere shown and branch points marked. Manifold tubes, Poincaré sections with their intersections, zero-velocity surfaces that open and close with the Jacobi constant |
+| F2 | Phases 2, 3 | The trade view: delta-v and propellant against flight time for every kind of answer (direct, instant burns, low-energy), with and without each constraint, side by side. More destinations, single-engine and mass-carrying vehicles, an electric engine at constant power, instant burns, and a choice of what to minimize. The burn scan and the aimed departures with their trade curves. Under advanced settings, the transcription used and an indirect cross-check |
+| F3 | Phase 4 | An orbit browser: every family as a ribbon of orbits to slide along, colored by stability, with the keepout sphere shown and branch points marked. Manifold tubes, Poincaré sections with their intersections, free transfers between orbits, zero-velocity surfaces that open and close with the Jacobi constant. For each orbit, its stability in plain words, where a push works best, and its own checks. Any family from JPL's catalog, and families computed from the model |
 | F4 | Phase 5 | A model switch (CR3BP, with the Sun, full ephemeris) and dates on the time axis |
-| F5 | Phase 6 | The mission design apps as pages: trade calculator, transfer designer, disposal planner, station-keeping budgets |
+| F5 | Phase 6 | The mission design apps as pages: trade calculator, transfer designer, disposal planner, station-keeping budgets. An Earth-centered view for low Earth and geostationary orbits, with the two-body tools the engine has had since Phase 1: orbital elements, Kepler propagation and Lambert transfers |
 | F6 | Phase 8 | Orbit discovery: describe a mission in plain words, review the spec the tool drew from it, and browse a ranked gallery of candidate orbits in the rotating and inertial frames, with every meeting marked, the whole-mission trade table and a pass or fail on each check |
 | F7 | Phase 9 | Tracking coverage and navigation uncertainty drawn on the trajectory |
 | F8 | Phase 10 | A hosted solver, so the public viewer runs live solves with any settings instead of showing precomputed answers; the polished web app for v1.0 |
@@ -349,6 +359,7 @@ phase's objects exist.
 - [x] F1: the reference escape solved and checked in the browser
 - [ ] F2: the escape from the reference halo as one chart of delta-v and propellant against flight time, with the direct, instant-burn and low-energy answers side by side, each with and without the keepout sphere and each with a pass or fail
 - [ ] F3: slide along the halo family into the NRHOs and see the butterfly branch leave it
+- [ ] Coverage: every call in the engine's "For the front end" sections has a row in the viewer's coverage table, checked by a test, and no row for a finished stage says "planned"
 - [ ] F6: a mission typed into the viewer returns ranked, verified candidates
 
 ## The low-energy thread
