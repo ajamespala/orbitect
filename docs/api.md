@@ -170,6 +170,18 @@
 .. automodule:: orbitect.orbits.manifolds
 ```
 
+## Poincaré sections
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.poincare
+```
+
+## Connections between orbits
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.connections
+```
+
 ## Departures aimed by the manifold
 
 ```{eval-rst}
