@@ -1,7 +1,7 @@
 """Stand-ins for the solver and the family browser, for testing the queue and the API."""
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from orbitect.apps.missions import (
     FamilyRibbon,
@@ -68,15 +68,20 @@ class StubBrowser:
     def __init__(self, ribbon: FamilyRibbon) -> None:
         self.ribbon = ribbon
         self.calls: list[str] = []
+        self.asked: list[dict] = []
 
     def __call__(
         self,
         family_id: str,
         *,
+        source: str = "catalog",
+        branch: Sequence[int] = (),
+        max_members: int = 60,
         progress: Callable[[Progress], None] | None = None,
         time_limit_s: float | None = None,
     ) -> FamilyRibbon:
         self.calls.append(family_id)
+        self.asked.append({"source": source, "branch": list(branch), "max_members": max_members})
         if progress is not None:
             progress(Progress("measure", "Measuring orbit 3 of 8", fraction=0.25))
         if family_id == "short-l5":

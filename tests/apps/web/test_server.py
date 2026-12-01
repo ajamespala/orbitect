@@ -210,6 +210,18 @@ def test_solve_through_the_jobs_endpoint_is_the_same_job(
     [
         ({"kind": "family", "request": {"id": "atlantis"}}, "unknown_family", "'atlantis'"),
         ({"kind": "family", "request": {"source": "guesswork"}}, "invalid_request", "source"),
+        (
+            {"kind": "family", "request": {"id": "dpo", "source": "computed"}},
+            "not_computable",
+            "from the catalog only",
+        ),
+        ({"kind": "family", "request": {"branch": [1]}}, "invalid_value", "computed from"),
+        ({"kind": "family", "request": {"branch": [-1]}}, "invalid_request", "branch"),
+        (
+            {"kind": "family", "request": {"source": "computed", "max_members": 3}},
+            "invalid_value",
+            "between 5 and 200",
+        ),
         ({"kind": "family", "request": {"start": "dro"}}, "invalid_request", "start"),
         ({"kind": "horoscope"}, "invalid_request", "kind"),
         ({"request": {"id": "dro"}}, "invalid_request", "kind"),
@@ -224,6 +236,21 @@ def test_bad_jobs_are_422_with_a_reason(
     error = response.json()["error"]
     assert error["code"] == code and words in error["message"]
     assert stub_browser.calls == []
+
+
+def test_computed_family_request_reaches_the_browser(
+    client: TestClient, stub_browser: StubBrowser
+) -> None:
+    asked = {"id": "halo-l2-s", "source": "computed", "branch": [2], "max_members": 40}
+    job = client.post("/api/jobs", json={"kind": "family", "request": asked}).json()
+    assert job["request"] == asked
+    wait_for(client, job["id"], at="jobs")
+    assert stub_browser.asked == [{"source": "computed", "branch": [2], "max_members": 40}]
+    # Left out, the number of orbits takes its default.
+    body = {"kind": "family", "request": {"id": "dro", "source": "computed"}}
+    other = client.post("/api/jobs", json=body).json()
+    assert other["request"] == {"id": "dro", "source": "computed", "branch": [], "max_members": 60}
+    assert other["id"] != job["id"]
 
 
 def test_family_that_fails_carries_its_reason(client: TestClient) -> None:

@@ -82,6 +82,7 @@ from orbitect.verify.pontryagin import PontryaginReport, pontryagin_report
 
 __all__ = [
     "DEFAULT_FAMILY",
+    "DEFAULT_MEMBERS",
     "DESTINATIONS",
     "FAMILY_SOURCES",
     "MAX_DAYS_RANGE",
@@ -610,7 +611,8 @@ FAMILY_SOURCES = ("catalog", "computed")
 MAX_MEMBERS_RANGE = (5, 200)
 """Fewest and most orbits a computed family may be asked for."""
 
-_DEFAULT_MEMBERS = 60
+DEFAULT_MEMBERS = 60
+"""How many orbits a computed family has unless asked otherwise."""
 
 _POINT_PLACE = {
     1: "L1, between the Earth and the Moon",
@@ -1135,7 +1137,7 @@ def browse_family(
     *,
     source: str = "catalog",
     branch: Sequence[int] = (),
-    max_members: int = _DEFAULT_MEMBERS,
+    max_members: int = DEFAULT_MEMBERS,
     points: int = 181,
     progress: Callable[[Progress], None] | None = None,
     time_limit_s: float | None = None,

@@ -20,7 +20,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol
@@ -32,6 +32,8 @@ from orbitect.apps.documents import (
     solve_document,
 )
 from orbitect.apps.missions import (
+    DEFAULT_MEMBERS,
+    MAX_MEMBERS_RANGE,
     FamilyRibbon,
     Mission,
     MissionError,
@@ -79,6 +81,9 @@ class Browser(Protocol):
         self,
         family_id: str,
         *,
+        source: str = ...,
+        branch: Sequence[int] = ...,
+        max_members: int = ...,
         progress: Callable[[Progress], None] | None = ...,
         time_limit_s: float | None = ...,
     ) -> FamilyRibbon:
@@ -122,21 +127,59 @@ def solve_task(mission: Mission, solver: Solver = fly) -> Task:
     return Task("solve", mission_document(mission), run)
 
 
-def family_task(family_id: str, browser: Browser = browse_family) -> Task:
+def family_task(
+    family_id: str,
+    browser: Browser = browse_family,
+    *,
+    source: str = "catalog",
+    branch: Sequence[int] = (),
+    max_members: int = DEFAULT_MEMBERS,
+) -> Task:
     """Return the task that measures a family to an ``orbitect.family/1`` document.
+
+    Parameters
+    ----------
+    family_id : str
+        A family's id.
+    browser : Browser
+        What measures the family.
+    source, branch, max_members
+        As for :func:`orbitect.apps.missions.browse_family`.
 
     Raises
     ------
     MissionError
-        If there is no family with that id.
+        If there is no family with that id, or it cannot be had from that source.
     """
-    if family_id not in family_infos():
+    infos = family_infos()
+    if family_id not in infos:
         raise MissionError("unknown_family", f"There is no orbit family named {family_id!r}.")
+    if source == "computed" and not infos[family_id].computable:
+        raise MissionError(
+            "not_computable",
+            f"The {infos[family_id].label} can be shown from the catalog only: the engine "
+            "does not yet build this family from the model.",
+        )
+    if source == "catalog" and branch:
+        raise MissionError(
+            "invalid_value", "Branch points belong to a family computed from the model."
+        )
+    low, high = MAX_MEMBERS_RANGE
+    if source == "computed" and not low <= max_members <= high:
+        raise MissionError("invalid_value", f"A family can have between {low} and {high} orbits.")
 
     def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
-        return family_document(browser(family_id, progress=progress, time_limit_s=time_limit_s))
+        ribbon = browser(
+            family_id,
+            source=source,
+            branch=branch,
+            max_members=max_members,
+            progress=progress,
+            time_limit_s=time_limit_s,
+        )
+        return family_document(ribbon)
 
-    return Task("family", family_request_document(family_id), run)
+    return Task("family", family_request_document(family_id, source, branch, max_members), run)
 
 
 class QueueFullError(RuntimeError):
