@@ -164,6 +164,18 @@
 .. automodule:: orbitect.orbits.atlas
 ```
 
+## Invariant manifolds
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.manifolds
+```
+
+## Departures aimed by the manifold
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.departure
+```
+
 ## Propagation checks
 
 ```{eval-rst}

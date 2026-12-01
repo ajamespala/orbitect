@@ -435,6 +435,40 @@ and it does not check Pontryagin's conditions.
 Scans apply to any problem with a goal region: escapes, arrivals at a target zone,
 or changes of energy. They are not limited to disposal.
 
+### Aimed instead of scanned
+
+When the start is an unstable periodic orbit, the small burns worth trying can
+be computed. `map_departures` flies the orbit's unstable manifold once against
+the problem's own constraints and goal, works out which burn leads to each of
+its trajectories, and returns the smallest burn for each flight time, flown and
+checked like any scan candidate:
+
+```python
+from orbitect.optimize import map_departures
+
+departures = map_departures(open_problem.replace(tf_bounds=(day, 150 * day)), period)
+aimed = departures.trade([120 * day, 150 * day])
+for row in aimed.rows(aimed.candidates):
+    print(f"{row['delta_v_ms']:.4f} m/s, arriving on day {row['flight_days']:.0f}")
+```
+
+It finds 0.014 m/s for 120 days and 0.0007 m/s for 150, several times below
+what shrinking a scanned burn reaches, and it says where to burn and which way:
+at perilune, along or against the velocity.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `offset` | 0.01 | Largest deviation the map starts from, nondimensional. Smaller is safer and reaches only longer flights |
+| `samples` | 30 | Trajectories flown on each side of the orbit |
+| `max_coast` | the problem's longest flight | Longest unpowered flight of a mapped trajectory |
+| `settle` | 10 | How many times a burn's deviation must grow before the map is trusted with it. It sets the largest burn the theory will aim |
+| `frame_samples` | 200 | Points round the orbit at which a burn's effect is computed |
+
+The theory covers small burns and long flights only. For this halo that is
+below about 0.4 m/s and beyond about 100 days; a scan covers the rest. The
+[families page](families.md) has the theory
+and its limits.
+
 ## Checking optimality
 
 A solver stops when it can no longer improve its own discretized problem. Whether

@@ -14,6 +14,7 @@ from orbitect.optimize.collocation import (
     SolverError,
     solve_on_mesh,
 )
+from orbitect.optimize.departure import Aim, DepartureMap, map_departures
 from orbitect.optimize.guess import GuessError, burn_coast_guess, coast_guess
 from orbitect.optimize.indirect import IndirectError, solve_indirect
 from orbitect.optimize.problem import (
@@ -28,10 +29,12 @@ from orbitect.optimize.scan import BurnCandidate, BurnScan, ScanError, scan_burn
 
 __all__ = [
     "TIMED_OUT",
+    "Aim",
     "BurnCandidate",
     "BurnScan",
     "Constraint",
     "Cost",
+    "DepartureMap",
     "Duals",
     "Guess",
     "GuessError",
@@ -42,6 +45,7 @@ __all__ = [
     "SolverError",
     "burn_coast_guess",
     "coast_guess",
+    "map_departures",
     "outside_sphere",
     "scan_burns",
     "solve",

@@ -52,6 +52,8 @@ conditions for a local optimum, with the price of every limit. Details are in
 - `orbitect.orbits.jpl`: download any orbit family from JPL's catalog and pick a member by period, Jacobi constant or stability. A few members of every Earth-Moon family ship with the package and need no connection.
 - `orbitect.orbits.correct`: differential corrector that turns an approximate state into a periodic orbit.
 - `orbitect.orbits.shooting`, `orbitect.orbits.continuation` and `orbitect.orbits.family`: periodic orbits as roots of shooting equations with one or several arcs, pseudo-arclength and natural-parameter continuation, and families that can be searched by period, Jacobi constant or position and measured against a keepout radius.
+- `orbitect.orbits.manifolds`: the stable and unstable manifolds of a periodic orbit, and at every point of the orbit the direction of the small burn that grows fastest and how effective it is.
+- `orbitect.optimize.departure`: low-energy departures aimed by the unstable manifold instead of scanned: a map of where the trajectories that leave an orbit go, the smallest burn for each flight time, and each aim flown and checked.
 - `orbitect.orbits.atlas`: orbit families computed from the model alone for any three-body system: Lyapunov, halo, butterfly, distant retrograde and resonant orbits, each from a seed that simple physics supplies.
 - `orbitect.orbits.bifurcation`: where a family folds, where another family crosses it and where one of twice the period branches off, located along any family, with the new family continued from that point.
 - `orbitect.orbits.stability`: Floquet multipliers and signed stability indices of a periodic orbit, with the directions along which a small deviation grows and decays.
