@@ -9,8 +9,12 @@
   --text: #e8ebf1;
   --muted: #9aa3b2;
   --faint: #6b7483;
-  --accent: #45d0c1;
-  --accent-ink: #04211e;
+  /* What can be pressed: buttons, links, the focus ring. A color no line in the
+     scene uses, so a control is never mistaken for an orbit or a burn. */
+  --accent: #a394ff;
+  --accent-ink: #120a33;
+  /* The start orbit, in the scene and wherever the page points at it. */
+  --orbit: #45d0c1;
   --burn: #ffb347;
   --coast: #a9c9ff;
   --zone: #ff7a7a;
@@ -86,7 +90,7 @@ body {
 }
 
 .label.start {
-  color: var(--accent);
+  color: var(--orbit);
 }
 
 /* Below its dot, so it clears the label of a body the orbit hugs. */
@@ -184,8 +188,8 @@ body:not([data-mode="orbits"]) .orbits-only {
   padding: 10px 12px;
   font-size: 12.5px;
   color: var(--muted);
-  background: rgba(69, 208, 193, 0.07);
-  border: 1px solid rgba(69, 208, 193, 0.25);
+  background: rgba(163, 148, 255, 0.08);
+  border: 1px solid rgba(163, 148, 255, 0.28);
   border-radius: 9px;
 }
 
@@ -816,7 +820,7 @@ button:disabled {
 }
 
 .legend .orbit {
-  background: var(--accent);
+  background: var(--orbit);
 }
 
 .legend .stable {
