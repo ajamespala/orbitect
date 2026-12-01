@@ -19,6 +19,16 @@ const FAMILY_NOT_IN_DEMO =
   "This family is not part of the demo. Install Orbitect and run orbitect-web to see it.";
 const DEMO_BROKEN = "The demo's files could not be loaded. Try reloading the page.";
 
+/** What to ask for: a catalog family by its id, a computed one with the branches taken. */
+export function familyRequest(id, source = "catalog", branch = []) {
+  return source === "catalog" ? { id } : { id, source, branch: [...branch] };
+}
+
+/** A computed family's name in a demo: its id, then each branch point taken. */
+export function computedKey(id, branch = []) {
+  return [id, ...branch].join(".");
+}
+
 function abortError() {
   const error = new Error("The solve was set aside.");
   error.name = "AbortError";
@@ -97,8 +107,13 @@ export function createApi({
     /** Queue a solve and wait for its orbitect.solve/1 document. */
     solve: (mission, watch) => run("solves", mission, watch),
 
-    /** Queue a family of orbits and wait for its orbitect.family/1 document. */
-    family: (id, watch) => run("jobs", { kind: "family", request: { id } }, watch),
+    /**
+     * Queue a family of orbits and wait for its orbitect.family/1 document.
+     * source "computed" follows the family from the model and finds its branch
+     * points; branch then lists the branch points to leave by, in turn.
+     */
+    family: (id, { source = "catalog", branch = [], ...watch } = {}) =>
+      run("jobs", { kind: "family", request: familyRequest(id, source, branch) }, watch),
   };
 }
 
@@ -130,10 +145,13 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
     orbit: (id) => read(`orbits/${encodeURIComponent(id)}.json`),
     families: () => read("families.json"),
 
-    async family(id, { onUpdate = () => {}, signal } = {}) {
+    async family(id, { source = "catalog", branch = [], onUpdate = () => {}, signal } = {}) {
       manifest ??= await read("manifest.json");
       if (signal && signal.aborted) throw abortError();
-      const entry = (manifest.families ?? {})[id];
+      const entry =
+        source === "catalog"
+          ? (manifest.families ?? {})[id]
+          : (manifest.computed ?? {})[computedKey(id, branch)];
       if (!entry) throw new ApiError("not_in_demo", FAMILY_NOT_IN_DEMO);
       if (entry.error) throw new ApiError(entry.error.code, entry.error.message);
       const result = await read(entry.file);

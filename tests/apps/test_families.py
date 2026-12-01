@@ -188,9 +188,11 @@ def test_computed_halos_run_from_l2_to_the_lunar_surface(
     assert family.max_members == DEFAULT_MEMBERS and 40 < len(family) <= DEFAULT_MEMBERS
     periods = np.array([member.orbit.period_days for member in family.members])
     assert periods[0] == pytest.approx(15.14, abs=0.01) and np.all(np.diff(periods) < 0.0)
-    # The walk ends at the Moon's surface, so every member can be flown.
+    # The walk ends at the first member that dips below the Moon's surface, and
+    # keeps it: every member but the last can be flown.
     closest = np.array([member.moon_closest_km for member in family.members])
-    assert closest.min() == pytest.approx(1737.4, abs=60.0) and np.all(np.diff(closest) < 0.0)
+    assert np.all(np.diff(closest) < 0.0)
+    assert closest[-2] > 1737.4 > closest[-1] > 1737.4 - 60.0
     assert closest[0] == pytest.approx(51_650.0, rel=1e-3)
     lengths = np.array([member.arclength for member in family.members])
     assert lengths[0] == 0.0 and np.all(np.diff(lengths) > 0.0)

@@ -169,9 +169,29 @@ body {
   color: var(--text);
 }
 
-.tabs button[aria-selected="true"] {
+.tabs button[aria-selected="true"],
+.tabs button[aria-pressed="true"] {
   color: var(--text);
   background: rgba(255, 255, 255, 0.11);
+}
+
+.tabs.choice {
+  margin: 0;
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+body:not([data-source="computed"]) .computed-only,
+body:not([data-branched]) .branch-only {
+  display: none !important;
 }
 
 body[data-mode="orbits"] .mission-only,
@@ -602,6 +622,98 @@ button:disabled {
   border-top: 0;
 }
 
+/* A family that left another: the way back, and what this one is. */
+
+.trail {
+  margin: -2px 0 14px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.trail .link {
+  margin: 0 0 6px;
+}
+
+.trail h2 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+}
+
+.trail .hint {
+  margin-top: 4px;
+}
+
+/* On the orbit where another family leaves: say so, and offer to follow it. */
+
+.callout {
+  margin: 10px 0 4px;
+  padding: 10px 12px;
+  font-size: 13px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+}
+
+.callout p {
+  margin: 0;
+}
+
+.callout p::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 8px 1px 1px;
+  background: var(--text);
+  transform: rotate(45deg);
+}
+
+.callout p + p {
+  margin-top: 8px;
+}
+
+.callout .link {
+  margin: 4px 0 0 17px;
+}
+
+.branches {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.branches h2 {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.branches .name::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin: 0 8px 1px 1px;
+  background: var(--text);
+  transform: rotate(45deg);
+}
+
+.branches .actions {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 16px;
+}
+
+.branches .link {
+  margin-top: 4px;
+}
+
 #orbit-advanced {
   margin-top: 12px;
 }
@@ -827,6 +939,15 @@ button:disabled {
   background: linear-gradient(90deg, #f4d35e, #ff8c42, #e0489e);
 }
 
+.legend .branch {
+  background: var(--text);
+}
+
+.legend .parent {
+  background: #7d8798;
+  opacity: 0.6;
+}
+
 .legend .faded {
   background: var(--muted);
   opacity: 0.45;
@@ -984,6 +1105,36 @@ input[type="range"]::-moz-range-thumb {
 
 .strip i.inside {
   opacity: 0.4;
+}
+
+/* Branch points: diamonds on the bar, each a button that goes there. */
+
+.marks {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -3px;
+  height: 0;
+  z-index: 1;
+}
+
+.marks button {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  padding: 0;
+  margin-left: -4.5px;
+  background: var(--text);
+  border: 1.5px solid var(--bg);
+  transform: rotate(45deg);
+}
+
+.marks button.dead {
+  background: var(--faint);
+}
+
+.marks button:hover {
+  background: var(--accent);
 }
 
 .clock {
