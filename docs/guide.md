@@ -182,6 +182,8 @@ the wrong time shows up as a primer vector longer than one somewhere else.
 | `directions` | `"velocity"` | Along and against the velocity, or a list of fixed directions |
 | `max_flight_time` | the problem's limit | Longest flight to allow. Cheap trajectories are often slow |
 | `rtol`, `atol` | 1e-10, 1e-12 | Integrator tolerances for the search |
+| `max_seconds` | none | Wall-clock limit; the scan returns what it has flown, with `complete` False |
+| `progress` | none | Called with a `ProgressUpdate` after each candidate |
 
 A scan's `refine(candidate)` shrinks a burn that arrives, and `trade(flight_times)`
 does so for several limits on flight time.
@@ -463,6 +465,7 @@ at perilune, along or against the velocity.
 | `max_coast` | the problem's longest flight | Longest unpowered flight of a mapped trajectory |
 | `settle` | 10 | How many times a burn's deviation must grow before the map is trusted with it. It sets the largest burn the theory will aim |
 | `frame_samples` | 200 | Points round the orbit at which a burn's effect is computed |
+| `max_seconds`, `progress` | none | A time limit and a progress callback, as for `scan_burns` |
 
 The theory covers small burns and long flights only. For this halo that is
 below about 0.4 m/s and beyond about 100 days; a scan covers the rest. The
@@ -529,6 +532,61 @@ includes the small price on flight time (`time_tiebreak`).
   a better trajectory of a different kind.
 - **Every solve is local.** It returns the best trajectory near its starting
   point. Compare it with the scan's baseline, and try more than one start.
+
+## For the front end
+
+Everything on this page is a plain call that returns plain data. Each result
+has a `summary()` or `rows()` whose keys end in their unit and whose values go
+straight into JSON.
+
+| Call | Returns | Time |
+| --- | --- | --- |
+| `scan_burns(problem, delta_vs, waits)` | A `BurnScan`: `candidates`, `arrivals()`, `cheapest()`, `frontier()`, `rows()` and `complete` | About 0.25 s for each candidate that coasts 100 days, and a hundredth of that for one that ends at once: 32 small burns from the halo in 8 s, 9 direct ones in 0.1 s |
+| `scan.refine(candidate)` | A `BurnCandidate` with a smaller burn | About 0.4 s a trial: 5 s at 12 trials, up to 2 minutes at the default 300 |
+| `scan.trade(flight_times)` | One `BurnCandidate` per flight-time limit | One `refine` per limit: 15 s for two limits at 12 trials |
+| `scan.rows(candidates)` | One dictionary per candidate: `delta_v_ms`, `burn_start_days`, `burn_hours`, `direction`, `flight_days`, `outcome` | Instant |
+| `map_departures(problem, period)` | A `DepartureMap`: `rows()`, `aims(...)`, `trade(...)` (a `BurnScan`) and `complete` | About 10 s, then 1 s an aim |
+| `solve(problem, guess)` | A `Solution`: `summary()`, `rows()`, `measures()`, `success` | 9 s for the reference escape with Hermite-Simpson (306 nodes), 6 s with Radau; 0.3 s for the short transfer above. Single-engine and no-keepout solves can take minutes |
+| `solve_indirect(problem, seed)` | A `Solution`, with a mesh point at every switch | 10 s for the short transfer above |
+| `feasibility_report(solution)` | A `FeasibilityReport`: `passed`, `rows()`, `summary()`, and the flown `t` and `x` | 0.3 s |
+| `pontryagin_report(solution)` | A `PontryaginReport`: `passed`, `rows()`, `price_rows()`, `summary()`, and `switching` | 0.5 s |
+
+Times are for one core of a current laptop-class machine.
+
+**What the dictionaries hold.**
+
+| Call | Keys |
+| --- | --- |
+| `solution.summary()` | `converged`, `status`, `iterations`, `nodes`, `mesh_intervals`, `cost`, `minimized`, `delta_v_ms`, `per_axis_effort_ms`, `thrust_energy_m2s3`, `flight_days`, `departure_days`; with a mass `propellant_fraction`; for instant burns `burns`, each with `t_days`, `delta_v_ms` and `size_ms` |
+| `solution.rows()` | One per node: `t_days`, `state`, `control`, `acceleration_ms2`, `position_km`, `velocity_kms`; with a mass `mass_fraction`. These are the solver's nodes. Draw the flown trajectory from the feasibility report's `t` and `x` |
+| `report.rows()` | One per check: `name` (with its unit in square brackets), `desired`, `value`, `passed` |
+| `feasibility.summary()` | `passed`, `verdict`, `checks`, `average_position_error_km`, `largest_position_error_km`, `endpoint_position_error_km`, `average_velocity_error_ms`, `endpoint_velocity_error_ms` |
+| `optimality.summary()` | `passed`, `verdict`, `checks`, `prices`, `hamiltonian_expected` |
+| `optimality.price_rows()` | One per limit: `name`, `active`, `value`, `unit`. Prices come in different units, so each row names its own |
+
+`converged` says the solver finished. Whether the answer can be flown and
+whether it is a local optimum are the two reports' `passed`.
+
+**Time limits and progress.** The calls that can run long take the same two
+optional settings:
+
+| Setting | Meaning |
+| --- | --- |
+| `max_seconds` | Wall-clock limit. The work is done in units (one candidate flown, one family member found) and the clock is checked between them, so a call stops within one unit of the limit and returns what it has, with `complete` False |
+| `progress` | A callable handed a `ProgressUpdate` after each unit: `done`, `total` (None where it is not known in advance), `message`, `elapsed_s` and `fraction` |
+
+They are on `scan_burns`, `map_departures`, `continue_family`, `compute_family`
+and `manifold`. A scan cut short holds the candidates it flew; a family holds
+the members it reached, each with its stability, and gives the reason in
+`reason`; a departure map marks what it did not reach as `"not flown"`.
+`compute_family` raises `TimeLimitReachedError` only if the limit runs out while a
+parent family is still being walked, when there is nothing of the family asked
+for to return.
+
+`solve` predates this and keeps its own names: `max_seconds`, after which the
+result has `success` False and the status `Maximum_WallTime_Exceeded`, and
+`callback(solution, error)`, called after each mesh refinement. `refine` and
+`trade` are bounded by `max_trials`.
 
 ## Known limits
 

@@ -45,6 +45,7 @@ conditions for a local optimum, with the price of every limit. Details are in
 - `orbitect.core.systems`: the CR3BP mass ratio and characteristic units, with
   Earth-Moon values from JPL's Three-Body Periodic Orbits catalog.
 - `orbitect.core.units`: conversions between km, s and nondimensional units.
+- `orbitect.core.progress`: the progress report and time limit shared by every call that can run long.
 - `orbitect.core.frames`: frame-tagged states and rotating-inertial transforms.
 - `orbitect.models.cr3bp`: CR3BP equations of motion, analytic Jacobian, Jacobi constant and Lagrange points.
 - `orbitect.propagate`: propagation of any model, with the state transition matrix and events.

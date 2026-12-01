@@ -15,6 +15,7 @@ it returns all of them.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.optimize import brentq
 
 from orbitect.core import units
+from orbitect.core.progress import ProgressCallback, Watch
 from orbitect.core.systems import EARTH_MOON, System
 from orbitect.models.base import Model
 from orbitect.orbits.catalog import PeriodicOrbit
@@ -153,6 +155,11 @@ class Family:
     def reason(self) -> str:
         """Why the walk along the family ended, in plain words."""
         return self.curve.reason
+
+    @property
+    def complete(self) -> bool:
+        """False if a time limit ended the walk before the family did."""
+        return self.curve.complete
 
     def _orbit(self, x0: NDArray[np.float64], period: float, label: str) -> PeriodicOrbit:
         matrix = monodromy(self.model, x0, period)
@@ -406,7 +413,12 @@ def _reversed(curve: Curve) -> Curve:
     """Return the same curve walked the other way."""
     lengths = curve.arclength[-1] - curve.arclength[::-1]
     return Curve(
-        curve.points[::-1], -curve.tangents[::-1], lengths, curve.iterations[::-1], curve.reason
+        curve.points[::-1],
+        -curve.tangents[::-1],
+        lengths,
+        curve.iterations[::-1],
+        curve.reason,
+        complete=curve.complete,
     )
 
 
@@ -431,6 +443,8 @@ def continue_family(
     max_members: int = 500,
     max_turn_deg: float = 20.0,
     tol: float = 1e-11,
+    max_seconds: float | None = None,
+    progress: ProgressCallback | None = None,
 ) -> Family:
     """Build a family of periodic orbits by continuation from one member.
 
@@ -469,6 +483,13 @@ def continue_family(
         Passed to :func:`~orbitect.orbits.continuation.trace_curve`.
     max_members : int
         Most members to find in each direction.
+    max_seconds : float, optional
+        Wall-clock limit in seconds, for the whole call. The walk stops within
+        one member of it and the family is returned as far as it got, with
+        ``complete`` False and the reason in ``reason``.
+    progress : callable, optional
+        Called with a :class:`~orbitect.core.progress.ProgressUpdate` after each
+        member is found. The total is not known in advance.
 
     Returns
     -------
@@ -482,7 +503,35 @@ def continue_family(
         assert stop is not None
         return stop(*equations.orbit(unknowns))
 
+    watch = Watch(max_seconds, progress)
+    known: dict[bytes, NDArray[np.complex128]] = {}
+
+    def index_of(unknowns: NDArray[np.float64]) -> NDArray[np.complex128]:
+        key = unknowns.tobytes()
+        if key not in known:
+            state, time = equations.orbit(unknowns)
+            known[key] = stability_indices(monodromy(dynamics, state, time), trivial=trivial)
+        return known[key]
+
+    count = 0
+
+    def record(unknowns: NDArray[np.float64]) -> None:
+        # Stability is worked out as each member is found, so that a time limit
+        # covers it and a partial family still has it.
+        nonlocal count
+        fresh = unknowns.tobytes() not in known
+        if stability:
+            index_of(unknowns)
+        elif fresh:
+            known[unknowns.tobytes()] = np.zeros(0, dtype=np.complex128)
+        if fresh:
+            count += 1
+            _, time = equations.orbit(unknowns)
+            days = float(units.time_to_days(time, system))
+            watch.tell(count, None, f"{name} member {count}: period {days:.3f} days")
+
     options: dict[str, Any] = {
+        "on_point": record,
         "method": method,
         "parameter": parameter,
         "step": step,
@@ -494,9 +543,15 @@ def continue_family(
         "tol": tol,
     }
     start = equations.unknowns(x0, period)
-    curve = trace_curve(equations, start, toward=toward, **options)
+    curve = trace_curve(equations, start, toward=toward, max_seconds=watch.remaining, **options)
     if both_ways and not curve.closed:
-        other = trace_curve(equations, curve.points[0], toward=(toward[0], -toward[1]), **options)
+        other = trace_curve(
+            equations,
+            curve.points[0],
+            toward=(toward[0], -toward[1]),
+            max_seconds=watch.remaining,
+            **options,
+        )
         back = _reversed(other)
         curve = Curve(
             np.vstack([back.points[:-1], curve.points]),
@@ -504,20 +559,19 @@ def continue_family(
             np.concatenate([back.arclength[:-1], back.arclength[-1] + curve.arclength]),
             np.concatenate([back.iterations[:-1], curve.iterations]),
             f"{curve.reason}; the other way, {other.reason}",
+            complete=curve.complete and other.complete,
         )
 
+    if not curve.complete:
+        # Say the limit the caller set, not the share of it a walk was handed.
+        curve = dataclasses.replace(curve, reason=watch.reason)
     orbits = [equations.orbit(point) for point in curve.points]
     states = np.array([state for state, _ in orbits])
     periods = np.array([time for _, time in orbits])
     constants = np.array([_jacobi(dynamics, state) for state in states])
     indices = None
     if stability:
-        indices = np.array(
-            [
-                stability_indices(monodromy(dynamics, state, time), trivial=trivial)
-                for state, time in zip(states, periods, strict=True)
-            ]
-        )
+        indices = np.array([index_of(point) for point in curve.points])
     return Family(
         name, system, dynamics, equations, curve, states, periods, constants, indices, tol
     )

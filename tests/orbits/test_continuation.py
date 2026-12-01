@@ -1,10 +1,12 @@
 """Continuation along a curve of solutions, on curves with known shapes."""
 
 import math
+import time
 
 import numpy as np
 import pytest
 
+from orbitect.core.progress import ProgressUpdate
 from orbitect.orbits.continuation import ContinuationError, Curve, tangent, trace_curve
 
 
@@ -180,3 +182,47 @@ def test_bad_requests_are_refused() -> None:
     # From the center of the circle the linearized equation has no solution.
     with pytest.raises(ContinuationError, match="could not be corrected"):
         trace_curve(Circle(), [0.0, 0.0], toward=("x", 1))
+
+
+# --- Progress and time limits ------------------------------------------------------
+
+
+def test_walk_reports_each_solution_and_hands_it_over() -> None:
+    seen: list[ProgressUpdate] = []
+    handed: list[np.ndarray] = []
+    curve = trace_curve(
+        Circle(),
+        [0.0, 1.0],
+        toward=("x", 1),
+        step=0.05,
+        max_step=0.05,
+        max_points=6,
+        progress=seen.append,
+        on_point=handed.append,
+    )
+    assert curve.complete
+    assert [update.done for update in seen] == [1, 2, 3, 4, 5, 6]
+    # A walk has no total: it ends when the curve does.
+    assert all(update.total is None and update.fraction is None for update in seen)
+    np.testing.assert_array_equal(np.array(handed), curve.points)
+
+
+def test_walk_stops_at_its_time_limit_and_says_so() -> None:
+    def slow(update: ProgressUpdate) -> None:
+        time.sleep(0.02)
+
+    curve = trace_curve(
+        Circle(),
+        [0.0, 1.0],
+        toward=("x", 1),
+        step=0.05,
+        max_step=0.05,
+        max_seconds=0.07,
+        progress=slow,
+    )
+    assert not curve.complete
+    assert not curve.closed
+    assert curve.reason == "the time limit of 0.07 s was reached"
+    # The corrected start is always there, and what was reached is on the curve.
+    assert 1 <= len(curve) < 20
+    np.testing.assert_allclose(np.hypot(curve.points[:, 0], curve.points[:, 1]), 1.0, atol=1e-11)

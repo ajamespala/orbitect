@@ -27,7 +27,9 @@ solver also commands the thrust the vehicle pays for, which is flown with it; se
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -71,6 +73,16 @@ class Check:
     value: float
     passed: bool
 
+    def row(self) -> dict[str, Any]:
+        """Return the check as a plain dictionary; a value that is not finite becomes None."""
+        value = float(self.value)
+        return {
+            "name": self.name,
+            "desired": self.desired,
+            "value": value if math.isfinite(value) else None,
+            "passed": bool(self.passed),
+        }
+
 
 @dataclass(frozen=True)
 class FeasibilityReport:
@@ -109,6 +121,38 @@ class FeasibilityReport:
             if check.name.startswith(name):
                 return check
         raise KeyError(name)
+
+    def rows(self) -> list[dict[str, Any]]:
+        """One plain dictionary per check: ``name``, ``desired``, ``value`` and ``passed``.
+
+        A check's name carries its unit in square brackets.
+        """
+        return [check.row() for check in self.checks]
+
+    def summary(self) -> dict[str, Any]:
+        """Return the report as plain data, for a table or a front end.
+
+        Returns
+        -------
+        dict
+            ``passed`` and ``verdict`` (the answer to "can it be flown?" in a
+            sentence); ``checks``, the rows; and the gap between the solver's
+            trajectory and the flown one: ``average_position_error_km``,
+            ``largest_position_error_km``, ``endpoint_position_error_km``,
+            ``average_velocity_error_ms`` and ``endpoint_velocity_error_ms``.
+        """
+        return {
+            "passed": self.passed,
+            "verdict": (
+                "The trajectory can be flown" if self.passed else "One or more checks failed"
+            ),
+            "checks": self.rows(),
+            "average_position_error_km": float(self.position_error_km.mean()),
+            "largest_position_error_km": float(self.position_error_km.max()),
+            "endpoint_position_error_km": float(self.position_error_km[-1]),
+            "average_velocity_error_ms": float(self.velocity_error_ms.mean()),
+            "endpoint_velocity_error_ms": float(self.velocity_error_ms[-1]),
+        }
 
     def __str__(self) -> str:
         rows = [("Test", "Desired", "Value", "Status")]

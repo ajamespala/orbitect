@@ -69,6 +69,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orbitect.core import units
+from orbitect.core.progress import ProgressCallback, Watch
 from orbitect.optimize.problem import Constraint, Problem
 from orbitect.optimize.scan import (
     _RAMP,
@@ -167,6 +168,10 @@ class DepartureMap:
     noise : float
         Amplitude of the growing mode that the stored orbit's own failure to
         close exactly amounts to at ``x0``.
+    complete : bool
+        False if a time limit ended the mapping before every amplitude was
+        flown. Those not reached have the outcome ``"not flown"``, and aims are
+        drawn only from the ones that were.
     """
 
     problem: Problem
@@ -179,6 +184,7 @@ class DepartureMap:
     growth_slope: float = 0.0
     period_slope: float = 0.0
     noise: float = 0.0
+    complete: bool = True
 
     @property
     def reached(self) -> NDArray[np.bool_]:
@@ -496,6 +502,8 @@ def map_departures(
     settle: float = 10.0,
     rtol: float = 1e-10,
     atol: float = 1e-12,
+    max_seconds: float | None = None,
+    progress: ProgressCallback | None = None,
 ) -> DepartureMap:
     """Map where the trajectories that leave a periodic orbit go.
 
@@ -530,6 +538,12 @@ def map_departures(
         the mapped one. Burns too large to leave that room are not aimed.
     rtol, atol : float
         Integrator tolerances for the mapped flights.
+    max_seconds : float, optional
+        Wall-clock limit in seconds. Mapping stops within one flight of it and
+        the map is returned with ``complete`` False.
+    progress : callable, optional
+        Called with a :class:`~orbitect.core.progress.ProgressUpdate` after each
+        mapped trajectory is flown.
 
     Returns
     -------
@@ -571,9 +585,16 @@ def map_departures(
 
     steps = offset / frame.growth ** ((np.arange(samples) + 0.5) / samples)
     amplitudes = np.concatenate([steps, -steps])
+    watch = Watch(max_seconds, progress)
+    complete = True
     outcomes = []
     coasts = []
     for amplitude in amplitudes:
+        if watch.expired:
+            complete = False
+            outcomes.append("not flown")
+            coasts.append(0.0)
+            continue
         outcome, flown = fly_to_regions(
             ballistic,
             start + amplitude * frame.growing[0],
@@ -585,6 +606,7 @@ def map_departures(
         )
         outcomes.append(outcome)
         coasts.append(float(flown.t[-1] - flown.t[0]))
+        watch.tell(len(outcomes), amplitudes.size, f"departure {len(outcomes)}: {outcome}")
     growth_slope, period_slope = _family_slopes(ballistic, start, period, frame)
     return DepartureMap(
         problem,
@@ -597,6 +619,7 @@ def map_departures(
         growth_slope,
         period_slope,
         noise,
+        complete,
     )
 
 

@@ -12,6 +12,12 @@
 .. automodule:: orbitect.core.units
 ```
 
+## Progress and time limits
+
+```{eval-rst}
+.. automodule:: orbitect.core.progress
+```
+
 ## Frames
 
 ```{eval-rst}

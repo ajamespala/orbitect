@@ -46,6 +46,7 @@ from typing import Literal
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from orbitect.core.progress import ProgressCallback, Watch
 from orbitect.orbits.shooting import ShootingEquations, ShootingError, correct
 
 __all__ = ["ContinuationError", "Curve", "tangent", "trace_curve"]
@@ -77,6 +78,9 @@ class Curve:
         Why the walk ended, in plain words.
     closed : bool
         True if the curve returned to its start: the family is a closed loop.
+    complete : bool
+        False if a time limit ended the walk. The solutions it holds are then
+        the ones it reached.
     """
 
     points: NDArray[np.float64]
@@ -85,6 +89,7 @@ class Curve:
     iterations: NDArray[np.int64]
     reason: str
     closed: bool = False
+    complete: bool = True
 
     def __len__(self) -> int:
         return int(self.arclength.size)
@@ -118,6 +123,9 @@ def trace_curve(
     max_turn_deg: float = 20.0,
     tol: float = 1e-11,
     max_iterations: int = 8,
+    max_seconds: float | None = None,
+    progress: ProgressCallback | None = None,
+    on_point: Callable[[NDArray[np.float64]], None] | None = None,
 ) -> Curve:
     """Follow a curve of solutions from a starting point.
 
@@ -155,6 +163,15 @@ def trace_curve(
         Tolerance on the equations at each solution.
     max_iterations : int
         Newton updates allowed per solution before the step is halved.
+    max_seconds : float, optional
+        Wall-clock limit in seconds. The walk stops within one solution of it
+        and returns what it has, with ``complete`` False.
+    progress : callable, optional
+        Called with a :class:`~orbitect.core.progress.ProgressUpdate` after each
+        solution is found.
+    on_point : callable, optional
+        ``on_point(unknowns)`` is called once with each solution as it is found,
+        the corrected start included.
 
     Returns
     -------
@@ -202,11 +219,22 @@ def trace_curve(
     counts = [first.iterations]
     reason = f"reached the limit of {max_points} solutions"
     closed = False
+    complete = True
     size = float(step)
+    watch = Watch(max_seconds, progress)
 
+    def found(unknowns: NDArray[np.float64]) -> None:
+        if on_point is not None:
+            on_point(unknowns)
+        watch.tell(len(points), None, f"solution {len(points)}")
+
+    found(first.unknowns)
     while len(points) < max_points:
         if stop is not None and stop(points[-1]):
             reason = "the stopping condition was met"
+            break
+        if watch.expired:
+            reason, complete = watch.reason, False
             break
         here, along = points[-1], tangents[-1]
         accepted = None
@@ -261,6 +289,7 @@ def trace_curve(
         tangents.append(new_tangent)
         lengths.append(lengths[-1] + moved)
         counts.append(trial.iterations)
+        found(trial.unknowns)
         # Back at the start, heading the same way: the curve is a closed loop.
         back = float(np.linalg.norm(trial.unknowns - points[0]))
         if len(points) > 3 and back < moved and new_tangent @ tangents[0] > min_cos:
@@ -276,4 +305,5 @@ def trace_curve(
         np.array(counts, dtype=np.int64),
         reason,
         closed,
+        complete,
     )
