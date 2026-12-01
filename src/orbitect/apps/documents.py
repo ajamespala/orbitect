@@ -50,6 +50,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 from scipy.interpolate import BPoly
+from scipy.spatial import cKDTree
 
 from orbitect import __version__
 from orbitect.apps.missions import (
@@ -581,7 +582,7 @@ def _drawn(
     model: CR3BP,
     t: NDArray[np.float64],
     x: NDArray[np.float64],
-    orbit: NDArray[np.float64],
+    orbit: cKDTree,
     center: NDArray[np.float64],
     points: int,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
@@ -606,8 +607,9 @@ def _drawn(
     t, x : numpy.ndarray
         The trajectory's times, shape (n,), and states, shape (n, 6), in the
         order flown.
-    orbit : numpy.ndarray
-        Positions along the orbit it leaves or arrives at, shape (m, 3).
+    orbit : scipy.spatial.cKDTree
+        Positions along the orbit it leaves or arrives at, ready for looking up
+        the nearest.
     center : numpy.ndarray
         The Moon's position, shape (3,).
     points : int
@@ -622,7 +624,7 @@ def _drawn(
         [np.linspace(a, b, 8, endpoint=False) for a, b in pairwise(t)] + [t[-1:]]
     )
     path = curve(fine)
-    gaps = np.linalg.norm(path[:, None, :] - orbit[None, :, :], axis=2).min(axis=1)
+    gaps, _ = orbit.query(path)
     off = np.flatnonzero(gaps > float(units.length_to_nd(_OFF_ORBIT_KM, EARTH_MOON)))
     first = max(0, int(off[0]) - 1) if off.size else len(fine) - 2
     fine, path = fine[first:], path[first:]
@@ -677,7 +679,7 @@ def manifold_document(tubes: Tubes, *, points: int = 200) -> dict[str, Any]:
     # trajectory has moved off it.
     along = np.arange(len(tubes.x))
     finer = np.linspace(0.0, along[-1], 12 * len(along))
-    beside = np.column_stack([np.interp(finer, along, tubes.x[:, k]) for k in range(3)])
+    beside = cKDTree(np.column_stack([np.interp(finer, along, tubes.x[:, k]) for k in range(3)]))
     trajectories = []
     for row, path, closest in zip(rows, flown.trajectories, tubes.moon_closest_km, strict=True):
         drawn_t, drawn_x = _drawn(model, path.t, path.x, beside, moon, points)
