@@ -463,6 +463,55 @@ a half. `--computed KEY` chooses others, where a key is a family id followed by
 the branch points taken, such as `halo-l2-s.2`; `--computed none` leaves them
 out. A family or branch that is not in the demo says so.
 
+## What the viewer covers
+
+Everything the engine can do, the viewer should be able to show. This table has
+one row for each call in the engine's "For the front end" sections
+([families](families.md), [guide](guide.md)). A row says where the viewer shows
+the call, which stage will, or why it stays out. A test fails when a call has no
+row. Engine sessions add a row with the stage; the front end fills in the view.
+
+| Engine call | In the viewer |
+| --- | --- |
+| `list_families` | Shown. Browse orbits: the family menu |
+| `sample_family` | Shown. Browse orbits: a family from JPL's catalog, in order along the family |
+| `floquet` | Shown. Browse orbits: each orbit's color, and its stability in plain words |
+| `compute_family` | Shown. Browse orbits: *The model*, for the 23 families the atlas builds |
+| `continue_family` | Shown. Browse orbits: it is what follows a computed family and each family that branches off |
+| `family.closest_approach_km` | Shown. Browse orbits: closest pass of the Moon, measured orbit by orbit with the same call the family uses |
+| `family.outside` | Shown. Browse orbits: the keep-out check on every orbit, and the count for the family |
+| `find_bifurcations` | Shown. Browse orbits: branch points on the bar and in the panel |
+| `branch_family` | Shown. Browse orbits: *Show this family* |
+| `family.member` | Planned, F3. Any point of the slider, not only the orbits found by the walk |
+| `family.at` | Planned, F3. Jump to the orbit with a given period |
+| `floquet_frame` | Planned, F3. Where on an orbit a small burn does most, as arrows |
+| `manifold` | Planned, F3. The trajectories that leave an orbit or arrive at it, colored by how they end |
+| `crossings` | Planned, F3. Poincaré sections |
+| `cut_manifold` | Planned, F3. Poincaré sections of a tube |
+| `find_connections` | Planned, F3. Free transfers between two orbits |
+| `gateways` | Planned, F3. Which gateways are open at an orbit's energy |
+| `open_gateways` | Planned, F3. The same, in plain words |
+| `speed` | Planned, F3. With the zero-velocity surfaces |
+| `zero_velocity_curve` | Planned, F3. The forbidden region in the plane of the Moon's orbit |
+| `zero_velocity_surface` | Planned, F3. The forbidden region in 3D, opening and closing with the Jacobi constant |
+| `solve` | Shown. Plan a flight: *Find trajectory* |
+| `feasibility_report` | Shown. Plan a flight: *Can it be flown?* |
+| `pontryagin_report` | Shown. Plan a flight: *Is it a local optimum?* and what each limit costs |
+| `solution.summary` | Shown. Plan a flight: the headline numbers and every measure of the flight |
+| `solution.rows` | Shown. Plan a flight: the thrust history on the timeline; the path drawn is the flown one |
+| `report.rows` | Shown. Plan a flight: the checks behind each report |
+| `feasibility.summary` | Shown. Plan a flight: the pass or fail badge |
+| `optimality.summary` | Shown. Plan a flight: the pass or fail badge |
+| `optimality.price_rows` | Shown. Plan a flight: *What each limit costs* |
+| `max_seconds` | Shown. Every job has a time limit, and it reaches into the engine's own |
+| `progress` | Shown. The progress line and bar under a running job |
+| `scan_burns` | Planned, F2. The low-energy answers on the trade chart |
+| `scan.refine` | Planned, F2. Shrinking a scanned burn |
+| `scan.trade` | Planned, F2. The curve of delta-v against flight time |
+| `scan.rows` | Planned, F2. The points of that curve |
+| `map_departures` | Planned, F2. Aimed departures and their trade curve |
+| `solve_indirect` | Planned, F2. An indirect cross-check under advanced settings |
+
 ## How it is built
 
 - `orbitect.apps.missions` is the adapter between a person's choices and the
