@@ -529,8 +529,30 @@ measure or deliver. Left entirely alone, the catalog orbit drifts off on its
 own rounding error in about 270 days. What the bottom of the table says is that
 on this route the price of leaving is time and navigation, not propellant.
 
-Three cautions. These burns are searched one at a time, not optimized, and the
-optimizer does not yet converge when started from them (an [open problem](https://github.com/ajamespala/orbitect/blob/main/docs/roadmap.md#open-problems)
+### Aimed by the manifold
+
+The search above knows nothing about why the burns work. The halo's unstable
+manifold does: a small burn starts a deviation along the orbit's growing
+direction, and once that deviation is large enough the spacecraft follows one of
+the manifold's trajectories. `map_departures` flies those trajectories once,
+works out the burn that leads to each, and flies the result
+(see [orbit families and stability](families.md), under leaving an orbit).
+
+| Flight allowed | Scanned and shrunk, above | Aimed by the manifold | Propellant, 1,000 kg at 3,000 m/s |
+| --- | --- | --- | --- |
+| 100 days | 0.39 m/s | 0.095 m/s | 32 g |
+| 120 days | 0.10 m/s | 0.014 m/s | 4.5 g |
+| 150 days | 0.003 m/s | 0.0007 m/s | 0.2 g |
+
+Each aimed burn is made at perilune, along or against the velocity. That is
+where a burn starts the most growth: 2.86 times what the best burn at apolune
+does, and at apolune the best direction is mostly along $x$, so a burn along the
+velocity there gets a third of what is on offer. Theory and flight agree on the
+day of arrival to within a day and a half. Below 100 days the burns are too
+large for this theory, and the scan's 4.1 m/s for 60 days stands.
+
+Three cautions. These burns are searched or aimed one at a time, not optimized,
+and the optimizer does not yet converge when started from them (an [open problem](https://github.com/ajamespala/orbitect/blob/main/docs/roadmap.md#open-problems)
 left for later phases). They rely on weeks of instability, so they
 need navigation to match: at each burn size only about a quarter of the points
 tried escape outward. And they reach 1.5 million km once; whether they stay away
@@ -544,6 +566,7 @@ shown both ways. All start at apolune.
 | Kind of answer | With the sphere | Without it |
 | --- | --- | --- |
 | A small burn, then months of coasting (scan, up to 150 days) | none of 224 candidates arrives | 0.5 m/s on day 94 from the scan's grid; shrunk, 0.39 m/s within 100 days and 0.003 m/s within 150 |
+| The same, aimed by the halo's unstable manifold | every trajectory that leaves the halo enters the sphere within a day and a half | 0.095 m/s within 100 days, 0.0007 m/s within 150 |
 | Direct exit, 1 N on each axis, optimized | 264.6 m/s in 42.5 days | 227.8 m/s in 57.6 days |
 | Direct exit, instant burn, one engine, optimized | 163.6 m/s in 37.4 days | 149.2 m/s in 49.0 days |
 
@@ -560,6 +583,14 @@ Pontryagin reports. The no-sphere direct exits are the least steady solves on
 this page: close to the Moon the dynamics are stiff, and the same solve that
 converges on one machine has run out of iterations on another. With the
 vehicle's mass in the model they have not converged yet.
+
+The sphere shuts the cheap road from this halo, not from everywhere. A small
+Lyapunov orbit around L2, reaching less than 3,010 km beyond the point, stays
+outside the sphere, and half of its unstable manifold leaves the Earth-Moon
+system without ever entering it. From one of those a burn of 1.4 mm/s is away
+within 60 days, with the sphere in force and flown to confirm it. Whether that
+helps a spacecraft on the halo depends on what the move from the halo to that
+orbit costs, which is not yet worked out.
 
 In propellant, for 1,000 kg at 3,000 m/s: the low-energy route is 0.17 kg at
 the scan's 0.5 m/s (one engine, flown with the mass in the model, arriving on

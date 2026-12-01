@@ -433,6 +433,203 @@ leave within days for almost nothing. Whether the path away from one stays
 outside the sphere, and what it costs to reach one from a halo, are questions
 for the invariant manifolds of the next section.
 
+## Leaving an orbit: invariant manifolds
+
+### Tubes of free trajectories
+
+An unstable periodic orbit has trajectories that leave it and trajectories that
+arrive at it, each without thrust. Those that leave form its *unstable
+manifold*: followed backward in time they approach the orbit. Those that arrive
+form its *stable manifold*. For an orbit with one growing mode each is a
+two-dimensional surface, a tube or band of trajectories, and each is a road that
+costs nothing to travel.
+
+To compute one, carry the growing direction $v_u$ around the orbit with the
+state transition matrix and take the growth out,
+
+$$
+e(t) = \frac{\Phi(t, 0)\, v_u}{|\lambda|^{t/T}},
+$$
+
+then step a small distance off the orbit along $e$ at points around it and fly
+each start forward. For the stable manifold, use the decaying direction and fly
+backward. `manifold` does this, and ends each flight when it reaches a region
+you name or leaves one it must stay in.
+
+### What a deviation's size means
+
+A deviation $\delta x = a\, e(t)$ along that direction has an *amplitude* $a$,
+and the amplitude does one thing: it grows by $|\lambda|$ per revolution,
+$a(t) = a_0\, |\lambda|^{(t - t_0)/T}$.
+
+A real deviation is never purely along $e$. The amplitude is read off by the
+*adjoint* direction $w(t)$, the left eigenvector of the monodromy matrix carried
+round the orbit and scaled so that $w \cdot e = 1$:
+
+$$
+a = w(t) \cdot \delta x .
+$$
+
+It is blind to everything that does not grow. That matters more than it sounds.
+A kicked spacecraft runs slightly ahead of or behind the orbit, and near a close
+pass of the Moon that harmless timing shift is thousands of times larger than
+the deviation that counts. Measured as a plain distance between two states, a
+1 mm/s kick at perilune appears to grow 38,000 times in four revolutions.
+Measured through the adjoint it grows 11.3 times, which is $1.834^4$.
+
+### The best push
+
+A burn changes velocity, so a small burn $\Delta v$ at phase $t$ starts an
+amplitude
+
+$$
+a_0 = w_v(t) \cdot \Delta v ,
+$$
+
+with $w_v$ the velocity half of $w$. So the best direction to burn is along
+$w_v(t)$, the amplitude gained per unit of delta-v is $|w_v(t)|$, and the best
+place to burn is where that is largest. `floquet_frame` computes all three
+round the orbit.
+
+```python
+from orbitect.orbits.manifolds import floquet_frame
+
+frame = floquet_frame(model, halo.x0, halo.period)
+best = int(np.argmax(frame.gain))
+print(frame.rows()[best]["phase_days"], frame.best_push[best])
+print(frame.gain[best] / frame.gain[0])
+```
+
+On the reference halo, flown and confirmed at every phase to better than a part
+in a thousand:
+
+| Where on the orbit | Best direction to burn | Amplitude started per unit of delta-v |
+| --- | --- | --- |
+| Perilune, day 3.22 | Along or against the velocity | 2.86 times apolune's best |
+| Apolune, day 0 | Mostly along $x$: (0.94, 0.33, -0.06) | A burn along the velocity gets a third of it |
+
+The peak at perilune is sharp. Six hours either side, the gain is back near its
+apolune value.
+
+### From a burn to an arrival
+
+Once a deviation is large enough to matter, the spacecraft is on the unstable
+manifold, and its future depends on one number: the amplitude $A$ when it next
+passes the orbit's starting point. Amplitudes that differ by a factor of the
+multiplier are the same trajectory a revolution apart. So one sweep of
+amplitudes across a single factor of $|\lambda|$, on each side of the orbit,
+covers every trajectory that leaves. `map_departures` flies each once, without
+thrust, against the problem's own constraints and goal. That is the departure
+map.
+
+A burn starts amplitude $a_0$, which reaches the map after $n$ passes as
+$A = a_0\, |\lambda|^{(nT - t)/T}\, \mathrm{sign}(\lambda)^n$. Turned round, the
+smallest burn that arrives within a flight time $t_{\max}$, for a mapped
+amplitude that arrives a time $\tau$ after its pass, is
+
+$$
+\Delta v = \frac{|A|}{|w_v(t)|\; |\lambda|^{(nT - t)/T}},
+\qquad n = \left\lfloor \frac{t_{\max} - \tau}{T} \right\rfloor .
+$$
+
+Every revolution of patience divides the burn by $|\lambda|$. The cost of
+leaving is a straight line on a logarithmic scale: the multiplier sets its
+slope, and the map and the best push set its height.
+
+```python
+from orbitect.optimize.departure import map_departures
+from orbitect.verify.benchmarks import escape_problem
+
+day = 86400.0 / EARTH_MOON.TU_s
+free = escape_problem(keepout_km=None, max_days=150)  # the halo, with no keepout sphere
+departures = map_departures(free, halo.period)
+print(departures)
+
+aimed = departures.trade([120 * day, 150 * day])  # each aim is flown before it is kept
+for row in aimed.rows(aimed.candidates):
+    print(f"{row['delta_v_ms']:.4f} m/s, arriving on day {row['flight_days']:.0f}")
+```
+
+Every aim is flown through the propagator with the problem's own vehicle, mass
+included, and returned as an ordinary burn scan. For the halo with no keepout
+sphere, leaving the Earth-Moon system:
+
+| Flight allowed | One burn found by scanning and shrinking | Aimed by the manifold | Propellant, 1,000 kg at 3,000 m/s | Arrival: predicted, flown |
+| --- | --- | --- | --- | --- |
+| 100 days | 0.39 m/s | 0.095 m/s | 32 g | day 98.2, day 99.5 |
+| 120 days | 0.10 m/s | 0.014 m/s | 4.5 g | day 118.2, day 117.7 |
+| 150 days | 0.003 m/s | 0.0007 m/s | 0.2 g | day 149.8, day 149.8 |
+
+The aimed burns are four to seven times smaller, each made at perilune along or
+against the velocity. A quarter of the manifold escapes outward, 15 of the 60
+mapped trajectories, which is why about a quarter of a scan's burns do.
+
+### With a keepout sphere
+
+With the 62,112 km sphere the map of the halo is empty in a particular way:
+every trajectory that leaves ends inside the sphere within a day and a half,
+because the halo itself goes there. No burn of this kind can work, and `trade`
+says so.
+
+The [atlas](#which-orbits-stay-clear-of-a-keepout-sphere) pointed at the
+smallest L2 Lyapunov orbits as the ones that stay outside the sphere and are
+unstable enough to leave. Their map settles it. For the orbit reaching 2,773 km
+beyond L2:
+
+| | With the sphere | Without it |
+| --- | --- | --- |
+| Trajectories leaving on the far side from the Moon | All 12 escape, never entering the sphere | All 12 escape, by the same paths |
+| Trajectories leaving on the Moon's side | All 12 enter the sphere | None arrives within 120 days |
+| Burn to be away within 56 days | 4.6 mm/s | 4.6 mm/s |
+| Within 60 days | 1.4 mm/s | 1.4 mm/s |
+| Within 70 days | 0.003 mm/s | 0.003 mm/s |
+
+Predicted and flown arrivals agree to a tenth of a day. On this orbit the
+sphere costs nothing: the road out lies on the side away from the Moon. The
+orbit grows a deviation tenfold every 4.7 days, so the burn stops mattering
+almost at once, and what sets the 55 days is the coast out to 1.5 million km.
+
+So a low-energy way out exists with the keepout sphere in force. It starts from
+a small L2 Lyapunov orbit, not from the halo. What it costs to move from the
+halo to that orbit is a transfer problem for the sections and phases ahead, and
+it is the number that decides whether the route is worth taking.
+
+### Where the theory stops
+
+- **A burn also moves the spacecraft beside a neighboring orbit.** It changes
+  the Jacobi constant by $\delta C = -2\, v \cdot \Delta v$, and the neighbor in
+  the family with that Jacobi constant has a slightly different growth and
+  period. The effect is of second order but compounds every revolution: for a
+  14 mm/s burn at perilune the amplitude is 0.7 percent below the plain law
+  after five passes. `map_departures` takes the family's slopes
+  $d\ln|\lambda|/dC$ and $dT/dC$ from two neighbors found by continuation and
+  uses them; that removes about half of the mismatch.
+- **What a burn starts besides the growing mode.** A burn also excites motion
+  that does not grow. The trajectory is the mapped one only once the growing
+  part has outgrown the rest, so a burn is aimed only if its deviation grows by
+  `settle` (10 by default) before the map takes over. On the halo that puts the
+  limit near 0.4 m/s and 100 days. Larger burns and shorter flights belong to
+  the burn scan and the optimizer; a direct exit is hundreds of m/s and has
+  nothing to do with the manifold.
+- **Timing near the edges.** Theory and flight agree on the arrival to within
+  about a day on the halo, so the very smallest aim for a limit sometimes
+  arrives just late. `trade` flies aims from the smallest up and keeps the first
+  that arrives in time.
+- **A floor.** A stored orbit does not close exactly, and its own miss grows
+  like any other deviation. Burns below a hundred times that miss are not aimed.
+  On a real spacecraft the floor is navigation: these burns are smaller than
+  most thrusters can deliver or orbit determination can see.
+- **Offsets.** A manifold start is good to the square of its step. `offset` is
+  the largest amplitude of the map, and 0.01 (about 3,900 km and 10 m/s for the
+  Earth and Moon) has given the same answers as 0.001 here.
+- **A negative multiplier.** The two sides of the halo's manifold are one band,
+  a revolution apart. The map flies both sides to cover it.
+
+Reference: Koon, Lo, Marsden and Ross, *Dynamical Systems, the Three-Body Problem
+and Mission Design*, chapter 4. Gómez, Koon, Lo, Marsden, Masdemont and Ross,
+"Connecting orbits and invariant manifolds in the spatial restricted three-body
+problem", Nonlinearity 17 (2004), for the spatial case.
+
 ## For the front end
 
 Everything on this page is a plain call that returns plain data.
@@ -447,6 +644,9 @@ Everything on this page is a plain call that returns plain data.
 | `family.outside(radius_km)` | Which members never enter a sphere around the Moon | About 0.05 s a member |
 | `find_bifurcations(family)` | A list of `Bifurcation`: `kind`, `label`, `orbit`, `arclength`, and `summary()` | About 2 s each |
 | `branch_family(family, bifurcation)` | The `Family` that branches off there | As `continue_family` |
+| `floquet_frame(model, x0, period)` | A `FloquetFrame`: growing and decaying directions, `gain` and `best_push` at each phase, and `rows()` | About 1 s |
+| `manifold(model, x0, period, kind=..., duration=...)` | A `Manifold`: one `Trajectory` per start, `outcomes`, `closest_approach_km()` and `rows()` | About 0.1 s a trajectory |
+| `map_departures(problem, period)` | A `DepartureMap`: `rows()`, `aims(max_flight_time)`, `predict(...)`, and `trade(flight_times)`, which returns a `BurnScan` | About 10 s, then 1 s an aim |
 | `sample_family(family, ...)` | Shipped members of one of the 42 Earth-Moon families, with no download | Instant |
 | `list_families()` | The families that `sample_family` accepts | Instant |
 
@@ -454,6 +654,12 @@ A family is a ribbon of orbits: draw each member from its state and period
 (propagate one period), color it by `stable` or by its stability index, and use
 `arclength` as the slider that moves along the family. `family.member(s)` gives
 the orbit at any slider position.
+
+A manifold is a set of trajectories to draw as a tube; color each by its
+`outcome`. `FloquetFrame.rows()` gives, at each point of the orbit, how
+effective a burn is there and which way to point it, which is an arrow and a
+color along the orbit. A departure map's `trade` returns the same `BurnScan`
+the viewer already knows how to show.
 
 Each mode's `kind` is one of `center`, `saddle`, `flip_saddle` or `spiral`, and
 its `label` is the plain-language version. `Floquet.summary()` is ready to send
