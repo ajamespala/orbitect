@@ -4,7 +4,8 @@ A solve takes from a few seconds to a minute, and measuring a family of orbits a
 few seconds: too long to hold a web request open. The API hands each one to a
 :class:`JobQueue` as a :class:`Task` and lets the client poll.
 
-A task has a kind (``"solve"``, ``"family"``, ``"manifold"``), the request that poses it and a
+A task has a kind (``"solve"``, ``"family"``, ``"manifold"``, ``"trade"``), the request that
+poses it and a
 function that runs it to a JSON document. One worker thread runs tasks one at a
 time, so two never compete for the CPU. Each runs under a time limit and reports
 progress. Asking again for a request that is queued, running or done returns the
@@ -32,6 +33,8 @@ from orbitect.apps.documents import (
     manifold_request_document,
     mission_document,
     solve_document,
+    trade_document,
+    trade_request_document,
 )
 from orbitect.apps.missions import (
     DEFAULT_MEMBERS,
@@ -41,9 +44,11 @@ from orbitect.apps.missions import (
     MissionError,
     MissionResult,
     Progress,
+    RouteTrade,
     Tubes,
     browse_family,
     check_tubes,
+    compare_routes,
     family_infos,
     fly,
     fly_tubes,
@@ -59,6 +64,7 @@ __all__ = [
     "family_task",
     "manifold_task",
     "solve_task",
+    "trade_task",
 ]
 
 _LOG = logging.getLogger(__name__)
@@ -112,11 +118,15 @@ class Task:
         ``run(progress, time_limit_s)`` does the work and returns the result as
         a JSON document. It calls ``progress`` with a :class:`Progress` as it
         goes and gives up, raising a :class:`MissionError`, at the time limit.
+    time_factor : float
+        How many of the queue's time limits this kind of work may take. A trade
+        is several solves and searches in a row, so it gets several.
     """
 
     kind: str
     request: dict[str, Any]
     run: Callable[[Callable[[Progress], None], float], dict[str, Any]]
+    time_factor: float = 1.0
 
     @property
     def key(self) -> tuple[str, str]:
@@ -225,6 +235,30 @@ def manifold_task(
 
     request = manifold_request_document(state, period_days, kind, days, starts, name)
     return Task("manifold", request, run)
+
+
+TRADE_TIME_FACTOR = 5.0
+"""A trade may run this many times the queue's time limit: fifteen minutes by default."""
+
+
+def trade_task(
+    mission: Mission,
+    flight_days: Sequence[float] = (60.0, 80.0, 100.0, 120.0, 150.0),
+    comparer: Callable[..., RouteTrade] = compare_routes,
+) -> Task:
+    """Return the task that compares every route for a trip to an ``orbitect.trade/1`` document.
+
+    A trade that runs out of time still ends in a document: the kinds of answer
+    it did not reach say so in their notes.
+    """
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        trade = comparer(
+            mission, flight_days=flight_days, progress=progress, time_limit_s=time_limit_s
+        )
+        return trade_document(trade)
+
+    return Task("trade", trade_request_document(mission, flight_days), run, TRADE_TIME_FACTOR)
 
 
 class QueueFullError(RuntimeError):
@@ -371,7 +405,7 @@ class JobQueue:
         result: dict[str, Any] | None = None
         error: dict[str, str] | None = None
         try:
-            result = job.task.run(progress, self._time_limit_s)
+            result = job.task.run(progress, self._time_limit_s * job.task.time_factor)
         except MissionError as failure:
             error = {"code": failure.code, "message": failure.message}
         except _StoppedError:

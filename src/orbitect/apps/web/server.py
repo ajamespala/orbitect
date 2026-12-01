@@ -12,13 +12,15 @@ Endpoints, all JSON:
     The families of orbits that can be browsed (``orbitect.families/1``).
 ``POST /api/jobs``
     Queue a piece of work. The body gives its ``kind`` and a ``request``:
-    ``"solve"`` with a mission, ``"family"`` with a family's id, or
-    ``"manifold"`` with an orbit's state and period. Anything left out takes its
+    ``"solve"`` with a mission, ``"family"`` with a family's id, ``"manifold"``
+    with an orbit's state and period, or ``"trade"`` with a mission and limits
+    on flight time. Anything left out takes its
     default. Answers 202 with a job.
 ``GET /api/jobs/{id}``
     The job: ``queued``, ``running`` with the latest progress, ``done`` with a
-    result (``orbitect.solve/1``, ``orbitect.family/1`` or
-    ``orbitect.manifold/1``), or ``failed`` with a reason in plain words.
+    result (``orbitect.solve/1``, ``orbitect.family/1``,
+    ``orbitect.manifold/1`` or ``orbitect.trade/1``), or ``failed`` with a
+    reason in plain words.
 ``POST /api/solves``, ``GET /api/solves/{id}``
     The same queue for solves alone: the body is the mission itself.
 
@@ -46,9 +48,12 @@ from orbitect.apps.missions import (
     DEFAULT_MEMBERS,
     Mission,
     MissionError,
+    RouteTrade,
     Tubes,
     Vehicle,
     browse_family,
+    check_flight_days,
+    compare_routes,
     fly,
     fly_tubes,
 )
@@ -62,6 +67,7 @@ from orbitect.apps.web.jobs import (
     family_task,
     manifold_task,
     solve_task,
+    trade_task,
 )
 
 __all__ = ["STATIC_DIR", "FamilyRequest", "SolveRequest", "create_app"]
@@ -187,7 +193,27 @@ class ManifoldJob(BaseModel):
     request: ManifoldRequest
 
 
-JobRequest = Annotated[SolveJob | FamilyJob | ManifoldJob, Field(discriminator="kind")]
+class TradeRequest(SolveRequest):
+    """A trip whose every kind of answer to compare: a mission, and limits on flight time."""
+
+    flight_days: list[float] = Field(
+        default_factory=lambda: [60.0, 80.0, 100.0, 120.0, 150.0],
+        min_length=1,
+        max_length=8,
+        description="Limits on flight time for the low-energy routes, days.",
+    )
+
+
+class TradeJob(BaseModel):
+    """A trip's trade of delta-v against flight time, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["trade"]
+    request: TradeRequest = TradeRequest()
+
+
+JobRequest = Annotated[SolveJob | FamilyJob | ManifoldJob | TradeJob, Field(discriminator="kind")]
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -199,6 +225,7 @@ def create_app(
     solver: Solver = fly,
     browser: Browser = browse_family,
     flier: Callable[..., Tubes] = fly_tubes,
+    comparer: Callable[..., RouteTrade] = compare_routes,
     time_limit_s: float = 180.0,
     static_dir: Path | None = STATIC_DIR,
 ) -> FastAPI:
@@ -212,6 +239,8 @@ def create_app(
         What measures a family of orbits. Tests pass a stand-in.
     flier : callable
         What flies an orbit's tubes. Tests pass a stand-in.
+    comparer : callable
+        What compares every route for a trip. Tests pass a stand-in.
     time_limit_s : float
         Longest one job may run, in seconds.
     static_dir : Path or None
@@ -282,6 +311,10 @@ def create_app(
 
     @app.post("/api/jobs", status_code=202, response_model=None)
     def start_job(body: JobRequest) -> dict[str, Any] | JSONResponse:
+        if isinstance(body, TradeJob):
+            trip = body.request
+            check_flight_days(trip.flight_days)
+            return start(trade_task(trip.mission(), trip.flight_days, comparer))
         if isinstance(body, ManifoldJob):
             wanted = body.request
             return start(

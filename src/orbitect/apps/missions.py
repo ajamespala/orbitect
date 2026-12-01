@@ -43,16 +43,23 @@ turn.
 For any one orbit, :func:`fly_tubes` flies the trajectories that leave it or
 arrive at it without thrust, its invariant manifolds, and finds where on the
 orbit a small burn does most.
+
+And for one trip, :func:`compare_routes` finds every kind of answer the engine
+has, from a direct exit under thrust to a small burn that rides the orbit's
+instability for months, each with the keep-out zone and without it: the trade
+of delta-v and propellant against flight time.
 """
 
 from __future__ import annotations
 
 import math
 import time
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cache
 from itertools import pairwise
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -66,11 +73,17 @@ from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import propellant_mass
 from orbitect.optimize import (
     TIMED_OUT,
+    BurnCandidate,
+    BurnScan,
     Guess,
     GuessError,
+    ScanError,
     Solution,
+    SolverError,
     burn_coast_guess,
     coast_guess,
+    map_departures,
+    scan_burns,
     solve,
 )
 from orbitect.optimize.problem import Problem
@@ -95,6 +108,7 @@ __all__ = [
     "MAX_DAYS_RANGE",
     "MAX_MEMBERS_RANGE",
     "MOON_RADIUS_KM",
+    "ROUTE_KINDS",
     "TUBE_DAYS_RANGE",
     "TUBE_KINDS",
     "TUBE_STARTS_RANGE",
@@ -108,11 +122,16 @@ __all__ = [
     "MissionResult",
     "NoTrajectoryError",
     "Progress",
+    "RoutePoint",
+    "RouteSeries",
+    "RouteTrade",
     "TimeLimitError",
     "Tubes",
     "Vehicle",
     "browse_family",
+    "check_flight_days",
     "check_tubes",
+    "compare_routes",
     "family_infos",
     "fly",
     "fly_tubes",
@@ -1475,3 +1494,470 @@ def fly_tubes(
         raise watch.out_of_time()
     moon = np.array([system.x_secondary, 0.0, 0.0])
     return Tubes(orbit, kind, days, _ESCAPE_KM, tube, tube.closest_approach_km(moon), frame, t, x)
+
+
+# --- Every way to make one trip: the trade of delta-v against flight time ---------------
+
+ROUTE_KINDS = ("direct", "instant", "scanned", "aimed")
+"""The kinds of answer a trade compares, from the most thrust to the least."""
+
+_ROUTES = {
+    "direct": (
+        "Direct, thrusting",
+        "Leave at once under the spacecraft's own thrust, with the thrust plan optimized. "
+        "Checked by flying it and against the conditions for a local optimum.",
+    ),
+    "instant": (
+        "Direct, one instant burn",
+        "The same, for an engine strong enough to burn in an instant: the least that "
+        "leaving at once can cost, whatever the engine.",
+    ),
+    "scanned": (
+        "A small burn, then a long coast",
+        "One small burn, found by trying many and shrinking the ones that arrive, then "
+        "weeks of coasting while the orbit's own instability carries the spacecraft "
+        "away. Flown to check it; not optimized.",
+    ),
+    "aimed": (
+        "A small burn, aimed",
+        "The same kind of route, with the burn worked out from the orbit's unstable "
+        "manifold instead of searched for. Flown to check it; not optimized.",
+    ),
+}
+
+# The scan's grid of burn sizes, in m/s, and the points round the orbit it tries.
+_SCAN_MS = (0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0)
+_SCAN_WAITS = 16
+# Trials for each step of shrinking a scanned burn.
+_SHRINK_TRIALS = 24
+# With the zone gone a direct solve needs a gentler start: the zone is first
+# shrunk to this fraction of its radius, then removed.
+_ZONE_STEP = 0.65
+# Longest any one solve of a trade may run, in seconds.
+_SOLVE_SECONDS = 150.0
+
+
+@dataclass(frozen=True)
+class RoutePoint:
+    """One way to make the trip: what it costs, how long it takes, and whether it checks out.
+
+    Attributes
+    ----------
+    flight_days : float
+        Flight time, in days.
+    delta_v_ms : float
+        Delta-v, in m/s.
+    propellant_kg : float
+        Propellant from the rocket equation for the mission's vehicle, in kg.
+    passed : bool
+        True if every check made on it passed.
+    verdict : str
+        What was checked, and the outcome, in plain words.
+    detail : str
+        How the trip is flown, in a sentence.
+    limit_days : float or None
+        The flight time that was allowed when this point was looked for, where
+        the point answers such a limit.
+    """
+
+    flight_days: float
+    delta_v_ms: float
+    propellant_kg: float
+    passed: bool
+    verdict: str
+    detail: str
+    limit_days: float | None = None
+
+
+@dataclass(frozen=True)
+class RouteSeries:
+    """One kind of answer, with the keep-out zone or without it.
+
+    Attributes
+    ----------
+    kind : str
+        One of :data:`ROUTE_KINDS`.
+    zone : bool
+        Whether the keep-out zone around the Moon was in force.
+    label, description : str
+        The kind in plain words.
+    points : tuple of RoutePoint
+        The answers found, by flight time. Empty if there are none.
+    note : str
+        Why there are no answers, or a caution about the ones there are. Empty
+        if there is nothing to add.
+    seconds : float
+        How long the series took to compute.
+    """
+
+    kind: str
+    zone: bool
+    label: str
+    description: str
+    points: tuple[RoutePoint, ...]
+    note: str = ""
+    seconds: float = 0.0
+
+
+@dataclass(frozen=True)
+class RouteTrade:
+    """Every kind of answer for one trip, each with the keep-out zone and without.
+
+    Attributes
+    ----------
+    mission : Mission
+        The start, the destination, the vehicle and the zone's radius.
+    flight_days : tuple of float
+        The limits on flight time the low-energy routes were looked for at.
+    series : tuple of RouteSeries
+        Two for each kind in :data:`ROUTE_KINDS`: with the zone, then without.
+    """
+
+    mission: Mission
+    flight_days: tuple[float, ...]
+    series: tuple[RouteSeries, ...]
+
+    def cheapest(self, zone: bool) -> RoutePoint | None:
+        """Return the checked answer with the least delta-v, with the zone or without."""
+        passing = [
+            point
+            for series in self.series
+            if series.zone == zone
+            for point in series.points
+            if point.passed
+        ]
+        return min(passing, key=lambda point: point.delta_v_ms, default=None)
+
+
+def _solved_point(mission: Mission, solution: Solution, detail: str) -> RoutePoint:
+    """Check an optimized answer with both reports and return it as a point."""
+    report = feasibility_report(solution)
+    try:
+        optimality: PontryaginReport | None = pontryagin_report(solution)
+    except ValueError:
+        optimality = None
+    checked = MissionResult(mission, solution, report, optimality)
+    return RoutePoint(
+        flight_days=checked.duration_days,
+        delta_v_ms=checked.delta_v_ms,
+        propellant_kg=checked.propellant_kg,
+        passed=checked.passed,
+        verdict=checked.verdict,
+        detail=detail,
+    )
+
+
+def _burn_points(
+    mission: Mission, scan: BurnScan, found: Sequence[BurnCandidate], limits: Sequence[float]
+) -> tuple[RoutePoint, ...]:
+    """Return a scan's burns, one for each limit on flight time, as points."""
+    vehicle = mission.vehicle
+    points: dict[tuple[float, float], RoutePoint] = {}
+    for row, limit in zip(scan.rows(found), limits, strict=True):
+        delta_v, days = float(row["delta_v_ms"]), float(row["flight_days"])  # type: ignore[arg-type]
+        minutes = 60.0 * float(row["burn_hours"])  # type: ignore[arg-type]
+        arrived = row["outcome"] == "reached"
+        key = (round(delta_v, 9), round(days, 6))
+        # A longer limit can return the same burn; it is one answer.
+        points.setdefault(
+            key,
+            RoutePoint(
+                flight_days=days,
+                delta_v_ms=delta_v,
+                propellant_kg=propellant_mass(
+                    delta_v, vehicle.mass_kg, vehicle.exhaust_velocity_ms
+                ),
+                passed=arrived,
+                verdict=(
+                    "Flown through the propagator: it arrives. Not optimized"
+                    if arrived
+                    else "Flown through the propagator: it does not arrive"
+                ),
+                detail=(
+                    f"One burn of {minutes:,.1f} minutes on day "
+                    f"{float(row['burn_start_days']):.1f}, then a coast"  # type: ignore[arg-type]
+                ),
+                limit_days=limit,
+            ),
+        )
+    return tuple(sorted(points.values(), key=lambda point: point.flight_days))
+
+
+def check_flight_days(flight_days: Sequence[float]) -> tuple[float, ...]:
+    """Return a trade's limits on flight time in order, or raise if one is out of range."""
+    limits = tuple(sorted(float(days) for days in flight_days))
+    low, high = MAX_DAYS_RANGE
+    if not limits or not all(math.isfinite(d) and low <= d <= high for d in limits):
+        raise MissionError(
+            "invalid_value",
+            f"Each limit on flight time must be between {low:.0f} and {high:.0f} days.",
+        )
+    return limits
+
+
+def compare_routes(
+    mission: Mission | None = None,
+    *,
+    flight_days: Sequence[float] = (60.0, 80.0, 100.0, 120.0, 150.0),
+    progress: Callable[[Progress], None] | None = None,
+    time_limit_s: float | None = None,
+) -> RouteTrade:
+    """Find every kind of answer for one trip, each with the keep-out zone and without.
+
+    Four kinds, from the most thrust to the least:
+
+    ``direct``
+        Leave at once under continuous thrust, optimized by collocation and
+        checked by both reports. Without the zone the solve is started from the
+        answer with it, with the zone shrunk first and then removed.
+    ``instant``
+        The same with one engine whose burns act in an instant: the floor for
+        leaving at once.
+    ``scanned``
+        One small burn and a long coast, found by :func:`orbitect.optimize.scan_burns`
+        and shrunk for each limit on flight time by ``BurnScan.trade``.
+    ``aimed``
+        The same kind of route with the burn computed from the orbit's unstable
+        manifold by :func:`orbitect.optimize.map_departures`.
+
+    A kind that has no answer, or whose search fails or runs out of time, still
+    has its series, with the reason in its ``note``.
+
+    Parameters
+    ----------
+    mission : Mission, optional
+        The trip: start orbit, destination, vehicle and the zone's radius.
+        Defaults to the reference escape.
+    flight_days : sequence of float
+        Limits on flight time for the two low-energy kinds, in days. The longest
+        is also how long their coasts may last.
+    progress : callable, optional
+        Called with a :class:`Progress` as each series starts and as its search
+        goes.
+    time_limit_s : float, optional
+        Stop looking once this many seconds have passed. Series not reached by
+        then say so in their notes.
+
+    Returns
+    -------
+    RouteTrade
+
+    Raises
+    ------
+    MissionError
+        If a limit on flight time is out of range.
+    """
+    mission = Mission() if mission is None else mission
+    limits = check_flight_days(flight_days)
+    orbit = load_orbit(mission.start)
+    scales = orbit.system
+    day = float(units.days_to_nd(1.0, scales))
+    meters_per_second = float(units.velocity_to_nd(1e-3, scales))
+    began = time.monotonic()
+    total = 2 * len(ROUTE_KINDS)
+    series: list[RouteSeries] = []
+
+    def left() -> float | None:
+        if time_limit_s is None:
+            return None
+        return time_limit_s - (time.monotonic() - began)
+
+    def capped(seconds: float) -> float:
+        remaining = left()
+        return seconds if remaining is None else max(1.0, min(seconds, remaining))
+
+    def tell(message: str, within: float = 0.0) -> None:
+        if progress is not None:
+            progress(Progress("trade", message, fraction=(len(series) + within) / total))
+
+    def posed(zone: bool, **settings: Any) -> Problem:
+        return escape_problem(
+            orbit=mission.start,
+            a_max_ms2=mission.vehicle.acceleration_ms2,
+            keepout_km=mission.keepout_km if zone else None,
+            close_corridor=DESTINATIONS[mission.destination].close_corridor,
+            **settings,
+        )
+
+    def add(
+        kind: str, zone: bool, started: float, points: Sequence[RoutePoint], note: str
+    ) -> None:
+        label, description = _ROUTES[kind]
+        elapsed = time.monotonic() - started
+        series.append(RouteSeries(kind, zone, label, description, tuple(points), note, elapsed))
+
+    def out_of_time() -> bool:
+        remaining = left()
+        return remaining is not None and remaining <= 0.0
+
+    late = "Not looked for: the time allowed ran out first."
+    where = {True: "with the keep-out zone", False: "without the keep-out zone"}
+
+    # --- Direct, thrusting: with the zone, then without, started from the first.
+    direct: dict[bool, Solution | None] = {True: None, False: None}
+    for zone in (True, False):
+        started = time.monotonic()
+        tell(f"Direct exit {where[zone]}")
+        if out_of_time():
+            add("direct", zone, started, [], late)
+            continue
+        note = ""
+        try:
+            problem = posed(zone, max_days=mission.max_days)
+            before = direct[True]
+            if zone or before is None:
+                answer = solve(
+                    problem, burn_coast_guess(problem), max_seconds=capped(_SOLVE_SECONDS)
+                )
+            else:
+                smaller = escape_problem(
+                    orbit=mission.start,
+                    a_max_ms2=mission.vehicle.acceleration_ms2,
+                    keepout_km=max(MOON_RADIUS_KM, _ZONE_STEP * mission.keepout_km),
+                    max_days=mission.max_days,
+                    close_corridor=DESTINATIONS[mission.destination].close_corridor,
+                )
+                step = solve(smaller, before.as_guess(), max_seconds=capped(_SOLVE_SECONDS))
+                guess = (step if step.success else before).as_guess()
+                answer = solve(problem, guess, max_seconds=capped(_SOLVE_SECONDS))
+            if answer.success:
+                direct[zone] = answer
+                thrust = mission.vehicle.thrust_n
+                detail = f"Thrusting at up to {thrust:g} N on each axis, then coasting"
+                add("direct", zone, started, [_solved_point(mission, answer, detail)], "")
+                continue
+            note = f"The optimizer did not settle on an answer ({answer.status})."
+        except (GuessError, SolverError, ValueError) as failure:
+            note = f"No answer of this kind was found: {failure}."
+        add("direct", zone, started, [], note)
+
+    # --- Direct, one instant burn: started from the thrusting answer for the same zone.
+    for zone in (True, False):
+        started = time.monotonic()
+        tell(f"Instant burn {where[zone]}")
+        seed = direct[zone] or direct[True]
+        if out_of_time():
+            add("instant", zone, started, [], late)
+            continue
+        if seed is None:
+            add("instant", zone, started, [], "Needs the direct answer to start from.")
+            continue
+        note = ""
+        try:
+            problem = posed(zone, max_days=mission.max_days, impulsive=True, single_thruster=True)
+            answer = solve(
+                problem,
+                seed.as_guess(),
+                mesh=30,
+                method="radau",
+                max_seconds=capped(_SOLVE_SECONDS),
+            )
+            if answer.success:
+                burns = answer.summary().get("burns", [])
+                sizes = ", ".join(
+                    f"{burn['size_ms']:.1f} m/s on day {burn['t_days']:.1f}" for burn in burns
+                )
+                count = "One burn" if len(burns) == 1 else f"{len(burns)} burns"
+                add(
+                    "instant",
+                    zone,
+                    started,
+                    [_solved_point(mission, answer, f"{count}: {sizes}")],
+                    "",
+                )
+                continue
+            note = f"The optimizer did not settle on an answer ({answer.status})."
+        except (SolverError, ValueError) as failure:
+            note = f"No answer of this kind was found: {failure}."
+        add("instant", zone, started, [], note)
+
+    # --- A small burn, then a long coast: scanned, then shrunk for each limit.
+    growth = floquet(CR3BP(scales.mu), orbit.x0, orbit.period, directions=False).growth
+    shrink = 1.0 / growth if growth > 1.05 else 0.7
+    for zone in (True, False):
+        started = time.monotonic()
+        tell(f"Small burns {where[zone]}")
+        if out_of_time():
+            add("scanned", zone, started, [], late)
+            continue
+        note = ""
+        points: tuple[RoutePoint, ...] = ()
+        try:
+            problem = posed(zone, max_days=limits[-1])
+
+            def scanned(update: ProgressUpdate, zone: bool = zone) -> None:
+                tell(
+                    f"Small burns {where[zone]}: {update.done} flown",
+                    0.5 * (update.fraction or 0.0),
+                )
+
+            scan = scan_burns(
+                problem,
+                delta_vs=np.array(_SCAN_MS) * meters_per_second,
+                waits=np.linspace(0.0, orbit.period, _SCAN_WAITS, endpoint=False),
+                max_seconds=left(),
+                progress=scanned,
+            )
+            arrivals = scan.arrivals()
+            if arrivals:
+                reachable = [d for d in limits if any(c.flight_time <= d * day for c in arrivals)]
+                tell(f"Shrinking the burns that arrive {where[zone]}", 0.5)
+                found = scan.trade(
+                    np.array(reachable) * day, shrink=shrink, max_trials=_SHRINK_TRIALS
+                )
+                points = _burn_points(mission, scan, found, reachable)
+                note = (
+                    f"{len(arrivals)} of {len(scan.candidates)} burns tried arrive. The search "
+                    "is local: each point is a burn that works, not the least that could."
+                )
+            else:
+                ended = Counter(candidate.outcome for candidate in scan.candidates)
+                most, share = ended.most_common(1)[0]
+                note = (
+                    f"None of the {len(scan.candidates)} burns tried arrives: {share} ended "
+                    f"as '{most}'."
+                )
+            if not scan.complete:
+                note += " The scan stopped at the time allowed, before trying every burn."
+        except (ScanError, ValueError) as failure:
+            note = f"No answer of this kind was found: {failure}."
+        add("scanned", zone, started, points, note)
+
+    # --- A small burn, aimed by the orbit's unstable manifold.
+    for zone in (True, False):
+        started = time.monotonic()
+        tell(f"Aimed burns {where[zone]}")
+        if out_of_time():
+            add("aimed", zone, started, [], late)
+            continue
+        note = ""
+        points = ()
+        try:
+            problem = posed(zone, max_days=limits[-1])
+            departures = map_departures(problem, orbit.period, max_seconds=left())
+            # The theory aims small burns only: the longer limits.
+            aims = [d for d in limits if departures.aims(d * day)]
+            if aims:
+                flown = departures.trade(np.array(aims) * day)
+                found = list(flown.candidates)
+                points = _burn_points(mission, flown, found, aims[: len(found)])
+            arrive = int(np.count_nonzero(departures.reached))
+            note = (
+                f"{arrive} of {departures.reached.size} trajectories that leave the orbit "
+                "arrive. Burns are aimed only where the theory holds, for long flights."
+            )
+            if not aims:
+                note = (
+                    f"{arrive} of {departures.reached.size} trajectories that leave the orbit "
+                    "arrive, so there is no burn to aim."
+                    if arrive == 0
+                    else note + " None of the limits on flight time is long enough."
+                )
+        except (ScanError, ValueError) as failure:
+            note = f"No answer of this kind was found: {failure}."
+        add("aimed", zone, started, points, note)
+
+    tell("Done", 0.0)
+    order = {kind: index for index, kind in enumerate(ROUTE_KINDS)}
+    series.sort(key=lambda item: (order[item.kind], not item.zone))
+    return RouteTrade(mission, limits, tuple(series))
