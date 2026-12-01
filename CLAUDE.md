@@ -15,7 +15,7 @@ James Pala (GitHub: ajamespala). MS Astronautical Engineering, CS undergrad, the
 
 ## How we work
 
-- Learn, then build. Before a new concept, give a short, rigorous explainer (equations, intuition, pitfalls, one key reference) and wait for my go-ahead before large changes.
+- Learn, then build. Before a new concept, write a short, rigorous explainer (equations, intuition, pitfalls, one key reference). Do not pause for a go-ahead: build straight through, and end with a summary that lists the concepts explained and every decision I need to make.
 - Build from scratch, in small steps. Every change ships with tests. Run them and show the results before saying anything works.
 - Explain the design before writing code. When I ask to write a piece myself, give me the interface and the tests, not the implementation.
 - Flag errors in my reasoning or my thesis plainly. When there's a choice, give a recommendation.
@@ -33,7 +33,7 @@ James Pala (GitHub: ajamespala). MS Astronautical Engineering, CS undergrad, the
 - Run and show results with and without constraints such as the keepout sphere, so the price of the rule is visible.
 - General before specific. The reference problem is a starting point and a check, not the product. Build each capability for any start, destination, vehicle and constraint: orbit to orbit (LEO to GEO, between lunar and libration-point orbits) as well as departures. The answer to a design question is a trade: delta-v and propellant against flight time, kind of engine and each constraint.
 - Test both ends. Every engine and feature is tested on a direct, high-thrust case and on a long, very-low-delta-v case that rides the dynamics, each with and without the vehicle's mass.
-- Stack: Python 3.12+ (NumPy 2.5 requires it), NumPy and SciPy; CasADi with IPOPT from Phase 2; JAX later. No proprietary dependencies. GMAT is allowed only as an optional engine and cross-check.
+- Stack: Python 3.12+ (NumPy 2.5 requires it), NumPy and SciPy; CasADi with IPOPT from Phase 2; JAX later. No proprietary dependencies. GMAT is allowed only as an optional engine and cross-check, and PSOPT only as an optional cross-check for the optimizer.
 - Code style: ruff for format and lint, type hints on public functions, docstrings that state units.
 - User-facing design: easy on top, serious underneath. Design the interface for someone who is not an astrodynamicist: sensible defaults, plain-language labels, results in delta-v (m/s), days and kg, a plain pass or fail on every check, and a clean, uncluttered visual front end that grows from Phase 2 on.
 
