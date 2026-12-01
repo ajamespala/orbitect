@@ -89,7 +89,7 @@ The optimal control engine is proven when open solvers reproduce the reference a
 
 As of Nov 30, 2026. Phases 0, 1, 2 and 3 are done: the Phase 2 engine with all
 three of its gates closed, the first visual front end, and Phase 3 with all three
-of its gates closed. Phase 4 is under way, with two of its three gates closed.
+of its gates closed. Phase 4 is under way, with all three of its gates closed and two of its items still to build.
 
 Phase 4, so far:
 
@@ -102,10 +102,11 @@ Phase 4, so far:
 - Invariant manifolds of any orbit with a growing mode, and at every point of the orbit the burn that grows fastest. On the reference halo that is at perilune, along or against the velocity, where a burn starts 2.86 times the growth of the best burn at apolune. Checked by flight at every phase.
 - Low-energy departures aimed by the manifold instead of scanned. A map of where the trajectories that leave an orbit go gives the smallest burn for each flight time, and each is flown with the problem's own vehicle. From the halo with no keepout sphere: 0.095 m/s within 100 days, 0.014 m/s within 120 and 0.0007 m/s within 150, four to seven times below the scanned and shrunk burns, with 4.5 g of propellant at 120 days for 1,000 kg at 3,000 m/s. The theory covers burns below about 0.4 m/s; larger ones remain the scan's and the optimizer's.
 - With the keepout sphere, every trajectory that leaves the halo enters the sphere within a day and a half, so the route from the halo is shut, as the scan found. A small L2 Lyapunov orbit is different: half of its manifold leaves the system without entering the sphere, and a burn of 1.4 mm/s is away within 60 days with the sphere in force. What the move from the halo to such an orbit costs is not yet known.
+- Poincaré sections and connections between orbits. At a Jacobi constant of 3.15 the unstable manifold of the L1 Lyapunov orbit and the stable manifold of the L2 Lyapunov orbit meet on the plane through the Moon: two transfers of 28.2 days that need no burn. The two legs meet at the section to a tenth of a millimetre and under 10 nm/s, and the path flown in one piece from its start, 20 km off the L1 orbit, ends within 70 m of where the arrival leg says. That closes the third gate. With the keepout sphere there is no such transfer.
 - A few members of every Earth-Moon family in JPL's catalog ship with the package (42 families and branches), and a build job checks them against the live catalog.
 - Found on the way: JPL's halo family continues to 29 km from the Moon's center, far underground, where a half orbit multiplies a rounding error by ten million and the corrector needs a looser tolerance. Splitting the orbit into equal-time arcs does not help there, because one close pass holds all the sensitivity.
 
-Still to come in Phase 4: Poincaré sections and heteroclinic connections (the third gate), zero-velocity surfaces in 3D, and multiple shooting by revolution on the long low-energy seeds.
+Still to come in Phase 4: zero-velocity surfaces in 3D, and multiple shooting by revolution on the long low-energy seeds.
 
 Phase 3:
 

@@ -143,7 +143,7 @@ The geometry of three-body space that cheap trajectories ride.
 
 - [x] The point where the butterfly family branches off the halo family located
 
-- [ ] A zero-Δv L1-to-L2 Lyapunov connection found on a Poincaré section
+- [x] A zero-Δv L1-to-L2 Lyapunov connection found on a Poincaré section
 
 ### Phase 5 · Higher-fidelity models (~70 h)
 
