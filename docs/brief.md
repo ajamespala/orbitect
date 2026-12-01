@@ -37,19 +37,19 @@ The optimal control engine is proven when open solvers reproduce the reference a
 - **Other cases:** a two-body escape-velocity endpoint, about 780 m/s. Not re-solved yet.
 - **Known issues:** the published hand-derived adjoint equations contain errors. Never copy them; adjoints come from the model's Jacobian in code.
 
-## Stages (about 630 hours)
+## Stages (about 695 hours)
 
 0. **Foundations (~6 h, done):** repo, CI, docs site, unit and frame conventions.
 1. **Core dynamics and validation (~25 h, done):** CR3BP, two-body, J2, propagator with STM, JPL catalog, differential corrector, Lambert.
 2. **Optimal control engine (~40 h, done):** problem spec, shooting, burn scan, direct collocation on CasADi/IPOPT, feasibility reports, reference escape re-solved within 5 percent; first visual front end.
 3. **Pontryagin checks and pseudospectral (~60 h, done):** costates from multipliers, automatic Pontryagin report, Radau and Birkhoff transcriptions, indirect shooting with homotopy, thrust and mass.
 4. **Orbit families and structures (~60 h):** continuation, bifurcations, invariant manifolds, Poincaré maps, heteroclinic connections, Hill regions.
-5. **Higher fidelity (~70 h):** bicircular four-body, SPICE ephemeris n-body, lunar gravity, SRP, time scales including lunar time, GMAT cross-check.
-6. **Mission design apps (~80 h):** trade calculator, two-mode optimizer, disposal planner, station-keeping Monte Carlo, porkchops and low-thrust spirals.
-7. **Global search, robustness, learning (~80 h):** benchmark suite, basin hopping, DDP, SCP, robust design, neural warm starts, a custom solver.
+5. **Higher fidelity (~75 h):** bicircular four-body, SPICE ephemeris n-body, lunar gravity, SRP with eclipses, smooth tables and switches for models, time scales including lunar time, GMAT cross-check.
+6. **Mission design apps (~105 h):** trade calculator, two-mode optimizer, disposal planner, station-keeping Monte Carlo, porkchops and low-thrust spirals; problems in several phases, constants the solver chooses, budgets and interior conditions, engines that only switch, automatic scaling.
+7. **Global search, robustness, learning (~105 h):** benchmark suite with textbook problems, basin hopping, DDP, SCP, integrated residuals, a second nonlinear programming engine, an accuracy report, robust design by scenarios, neural warm starts, a custom solver.
 8. **Mission-driven orbit discovery (~80 h):** a mission described by what it needs, a search for orbits and trajectories that fit it (catalog and atlas, fresh periodic orbits, chains of pieces, global and learned search), every candidate verified, a whole-mission trade; an Earth-Moon cycler as the worked case.
-9. **Navigation and awareness (~70 h):** orbit determination, filters, tracking coverage, lunar DOP, optical navigation.
-10. **Product and v1.0 (~60 h):** polished web app, stable API, PyPI release, papers.
+9. **Navigation and awareness (~75 h):** orbit determination, parameter estimation, filters, tracking coverage, lunar DOP, optical navigation.
+10. **Product and v1.0 (~65 h):** polished web app, a method chooser, stable API, PyPI release, papers.
 
 ## Features
 
@@ -58,7 +58,8 @@ The optimal control engine is proven when open solvers reproduce the reference a
 - Verification on everything: reversibility, Jacobi drift, periodicity, feasibility re-propagation, automatic Pontryagin checks, mesh convergence, benchmarks.
 - Thrust: impulsive, finite burn, bang-bang, throttled, electric with power limits; delta-v mass-agnostic and mass-changing.
 - Transfers from any orbit to any orbit, each as a trade of delta-v and propellant against time and engine: low Earth orbit to geostationary, transfer orbits to lunar orbit, between libration-point orbits, and departures from the Earth-Moon system. Direct and low-energy routes for each.
-- Solvers: burn scan, shooting, collocation, pseudospectral, Birkhoff, indirect, global search, DDP, SCP, neural warm starts, a learned trajectory finder, a custom solver.
+- Problems: one phase or several joined by linkage conditions, constants the solver chooses (thrust level, power, departure date), budgets over a whole flight, conditions at an interior time, and engines that only switch on and off.
+- Solvers: burn scan, shooting, collocation, pseudospectral, Birkhoff, integrated residuals, indirect, global search, DDP, SCP, robust design by scenarios, neural warm starts, a learned trajectory finder, a custom solver.
 - Orbit discovery: describe what a mission needs (what to pass, how close, how often, what each vehicle can spend) and get ranked, verified orbits and trajectories that fit, including ones no catalog lists, such as an Earth-Moon cycler that vehicles join near the Earth and leave near the Moon.
 - Advanced n-body: manifolds, Poincaré maps, resonant orbits and flybys, quasi-periodic tori, ballistic lunar transfers, regularization, Lagrangian coherent structures.
 
@@ -76,6 +77,8 @@ The optimal control engine is proven when open solvers reproduce the reference a
 - License: Apache-2.0, for its patent grant.
 - Public repo; docs (Sphinx with MyST Markdown and Furo) publish to GitHub Pages from main.
 - GMAT is called through its Python interface as an optional engine and cross-check, never forked.
+- PSOPT is an optional cross-check for the optimizer on benchmark problems, called through its Python interface with the engine's own symbolic dynamics. It is never required and never forked.
+- What general optimal control packages offer and the engine lacks is built in-house, in the phase that first needs it; the roadmap lists each item.
 - Front end: a three.js viewer with a small Python backend that runs solves, built on its own track of the roadmap, in sessions separate from the engine's. Engine phases expose plain result objects and do not edit the viewer.
 - Viewer hosting: a static demo with precomputed answers on GitHub Pages for now; a hosted solver that runs live solves comes in a later phase.
 - Language models in orbit discovery: a model may draft a mission spec from a plain-language description, and the draft is shown for approval before any search. The model is optional and swappable, and the tool works fully without one. It never replaces the engine: the dynamics, the search and every check are the engine's, and every candidate is verified whatever proposed it.

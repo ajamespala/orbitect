@@ -188,6 +188,12 @@
 .. automodule:: orbitect.orbits.connections
 ```
 
+## Hill regions and zero-velocity surfaces
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.hill
+```
+
 ## Departures aimed by the manifold
 
 ```{eval-rst}
