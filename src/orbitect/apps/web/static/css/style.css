@@ -89,6 +89,10 @@ body {
   color: var(--accent);
 }
 
+.label.push {
+  color: var(--burn);
+}
+
 /* Below its dot, so it clears the label of a body the orbit hugs. */
 .label.chosen {
   padding-top: 20px;
@@ -190,6 +194,7 @@ body {
 }
 
 body:not([data-source="computed"]) .computed-only,
+body:not([data-tubes]) .tubes-only,
 body:not([data-branched]) .branch-only {
   display: none !important;
 }
@@ -646,6 +651,104 @@ button:disabled {
   margin-top: 4px;
 }
 
+/* Where an orbit leads with no thrust: its tubes, counted by how they end. */
+
+.tubes {
+  margin-top: 12px;
+}
+
+.tubes h2 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.secondary {
+  width: 100%;
+  height: 38px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+}
+
+.secondary:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.endings {
+  width: 100%;
+  margin: 10px 0 8px;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.endings th {
+  width: 62px;
+  padding: 0 0 6px 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--muted);
+  text-align: right;
+  vertical-align: bottom;
+}
+
+.endings th:first-child {
+  width: auto;
+  padding-left: 0;
+}
+
+.endings th:first-child,
+.endings td:first-child {
+  text-align: left;
+}
+
+.endings td {
+  padding: 7px 0;
+  text-align: right;
+  border-top: 1px solid var(--line);
+}
+
+.endings td:first-child::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--dot, var(--muted));
+}
+
+.endings td.none {
+  color: var(--faint);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+}
+
+.check input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 /* On the orbit where another family leaves: say so, and offer to follow it. */
 
 .callout {
@@ -946,6 +1049,10 @@ button:disabled {
 .legend .parent {
   background: #7d8798;
   opacity: 0.6;
+}
+
+.legend .push {
+  background: var(--burn);
 }
 
 .legend .faded {

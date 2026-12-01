@@ -4,7 +4,7 @@ A solve takes from a few seconds to a minute, and measuring a family of orbits a
 few seconds: too long to hold a web request open. The API hands each one to a
 :class:`JobQueue` as a :class:`Task` and lets the client poll.
 
-A task has a kind (``"solve"``, ``"family"``), the request that poses it and a
+A task has a kind (``"solve"``, ``"family"``, ``"manifold"``), the request that poses it and a
 function that runs it to a JSON document. One worker thread runs tasks one at a
 time, so two never compete for the CPU. Each runs under a time limit and reports
 progress. Asking again for a request that is queued, running or done returns the
@@ -28,6 +28,8 @@ from typing import Any, Protocol
 from orbitect.apps.documents import (
     family_document,
     family_request_document,
+    manifold_document,
+    manifold_request_document,
     mission_document,
     solve_document,
 )
@@ -39,9 +41,11 @@ from orbitect.apps.missions import (
     MissionError,
     MissionResult,
     Progress,
+    Tubes,
     browse_family,
     family_infos,
     fly,
+    fly_tubes,
 )
 
 __all__ = [
@@ -52,6 +56,7 @@ __all__ = [
     "Solver",
     "Task",
     "family_task",
+    "manifold_task",
     "solve_task",
 ]
 
@@ -180,6 +185,39 @@ def family_task(
         return family_document(ribbon)
 
     return Task("family", family_request_document(family_id, source, branch, max_members), run)
+
+
+def manifold_task(
+    state: Sequence[float],
+    period_days: float,
+    *,
+    kind: str = "unstable",
+    days: float = 120.0,
+    starts: int = 24,
+    name: str = "orbit",
+    flier: Callable[..., Tubes] = fly_tubes,
+) -> Task:
+    """Return the task that flies an orbit's tubes to an ``orbitect.manifold/1`` document.
+
+    The settings are those of :func:`orbitect.apps.missions.fly_tubes`, which
+    checks them when the task runs. ``flier`` stands in for it in tests.
+    """
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        tubes = flier(
+            state,
+            period_days,
+            kind=kind,
+            days=days,
+            starts=starts,
+            name=name,
+            progress=progress,
+            time_limit_s=time_limit_s,
+        )
+        return manifold_document(tubes)
+
+    request = manifold_request_document(state, period_days, kind, days, starts, name)
+    return Task("manifold", request, run)
 
 
 class QueueFullError(RuntimeError):

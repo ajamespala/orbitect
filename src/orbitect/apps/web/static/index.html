@@ -175,6 +175,31 @@
           <div class="callout" id="member-branch" hidden></div>
           <ul class="check-list" id="member-checks"></ul>
           <p class="hint" id="family-count"></p>
+          <section class="tubes" id="tubes">
+            <button type="button" class="secondary" id="tubes-show">Show where this orbit leads</button>
+            <div id="tubes-panel" hidden>
+              <h2>With no thrust at all</h2>
+              <div class="tabs choice" role="group" aria-label="Which trajectories">
+                <button type="button" id="tubes-unstable" aria-pressed="true">Leaving it</button>
+                <button type="button" id="tubes-stable" aria-pressed="false">Arriving at it</button>
+              </div>
+              <p class="status" id="tubes-status" role="status" aria-live="polite" hidden></p>
+              <div class="progress" id="tubes-progress" hidden><i id="tubes-progress-bar"></i></div>
+              <p class="error" id="tubes-error" role="alert" hidden></p>
+              <div id="tubes-result" hidden>
+                <p class="hint" id="tubes-lead"></p>
+                <table class="endings" id="tubes-endings">
+                  <thead>
+                    <tr><th scope="col">How it ends</th><th scope="col">With the zone</th><th scope="col">Without</th></tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+                <label class="check"><input type="checkbox" id="tubes-zone" checked /> Draw them stopping at the keep-out zone</label>
+                <p class="hint" id="tubes-push"></p>
+              </div>
+              <button type="button" class="link" id="tubes-hide">Hide these trajectories</button>
+            </div>
+          </section>
           <section class="branches" id="branches" aria-labelledby="branches-title" hidden>
             <h2 id="branches-title">Where other families leave</h2>
             <ul class="check-list" id="branch-list"></ul>
@@ -201,6 +226,7 @@
         <button type="button" id="fit-system">Earth and Moon</button>
         <button type="button" id="fit-flight" class="mission-only" disabled>Whole flight</button>
         <button type="button" id="fit-family" class="orbits-only" disabled>This family</button>
+        <button type="button" id="fit-tubes" class="orbits-only tubes-only">Where it leads</button>
       </div>
       <ul class="legend mission-only" aria-label="Legend">
         <li><i class="line burn"></i>Thrusting</li>
@@ -214,6 +240,7 @@
         <li><i class="line faded"></i>Enters the keep-out zone</li>
         <li class="computed-only"><i class="line branch"></i>Another family leaves here</li>
         <li class="branch-only"><i class="line parent"></i>The family it leaves</li>
+        <li class="tubes-only"><i class="line push"></i>Where a small burn does most</li>
         <li><i class="zone"></i>Keep-out zone</li>
       </ul>
     </aside>
