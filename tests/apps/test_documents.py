@@ -335,6 +335,8 @@ def test_families_document_is_the_menu() -> None:
     assert halos["period_days"]["max"] == pytest.approx(15.14, abs=0.01)
     for entry in menu["families"]:
         assert entry["label"] and entry["description"].endswith(".") and entry["group"]
+    assert halos["computable"] is True
+    assert sum(entry["computable"] for entry in menu["families"]) == 23
 
 
 def test_family_document_names_the_family_and_its_frame(ribbon: FamilyRibbon) -> None:
@@ -348,7 +350,7 @@ def test_family_document_names_the_family_and_its_frame(ribbon: FamilyRibbon) ->
     moon = document["scene"]["moon"]
     assert moon["radius_km"] == MOON.radius_km
     assert moon["center_km"] == pytest.approx([EARTH_MOON.x_secondary * LU, 0.0, 0.0])
-    assert document["bifurcations"] == []
+    assert document["bifurcations"] == [] and document["parent"] is None
     summary = document["summary"]
     assert summary["members"] == 8 == len(document["members"])
     assert summary["stable_members"] == sum(m.stability.stable for m in ribbon.members)
@@ -409,3 +411,62 @@ def test_family_document_stays_small(ribbon: FamilyRibbon) -> None:
     text = json.dumps(family_document(ribbon), allow_nan=False, separators=(",", ":"))
     # About 6 kB an orbit, so the largest shipped family is a quarter of a megabyte.
     assert len(text) / len(ribbon) < 7_000
+
+
+def test_computed_family_lists_its_branch_points(computed_halos: FamilyRibbon) -> None:
+    document = strict_json(family_document(computed_halos))
+    assert document["source"] == "computed" and document["parent"] is None
+    assert document["label"] == "L2 halo orbits, southern"
+    asked = {"id": "halo-l2-s", "source": "computed", "branch": [], "max_members": 60}
+    assert document["request"] == asked == family_request_document("halo-l2-s", "computed", (), 60)
+    points = document["bifurcations"]
+    assert [point["index"] for point in points] == [0, 1, 2]
+    assert [point["kind"] for point in points] == ["fold", "period_doubling", "period_doubling"]
+    assert [point["title"] for point in points] == [
+        "Turning point",
+        "Period doubling",
+        "Period doubling",
+    ]
+    for point, found in zip(points, computed_halos.branch_points, strict=True):
+        for key in point:
+            assert key.endswith(UNITS) or key in {*PLAIN, "title", "leaves", "request"}, key
+        assert point["arclength_nd"] == found.bifurcation.arclength
+        assert point["period_days"] == found.bifurcation.orbit.period_days
+        assert point["jacobi_nd"] == found.bifurcation.orbit.jacobi
+        assert point["label"] == found.bifurcation.label
+        path = np.array(point["position_km"])
+        assert path.shape == (61, 3) and np.linalg.norm(path[-1] - path[0]) <= 2.0
+        assert len(point["t_days"]) == 61 and point["t_days"][-1] == pytest.approx(
+            point["period_days"], abs=5e-6
+        )
+    fold, doubling, butterfly = points
+    # Nothing leaves at a fold; a doubling starts a family with twice the period.
+    assert fold["leaves"] is None and fold["request"] is None
+    assert fold["new_family_period_days"] is None
+    assert doubling["leaves"] == "A family of orbits that close after two laps"
+    assert doubling["request"] == {**asked, "branch": [1]}
+    assert butterfly["leaves"] == "Butterfly orbits, southern"
+    assert butterfly["request"] == {**asked, "branch": [2]}
+    assert butterfly["new_family_period_days"] == pytest.approx(2 * 6.0919, abs=1e-3)
+    # Branch points sit inside the family, where the slider can reach them.
+    assert 0.0 < fold["arclength_nd"] < butterfly["arclength_nd"]
+    assert butterfly["arclength_nd"] < document["summary"]["arclength_nd"]
+
+
+def test_branched_family_names_its_parent(
+    computed_halos: FamilyRibbon, butterflies: FamilyRibbon
+) -> None:
+    document = strict_json(family_document(butterflies))
+    assert document["id"] == "halo-l2-s" and document["label"] == "Butterfly orbits, southern"
+    assert "wings" in document["description"]
+    asked = {"id": "halo-l2-s", "source": "computed", "branch": [2], "max_members": 60}
+    assert document["request"] == asked
+    assert document["parent"] == {
+        "request": {**asked, "branch": []},
+        "bifurcation": 2,
+        "arclength_nd": computed_halos.branch_points[2].bifurcation.arclength,
+    }
+    assert document["summary"]["members"] == 60
+    # Its own branch points lead one step further.
+    for point in document["bifurcations"]:
+        assert point["request"] == {**asked, "branch": [2, point["index"]]}

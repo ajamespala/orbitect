@@ -4,18 +4,24 @@ import { test } from "node:test";
 import {
   STABLE_COLOR,
   UNSTABLE_RAMP,
+  branchMarks,
+  branchPointsAt,
   countMembers,
   cssColor,
+  describeBranchPoint,
   describeStability,
   farthestPoint,
   groupFamilies,
   instability,
   lapsToDraw,
   nearestMember,
+  parentView,
+  parseView,
   repeatPath,
   sliderCells,
   stabilityColor,
   staysOutside,
+  viewKey,
 } from "../../src/orbitect/apps/web/static/js/ribbon.js";
 
 /** A member of an orbitect.family/1 document, with only what the page logic reads. */
@@ -145,4 +151,91 @@ test("the far point of a path is the one furthest from the center", () => {
   const path = [[1, 0, 0], [0, 5, 0], [0, 0, -2]];
   assert.equal(farthestPoint(path, [0, 0, 0]), 1);
   assert.equal(farthestPoint(path, [0, 6, 0]), 2);
+});
+
+// --- Computed families and their branch points -------------------------------------------
+
+const halos = { id: "halo-l2-s", source: "computed", branch: [] };
+const butterflies = { id: "halo-l2-s", source: "computed", branch: [2] };
+
+test("a view has a key that goes in the address and comes back out", () => {
+  assert.equal(viewKey({ id: "dro" }), "dro");
+  assert.equal(viewKey({ id: "dro", source: "catalog", branch: [] }), "dro");
+  assert.equal(viewKey(halos), "halo-l2-s/computed");
+  assert.equal(viewKey(butterflies), "halo-l2-s/computed/2");
+  assert.equal(viewKey({ ...halos, branch: [2, 0] }), "halo-l2-s/computed/2/0");
+  for (const view of [halos, butterflies, { id: "resonant-31", source: "catalog", branch: [] }]) {
+    assert.deepEqual(parseView(viewKey(view)), view);
+  }
+  // Anything else is not a view.
+  for (const junk of [undefined, "", "Halo L2", "dro/guessed", "dro/computed/x", "dro/computed/1/"]) {
+    assert.equal(parseView(junk), null, String(junk));
+  }
+});
+
+test("a family that left another knows the way back", () => {
+  assert.deepEqual(parentView(butterflies), halos);
+  assert.deepEqual(parentView({ ...halos, branch: [2, 0] }), butterflies);
+  assert.equal(parentView(halos), null);
+  assert.equal(parentView({ id: "dro", source: "catalog", branch: [] }), null);
+});
+
+const computed = {
+  summary: { arclength_nd: 4 },
+  members: family,
+  bifurcations: [
+    { index: 0, kind: "fold", title: "Turning point", arclength_nd: 1.05, period_days: 10.5593, leaves: null },
+    {
+      index: 1,
+      kind: "period_doubling",
+      title: "Period doubling",
+      arclength_nd: 1.21,
+      period_days: 9.6148,
+      leaves: "A family of orbits that close after two laps",
+    },
+    {
+      index: 2,
+      kind: "period_doubling",
+      title: "Period doubling",
+      arclength_nd: 3.9,
+      period_days: 6.0919,
+      leaves: "Butterfly orbits, southern",
+    },
+  ],
+};
+
+test("branch points are marked along the slider", () => {
+  const marks = branchMarks(computed);
+  assert.deepEqual(marks.map((mark) => mark.index), [0, 1, 2]);
+  assert.ok(Math.abs(marks[0].at - 0.2625) < 1e-12);
+  assert.ok(Math.abs(marks[2].at - 0.975) < 1e-12);
+  assert.equal(marks[0].leaves, null);
+  assert.equal(marks[2].leaves, "Butterfly orbits, southern");
+  assert.equal(marks[1].title, "Period doubling");
+  // A family with none has no marks.
+  assert.deepEqual(branchMarks({ summary: { arclength_nd: 1 }, bifurcations: [] }), []);
+});
+
+test("a branch point is described by where it is and what leaves", () => {
+  assert.deepEqual(describeBranchPoint(computed.bifurcations[2]), {
+    where: "Where one lap takes 6.09 days",
+    leaves: "Leaves here: Butterfly orbits, southern.",
+  });
+  assert.deepEqual(describeBranchPoint(computed.bifurcations[1]), {
+    where: "Where one lap takes 9.61 days",
+    leaves: "Leaves here: a family of orbits that close after two laps.",
+  });
+  assert.deepEqual(describeBranchPoint(computed.bifurcations[0]), {
+    where: "Where one lap takes 10.56 days",
+    leaves: "Nothing leaves here: the family turns around.",
+  });
+});
+
+test("a branch point belongs to the member nearest to it", () => {
+  // Members sit at 0, 1.0, 1.2, 2.0 and 4.0 along the family.
+  assert.deepEqual(branchPointsAt(computed, 1).map((point) => point.index), [0]);
+  assert.deepEqual(branchPointsAt(computed, 2).map((point) => point.index), [1]);
+  assert.deepEqual(branchPointsAt(computed, 4).map((point) => point.index), [2]);
+  assert.deepEqual(branchPointsAt(computed, 0), []);
+  assert.deepEqual(branchPointsAt(computed, 3), []);
 });

@@ -19,6 +19,7 @@ const { chromium } = createRequire(import.meta.url)("playwright");
 
 const SHOTS = process.env.ORBITECT_E2E_SHOTS;
 const SOLVE_TIMEOUT_MS = 180_000;
+const FAMILY_TIMEOUT_MS = 180_000;
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -334,6 +335,89 @@ try {
       () => document.getElementById("member-title").textContent === "Orbit 1 of 41",
     );
     assert.ok(Date.now() - asked < 3_000, "a family already loaded should not be measured again");
+  });
+
+  await step("computed from the model, the halos show where other families leave", async () => {
+    assert.ok(await page.isVisible("#source-field"));
+    assert.equal(await page.getAttribute("#source-catalog", "aria-pressed"), "true");
+    assert.ok(await page.isHidden("#branches"));
+    await page.click("#source-computed");
+    await page.waitForSelector("#family-status:not([hidden])");
+    await page.waitForFunction(() => /Following the family: orbit \d+/.test(
+      document.getElementById("family-status").textContent,
+    ), null, { timeout: 60_000 });
+    await page.waitForSelector("#member:not([hidden])", { timeout: FAMILY_TIMEOUT_MS });
+    assert.match(page.url(), /#orbits\/halo-l2-s\/computed$/);
+    assert.match(await text("#member-title"), /^Orbit 1 of 5\d$/);
+    assert.match(await text("#family-source"), /computed by Orbitect from the model alone/);
+    // Followed to the lunar surface and no further: the walk stops at the first
+    // orbit that dips below it, so only the last one fails that check.
+    await page.focus("#along-slider");
+    await page.keyboard.press("End");
+    const surface = page.locator("#member-checks li", { hasText: "surface" });
+    assert.match(await surface.textContent(), /Fail.*below the surface/);
+    await page.keyboard.press("ArrowLeft");
+    assert.match(await surface.textContent(), /Pass.*above the surface/);
+    // Three branch points: a turning point and two period doublings.
+    assert.equal(await page.locator("#along-marks button").count(), 3);
+    assert.equal(await page.locator("#along-marks button.dead").count(), 1);
+    const rows = page.locator("#branch-list li");
+    assert.equal(await rows.count(), 3);
+    assert.match(await rows.nth(0).textContent(), /Turning point.*10\.56 days.*Nothing leaves here/);
+    assert.match(await rows.nth(1).textContent(), /Period doubling.*9\.61 days.*close after two laps/);
+    assert.match(await rows.nth(2).textContent(), /Period doubling.*6\.09 days.*Butterfly orbits, southern/);
+    assert.equal(await rows.nth(0).locator(".follow").count(), 0);
+    await shot("9-branch-points");
+  });
+
+  await step("on the last branch point the butterflies are offered, and they leave the halos", async () => {
+    await page.keyboard.press("Home");
+    assert.ok(await page.isHidden("#member-branch"));
+    await page.click("#along-marks button:nth-child(3)");
+    assert.match(await text("#member-branch"), /Period doubling\. Leaves here: Butterfly orbits, southern\./);
+    assert.match(await text("#member-period"), /^6\.\d\d$/);
+    await page.click("#member-branch .follow");
+    await page.waitForFunction(
+      () => document.getElementById("branch-title").textContent === "Butterfly orbits, southern"
+        && !document.getElementById("member").hidden,
+      null,
+      { timeout: FAMILY_TIMEOUT_MS },
+    );
+    assert.match(page.url(), /#orbits\/halo-l2-s\/computed\/2$/);
+    assert.match(await text("#family-back"), /Back to L2 halo orbits, southern/);
+    assert.match(await text("#branch-hint"), /wings/);
+    assert.ok(await page.isHidden("#source-field"));
+    // Born with twice the halo's period, 12.18 days, on the orbit it left.
+    assert.equal(await text("#member-title"), "Orbit 1 of 60");
+    assert.equal(await text("#member-period"), "12.2");
+    await page.focus("#along-slider");
+    await page.keyboard.press("End");
+    const last = Number(await text("#member-period"));
+    assert.ok(last > 20, `the last butterfly takes ${last} days`);
+    await shot("10-butterflies-leave-the-halos");
+    await page.click("#family-back");
+    await page.waitForFunction(() => document.getElementById("family-trail").hidden);
+    assert.match(await text("#member-title"), /^Orbit 1 of 5\d$/);
+    assert.match(page.url(), /#orbits\/halo-l2-s\/computed$/);
+    await page.click("#source-catalog");
+    await page.waitForFunction(
+      () => document.getElementById("member-title").textContent === "Orbit 1 of 41",
+    );
+    assert.equal(await page.locator("#along-marks button").count(), 0);
+  });
+
+  await step("a family the engine cannot compute is offered from the catalog only", async () => {
+    await page.selectOption("#family", "vertical-l1");
+    await page.waitForFunction(
+      () => document.getElementById("member-title").textContent === "Orbit 1 of 8",
+      null,
+      { timeout: 60_000 },
+    );
+    assert.ok(await page.isHidden("#source-field"));
+    await page.selectOption("#family", "halo-l2-s");
+    await page.waitForFunction(
+      () => document.getElementById("member-title").textContent === "Orbit 1 of 41",
+    );
   });
 
   await step("back on the first tab the solved flight is still there", async () => {

@@ -42,6 +42,7 @@ from orbitect import __version__
 from orbitect.apps.documents import families_document, options_document, orbit_document
 from orbitect.apps.missions import (
     DEFAULT_FAMILY,
+    DEFAULT_MEMBERS,
     Mission,
     MissionError,
     Vehicle,
@@ -120,8 +121,19 @@ class FamilyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(default=DEFAULT_FAMILY, description="A family id from /api/families.")
-    source: Literal["catalog"] = Field(
-        default="catalog", description="Where the members come from: the shipped catalog samples."
+    source: Literal["catalog", "computed"] = Field(
+        default="catalog",
+        description="Where the members come from: the shipped catalog samples, or the "
+        "model alone, which also finds the family's branch points.",
+    )
+    branch: list[Annotated[int, Field(ge=0)]] = Field(
+        default_factory=list,
+        max_length=4,
+        description="For a computed family: the branch points to leave by, in turn, each "
+        "counted from 0 along its family.",
+    )
+    max_members: int | None = Field(
+        default=None, description="Most orbits of a computed family. Defaults to 60."
     )
 
 
@@ -236,7 +248,16 @@ def create_app(
     @app.post("/api/jobs", status_code=202, response_model=None)
     def start_job(body: JobRequest) -> dict[str, Any] | JSONResponse:
         if isinstance(body, FamilyJob):
-            return start(family_task(body.request.id, browser))
+            asked = body.request
+            return start(
+                family_task(
+                    asked.id,
+                    browser,
+                    source=asked.source,
+                    branch=asked.branch,
+                    max_members=asked.max_members or DEFAULT_MEMBERS,
+                )
+            )
         return start(solve_task(body.request.mission(), solver))
 
     @app.get("/api/jobs/{job_id}", response_model=None)

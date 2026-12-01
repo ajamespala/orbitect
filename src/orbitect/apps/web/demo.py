@@ -15,6 +15,7 @@ The output folder holds the viewer's own files and a ``demo`` folder::
     demo/solves/<start>--<destination>.json   an orbitect.solve/1 document each
     demo/families.json                 an orbitect.families/1 document
     demo/families/<family>.json        an orbitect.family/1 document per family
+    demo/computed/<key>.json           the same for a family computed from the model
 
 ``index.html`` gains one line that tells the page to read these files instead of
 calling the solve API. A mission that cannot be posed or solved is recorded in
@@ -56,7 +57,15 @@ from orbitect.apps.web import STATIC_DIR
 from orbitect.apps.web.jobs import Browser, Solver
 from orbitect.orbits.catalog import list_orbits
 
-__all__ = ["DEMO_SCHEMA", "MODE_TAG", "export_demo", "main", "solve_key"]
+__all__ = [
+    "DEMO_COMPUTED",
+    "DEMO_SCHEMA",
+    "MODE_TAG",
+    "computed_key",
+    "export_demo",
+    "main",
+    "solve_key",
+]
 
 DEMO_SCHEMA = "orbitect.demo/1"
 
@@ -66,9 +75,34 @@ MODE_TAG = '<meta name="orbitect-mode" content="demo" />'
 _VIEWPORT = '<meta name="viewport"'
 
 
+DEMO_COMPUTED = ("halo-l2-s", "halo-l2-s.2", "lyapunov-l2", "lyapunov-l2.0")
+"""The computed families a demo carries unless told otherwise.
+
+Two families followed from the model with their branch points, and one family
+that leaves each: the butterflies off the southern L2 halos, and the northern
+halos off the L2 Lyapunov orbits.
+"""
+
+
 def solve_key(start: str, destination: str) -> str:
     """Return the manifest key of a precomputed solve."""
     return f"{start}|{destination}"
+
+
+def computed_key(family_id: str, branch: Sequence[int] = ()) -> str:
+    """Return the manifest key of a computed family: its id, then each branch point taken."""
+    return ".".join([family_id, *(str(index) for index in branch)])
+
+
+def _parse_computed(key: str) -> tuple[str, tuple[int, ...]]:
+    """Split a computed family's key into its id and the branch points taken."""
+    family_id, *taken = key.split(".")
+    if family_id not in family_infos() or not all(index.isdigit() for index in taken):
+        raise KeyError(
+            f"unknown computed family {key!r}; give a family id, then a branch point "
+            "number for each family left, such as 'halo-l2-s.2'"
+        )
+    return family_id, tuple(int(index) for index in taken)
 
 
 def _write(path: Path, document: dict[str, Any]) -> None:
@@ -101,14 +135,25 @@ def _solve_one(task: tuple[Solver, str, str, float]) -> _Outcome:
     return document, error, f"{start} -> {destination}: {outcome} ({seconds:.0f} s)"
 
 
-def _family_one(task: tuple[Browser, str, float]) -> _Outcome:
-    """Measure one family; return its document or its error, and a line for the log."""
-    browser, family_id, time_limit_s = task
+def _family_one(task: tuple[Browser, str, tuple[int, ...] | None, float]) -> _Outcome:
+    """Measure one family; return its document or its error, and a line for the log.
+
+    ``branch`` is None for a catalog family and the branch points taken, possibly
+    none, for a computed one.
+    """
+    browser, family_id, branch, time_limit_s = task
     began = time.monotonic()
     document: dict[str, Any] | None = None
     error: dict[str, str] | None = None
+    name = f"family {family_id}"
     try:
-        ribbon = browser(family_id, time_limit_s=time_limit_s)
+        if branch is None:
+            ribbon = browser(family_id, time_limit_s=time_limit_s)
+        else:
+            name = f"computed {computed_key(family_id, branch)}"
+            ribbon = browser(
+                family_id, source="computed", branch=branch, time_limit_s=time_limit_s
+            )
     except MissionError as failure:
         error = {"code": failure.code, "message": failure.message}
         outcome = f"none ({failure.code})"
@@ -116,7 +161,7 @@ def _family_one(task: tuple[Browser, str, float]) -> _Outcome:
         document = family_document(ribbon)
         outcome = f"{len(ribbon)} orbits"
     seconds = time.monotonic() - began
-    return document, error, f"family {family_id}: {outcome} ({seconds:.0f} s)"
+    return document, error, f"{name}: {outcome} ({seconds:.0f} s)"
 
 
 @contextmanager
@@ -135,6 +180,7 @@ def export_demo(
     *,
     starts: Sequence[str] | None = None,
     families: Sequence[str] | None = None,
+    computed: Sequence[str] | None = None,
     solver: Solver = fly,
     browser: Browser = browse_family,
     time_limit_s: float = 300.0,
@@ -154,6 +200,11 @@ def export_demo(
     families : sequence of str, optional
         Orbit families to include, by id. Defaults to every family. The page
         still lists all of them and says which are not in the demo.
+    computed : sequence of str, optional
+        Families to compute from the model as well, each by its key: a family
+        id, then a branch point number for each family left, joined by dots.
+        ``"halo-l2-s.2"`` is the family leaving the southern L2 halos at their
+        third branch point. Defaults to :data:`DEMO_COMPUTED`.
     solver : Solver
         What solves a mission. Defaults to the real engine.
     browser : Browser
@@ -175,8 +226,8 @@ def export_demo(
     Raises
     ------
     KeyError
-        If a name in ``starts`` is not a shipped orbit, or one in ``families``
-        is not a family.
+        If a name in ``starts`` is not a shipped orbit, one in ``families`` is
+        not a family, or one in ``computed`` cannot be read.
     ValueError
         If ``jobs`` is less than one.
     """
@@ -193,6 +244,10 @@ def export_demo(
     for name in chosen_families:
         if name not in known_families:
             raise KeyError(f"unknown family {name!r}; choose from {sorted(known_families)}")
+
+    chosen_computed = [
+        _parse_computed(key) for key in (DEMO_COMPUTED if computed is None else computed)
+    ]
 
     out_dir.mkdir(parents=True, exist_ok=True)
     shutil.copytree(STATIC_DIR, out_dir, dirs_exist_ok=True)
@@ -231,18 +286,25 @@ def export_demo(
             log(line)
 
     _write(demo / "families.json", families_document())
-    family_tasks = [(browser, name, time_limit_s) for name in chosen_families]
+    family_tasks: list[tuple[Browser, str, tuple[int, ...] | None, float]] = [
+        *((browser, name, None, time_limit_s) for name in chosen_families),
+        *((browser, name, branch, time_limit_s) for name, branch in chosen_computed),
+    ]
     ribbons: dict[str, dict[str, Any]] = {}
+    followed: dict[str, dict[str, Any]] = {}
     with _workers(jobs) as run:
-        for (_, name, _), (document, error, line) in zip(
+        for (_, name, branch, _), (document, error, line) in zip(
             family_tasks, run(_family_one, family_tasks), strict=True
         ):
+            listed, key, folder = ribbons, name, "families"
+            if branch is not None:
+                listed, key, folder = followed, computed_key(name, branch), "computed"
             if document is None:
-                ribbons[name] = {"error": error}
+                listed[key] = {"error": error}
             else:
-                file = f"families/{name}.json"
+                file = f"{folder}/{key}.json"
                 _write(demo / file, document)
-                ribbons[name] = {"file": file}
+                listed[key] = {"file": file}
             log(line)
 
     manifest = {
@@ -250,6 +312,7 @@ def export_demo(
         "version": __version__,
         "solves": solves,
         "families": ribbons,
+        "computed": followed,
     }
     _write(demo / "manifest.json", manifest)
     return manifest
@@ -286,6 +349,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="include this orbit family only; repeat for more (default: all)",
     )
     parser.add_argument(
+        "--computed",
+        action="append",
+        metavar="KEY",
+        help="also compute this family from the model, such as halo-l2-s, or halo-l2-s.2 "
+        "for the family leaving at its third branch point; repeat for more, or give "
+        f"'none' (default: {' '.join(DEMO_COMPUTED)})",
+    )
+    parser.add_argument(
         "--time-limit",
         type=float,
         default=300.0,
@@ -304,14 +375,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.out_dir,
         starts=args.start,
         families=args.family,
+        computed=None if args.computed is None else [k for k in args.computed if k != "none"],
         time_limit_s=args.time_limit,
         jobs=args.jobs,
     )
     solved = sum("file" in entry for entry in manifest["solves"].values())
     drawn = sum("file" in entry for entry in manifest["families"].values())
+    followed = sum("file" in entry for entry in manifest["computed"].values())
     print(
-        f"Wrote {solved} of {len(manifest['solves'])} solves and {drawn} of "
-        f"{len(manifest['families'])} orbit families to {args.out_dir}"
+        f"Wrote {solved} of {len(manifest['solves'])} solves, {drawn} of "
+        f"{len(manifest['families'])} orbit families and {followed} of "
+        f"{len(manifest['computed'])} computed families to {args.out_dir}"
     )
     return 0
 
