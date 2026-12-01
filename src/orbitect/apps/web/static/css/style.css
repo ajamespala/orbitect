@@ -165,7 +165,9 @@ body {
 .tabs button {
   flex: 1;
   height: 32px;
-  font-size: 13px;
+  padding: 0 4px;
+  font-size: 12.5px;
+  white-space: nowrap;
   font-weight: 600;
   color: var(--muted);
   background: none;
@@ -204,8 +206,15 @@ body:not([data-branched]) .branch-only {
 }
 
 body[data-mode="orbits"] .mission-only,
+body[data-mode="routes"] .mission-only,
 body:not([data-mode="orbits"]) .orbits-only {
   display: none !important;
+}
+
+/* The trade view is a chart, not a scene: the view's own controls step aside. */
+body[data-mode="routes"] .viewbar,
+body[data-mode="routes"] #labels {
+  display: none;
 }
 
 .note {
@@ -951,6 +960,222 @@ button:disabled {
   white-space: nowrap;
 }
 
+/* --- The trade view: a chart over the scene, and its answers in the panel -------------- */
+
+.hint.lead {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+#compare {
+  margin-top: 14px;
+}
+
+.chart-card {
+  position: fixed;
+  top: var(--gap);
+  right: var(--gap);
+  bottom: var(--gap);
+  left: calc(var(--panel-width) + 2 * var(--gap));
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+}
+
+.chart-card h2 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+#trade-chart {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+
+#trade-chart .grid {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+#trade-chart .grid.faint {
+  stroke: var(--line);
+}
+
+#trade-chart .tick {
+  font-size: 11px;
+  fill: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+#trade-chart .axis {
+  font-size: 11.5px;
+  fill: var(--text);
+}
+
+#trade-chart .series {
+  fill: none;
+  stroke-width: 1.6;
+  stroke-opacity: 0.7;
+}
+
+#trade-chart .mark {
+  stroke-width: 2;
+  cursor: pointer;
+}
+
+#trade-chart .mark.failed {
+  stroke-dasharray: 2 2;
+  fill-opacity: 0.35;
+}
+
+#trade-chart .mark.chosen {
+  stroke: var(--text);
+  stroke-width: 2.5;
+}
+
+#trade-chart .mark:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.chart-legend {
+  display: flex;
+  gap: 18px;
+  margin: 6px 0 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.chart-legend li + li {
+  margin-top: 0;
+}
+
+.legend .ring {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+}
+
+.legend .ring.filled {
+  background: var(--muted);
+}
+
+.route-detail {
+  margin: 12px 0 4px;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.route-detail h2 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+}
+
+.route-detail .metrics dd {
+  font-size: 17px;
+}
+
+.routes {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.route {
+  padding: 12px 0 10px;
+  border-top: 1px solid var(--line);
+}
+
+.route h3 {
+  margin: 0 0 6px;
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.route h3::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--dot, var(--muted));
+}
+
+.variant {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.variant .which {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.variant .none {
+  font-size: 12.5px;
+  color: var(--faint);
+}
+
+.variant .note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.variant .point {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 9px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.variant .point:hover,
+.variant .point[aria-pressed="true"] {
+  border-color: var(--line-strong);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.variant .point .mark {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.variant .point.pass .mark {
+  color: var(--pass);
+}
+
+.variant .point.fail .mark {
+  color: var(--fail);
+}
+
 /* --- View controls and legend -------------------------------------------------------- */
 
 .viewbar {
@@ -1294,6 +1519,14 @@ input[type="range"]::-moz-range-thumb {
     left: 10px;
     right: 10px;
     bottom: calc(52vh + 10px);
+  }
+
+  .chart-card {
+    top: 10px;
+    right: 10px;
+    left: 10px;
+    bottom: calc(52vh + 10px);
+    padding: 12px;
   }
 
   .along-title {

@@ -17,6 +17,8 @@ const NOT_IN_DEMO =
   "This mission is not part of the demo. Install Orbitect and run orbitect-web to solve it.";
 const FAMILY_NOT_IN_DEMO =
   "This family is not part of the demo. Install Orbitect and run orbitect-web to see it.";
+const TRADE_NOT_IN_DEMO =
+  "This trip's comparison is not part of the demo. Install Orbitect and run orbitect-web to make it.";
 const TUBES_NOT_IN_DEMO =
   "This orbit's tubes are not part of the demo. Install Orbitect and run orbitect-web to fly them.";
 const DEMO_BROKEN = "The demo's files could not be loaded. Try reloading the page.";
@@ -118,6 +120,12 @@ export function createApi({
       run("jobs", { kind: "family", request: familyRequest(id, source, branch) }, watch),
 
     /**
+     * Queue the comparison of every route for a trip and wait for its
+     * orbitect.trade/1 document. This is several solves and searches: minutes.
+     */
+    trade: (mission, watch) => run("jobs", { kind: "trade", request: mission }, watch),
+
+    /**
      * Queue an orbit's tubes and wait for their orbitect.manifold/1 document.
      * request gives state_nd, period_days and kind ("unstable" or "stable").
      * key is the demo's name for them; the live API has no use for it.
@@ -153,6 +161,22 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
     options: async () => (options ??= await read("options.json")),
     orbit: (id) => read(`orbits/${encodeURIComponent(id)}.json`),
     families: () => read("families.json"),
+
+    async trade(mission, { onUpdate = () => {}, signal } = {}) {
+      options ??= await read("options.json");
+      manifest ??= await read("manifest.json");
+      if (signal && signal.aborted) throw abortError();
+      const { defaults } = options;
+      const entry = (manifest.trades ?? {})[`${mission.start}|${mission.destination}`];
+      const asSolved =
+        same(mission.vehicle ?? {}, defaults.vehicle) && same(mission.options ?? {}, defaults.options);
+      if (!entry || !asSolved) throw new ApiError("not_in_demo", TRADE_NOT_IN_DEMO);
+      if (entry.error) throw new ApiError(entry.error.code, entry.error.message);
+      const result = await read(entry.file);
+      if (signal && signal.aborted) throw abortError();
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
 
     /** The keys of the tubes this demo carries. */
     async tubesKeys() {
