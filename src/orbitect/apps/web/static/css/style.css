@@ -89,6 +89,12 @@ body {
   color: var(--accent);
 }
 
+/* Below its dot, so it clears the label of a body the orbit hugs. */
+.label.chosen {
+  padding-top: 20px;
+  color: var(--text);
+}
+
 /* --- Panel -------------------------------------------------------------------------- */
 
 .panel {
@@ -135,6 +141,42 @@ body {
   margin: 0;
   font-size: 12.5px;
   color: var(--muted);
+}
+
+/* Two things to do, one at a time: the tabs choose, and each hides the other's parts. */
+
+.tabs {
+  display: flex;
+  margin: 0 0 18px;
+  padding: 3px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.tabs button {
+  flex: 1;
+  height: 32px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 7px;
+}
+
+.tabs button:hover {
+  color: var(--text);
+}
+
+.tabs button[aria-selected="true"] {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.11);
+}
+
+body[data-mode="orbits"] .mission-only,
+body:not([data-mode="orbits"]) .orbits-only {
+  display: none !important;
 }
 
 .note {
@@ -510,6 +552,60 @@ button:disabled {
   color: var(--muted);
 }
 
+.metrics.two {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+/* --- One orbit of a family ------------------------------------------------------------ */
+
+.progress {
+  height: 3px;
+  margin-top: 10px;
+  background: var(--line);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.progress i {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
+.stability {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 12px 0 6px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+
+.stability b {
+  font-weight: 650;
+  color: var(--text);
+}
+
+.swatch {
+  flex: none;
+  align-self: center;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+#member-checks li:first-child {
+  border-top: 0;
+}
+
+#orbit-advanced {
+  margin-top: 12px;
+}
+
 .checks {
   border-bottom: 1px solid var(--line);
 }
@@ -723,6 +819,19 @@ button:disabled {
   background: var(--accent);
 }
 
+.legend .stable {
+  background: #3fd08f;
+}
+
+.legend .ramp {
+  background: linear-gradient(90deg, #f4d35e, #ff8c42, #e0489e);
+}
+
+.legend .faded {
+  background: var(--muted);
+  opacity: 0.45;
+}
+
 .legend .zone {
   width: 12px;
   height: 12px;
@@ -839,6 +948,44 @@ input[type="range"]::-moz-range-thumb {
   box-shadow: 0 0 0 1px var(--line-strong);
 }
 
+/* The same bar, sliding along a family of orbits instead of through a flight. */
+
+.along {
+  padding-left: 16px;
+}
+
+.along-title {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 8px;
+  transform: translateY(-50%);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.strip i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  /* A hairline between neighbors shows where the orbits are. */
+  box-shadow: inset 1px 0 0 var(--bg);
+}
+
+.strip i.inside {
+  opacity: 0.4;
+}
+
 .clock {
   flex: none;
   min-width: 168px;
@@ -885,6 +1032,10 @@ input[type="range"]::-moz-range-thumb {
     left: 10px;
     right: 10px;
     bottom: calc(52vh + 10px);
+  }
+
+  .along-title {
+    display: none;
   }
 
   .clock {

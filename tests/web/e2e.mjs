@@ -230,6 +230,138 @@ try {
     assert.equal(await text("#badge-mark"), "PASS");
   });
 
+  // --- The orbit browser -------------------------------------------------------------------
+
+  const slideTo = (arclength) =>
+    page.evaluate((value) => {
+      const slider = document.getElementById("along-slider");
+      slider.value = value;
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      slider.dispatchEvent(new Event("change", { bubbles: true }));
+    }, arclength);
+
+  await step("the orbit browser opens on the southern L2 halos, measured live", async () => {
+    await page.click("#tab-orbits");
+    assert.equal(await page.getAttribute("#tab-orbits", "aria-selected"), "true");
+    assert.ok(await page.isHidden("#mission-pane"));
+    assert.ok(await page.isHidden("#timeline"));
+    // A family is a job: the page says what is being measured while it waits.
+    await page.waitForSelector("#family-status:not([hidden])");
+    await page.waitForSelector("#member:not([hidden])", { timeout: 60_000 });
+    assert.equal(await page.locator("#family option").count(), 42);
+    assert.equal(await page.locator("#family optgroup").count(), 6);
+    assert.equal(await page.inputValue("#family"), "halo-l2-s");
+    assert.match(await text("#family-hint"), /NRHOs/);
+    assert.match(page.url(), /#orbits\/halo-l2-s$/);
+    assert.equal(await text("#member-title"), "Orbit 1 of 41");
+    assert.equal(await page.locator("#along-strip i").count(), 41);
+    // The start orbit and its label belong to the other tab.
+    const labels = await page.locator("#labels .label").allTextContents();
+    assert.ok(labels.includes("Orbit 1") && !labels.includes("Start"));
+    await shot("5-family");
+  });
+
+  await step("the first halo is beside L2: unstable, and inside the keep-out zone", async () => {
+    assert.equal(await text("#member-period"), "15.1");
+    assert.equal(await text("#member-closest"), "51,650");
+    assert.equal(await text("#member-verdict"), "Unstable");
+    assert.match(await text("#member-detail"), /grows tenfold every 4\.9 days/);
+    const keepout = page.locator("#member-checks li", { hasText: "keep-out zone" });
+    assert.match(await keepout.textContent(), /Fail.*51,650 km.*62,112 km/);
+    const surface = page.locator("#member-checks li", { hasText: "surface" });
+    assert.match(await surface.textContent(), /Pass.*49,913 km above the surface/);
+    assert.match(await text("#family-count"), /^0 of 41 orbits .* stay outside .* 9 are stable/);
+  });
+
+  await step("sliding along the family reaches the NRHOs, then orbits that hit the Moon", async () => {
+    await slideTo(2.05);
+    assert.equal(await text("#member-title"), "Orbit 33 of 41");
+    assert.equal(await text("#member-period"), "6.47");
+    assert.match(await text("#along-readout"), /Orbit 33 of 41 · 6\.5 days/);
+    assert.match(await text("#member-detail"), /tenfold every 23 days/);
+    // Released, the handle rests on the orbit it chose.
+    const rests = Number(await page.inputValue("#along-slider"));
+    assert.ok(Math.abs(rests - 2.041) < 0.01, `slider rests at ${rests}`);
+    await shot("6-nrho");
+    await page.focus("#along-slider");
+    await page.keyboard.press("End");
+    assert.equal(await text("#member-title"), "Orbit 41 of 41");
+    assert.equal(await text("#member-verdict"), "Stable");
+    const surface = page.locator("#member-checks li", { hasText: "surface" });
+    assert.match(await surface.textContent(), /Fail.*below the surface: it would hit the Moon/);
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await text("#member-title"), "Orbit 40 of 41");
+    await page.keyboard.press("Home");
+    assert.equal(await text("#member-title"), "Orbit 1 of 41");
+  });
+
+  await step("shrinking the keep-out zone lets orbits back in", async () => {
+    await page.click("#orbit-advanced summary");
+    assert.equal(await page.inputValue("#browse-keepout"), "62112");
+    await page.fill("#browse-keepout", "20000");
+    assert.match(await text("#family-count"), /^23 of 41 orbits/);
+    const keepout = page.locator("#member-checks li", { hasText: "keep-out zone" });
+    assert.match(await keepout.textContent(), /Pass.*the zone reaches 20,000 km/);
+    assert.equal(await page.locator("#along-strip i.inside").count(), 18);
+    assert.match(await text("#member-numbers"), /Jacobi constant\s*3\.1521/);
+    assert.match(await text("#family-source"), /JPL/);
+    await page.fill("#browse-keepout", "62112");
+    await page.click("#orbit-advanced summary");
+  });
+
+  await step("with the stars held still the chosen orbit follows the Moon around", async () => {
+    await page.click("#frame-inertial");
+    await page.click("#fit-family");
+    await shot("7-family-stars-held-still");
+    await page.click("#frame-rotating");
+    await page.click("#fit-family");
+  });
+
+  await step("another family loads, and one already seen comes back at once", async () => {
+    await page.selectOption("#family", "dro");
+    await page.waitForFunction(
+      () => document.getElementById("member-title").textContent === "Orbit 1 of 8",
+      null,
+      { timeout: 60_000 },
+    );
+    assert.match(page.url(), /#orbits\/dro$/);
+    assert.equal(await text("#member-verdict"), "Stable");
+    assert.match(await text("#family-count"), /^6 of 8 orbits/);
+    await shot("8-retrograde");
+    const asked = Date.now();
+    await page.selectOption("#family", "halo-l2-s");
+    await page.waitForFunction(
+      () => document.getElementById("member-title").textContent === "Orbit 1 of 41",
+    );
+    assert.ok(Date.now() - asked < 3_000, "a family already loaded should not be measured again");
+  });
+
+  await step("back on the first tab the solved flight is still there", async () => {
+    await page.click("#tab-mission");
+    assert.ok(await page.isHidden("#orbits-pane"));
+    assert.ok(await page.isHidden("#along"));
+    assert.ok(await page.isVisible("#result"));
+    assert.ok(await page.isVisible("#timeline"));
+    assert.equal(await text("#badge-mark"), "PASS");
+    assert.doesNotMatch(page.url(), /#orbits/);
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll("#labels .label")].some((label) => label.textContent === "Start"),
+    );
+    const labels = await page.locator("#labels .label").allTextContents();
+    assert.ok(!labels.some((label) => /^Orbit \d/.test(label)));
+  });
+
+  await step("a link to a family opens the browser on it", async () => {
+    await page.goto(`${base}#orbits/lyapunov-l3`);
+    await page.reload();
+    await page.waitForSelector("html[data-ready=true]", { timeout: 20_000 });
+    await page.waitForSelector("#member:not([hidden])", { timeout: 60_000 });
+    assert.equal(await page.inputValue("#family"), "lyapunov-l3");
+    assert.equal(await page.getAttribute("#tab-orbits", "aria-selected"), "true");
+    assert.equal(await text("#member-title"), "Orbit 1 of 8");
+    assert.ok(await page.isHidden("#mission-pane"));
+  });
+
   assert.deepEqual(errors, []);
   console.log(`\n${steps.length} steps passed`);
 } catch (error) {
