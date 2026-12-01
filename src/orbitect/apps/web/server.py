@@ -52,7 +52,6 @@ from orbitect.apps.missions import (
     Tubes,
     Vehicle,
     browse_family,
-    check_flight_days,
     compare_routes,
     fly,
     fly_tubes,
@@ -193,6 +192,10 @@ class ManifoldJob(BaseModel):
     request: ManifoldRequest
 
 
+RouteKind = Literal["direct", "instant", "scanned", "aimed"]
+_ALL_KINDS: tuple[RouteKind, ...] = ("direct", "instant", "scanned", "aimed")
+
+
 class TradeRequest(SolveRequest):
     """A trip whose every kind of answer to compare: a mission, and limits on flight time."""
 
@@ -201,6 +204,11 @@ class TradeRequest(SolveRequest):
         min_length=1,
         max_length=8,
         description="Limits on flight time for the low-energy routes, days.",
+    )
+    kinds: list[RouteKind] = Field(
+        default_factory=lambda: list(_ALL_KINDS),
+        min_length=1,
+        description="Which kinds of answer to look for.",
     )
 
 
@@ -313,8 +321,8 @@ def create_app(
     def start_job(body: JobRequest) -> dict[str, Any] | JSONResponse:
         if isinstance(body, TradeJob):
             trip = body.request
-            check_flight_days(trip.flight_days)
-            return start(trade_task(trip.mission(), trip.flight_days, comparer))
+            task = trade_task(trip.mission(), trip.flight_days, comparer, kinds=trip.kinds)
+            return start(task)
         if isinstance(body, ManifoldJob):
             wanted = body.request
             return start(

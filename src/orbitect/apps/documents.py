@@ -61,6 +61,7 @@ from orbitect.apps.missions import (
     DESTINATIONS,
     MAX_DAYS_RANGE,
     MOON_RADIUS_KM,
+    ROUTE_KINDS,
     FamilyRibbon,
     Mission,
     MissionResult,
@@ -767,9 +768,15 @@ def manifold_document(tubes: Tubes, *, points: int = 200) -> dict[str, Any]:
     }
 
 
-def trade_request_document(mission: Mission, flight_days: Sequence[float]) -> dict[str, Any]:
-    """Return the request body that asks for a trip's trade: the mission, and the limits."""
-    return {**mission_document(mission), "flight_days": [float(days) for days in flight_days]}
+def trade_request_document(
+    mission: Mission, flight_days: Sequence[float], kinds: Sequence[str] = ROUTE_KINDS
+) -> dict[str, Any]:
+    """Return the request body that asks for a trip's trade: the mission, the limits, the kinds."""
+    return {
+        **mission_document(mission),
+        "flight_days": [float(days) for days in flight_days],
+        "kinds": list(kinds),
+    }
 
 
 def trade_document(trade: RouteTrade) -> dict[str, Any]:
@@ -816,7 +823,7 @@ def trade_document(trade: RouteTrade) -> dict[str, Any]:
     return {
         "schema": TRADE_SCHEMA,
         "version": __version__,
-        "request": trade_request_document(mission, trade.flight_days),
+        "request": trade_request_document(mission, trade.flight_days, trade.kinds),
         "start": {
             "id": mission.start,
             "label": start_label(mission.start),

@@ -39,6 +39,7 @@ from orbitect.apps.documents import (
 from orbitect.apps.missions import (
     DEFAULT_MEMBERS,
     MAX_MEMBERS_RANGE,
+    ROUTE_KINDS,
     FamilyRibbon,
     Mission,
     MissionError,
@@ -47,6 +48,7 @@ from orbitect.apps.missions import (
     RouteTrade,
     Tubes,
     browse_family,
+    check_flight_days,
     check_tubes,
     compare_routes,
     family_infos,
@@ -245,20 +247,32 @@ def trade_task(
     mission: Mission,
     flight_days: Sequence[float] = (60.0, 80.0, 100.0, 120.0, 150.0),
     comparer: Callable[..., RouteTrade] = compare_routes,
+    *,
+    kinds: Sequence[str] = ROUTE_KINDS,
 ) -> Task:
     """Return the task that compares every route for a trip to an ``orbitect.trade/1`` document.
 
     A trade that runs out of time still ends in a document: the kinds of answer
     it did not reach say so in their notes.
+
+    Raises
+    ------
+    MissionError
+        If a limit on flight time is out of range.
     """
 
     def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
         trade = comparer(
-            mission, flight_days=flight_days, progress=progress, time_limit_s=time_limit_s
+            mission,
+            flight_days=flight_days,
+            kinds=kinds,
+            progress=progress,
+            time_limit_s=time_limit_s,
         )
         return trade_document(trade)
 
-    return Task("trade", trade_request_document(mission, flight_days), run, TRADE_TIME_FACTOR)
+    request = trade_request_document(mission, check_flight_days(flight_days), kinds)
+    return Task("trade", request, run, TRADE_TIME_FACTOR)
 
 
 class QueueFullError(RuntimeError):

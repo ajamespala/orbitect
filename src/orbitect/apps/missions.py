@@ -1619,6 +1619,11 @@ class RouteTrade:
     flight_days: tuple[float, ...]
     series: tuple[RouteSeries, ...]
 
+    @property
+    def kinds(self) -> tuple[str, ...]:
+        """The kinds of answer that were looked for, in the order of :data:`ROUTE_KINDS`."""
+        return tuple(kind for kind in ROUTE_KINDS if any(s.kind == kind for s in self.series))
+
     def cheapest(self, zone: bool) -> RoutePoint | None:
         """Return the checked answer with the least delta-v, with the zone or without."""
         passing = [
@@ -1701,6 +1706,8 @@ def compare_routes(
     mission: Mission | None = None,
     *,
     flight_days: Sequence[float] = (60.0, 80.0, 100.0, 120.0, 150.0),
+    kinds: Sequence[str] = ROUTE_KINDS,
+    zones: Sequence[bool] = (True, False),
     progress: Callable[[Progress], None] | None = None,
     time_limit_s: float | None = None,
 ) -> RouteTrade:
@@ -1733,6 +1740,12 @@ def compare_routes(
     flight_days : sequence of float
         Limits on flight time for the two low-energy kinds, in days. The longest
         is also how long their coasts may last.
+    kinds : sequence of str
+        Which kinds of answer to look for; any of :data:`ROUTE_KINDS`.
+    zones : sequence of bool
+        True for the answers with the keep-out zone, False for those without.
+        Both by default. The answers without it start from those with it, so
+        asking for them alone finds fewer.
     progress : callable, optional
         Called with a :class:`Progress` as each series starts and as its search
         goes.
@@ -1747,16 +1760,27 @@ def compare_routes(
     Raises
     ------
     MissionError
-        If a limit on flight time is out of range.
+        If a limit on flight time is out of range, or a kind is not one of
+        :data:`ROUTE_KINDS`.
     """
     mission = Mission() if mission is None else mission
     limits = check_flight_days(flight_days)
+    kinds = (
+        tuple(kind for kind in ROUTE_KINDS if kind in kinds)
+        if set(kinds) <= set(ROUTE_KINDS)
+        else ()
+    )
+    if not kinds or not zones:
+        raise MissionError(
+            "invalid_value",
+            f"A trade compares one or more of {ROUTE_KINDS}, with or without the zone.",
+        )
     orbit = load_orbit(mission.start)
     scales = orbit.system
     day = float(units.days_to_nd(1.0, scales))
     meters_per_second = float(units.velocity_to_nd(1e-3, scales))
     began = time.monotonic()
-    total = 2 * len(ROUTE_KINDS)
+    total = len(kinds) * len(zones)
     series: list[RouteSeries] = []
 
     def left() -> float | None:
@@ -1784,6 +1808,8 @@ def compare_routes(
     def add(
         kind: str, zone: bool, started: float, points: Sequence[RoutePoint], note: str
     ) -> None:
+        if kind not in kinds:
+            return
         label, description = _ROUTES[kind]
         elapsed = time.monotonic() - started
         series.append(RouteSeries(kind, zone, label, description, tuple(points), note, elapsed))
@@ -1797,9 +1823,10 @@ def compare_routes(
 
     # --- Direct, thrusting: with the zone, then without, started from the first.
     direct: dict[bool, Solution | None] = {True: None, False: None}
-    for zone in (True, False):
+    for zone in zones if {"direct", "instant"} & set(kinds) else ():
         started = time.monotonic()
-        tell(f"Direct exit {where[zone]}")
+        if "direct" in kinds:
+            tell(f"Direct exit {where[zone]}")
         if out_of_time():
             add("direct", zone, started, [], late)
             continue
@@ -1836,7 +1863,7 @@ def compare_routes(
     # --- Direct, one instant burn. With the zone it starts from the thrusting
     # answer; without, from its own answer with the zone, shrinking the zone first.
     instant: Solution | None = None
-    for zone in (True, False):
+    for zone in zones if "instant" in kinds else ():
         started = time.monotonic()
         tell(f"Instant burn {where[zone]}")
         seed = direct[True] if zone else instant
@@ -1893,7 +1920,7 @@ def compare_routes(
     # --- A small burn, then a long coast: scanned, then shrunk for each limit.
     growth = floquet(CR3BP(scales.mu), orbit.x0, orbit.period, directions=False).growth
     shrink = 1.0 / growth if growth > 1.05 else 0.7
-    for zone in (True, False):
+    for zone in zones if "scanned" in kinds else ():
         started = time.monotonic()
         tell(f"Small burns {where[zone]}")
         if out_of_time():
@@ -1943,7 +1970,7 @@ def compare_routes(
         add("scanned", zone, started, points, note)
 
     # --- A small burn, aimed by the orbit's unstable manifold.
-    for zone in (True, False):
+    for zone in zones if "aimed" in kinds else ():
         started = time.monotonic()
         tell(f"Aimed burns {where[zone]}")
         if out_of_time():
