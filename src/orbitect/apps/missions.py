@@ -1535,6 +1535,8 @@ _SHRINK_TRIALS = 24
 _ZONE_STEP = 0.65
 # Longest any one solve of a trade may run, in seconds.
 _SOLVE_SECONDS = 150.0
+# The instant-burn solves run from several starts each, and may take longer.
+_INSTANT_SECONDS = 300.0
 
 
 @dataclass(frozen=True)
@@ -1831,40 +1833,57 @@ def compare_routes(
             note = f"No answer of this kind was found: {failure}."
         add("direct", zone, started, [], note)
 
-    # --- Direct, one instant burn: started from the thrusting answer for the same zone.
+    # --- Direct, one instant burn. With the zone it starts from the thrusting
+    # answer; without, from its own answer with the zone, shrinking the zone first.
+    instant: Solution | None = None
     for zone in (True, False):
         started = time.monotonic()
         tell(f"Instant burn {where[zone]}")
-        seed = direct[zone] or direct[True]
+        seed = direct[True] if zone else instant
         if out_of_time():
             add("instant", zone, started, [], late)
             continue
         if seed is None:
-            add("instant", zone, started, [], "Needs the direct answer to start from.")
+            add("instant", zone, started, [], "Needs the answer with the zone to start from.")
             continue
         note = ""
         try:
-            problem = posed(zone, max_days=mission.max_days, impulsive=True, single_thruster=True)
+            settings: dict[str, Any] = {
+                "max_days": mission.max_days,
+                "impulsive": True,
+                "single_thruster": True,
+            }
+            guess = seed.as_guess()
+            if not zone:
+                smaller = escape_problem(
+                    orbit=mission.start,
+                    a_max_ms2=mission.vehicle.acceleration_ms2,
+                    keepout_km=max(MOON_RADIUS_KM, _ZONE_STEP * mission.keepout_km),
+                    close_corridor=DESTINATIONS[mission.destination].close_corridor,
+                    **settings,
+                )
+                step = solve(
+                    smaller, guess, mesh=30, method="radau", max_seconds=capped(_INSTANT_SECONDS)
+                )
+                if step.success:
+                    guess = step.as_guess()
             answer = solve(
-                problem,
-                seed.as_guess(),
+                posed(zone, **settings),
+                guess,
                 mesh=30,
                 method="radau",
-                max_seconds=capped(_SOLVE_SECONDS),
+                max_seconds=capped(_INSTANT_SECONDS),
             )
             if answer.success:
+                if zone:
+                    instant = answer
                 burns = answer.summary().get("burns", [])
                 sizes = ", ".join(
                     f"{burn['size_ms']:.1f} m/s on day {burn['t_days']:.1f}" for burn in burns
                 )
                 count = "One burn" if len(burns) == 1 else f"{len(burns)} burns"
-                add(
-                    "instant",
-                    zone,
-                    started,
-                    [_solved_point(mission, answer, f"{count}: {sizes}")],
-                    "",
-                )
+                point = _solved_point(mission, answer, f"{count}: {sizes}")
+                add("instant", zone, started, [point], "")
                 continue
             note = f"The optimizer did not settle on an answer ({answer.status})."
         except (SolverError, ValueError) as failure:
