@@ -1,5 +1,7 @@
 """Orbit families for the browser: plain names, members in order, each one measured."""
 
+import time
+
 import numpy as np
 import pytest
 
@@ -292,3 +294,17 @@ def test_what_cannot_be_computed_is_refused_in_plain_words(computed_halos: Famil
     assert "turning point" in words
     with pytest.raises(TimeLimitError, match="The work was not finished within 0 seconds"):
         browse_family("dro", source="computed", time_limit_s=0.0)
+
+
+def test_a_walk_along_a_family_stops_at_its_time_limit() -> None:
+    # Forty retrograde orbits take several seconds to follow. The limit reaches
+    # into the engine's walk, which stops within one orbit of it.
+    seen: list[Progress] = []
+    began = time.monotonic()
+    with pytest.raises(TimeLimitError, match="within 1 seconds"):
+        browse_family(
+            "dro", source="computed", max_members=40, time_limit_s=1.0, progress=seen.append
+        )
+    assert time.monotonic() - began < 6.0
+    assert seen and all(update.stage == "follow" for update in seen)
+    assert 1 < len(seen) < 40

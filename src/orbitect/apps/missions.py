@@ -55,6 +55,7 @@ from numpy.typing import NDArray
 
 from orbitect.core import units
 from orbitect.core.bodies import MOON
+from orbitect.core.progress import ProgressUpdate, TimeLimitReachedError
 from orbitect.models.base import Model
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import propellant_mass
@@ -916,7 +917,19 @@ class _Watch:
     def check(self) -> None:
         """Raise once the time limit has passed."""
         if self._limit is not None and time.monotonic() - self._started > self._limit:
-            raise TimeLimitError(self._limit, "The work")
+            raise self.out_of_time()
+
+    def out_of_time(self) -> TimeLimitError:
+        """Return the error that says the limit ran out."""
+        return TimeLimitError(self._limit or 0.0, "The work")
+
+    @property
+    def remaining(self) -> float | None:
+        """Seconds left of the limit, for an engine call; None if there is no limit."""
+        self.check()
+        if self._limit is None:
+            return None
+        return max(1e-3, self._limit - (time.monotonic() - self._started))
 
     def tell(self, stage: str, message: str, fraction: float | None = None) -> None:
         """Check the time, then pass an update on."""
@@ -1020,14 +1033,16 @@ def _follow(
     key = (info.id, branch, max_members)
     if key in _FOLLOWED:
         return _FOLLOWED[key]
-    count = 0
+    seen = 0
 
-    def member(_: NDArray[np.float64], __: float) -> bool:
-        nonlocal count
-        count += 1
-        share = _FOLLOW_SHARE * min(1.0, count / max_members)
-        watch.tell("follow", f"Following the family: orbit {count}", share)
-        return False
+    def member(update: ProgressUpdate) -> None:
+        # The engine reports each orbit as it is found, on the family asked for
+        # and on any family it has to follow first to reach it. The bar creeps
+        # toward its share without knowing how many orbits there will be.
+        nonlocal seen
+        seen += 1
+        share = _FOLLOW_SHARE * seen / (seen + 0.5 * max_members)
+        watch.tell("follow", f"Following the family: orbit {update.done}", share)
 
     try:
         if not branch:
@@ -1037,7 +1052,8 @@ def _follow(
                 libration_point=info.libration_point,
                 branch=info.branch,
                 max_members=max_members,
-                stop=member,
+                max_seconds=watch.remaining,
+                progress=member,
             )
         else:
             parent, found = _follow(info, branch[:-1], max_members, watch)
@@ -1055,14 +1071,24 @@ def _follow(
             # and the side the butterflies are found on from a period doubling.
             offset = 1e-3 if found[index].kind == "branch" else -1e-3
             family = branch_family(
-                parent, found[index], offset=offset, max_members=max_members, stop=member
+                parent,
+                found[index],
+                offset=offset,
+                max_members=max_members,
+                max_seconds=watch.remaining,
+                progress=member,
             )
     except MissionError:
         raise
+    except TimeLimitReachedError as late:
+        raise watch.out_of_time() from late
     except (ContinuationError, ValueError) as error:
         raise MissionError(
             "no_family", f"The family could not be followed from the model: {error}."
         ) from error
+    if not family.complete:
+        # Half a family would put its branch points in the wrong places.
+        raise watch.out_of_time()
     watch.tell("branch", "Finding where other families leave it", _FOLLOW_SHARE)
     _FOLLOWED[key] = family, tuple(find_bifurcations(family))
     return _FOLLOWED[key]

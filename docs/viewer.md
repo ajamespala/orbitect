@@ -103,6 +103,15 @@ thin line per orbit, with the chosen one drawn bold.
     outside.
   - *Clears the Moon's surface.* Some catalog orbits pass below it; the viewer
     says so instead of drawing them as if they could be flown.
+- **Orbits from.** JPL's catalog, or the model. For the 23 families the engine can
+  build from first principles (Lyapunov, halo, butterfly, distant retrograde and
+  resonant), *The model* follows the family from nothing but the equations of
+  motion. That gives more orbits, 60 unless asked otherwise, and finds the
+  family's branch points.
+- **Branch points.** A computed family is marked where its stability changes:
+  diamonds on the bar, and in white on the ribbon the orbits where another family
+  leaves. The panel lists each one with where it is and what leaves there. Slide
+  onto one, or press its diamond, and the panel offers *Show this family*.
 - **Advanced.** The keep-out radius (62,112 km by default; moving it recounts at
   once, with nothing recomputed), the Jacobi constant, the stability index and
   the growth of an error per lap.
@@ -111,11 +120,35 @@ thin line per orbit, with the chosen one drawn bold.
   and follows the Moon around the Earth.
 
 A link can point at a family: `#orbits/dro` opens the browser on the distant
-retrograde orbits.
+retrograde orbits, `#orbits/halo-l2-s/computed` on the southern L2 halos followed
+from the model, and `#orbits/halo-l2-s/computed/2` on the family that leaves them
+at their third branch point.
 
 On the southern L2 halos this shows the family-level result of the
 [families page](families.md) at a glance: all 41 orbits are faded, because every
 one of them enters the 62,112 km zone.
+
+### Where a family branches
+
+![The butterfly orbits, in red, leaving the southern L2 halos, in grey, at the white orbit where the two families meet](images/viewer_branch.png)
+
+Followed from the model, the southern L2 halos have three branch points, the ones
+the [families page](families.md) works out: a turning point at 10.56 days, where
+the family doubles back and nothing leaves, and period doublings at 9.61 and 6.09
+days. At a period doubling a family of orbits that take two laps to close leaves
+the family. The last one is among the near-rectilinear halo orbits, 120 km above
+the lunar surface, and what leaves there is the butterfly family.
+
+*Show this family* follows it. The new family is drawn in color against the one it
+left, in grey, with the orbit where they meet in white: the butterflies start on
+that halo orbit, lapping it twice in 12.18 days, and open into two wings as the
+slider moves on. The new family has branch points of its own, and they can be
+followed the same way. *Back to L2 halo orbits, southern* returns.
+
+Following a family takes from ten seconds to a minute or two, with progress on
+the way: each orbit as it is found, then the search for branch points, then each
+orbit as it is measured. The same from an L2 Lyapunov orbit: its first branch
+point is where the halos leave the plane.
 
 ## From Python
 
@@ -158,6 +191,27 @@ its order hops from one side of the turn to the other. Each member is then
 measured with the engine: one period of its path, its stability from
 `floquet`, and its closest pass of the Moon.
 
+With `source="computed"` the family comes from `compute_family` and its branch
+points from `find_bifurcations`, and `branch` follows a family that leaves it:
+
+```python
+followed = browse_family("halo-l2-s", source="computed")
+for point in followed.branch_points:
+    days = point.bifurcation.orbit.period_days
+    print(f"{point.title} at {days:.2f} days: {point.branch_label or 'nothing leaves'}")
+
+butterflies = browse_family("halo-l2-s", source="computed", branch=[2])
+print(butterflies.label, butterflies.members[0].orbit.period_days)
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `source` | `"catalog"` | `"computed"` follows the family from the model |
+| `branch` | none | Branch points to leave by, in turn, each counted from 0 along its family |
+| `max_members` | 60 | Most orbits of a computed family, from 5 to 200. Branch points are numbered along the family as followed with this setting |
+| `points` | 181 | Samples along each orbit's path |
+| `time_limit_s` | none | Give up after this long; the limit reaches into the engine's walk |
+
 ## The API
 
 A solve takes from seconds to a minute and measuring a family a few seconds, so
@@ -169,7 +223,7 @@ each is a job: post it, then poll.
 | `GET /api/options` | start orbits, destinations, defaults, limits and the system's geometry |
 | `GET /api/orbits/{name}` | one period of a start orbit, for drawing |
 | `GET /api/families` | the families that can be browsed, with plain names |
-| `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve` or `family`) and a `request`, and anything left out takes its default |
+| `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve` or `family`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted |
 | `GET /api/jobs/{id}` | the job: `queued`, `running` with progress, `done` with a result, or `failed` with a reason |
 | `POST /api/solves`, `GET /api/solves/{id}` | the same for a solve alone: the body is the mission itself |
 
@@ -343,8 +397,35 @@ fast pass of the Moon is as smooth as the slow far side; `t_days` gives the time
 of each point. Positions are rounded to the km. A member stays outside a sphere
 around the Moon exactly when its `moon_closest_km` is larger than the sphere's
 radius, so a page can move a keep-out zone without asking again. A stable orbit's
-`tenfold_days` is `null`. `bifurcations` is empty for a catalog family; it is
-there for families computed from the model, which come next.
+`tenfold_days` is `null`.
+
+A family computed from the model has `"source": "computed"`, a `request` that also
+carries `branch` and `max_members`, and its branch points under `bifurcations`:
+
+```json
+{
+  "index": 2,
+  "kind": "period_doubling",
+  "title": "Period doubling",
+  "label": "a family with twice the period branches off",
+  "arclength_nd": 2.1275,
+  "period_days": 6.0919,
+  "jacobi_nd": 3.058022,
+  "new_family_period_days": 12.1838,
+  "leaves": "Butterfly orbits, southern",
+  "request": {"id": "halo-l2-s", "source": "computed", "branch": [2], "max_members": 60},
+  "state_nd": [1.0118, 0.0, -0.1739, 0.0, -0.0799, 0.0],
+  "t_days": [0.0, 0.1235],
+  "position_km": [[394313, 0, -67775], [394297, -867, -67692]]
+}
+```
+
+`kind` is `fold`, `branch` or `period_doubling`, and `title` says it in plain
+words. `leaves` names what leaves the family there and `request` is what to post
+to get it; both are `null` at a fold, where nothing leaves. The orbit's own path
+is given like a member's. A family reached this way has a `parent` block with the
+parent's `request`, the index of the `bifurcation` it left by and that point's
+`arclength_nd` on the parent; for a family asked for by name `parent` is `null`.
 
 `GET /api/families` returns the menu as an `orbitect.families/1` document: each
 family's `id`, `label`, `description`, `group`, number of `members` and range of
@@ -375,6 +456,13 @@ The 42 families add 2.4 MB of files to the site, 0.9 MB as a web server sends
 them compressed, and about half a minute to the export. The page fetches a family
 only when it is chosen: 50 kB for a typical one, 244 kB for the largest.
 
+Four families computed from the model are in the demo as well: the southern L2
+halos with the butterflies that leave them, and the L2 Lyapunov orbits with the
+halos that leave them. They add 1.4 MB (0.5 MB compressed) and about a minute and
+a half. `--computed KEY` chooses others, where a key is a family id followed by
+the branch points taken, such as `halo-l2-s.2`; `--computed none` leaves them
+out. A family or branch that is not in the demo says so.
+
 ## How it is built
 
 - `orbitect.apps.missions` is the adapter between a person's choices and the
@@ -403,8 +491,15 @@ an exported demo.
   rule out a better trajectory elsewhere. The [guide](guide.md) explains how far
   to trust an answer.
 - Orbit-to-orbit transfers are not offered yet.
-- The orbit browser shows the catalog's shipped members, 8 to 41 a family, so the
-  slider moves in steps. Their order along the family is worked out from the
-  members themselves, which is reliable where they are close together and less so
-  across a wide gap. Families computed from the model, with as many members as
-  wanted, their branch points and the families that branch off them, come next.
+- From the catalog the orbit browser shows the shipped members, 8 to 41 a family,
+  so the slider moves in steps. Their order along the family is worked out from
+  the members themselves, which is reliable where they are close together and
+  less so across a wide gap.
+- Nineteen of the 42 families cannot be computed from the model yet and are shown
+  from the catalog only. Of those that can, some are slow or do not start: the L3
+  Lyapunov family takes about two and a half minutes, and the 1:2 resonant family
+  fails to find its first orbit. The viewer reports either in plain words.
+- A branch point is followed to one side only: north of the plane from a branch
+  point, and the side the butterflies are on from a period doubling.
+- A computed family ends at the first orbit that dips below the lunar surface and
+  keeps that orbit, so its last member fails the surface check.
