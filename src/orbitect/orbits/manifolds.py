@@ -75,7 +75,15 @@ from orbitect.propagate.propagator import (
     propagate,
 )
 
-__all__ = ["FloquetFrame", "Manifold", "Region", "floquet_frame", "fly_to_regions", "manifold"]
+__all__ = [
+    "FloquetFrame",
+    "Manifold",
+    "Region",
+    "SphereRegion",
+    "floquet_frame",
+    "fly_to_regions",
+    "manifold",
+]
 
 Kind = Literal["unstable", "stable"]
 
@@ -95,6 +103,36 @@ class Region(Protocol):
     def margin(self, x: ArrayLike) -> NDArray[np.float64]:
         """How far inside the region a state is; positive means inside."""
         ...
+
+
+@dataclass(frozen=True)
+class SphereRegion:
+    """The space outside a sphere, or inside it: a keepout zone, a surface, a goal.
+
+    Attributes
+    ----------
+    name : str
+        Label for reports.
+    center : array_like
+        Center of the sphere, nondimensional, in the frame of the state, shape (3,).
+    radius : float
+        Radius, nondimensional.
+    inside : bool
+        False (the default): the region is everything outside the sphere, as
+        for a body's surface or a keepout zone. True: it is the sphere's inside.
+    """
+
+    name: str
+    center: ArrayLike
+    radius: float
+    inside: bool = False
+
+    def margin(self, x: ArrayLike) -> NDArray[np.float64]:
+        """Distance inside the region, nondimensional; negative outside it."""
+        center = np.asarray(self.center, dtype=np.float64)
+        distance = np.linalg.norm(np.asarray(x, dtype=np.float64)[..., :3] - center, axis=-1)
+        gap = distance - self.radius
+        return np.asarray(-gap if self.inside else gap)
 
 
 @dataclass(frozen=True)
