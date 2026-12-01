@@ -2,7 +2,8 @@
 
 A live solve needs a server with a CPU to spare. A demo does not: every start
 orbit and destination is solved once, here, with the real engine and the default
-vehicle, and the answers are written as files beside the viewer. The page then
+vehicle, every family of orbits is measured once, and the answers are written as
+files beside the viewer. The page then
 runs anywhere that serves files, such as GitHub Pages.
 
 The output folder holds the viewer's own files and a ``demo`` folder::
@@ -12,6 +13,8 @@ The output folder holds the viewer's own files and a ``demo`` folder::
     demo/options.json                  an orbitect.options/1 document
     demo/orbits/<start>.json           an orbitect.orbit/1 document per start
     demo/solves/<start>--<destination>.json   an orbitect.solve/1 document each
+    demo/families.json                 an orbitect.families/1 document
+    demo/families/<family>.json        an orbitect.family/1 document per family
 
 ``index.html`` gains one line that tells the page to read these files instead of
 calling the solve API. A mission that cannot be posed or solved is recorded in
@@ -34,10 +37,23 @@ from pathlib import Path
 from typing import Any
 
 from orbitect import __version__
-from orbitect.apps.documents import options_document, orbit_document, solve_document
-from orbitect.apps.missions import DESTINATIONS, Mission, MissionError, fly
+from orbitect.apps.documents import (
+    families_document,
+    family_document,
+    options_document,
+    orbit_document,
+    solve_document,
+)
+from orbitect.apps.missions import (
+    DESTINATIONS,
+    Mission,
+    MissionError,
+    browse_family,
+    family_infos,
+    fly,
+)
 from orbitect.apps.web import STATIC_DIR
-from orbitect.apps.web.jobs import Solver
+from orbitect.apps.web.jobs import Browser, Solver
 from orbitect.orbits.catalog import list_orbits
 
 __all__ = ["DEMO_SCHEMA", "MODE_TAG", "export_demo", "main", "solve_key"]
@@ -85,6 +101,24 @@ def _solve_one(task: tuple[Solver, str, str, float]) -> _Outcome:
     return document, error, f"{start} -> {destination}: {outcome} ({seconds:.0f} s)"
 
 
+def _family_one(task: tuple[Browser, str, float]) -> _Outcome:
+    """Measure one family; return its document or its error, and a line for the log."""
+    browser, family_id, time_limit_s = task
+    began = time.monotonic()
+    document: dict[str, Any] | None = None
+    error: dict[str, str] | None = None
+    try:
+        ribbon = browser(family_id, time_limit_s=time_limit_s)
+    except MissionError as failure:
+        error = {"code": failure.code, "message": failure.message}
+        outcome = f"none ({failure.code})"
+    else:
+        document = family_document(ribbon)
+        outcome = f"{len(ribbon)} orbits"
+    seconds = time.monotonic() - began
+    return document, error, f"family {family_id}: {outcome} ({seconds:.0f} s)"
+
+
 @contextmanager
 def _workers(jobs: int) -> Iterator[Callable[..., Iterable[_Outcome]]]:
     """Yield a ``map``: the built-in one, or one that spreads work over processes."""
@@ -100,7 +134,9 @@ def export_demo(
     out_dir: Path,
     *,
     starts: Sequence[str] | None = None,
+    families: Sequence[str] | None = None,
     solver: Solver = fly,
+    browser: Browser = browse_family,
     time_limit_s: float = 300.0,
     jobs: int = 1,
     log: Callable[[str], None] = print,
@@ -115,15 +151,21 @@ def export_demo(
     starts : sequence of str, optional
         Start orbits to solve from. Defaults to every shipped orbit. The page
         still lists all of them and says which are not in the demo.
+    families : sequence of str, optional
+        Orbit families to include, by id. Defaults to every family. The page
+        still lists all of them and says which are not in the demo.
     solver : Solver
         What solves a mission. Defaults to the real engine.
+    browser : Browser
+        What measures a family of orbits. Defaults to the real engine.
     time_limit_s : float
-        Longest one solve may run, in seconds.
+        Longest one solve or one family may take, in seconds.
     jobs : int
-        Solves to run at once, each in its own process. With more than one, the
-        solver must be importable by name, as the default is.
+        Solves or families to run at once, each in its own process. With more
+        than one, the solver and the browser must be importable by name, as the
+        defaults are.
     log : callable
-        Receives one line per solve, in the order the missions are listed.
+        Receives one line per solve and per family, in the order they are listed.
 
     Returns
     -------
@@ -133,7 +175,8 @@ def export_demo(
     Raises
     ------
     KeyError
-        If a name in ``starts`` is not a shipped orbit.
+        If a name in ``starts`` is not a shipped orbit, or one in ``families``
+        is not a family.
     ValueError
         If ``jobs`` is less than one.
     """
@@ -144,6 +187,12 @@ def export_demo(
     for name in chosen:
         if name not in known:
             raise KeyError(f"unknown orbit {name!r}; choose from {sorted(known)}")
+
+    known_families = list(family_infos())
+    chosen_families = known_families if families is None else list(families)
+    for name in chosen_families:
+        if name not in known_families:
+            raise KeyError(f"unknown family {name!r}; choose from {sorted(known_families)}")
 
     out_dir.mkdir(parents=True, exist_ok=True)
     shutil.copytree(STATIC_DIR, out_dir, dirs_exist_ok=True)
@@ -181,7 +230,27 @@ def export_demo(
                 solves[key] = {"file": file}
             log(line)
 
-    manifest = {"schema": DEMO_SCHEMA, "version": __version__, "solves": solves}
+    _write(demo / "families.json", families_document())
+    family_tasks = [(browser, name, time_limit_s) for name in chosen_families]
+    ribbons: dict[str, dict[str, Any]] = {}
+    with _workers(jobs) as run:
+        for (_, name, _), (document, error, line) in zip(
+            family_tasks, run(_family_one, family_tasks), strict=True
+        ):
+            if document is None:
+                ribbons[name] = {"error": error}
+            else:
+                file = f"families/{name}.json"
+                _write(demo / file, document)
+                ribbons[name] = {"file": file}
+            log(line)
+
+    manifest = {
+        "schema": DEMO_SCHEMA,
+        "version": __version__,
+        "solves": solves,
+        "families": ribbons,
+    }
     _write(demo / "manifest.json", manifest)
     return manifest
 
@@ -211,25 +280,39 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="solve from this start orbit only; repeat for more (default: all)",
     )
     parser.add_argument(
+        "--family",
+        action="append",
+        metavar="FAMILY",
+        help="include this orbit family only; repeat for more (default: all)",
+    )
+    parser.add_argument(
         "--time-limit",
         type=float,
         default=300.0,
         metavar="SECONDS",
-        help="longest one solve may run (default: 300)",
+        help="longest one solve or one family may take (default: 300)",
     )
     parser.add_argument(
         "--jobs",
         type=int,
         default=1,
         metavar="N",
-        help="solves to run at once, each in its own process (default: 1)",
+        help="solves or families to run at once, each in its own process (default: 1)",
     )
     args = parser.parse_args(argv)
     manifest = export_demo(
-        args.out_dir, starts=args.start, time_limit_s=args.time_limit, jobs=args.jobs
+        args.out_dir,
+        starts=args.start,
+        families=args.family,
+        time_limit_s=args.time_limit,
+        jobs=args.jobs,
     )
     solved = sum("file" in entry for entry in manifest["solves"].values())
-    print(f"Wrote {solved} of {len(manifest['solves'])} solves to {args.out_dir}")
+    drawn = sum("file" in entry for entry in manifest["families"].values())
+    print(
+        f"Wrote {solved} of {len(manifest['solves'])} solves and {drawn} of "
+        f"{len(manifest['families'])} orbit families to {args.out_dir}"
+    )
     return 0
 
 
