@@ -761,6 +761,9 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `scan.rows` | Shown. Compare routes: each point's delta-v, flight time and burn |
 | `map_departures` | Shown. Compare routes: *A small burn, aimed* |
 | `solve_indirect` | Planned, F2. An indirect cross-check under advanced settings |
+| `solve_shooting` | Planned, F2. The low-energy answers on the trade chart, optimized and checked like the direct ones |
+| `shooting_mesh` | Planned, F2. Where a long flight is cut into arcs, under advanced settings |
+| `shooting.summary` | Planned, F2. The numbers and checks of a flight refined by multiple shooting |
 
 ## How it is built
 

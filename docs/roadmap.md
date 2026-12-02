@@ -125,7 +125,7 @@ Pseudospectral optimal control with costates, open and checkable, plus real prop
 
 - [x] Mass-changing escape solved
 
-### Phase 4 · Orbit families and dynamical structures (~60 h)
+### Phase 4 · Orbit families and dynamical structures (~60 h, done)
 
 The geometry of three-body space that cheap trajectories ride.
 
@@ -370,7 +370,7 @@ Finding the least-thrust trajectories the dynamics allow runs through every phas
 | --- | --- |
 | 2 (done) | The burn scan: flies small burns through the propagator and finds routes of a different kind, such as a 0.5 m/s disposal that takes 94 days. It gives the baseline every optimized answer is compared with. |
 | 3 (done) | The price of every constraint, which says what a keepout zone or a time limit costs; instant burns, the floor for a direct exit; and the vehicle's mass, so a low-energy route can be stated in kilograms: 0.5 m/s is 0.17 kg of a 1,000 kg vehicle. The scan's burns can also be shrunk one at a time through the propagator, which turns its single number into a curve of delta-v against flight time. Optimizing the long, sensitive flights it finds is not solved here; see the open problem below. |
-| 4 | Invariant manifolds of the departure orbit: the directions along which a small push grows, computed instead of scanned and searched (done: the best burn on the reference halo is at perilune along the velocity, and aimed burns are four to seven times smaller than scanned ones). Which starting orbits a keepout sphere allows (done: small L2 Lyapunov orbits can be left for millimetres per second with the sphere in force). Multiple shooting by revolution, which is the leading candidate for refining long flights. Heteroclinic connections: transfers that cost nothing. |
+| 4 (done) | Invariant manifolds of the departure orbit: the directions along which a small push grows, computed instead of scanned and searched (done: the best burn on the reference halo is at perilune along the velocity, and aimed burns are four to seven times smaller than scanned ones). Which starting orbits a keepout sphere allows (done: small L2 Lyapunov orbits can be left for millimetres per second with the sphere in force). Multiple shooting with nodes placed by how much each arc grows a change (done: both long seeds refined to local optima with instant burns, 5 m/s to 3.23 and 50 m/s to 13.3). Heteroclinic connections: transfers that cost nothing (done). Zero-velocity surfaces: which ways out are open at a given energy (done). |
 | 5 | The Sun. Low-energy routes of the weak-stability kind exist only with a fourth body, and a low-energy answer found in the CR3BP has to survive in the real system. |
 | 6 | The trade tools: delta-v against flight time and kind of engine, for any start and destination. |
 | 7 | Global search for the best of all local optima; methods with step limits (sequential convex programming, differential dynamic programming) for very sensitive flights; and robustness, because a trajectory that relies on sensitivity needs navigation to match. |
@@ -382,30 +382,45 @@ Known gaps that are parked, each with the phases that may close it. They are rev
 
 ### Refining long, low-energy seeds
 
-The burn scan finds disposals from the L2 halo for as little as 0.5 m/s by flying months of unpowered three-body motion. Handed one of these as a starting guess, the collocation solver runs out of iterations without settling. The scanned trajectory stays valid and flyable; what is missing is its locally optimal version.
+The burn scan finds disposals from the L2 halo for as little as 0.5 m/s by flying months of unpowered three-body motion. Handed one of these as a starting guess, the collocation solver runs out of iterations without settling. The scanned trajectory stays valid and flyable; what was missing is its locally optimal version.
 
-What is known so far:
+**Closed in Phase 4 for burns that act in an instant.** The test was that one of two seeds be refined to a local optimum that passes the feasibility report. Multiple shooting does it for both:
 
-- The seed is not at fault. A 5 m/s, 56-day seed satisfies the solver's discretized equations to 1e-10 before the first iteration, and the solver walks away from it.
-- The flights are very sensitive. On that seed a change at the burn grows about 200,000 times by arrival, so 1 mm/s moves the end point about 1,600 km.
-- Sensitivity alone does not explain it. A 50 m/s, 42-day seed with one close lunar pass and a growth factor near 800 also fails, from a warm and a cold start.
-- The Phase 3 tools do not change this. Radau and Birkhoff transcriptions fail on the 5 m/s seed as Hermite-Simpson does, and so does the same problem posed with instant burns, started from the 0.5 m/s seed.
-- Shrinking one burn through the propagator works where the optimizer does not. A scan's `refine` and `trade` search over the burn's time, direction and size, flying every trial exactly. The set of burns that arrive is ragged, so the search is local and its result depends on where it starts and how long it runs. From a periodic orbit, stepping the size down by one over the orbit's multiplier helps: the smaller burn leaves a revolution later by much the same path.
-- Aiming works where searching did. A departure map built from the orbit's unstable manifold gives the burn for each flight time directly, 0.014 m/s within 120 days and 0.0007 m/s within 150, each confirmed by flight. These are still single burns from linear theory, not local optima of the full problem.
-- The cause is not pinned down. The leading explanation is that IPOPT's steps have no size limit, and near a close lunar pass the linearized dynamics hold only for very small changes. Every solve that has converged stayed at least 62,000 km from the Moon.
+| Seed | Refined | Check |
+| --- | --- | --- |
+| 5 m/s, 56 days | One burn of 3.23 m/s at perilune, 55.8 days | Local optimum; flown in one piece it ends 0.4 m from the solver's end point |
+| 50 m/s, 42 days, one close lunar pass | One burn of 13.3 m/s at perilune, 42.5 days | Local optimum; passes the feasibility report |
 
-Candidates, in the order the roadmap reaches them:
+What it took, each part added because the simpler version failed:
+
+- Arcs flown by the propagator, with nodes placed so that no arc multiplies a change more than a set factor. The whole 56-day flight multiplies one by 200,000; its arcs by a few thousand at most.
+- A step limit. This confirms the leading explanation: the cost is lowered inside a box around the current trajectory, and the box moves. Without it the optimizer follows the seed for some seventy iterations, takes one long step and never returns.
+- A first solve that makes the seed's arcs join, since a scan's hour-long burn and an instant one do not land in the same place.
+- The primer vector's test at every idle node. A burn carried as a size and a direction keeps the direction it was given while its size is zero, and a wrong one hides a cheaper answer.
+- A look between the points where path constraints are imposed, with points added where the path had cut in.
+
+What is still open:
+
+- **An engine of limited thrust on these flights.** With a thrust held over each arc, with or without the vehicle's mass, the solver joins the seed and lowers its cost, and every answer flies: 5 m/s becomes 3.90 m/s, and 3.29 m/s (1.1 kg of 1,000 kg) with the mass. It had not reached a local optimum in ten minutes. A burn at perilune is a few arcs of minutes at full thrust beside arcs of weeks, and the optimizer makes slow work of the mix.
+- **From the instant-burn optimum to the engine.** Turning each instant burn into a short arc of thrust and solving from there fails on the 56-day flight: the arcs of that guess could not be made to join, in a box of any size.
+- **The better flights of a different shape.** Refinement is local. It turns the 56-day seed into the best 56-day flight, not into the 0.014 m/s flight that leaves revolutions later; the scan's trade and the departure map find those. Choosing among them is the global search of Phase 7.
+- **No costates.** A shooting solution has no multipliers mapped to costates, so the Pontryagin report does not apply to it. Its own first-order measure stands in.
+
+Earlier findings, kept for the record:
+
+- The seed is not at fault. The 5 m/s seed satisfies collocation's discretized equations to 1e-10 before the first iteration, and the solver walks away from it.
+- Sensitivity alone does not explain collocation's failure. The 50 m/s seed has a growth factor near 800 and also fails, from a warm and a cold start.
+- Radau and Birkhoff transcriptions fail on the 5 m/s seed as Hermite-Simpson does, and so does collocation with instant burns.
+- Shrinking one burn through the propagator works (a scan's `refine` and `trade`), and aiming by the unstable manifold works better: 0.014 m/s within 120 days and 0.0007 m/s within 150, each confirmed by flight.
+- SciPy's general optimizers do not do in IPOPT's place: one lets the gaps between arcs grow, the other diverges.
+
+Candidates for what is still open:
 
 | Candidate | Phase | Why it might help |
 | --- | --- | --- |
-| Refine a scan candidate's own few numbers (burn time, direction, size) through the propagator | 3 | Done for one burn: it gives the trade of delta-v against flight time. One burn is not a local optimum of the full problem, so this narrows the gap without closing it |
-| Hold collocation near the seed with a penalty that is relaxed in stages | any | Keeps steps where the linearization holds |
-| Pseudospectral and Birkhoff transcriptions, multi-segment meshes | 3 | Tried: they fail in the same way |
-| Indirect shooting with homotopy | 3 | Not tried on these seeds; it integrates from one end, which suits short flights |
-| Multiple shooting by revolution | 4 | Each segment grows errors far less than the whole flight |
-| Sequential convex programming, differential dynamic programming | 7 | Trust regions limit every step |
-
-The two seeds above are the test cases. The problem is closed when one of them is refined to a local optimum that passes the feasibility report.
+| Free node times, so a burn's start and end can move apart from the rest of the flight | 5 | Model continuation needs multiple shooting again; the held-thrust burn is now pinned to fractions of the flight |
+| Indirect shooting with homotopy, started from the instant-burn optimum | any | It carries the costates the shooting solution lacks |
+| Sequential convex programming, differential dynamic programming | 7 | Built around the step limit that made the difference here |
 
 ## Advanced topics map
 

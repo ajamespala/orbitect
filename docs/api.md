@@ -200,6 +200,12 @@
 .. automodule:: orbitect.optimize.departure
 ```
 
+## Multiple shooting
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.multishoot
+```
+
 ## Propagation checks
 
 ```{eval-rst}
