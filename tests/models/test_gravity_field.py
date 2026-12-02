@@ -175,7 +175,7 @@ def test_the_term_in_a_model_and_its_derivatives() -> None:
         return (cs, sn, 0.0), (-sn, cs, 0.0), (0.0, 0.0, 1.0)
 
     term = field.term(axes=axes)
-    assert isinstance(term, FieldHarmonics) and term.degree == 20
+    assert isinstance(term, FieldHarmonics) and term.max_degree == 20
     assert term.radius == pytest.approx(1738.0 / LU) and term.gm == pytest.approx(gm)
     plain = Perturbed(TwoBody(gm), [term])
     fast = Perturbed(TwoBody(gm), [term], compiled=True)
@@ -194,7 +194,7 @@ def test_the_term_in_a_model_and_its_derivatives() -> None:
     value = np.array(ca.Function("f", [t_sym, x_sym], [rate])(0.0, x)).ravel()
     np.testing.assert_allclose(value, plain.rhs(0.0, x), rtol=1e-12)
     # A lower degree is a setting of the term too.
-    assert field.term(degree=4).degree == 4
+    assert field.term(degree=4).max_degree == 4
 
 
 def test_what_the_field_does_to_a_low_polar_orbit() -> None:
@@ -226,7 +226,8 @@ def test_what_the_field_does_to_a_low_polar_orbit() -> None:
 
 def write_shadr(path, degree: int = 3, flag: int = 1) -> None:
     lines = [
-        f" 1.7380000000000000e+03, 4.9028001224453001e+03, 6.4e-15, {degree}, {degree}, {flag}, 0.0, 0.0"
+        " 1.7380000000000000e+03, 4.9028001224453001e+03, 6.4e-15, "
+        f"{degree}, {degree}, {flag}, 0.0, 0.0"
     ]
     field = lunar_field(max(degree, 2))
     for n in range(1, degree + 1):
@@ -322,9 +323,9 @@ def test_true_orientation_is_fitted_to_a_microarcsecond_and_librates(dated) -> N
 
     from orbitect.models.ephemeris import _load
 
-    locked = locked_axes(model, 0.0, 30.0 * 86400.0 / TU)
+    locked = locked_axes(model, 0.0, 29.0 * 86400.0 / TU, segment=86400.0 / TU)
     worst = 0.0
-    for day in np.linspace(0.0, 30.0, 31):
+    for day in np.linspace(0.0, 29.0, 30):
         t = day * 86400.0 / TU
         rotation = axes.matrix(t)
         np.testing.assert_allclose(rotation @ rotation.T, np.eye(3), atol=1e-10)

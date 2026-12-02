@@ -263,6 +263,8 @@ class FieldHarmonics:
             raise ValueError("c and s must be two square arrays of the same shape")
         self.position, self.axes = position, axes
         degree = self.c.shape[0] - 1
+        #: Highest degree and order used.
+        self.max_degree: int = int(degree)
         size = degree + 2
         # Factors of the recursion on normalized quantities, each a ratio of
         # normalization constants so that nothing overflows.
@@ -277,14 +279,9 @@ class FieldHarmonics:
                 if n - 2 >= m:
                     self._second[n, m] = (n + m - 1) / (n - m) * _ratio(n, m, n - 2, m)
 
-    @property
-    def degree(self) -> int:
-        """Highest degree and order used."""
-        return int(self.c.shape[0] - 1)
-
     def body_acceleration(self, px: Any, py: Any, pz: Any) -> tuple[Any, Any, Any]:
         """Acceleration in the body's axes at a body-fixed position, nondimensional."""
-        degree = self.degree
+        degree = self.max_degree
         R = self.radius
         r2 = px * px + py * py + pz * pz
         rho = R * R / r2

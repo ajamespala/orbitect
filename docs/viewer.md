@@ -550,6 +550,12 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `refine_in_stages` | Planned, F4. The same over years, with progress |
 | `continue_through` | Planned, F4. The same through a sequence of models |
 | `cross_check_gmat` | Planned, F4. The GMAT cross-check as a table |
+| `lunar_field` | Planned, F4. The Moon's measured gravity as a switch on a model, with its degree as a setting |
+| `read_shadr` | Planned, F4. Stays out of the first version: a field from the user's own file |
+| `fetch_field` | Planned, F4. The full field, downloaded on request with progress |
+| `fetch_lunar_kernels` | Planned, F4. The Moon's orientation data, downloaded on first use with progress |
+| `lunar_axes` | Planned, F4. The Moon drawn turning as it really does |
+| `locked_axes` | Planned, F4. The same without the orientation data, approximately |
 
 ## How it is built
 
