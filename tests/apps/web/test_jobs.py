@@ -196,3 +196,36 @@ def test_tasks_with_the_same_request_are_the_same_work(stub: StubSolver) -> None
     assert solve_task(Mission(), stub).key == solve_task(Mission(), stub).key
     assert solve_task(Mission(), stub).key != solve_task(Mission(max_days=60.0), stub).key
     assert solve_task(Mission(), stub).kind == "solve"
+
+
+def test_a_computed_family_and_its_branches_are_different_work(stub_browser: StubBrowser) -> None:
+    catalog = family_task("halo-l2-s", stub_browser)
+    computed = family_task("halo-l2-s", stub_browser, source="computed")
+    branch = family_task("halo-l2-s", stub_browser, source="computed", branch=[2])
+    fewer = family_task("halo-l2-s", stub_browser, source="computed", max_members=30)
+    assert len({task.key for task in (catalog, computed, branch, fewer)}) == 4
+    assert computed.request == {
+        "id": "halo-l2-s",
+        "source": "computed",
+        "branch": [],
+        "max_members": 60,
+    }
+    assert branch.request["branch"] == [2] and fewer.request["max_members"] == 30
+    branch.run(lambda _: None, 5.0)
+    assert stub_browser.asked == [{"source": "computed", "branch": [2], "max_members": 60}]
+
+
+@pytest.mark.parametrize(
+    ("asked", "code"),
+    [
+        ({"family_id": "vertical-l1", "source": "computed"}, "not_computable"),
+        ({"family_id": "dro", "branch": [0]}, "invalid_value"),
+        ({"family_id": "dro", "source": "computed", "max_members": 1000}, "invalid_value"),
+    ],
+)
+def test_a_family_that_cannot_be_had_is_refused_before_it_is_queued(
+    stub_browser: StubBrowser, asked: dict, code: str
+) -> None:
+    with pytest.raises(MissionError) as refused:
+        family_task(browser=stub_browser, **asked)
+    assert refused.value.code == code and stub_browser.calls == []
