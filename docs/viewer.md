@@ -514,6 +514,15 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `solve_shooting` | Planned, F2. The low-energy answers on the trade chart, optimized and checked like the direct ones |
 | `shooting_mesh` | Planned, F2. Where a long flight is cut into arcs, under advanced settings |
 | `shooting.summary` | Planned, F2. The numbers and checks of a flight refined by multiple shooting |
+| `BCR4BP.from_system` | Planned, F4. The model switch: the same flight with the Sun, at a chosen Sun angle |
+| `model.sun_position` | Planned, F4. The Sun's direction drawn in the rotating view |
+| `model.sun_angle` | Planned, F4. The Sun's angle on a dial |
+| `escape_problem` | Planned, F4. The model switch on the escape mission |
+| `coast_on` | Planned, F4. What happens after the engine is off: the long coast drawn on, with its verdict |
+| `coast_from` | Planned, F4. The same long coast from any state |
+| `DepartureMap.fly` | Planned, F4. An aimed departure re-flown with the Sun, beside the CR3BP's |
+| `coast.summary` | Planned, F4. A Phase 5 call |
+| `coast.rows` | Planned, F4. A Phase 5 call |
 
 ## How it is built
 

@@ -1,0 +1,372 @@
+# Higher-fidelity models
+
+The CR3BP has two bodies on circles and nothing else. This page is about what
+is added to it on the way to the real Sun, Earth and Moon, one model at a time,
+and what each addition does to a design made without it. Every model here has
+the same interface as the CR3BP, so the propagator, every solver and every
+check take it unchanged.
+
+## The Sun: the bicircular four-body problem
+
+### The model
+
+Keep the Earth and the Moon on their circles and keep the CR3BP's rotating
+frame. Put the Sun on a circle of radius $a_s$ about the Earth-Moon barycenter,
+in the Moon's orbital plane. From the rotating frame the Sun is seen to go
+around clockwise once a synodic month, at the rate $\omega_s = n_s - 1$, with
+$n_s$ its mean motion in the frame that does not turn:
+
+$$
+r_s(t) = a_s\,(\cos\theta, \sin\theta, 0), \qquad \theta = \theta_0 + \omega_s t .
+$$
+
+The spacecraft feels the Sun's pull. So does the frame's origin, which falls
+toward the Sun with the Earth and the Moon, and that has to be subtracted:
+
+$$
+\ddot x - 2\dot y = \Omega_x + s_x, \qquad
+\ddot y + 2\dot x = \Omega_y + s_y, \qquad
+\ddot z = \Omega_z + s_z,
+$$
+
+$$
+s = -m_s \left( \frac{r - r_s}{|r - r_s|^3} + \frac{r_s}{a_s^3} \right) .
+$$
+
+$\Omega$ is the CR3BP's pseudo-potential and $m_s$ the Sun's mass in units of
+the Earth's and the Moon's together. This is the bicircular restricted
+four-body problem, BCR4BP for short.
+
+| Quantity | Value | From |
+| --- | --- | --- |
+| $m_s$ | 328,900.56 | The Sun's gravitational parameter (DE440) over the Earth-Moon one, $LU^3/TU^2$ |
+| $a_s$ | 383.876 LU | One astronomical unit |
+| $\omega_s$ | -0.923749 rad/TU | Kepler's third law for the Sun's circle, minus the frame's rate |
+| Sun's period in the frame | 30.150 days | $2\pi / \lvert\omega_s\rvert$ |
+
+### What the Sun does
+
+The two terms of $s$ are each about 5.9 mm/s² and nearly cancel. What is left
+is the tide: a stretch along the line to the Sun and a squeeze across it,
+
+$$
+s \approx \frac{m_s}{a_s^3}\,\bigl(3\,(r\cdot\hat s)\,\hat s - r\bigr),
+$$
+
+which grows with distance from the barycenter. At the Moon's distance it is
+0.03 mm/s² along the Sun's line and half that across it. That is a hundredth of
+the Earth's pull there and a thirtieth of the reference vehicle's thrust. It
+sounds like nothing, and it acts all the time: a vehicle on the reference halo
+is 1,600 km and 7 m/s away from its CR3BP path after one revolution. Low-energy
+trajectories are steered by burns a thousand times smaller than that.
+
+Three consequences shape everything below.
+
+- **Nothing is conserved.** The equations depend on time, so there is no Jacobi
+  constant. The same quantity $C = 2\Omega - v^2$ can still be evaluated, and
+  the Sun changes it at the rate $dC/dt = -2\,v\cdot s$. Far from the Earth,
+  where the tide is large, it moves by whole units.
+- **The date matters.** The Sun's angle at departure, $\theta_0$, is a setting
+  of the model, and answers depend on it. The tide is the same with the Sun on
+  either side, so results nearly repeat every 180 degrees.
+- **The CR3BP's periodic orbits are not orbits of this model.** A vehicle
+  started on one drifts off. Only an orbit whose period fits a whole number of
+  times into a whole number of synodic months has a periodic counterpart with
+  the Sun, which is why the 9:2 near-rectilinear halo orbit is the one that
+  flies. Finding those counterparts is a later section of this page.
+
+### Pitfalls
+
+- **The model is not self-consistent.** The Earth and the Moon do not feel the
+  Sun, so their circle is not a solution of the three-body problem they form
+  with it. The Moon's orbit is not tilted or eccentric either. The model is the
+  simplest one in which the Sun acts at all, and a step toward the ephemeris,
+  not a stand-in for it.
+- **The month is the catalog's month.** The length and time units are JPL's, so
+  that catalog orbits load directly, and in them the Moon goes around in 27.85
+  days where the real sidereal month is 27.32. The model's synodic month is
+  therefore 30.15 days, not 29.53. `sun_rate` is a setting for anyone who
+  needs the real one.
+- **The subtraction.** Evaluated as written, $s$ loses three digits to the
+  cancellation. The code uses Battin's form, which has no subtraction:
+  $s = -m_s\,(r + f(q)\,r_s)/|r - r_s|^3$ with
+  $q = r\cdot(r - 2r_s)/a_s^2$ and $f(q) = q\,(3 + 3q + q^2)/(1 + (1+q)^{3/2})$.
+- **Time zero.** `sun_phase` is the Sun's angle at $t = 0$, measured from the
+  line from the Earth to the Moon toward +y. Zero is a new moon and 180 degrees
+  a full moon. A problem's starting state is at $t = 0$, so the setting is the
+  Sun's angle at departure.
+
+Reference: Simó, Gómez, Jorba and Masdemont, "The bicircular model near the
+triangular libration points of the RTBP", in *From Newton to Chaos* (1995).
+
+### Using it
+
+```python
+import numpy as np
+
+from orbitect.core import units
+from orbitect.models.bcr4bp import BCR4BP
+from orbitect.models.cr3bp import CR3BP
+from orbitect.orbits.catalog import load_orbit
+from orbitect.propagate.propagator import propagate
+
+day = float(units.days_to_nd(1.0))
+halo = load_orbit("halo_l2_southern")
+
+sun = BCR4BP.from_system(sun_phase_deg=150.0)  # the Earth and the Moon by default
+flown = propagate(sun, halo.x0, (0.0, halo.period), stm=True)
+plain = propagate(CR3BP(sun.mu), halo.x0, (0.0, halo.period))
+
+gap_km = units.length_to_km(np.linalg.norm(flown.x[-1, :3] - plain.x[-1, :3]))
+print(f"after one revolution the Sun has moved the vehicle {gap_km:,.0f} km")
+print(
+    f"Jacobi constant: {sun.jacobi_constant(flown.x[0]):.4f} at the start, "
+    f"{sun.jacobi_constant(flown.x[-1]):.4f} after one revolution"
+)
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `system` | Earth-Moon | The two primaries and their units |
+| `sun_phase_deg` | 0 | The Sun's angle at $t = 0$, degrees from the Earth-Moon line toward +y. 0 is a new moon |
+| `sun` | the Sun | The fourth body; its gravitational parameter sets $m_s$ |
+| `sun_distance_km` | 149,597,870.7 | Radius of the Sun's circle |
+| `sun_scale` | 1 | Multiplies the Sun's mass while its circle and rate stay put. 0 is the CR3BP; values between carry a design from one model to the other in steps |
+
+Those are the settings of `BCR4BP.from_system`. The class itself takes the
+nondimensional values `mu`, `sun_mass`, `sun_distance`, `sun_phase` (radians)
+and `sun_rate`, for any system and any fourth body. `with_sun_phase` returns
+the same model at another angle.
+
+The model provides the one interface every model here provides: `rhs`, the
+analytic `jacobian`, and `equations`, the same expressions written once for
+numbers and for the optimizer's symbols. The Jacobian is checked against
+complex-step and finite differences, and the whole model against an
+independent integration in a frame that does not turn. Besides those it has
+`sun_position`, `sun_angle`, `sun_period`, `pseudo_potential`,
+`jacobi_constant`, `jacobi_rate` and `time_derivative`.
+
+### Every solver takes it
+
+Nothing in the engine was written for the CR3BP alone, and the tests now hold
+it to that with a model that depends on time.
+
+| Part | Check with the Sun |
+| --- | --- |
+| Propagator and state transition matrix | Matches finite differences over half a halo period; the model matches an inertial-frame integration to 1e-9 |
+| Collocation | With thrust locked off it converges on the propagator's answer at fourth order |
+| Multiple shooting | Direct exits from the halo with instant burns, an engine of limited thrust, and that engine's mass |
+| Burn scan | Flies its coasts and burns at the right times, with and without mass |
+| Feasibility and Pontryagin reports | Pass on the escapes below |
+
+`escape_problem(model=...)` takes the ballistic model as a setting. With a
+`BCR4BP` the start, the limits and the vehicle are the same as before, and the
+Sun's angle at departure comes from the model.
+
+## The escape with the Sun
+
+The [halo escape](escape.md) was solved in the CR3BP. Here it is solved again
+with the Sun, for eight angles of the Sun at departure, each solve started
+from the CR3BP's answer. Same start, same vehicle, same limits.
+
+```python
+from orbitect.optimize import burn_coast_guess, solve
+from orbitect.verify.benchmarks import escape_problem
+from orbitect.verify.coast import coast_on
+
+plain = escape_problem()
+without_sun = solve(plain, burn_coast_guess(plain))
+
+with_sun = solve(
+    escape_problem(model=BCR4BP.from_system(sun_phase_deg=45.0)), without_sun.as_guess()
+)
+print(f"{without_sun.delta_v_ms:.1f} m/s without the Sun, {with_sun.delta_v_ms:.1f} with it")
+print(coast_on(with_sun))  # ten years on: does it come back?
+```
+
+<!-- results -->
+With the 62,112 km keepout sphere:
+
+| Sun's angle at departure | Escape | Its final Jacobi constant | Sealed escape | Seal's price |
+| --- | --- | --- | --- | --- |
+| No Sun (the CR3BP) | 264.6 m/s in 42.5 days; back after 491 days | 3.03 | 282.7 m/s in 47.2 days; stays away | 19.7 m/s |
+| 0 degrees | 253.5 m/s in 36.3 days; stays away | 2.74 | 387.3 m/s in 51.0 days; stays away | 122.6 m/s |
+| 45 degrees | 257.9 m/s in 40.5 days; stays away | 3.52 | 258.8 m/s in 45.0 days; stays away | 0.0 m/s |
+| 90 degrees | 266.7 m/s in 53.3 days; stays away | 3.65 | 266.0 m/s in 51.0 days; stays away | 0.7 m/s |
+| 135 degrees | 265.8 m/s in 39.4 days; stays away | 2.30 | 437.0 m/s in 45.0 days; stays away | 170.7 m/s |
+| 180 degrees | 253.7 m/s in 36.3 days; stays away | 2.74 | 388.1 m/s in 51.0 days; stays away | 122.9 m/s |
+| 225 degrees | 258.0 m/s in 40.5 days; stays away | 3.53 | 258.8 m/s in 45.0 days; stays away | 0.0 m/s |
+| 270 degrees | 266.5 m/s in 53.6 days; stays away | 3.65 | 265.7 m/s in 51.0 days; stays away | 0.8 m/s |
+| 315 degrees | 266.0 m/s in 39.4 days; stays away | 2.31 | 435.2 m/s in 45.0 days; stays away | 168.9 m/s |
+
+Without it, where the solve converged:
+
+| Sun's angle at departure | Escape | Its final Jacobi constant | Sealed escape | Seal's price |
+| --- | --- | --- | --- | --- |
+| No Sun (the CR3BP) | 227.8 m/s in 57.6 days; back after 59 days | 3.02 | 250.9 m/s in 51.0 days; stays away | 26.2 m/s |
+| 0 degrees | 212.0 m/s in 54.4 days; back after 84 days | 2.02 | 126.5 m/s in 51.0 days; stays away | see below |
+| 45 degrees | 210.2 m/s in 63.6 days; stays away | 2.60 | 215.4 m/s in 51.0 days; stays away | 7.1 m/s |
+| 90 degrees | 218.7 m/s in 94.1 days; stays away | 2.99 | 242.0 m/s in 51.0 days; stays away | 52.2 m/s |
+| 135 degrees | not converged |  | 391.2 m/s in 45.0 days; back after 56 days |  |
+| 225 degrees | 209.7 m/s in 63.6 days; stays away | 2.57 | not converged |  |
+| 270 degrees | not converged |  | 242.6 m/s in 51.0 days; stays away |  |
+| 315 degrees | not converged |  | 390.8 m/s in 45.0 days; back after 57 days |  |
+
+Each entry is the delta-v, the flight time, and what a ten-year coast from the
+end of the flight does. Every entry passes the feasibility and Pontryagin
+reports. The seal's price is in the quantity that was minimized, the per-axis
+effort; the sealed escapes fly in a window of 45 to 51 days, as in the CR3BP.
+Without the sphere the solves are local and unsteady, as they are in the
+CR3BP: at 0 degrees the sealed escape found, 126.5 m/s, is cheaper than the
+unsealed one, which can only mean the unsealed solve stopped at a poorer local
+optimum.
+
+With the sphere, the Sun changes the direct escape by no more than 11 m/s
+either way: between 253.5 and 266.7 m/s, against 264.6 without it. A direct
+exit is over in six weeks with the engine doing the work, and the Sun has
+little time to matter. What it changes is everything after the engine stops.
+<!-- end results -->
+
+### Does the sealed corridor stay closed?
+
+No. Sealing the corridor means ending with a Jacobi constant above L2's, so
+that the zero-velocity surface closes the gap behind the vehicle. That is a
+theorem in the CR3BP, where the Jacobi constant never changes, and the check
+below confirms it: ten years on, the sealed escape has not come nearer than
+520,000 km. With the Sun the Jacobi constant is not kept, and three results
+say what that does.
+
+**The CR3BP's sealed escape, flown on with the Sun, comes back for some Sun
+angles.** `coast_on` flies the last state of a solution on for ten years in
+any model. For the sealed escape and 24 Sun angles at departure, the vehicle
+is back inside the distance of L2 within two to three months for 4 of them
+(120, 135, 300 and 315 degrees) and gone for good for the other 20. The
+unsealed escape, 18 m/s cheaper, returns for 5 of the 24: the same four and
+one more. In the CR3BP the unsealed escape does come back, after 491 days.
+So the seal changes the outcome at one Sun angle in 24, and where the Sun is
+at departure changes it at five.
+
+**The Sun moves the Jacobi constant by far more than the seal's margin.** The
+seal is built with a margin of 0.001. Out where the escape ends, the Sun
+changes the Jacobi constant by that much in hours. The escapes solved with
+the Sun end with values anywhere from 2.30 to 3.65 without being asked, on
+either side of L2's 3.172.
+
+**Solved with the Sun, a sealed escape can still come back.** With the Sun
+at 135 degrees and no keepout sphere, the sealed escape costs 391 m/s and ends
+with its Jacobi constant on the seal, as required. Fifty-six days later it is
+back inside the distance of L2. The same happens at 315 degrees. The seal was
+met and did not hold.
+
+**And where it is not needed it is paid for anyway.** With the keepout sphere,
+requiring the seal is free at the Sun angles where the Sun raises the Jacobi
+constant by itself, and costs up to 171 m/s where the Sun lowers it. Every one
+of those sealed escapes stays away for ten years. So does every unsealed one.
+
+What this means for a design: a final Jacobi constant is not a disposal
+criterion once the Sun is in the model. The date of departure matters more
+than the seal, and the check that settles it is a long coast in the best
+model at hand. These coasts are chaotic, so one coast is one sample: the
+verdict wants several Sun angles and nearby states before it is relied on. A
+constraint that could take the seal's place is one on the energy of the orbit
+about the Sun that the vehicle is left in, which the Sun does not change; it
+is not built yet.
+
+### The low-energy route with the Sun
+
+In the CR3BP the cheapest ways off the halo are burns of millimetres per
+second aimed along its unstable manifold. With the Sun the picture changes in
+kind.
+
+**The halo's starting state leaves on its own.** With no burn at all and no
+keepout sphere, the vehicle is outside the system after a time set by the
+Sun's angle at departure:
+
+| Sun's angle at departure, degrees | 0 | 30 | 60 | 90 | 120 | 150 | 180 | 210 | 240 | 270 | 300 | 330 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Days to leave with no burn | 173 | over 400 | 298 | over 400 | 112 | 58 | 168 | 265 | 183 | 271 | 115 | 58 |
+
+**A departure aimed in the CR3BP does not survive.** The manifold's smallest
+burn for a 120-day flight is 0.014 m/s, and in the CR3BP it arrives. Flown
+with the Sun, the same burn at the same time ends wherever the Sun sends it:
+at most Sun angles the vehicle is still inside when time runs out. The Sun's
+push over one revolution is thousands of times the burn.
+
+**The burn that matters is the choice of date.** A scan with the Sun at 150
+degrees finds that 1 cm/s anywhere on the first revolution is away within 58
+days, as no burn is. With the Sun at 0 degrees it takes 5 m/s to be out within
+150 days. Between a good date and a bad one lies more than any of the small
+burns the CR3BP analysis trades in.
+
+**The keepout sphere still shuts all of it.** The halo's own path enters the
+62,112 km sphere 1.3 days after apolune, with the Sun as without it, and
+every scanned burn ends there.
+
+One caution on reading these. They are departures from a state, not from an
+orbit, because the halo is not an orbit of this model. A real vehicle on the
+halo is held there against the Sun by station-keeping, and "no burn" means
+letting go at a chosen date. The proper low-energy analysis starts from the
+halo's periodic counterpart with the Sun, and comes with model continuation
+later on this page. Routes of the weak-stability kind, which use the Sun to
+change the energy about the Earth, are what the Jacobi constant's drift above
+looks like when it is used on purpose; inbound transfers of that kind belong
+to the mission design tools.
+
+## After the engine is off: `coast_on`
+
+`coast_on(solution)` flies the last state of any solve on without thrust and
+says whether the vehicle comes back. It works in any model, and passing
+`model=` asks how the same ending fares in another one.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `days` | 3,652.5 | Length of the coast: ten years |
+| `model` | the solution's own | The unpowered model to coast in |
+| `return_radius_km` | the distance of L2 from the barycenter, 450,373 km | Coming back within this distance of the origin counts as a return, and ends the coast |
+| `legs` | 20 | Pieces the coast is flown in; progress and the time limit are checked between them |
+| `rtol`, `atol` | 1e-10, 1e-12 | Integrator tolerances |
+| `max_seconds`, `progress` | none | A time limit and a progress callback, as in the [guide](guide.md) |
+
+`coast_from(model, t0, x0, duration)` is the same check from any state, in
+nondimensional units. The report's `passed` is true when the whole coast was
+flown and the vehicle stayed away.
+
+## For the front end
+
+Everything on this page is a plain call that returns plain data.
+
+| Call | Returns | Time |
+| --- | --- | --- |
+| `BCR4BP.from_system(sun_phase_deg=...)` | A model, accepted wherever the CR3BP is: `propagate`, `escape_problem(model=...)`, `scan_burns`, `solve`, `solve_shooting` and both reports | Instant |
+| `model.sun_position(t)`, `model.sun_angle(t)` | The Sun's position (rotating frame, nondimensional) and angle (radians) at any time, for drawing its direction | Instant |
+| `escape_problem(model=...)` | The same `Problem` as before, flown in that model | Instant |
+| `solve(problem, guess)` with the Sun | A `Solution` as before | 15 to 70 s for the escape, started from the CR3BP's answer; without the keepout sphere several minutes, and it can fail |
+| `coast_on(solution, days=...)`, `coast_from(model, t0, x0, duration)` | A `CoastReport`: `passed`, `verdict`, `returned`, `complete`, `summary()` and `rows()` | About 0.3 s for ten years |
+| `DepartureMap.fly(aim, problem=...)` | A `BurnCandidate`: an aimed burn flown in another problem, such as the same one with the Sun | About 1 s |
+
+| Call | Keys |
+| --- | --- |
+| `coast.summary()` | `passed`, `verdict`, `returned`, `complete`, `duration_days`, `return_radius_km`, `closest_km`, `closest_days`, `return_days` (None if it stays away), `farthest_km`; for a model with a Jacobi constant `jacobi_start`, `jacobi_min`, `jacobi_max` |
+| `coast.rows()` | One per stored state: `t_days`, `position_km`, `distance_km`, `jacobi` |
+
+For a model switch, build the problem with `model=None` (the CR3BP) or with a
+`BCR4BP`, and offer the Sun's angle at departure as a dial from 0 to 360
+degrees; the answers nearly repeat every 180. `coast_on` takes `max_seconds`
+and `progress`; cut short, its report has `complete` False and a verdict that
+says so. A coast far from the Earth has few stored states, so draw it from
+`rows()` as it is and do not expect even spacing in time.
+
+## Known limits
+
+- The four-body model is not self-consistent and its month is 30.15 days long;
+  see the pitfalls above. It shows what the Sun does, not where the Moon is on
+  a date.
+- Solves without the keepout sphere, the least steady in the CR3BP, are less
+  steady with the Sun: several of the sixteen attempted here did not converge.
+- `map_departures` needs a periodic orbit of the model, and refuses the
+  CR3BP's halo with the Sun. Aims from the CR3BP can be flown with the Sun
+  through `fly(aim, problem=...)`.
+- A coast's verdict is one sample of a chaotic flight.
+- The sealed escape's flight-time window, 45 to 51 days, was chosen for the
+  CR3BP. With the Sun the best time to seal depends on the Sun's angle, and
+  the window pins several solves to one of its ends.

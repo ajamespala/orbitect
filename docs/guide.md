@@ -69,6 +69,7 @@ system from a periodic orbit.
 | `exhaust_velocity_ms` | none | Carry the vehicle's mass, with this exhaust velocity. `a_max_ms2` is then thrust per unit of initial mass; see below |
 | `impulsive` | off | Treat every burn as an instant change of velocity; see below. `a_max_ms2` then plays no part |
 | `max_burn_ms` | 1,000 | With `impulsive`: the largest velocity change of one burn on each axis, m/s |
+| `model` | the CR3BP | The ballistic model the vehicle flies in. A `BCR4BP` adds the Sun, at the angle it is given; see [higher-fidelity models](fidelity.md) |
 
 ### Any problem: `Problem`
 
@@ -760,5 +761,7 @@ result has `success` False and the status `Maximum_WallTime_Exceeded`, and
   phase.
 - Without a keepout sphere, direct-exit solves can fail near the Moon, where the
   dynamics are stiff.
-- The model is the Earth-Moon CR3BP. It has no Sun, which matters beyond about a
-  million km from Earth.
+- The default model is the Earth-Moon CR3BP, which has no Sun. The Sun matters
+  beyond about a million km from Earth, and for every low-energy route; pass
+  `model=BCR4BP.from_system(...)` to add it. See
+  [higher-fidelity models](fidelity.md) for what changes.

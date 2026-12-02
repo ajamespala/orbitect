@@ -61,6 +61,7 @@ conditions for a local optimum, with the price of every limit. Details are in
 - `orbitect.orbits.bifurcation`: where a family folds, where another family crosses it and where one of twice the period branches off, located along any family, with the new family continued from that point.
 - `orbitect.orbits.stability`: Floquet multipliers and signed stability indices of a periodic orbit, with the directions along which a small deviation grows and decays.
 - `orbitect.models.two_body`: two-body and J2 models for Earth orbits, on the same model interface.
+- `orbitect.models.bcr4bp`: the bicircular four-body model, the CR3BP with the Sun on a circle, on the same model interface, with the Sun's angle at departure as a setting.
 - `orbitect.models.thrust`: thrust added to any model, as an acceleration, as a force on a vehicle that carries its mass, as an electric engine at constant power or as burns that act in an instant, and open-loop flight of a control history.
 - `orbitect.optimize.symbolic`: the same model equations as CasADi functions, so the optimizer and the propagator share one set of dynamics.
 - `orbitect.optimize.problem`: how a trajectory problem is posed: dynamics, controls bounded per axis or in magnitude, path and terminal constraints, cost, free final time and a free point of departure.
@@ -70,6 +71,7 @@ conditions for a local optimum, with the price of every limit. Details are in
 - `orbitect.optimize.refine`: mesh refinement that adds nodes until the solution matches the propagator, respects its constraints between nodes and resolves its thrust switches.
 - `orbitect.verify.feasibility`: flies a solution's control through the propagator and gives a pass or fail on every constraint and on the state error.
 - `orbitect.verify.pontryagin`: checks a solution against Pontryagin's conditions for a local optimum, from costates mapped out of the solver's multipliers, and gives the price of every limit: m/s per km of keepout, per day of flight time, per unit of thrust.
+- `orbitect.verify.coast`: what happens after the engine is off: a coast of years in any model, and a plain answer to whether the vehicle comes back.
 - `orbitect.optimize.scan`: a burn scan that flies one short burn at many places, to find cheap trajectories, trade delta-v against flight time and seed the optimizer.
 - `orbitect.optimize.guess`: burn-then-coast shooting to find a starting guess.
 - `orbitect.verify.benchmarks`: the escape reference problem and its reference values.

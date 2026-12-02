@@ -92,7 +92,15 @@ The optimal control engine is proven when open solvers reproduce the reference a
 
 As of Dec 1, 2026. Phases 0, 1, 2, 3 and 4 are done: the Phase 2 engine with all
 three of its gates closed, the first visual front end, and Phase 3 with all three
-of its gates closed. Phase 4 is complete: all three of its gates are closed and every item of its roadmap entry is built. Phase 5 has not started.
+of its gates closed. Phase 4 is complete: all three of its gates are closed and every item of its roadmap entry is built. Phase 5 is under way: the Sun is in the model and its second gate is settled.
+
+Phase 5:
+
+- The bicircular four-body model: the CR3BP with the Sun on a circle, on the one interface every model has, with the Sun's angle at departure as a named setting. Its Jacobian matches complex-step and finite differences, it matches an independent integration in a frame that does not turn to 1e-9, and it is the CR3BP when the Sun's mass is zero. The propagator and its state transition matrix, collocation, multiple shooting, the burn scan and both reports take it unchanged. Details are on the [higher-fidelity models page](fidelity.md).
+- The escape solved again with the Sun, for eight Sun angles, with and without the keepout sphere. With the sphere the direct escape costs 253.5 to 266.7 m/s, against 264.6 without the Sun, and every answer passes both reports.
+- The second gate's answer is no: the closed L2 corridor does not stay closed. The Sun changes the Jacobi constant by far more than the seal's margin. The CR3BP's sealed escape, flown on with the Sun, is back inside within three months for 4 of 24 Sun angles, and the unsealed one for 5 of 24. A sealed escape solved with the Sun (135 or 315 degrees, no keepout sphere, 391 m/s) meets the seal and is back after 56 days. With the sphere the seal costs anything from nothing to 171 m/s by Sun angle, and all sixteen escapes, sealed and unsealed, stay away for ten years. A final Jacobi constant is not a disposal criterion once the Sun is in the model; the date of departure matters more.
+- A check for what happens after the engine is off: any solution coasted on for years in any model, with a plain answer to whether the vehicle comes back.
+- The low-energy route with the Sun. A departure aimed along the manifold in the CR3BP does not survive: the Sun moves a vehicle on the halo 1,600 km and 7 m/s in one revolution, thousands of times the aimed burn. With no burn at all and no keepout sphere, the halo's starting state leaves within 58 days at the best Sun angle and not within 400 at the worst, so the date is the burn that matters. The keepout sphere still shuts the route. These are departures from a state, not from an orbit: the halo's periodic counterpart with the Sun comes with model continuation.
 
 Phase 4:
 

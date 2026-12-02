@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-__all__ = ["EARTH", "MOON", "Body"]
+__all__ = ["AU_KM", "EARTH", "MOON", "SUN", "Body"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,3 +76,15 @@ MOON = Body(
 )
 """The Moon: gravitational parameter from JPL's DE440 ephemeris, IAU mean radius,
 and the second zonal harmonic to four figures."""
+
+SUN = Body(
+    name="Sun",
+    mu_km3s2=132712440041.27942,
+    radius_km=695700.0,
+    j2=0.0,
+)
+"""The Sun: gravitational parameter from JPL's DE440 ephemeris and the IAU nominal
+radius. Its oblateness is not modeled."""
+
+AU_KM = 149597870.7
+"""The astronomical unit, in km (IAU 2012, exact)."""

@@ -12,6 +12,7 @@ PAGES = [
     "families.md",
     "guide.md",
     "escape.md",
+    "fidelity.md",
     "viewer.md",
     "../README.md",
 ]
