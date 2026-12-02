@@ -10,6 +10,7 @@ import {
   formatMeasured,
   formatNumber,
   electricThrust,
+  formatDate,
   formatUnit,
   ispWords,
   propellantBasis,
@@ -96,6 +97,15 @@ function applyDefaults() {
     $("cross_check").checked = Boolean(defaults.options.cross_check);
     settleEngine();
   }
+  // Older documents have no model switch: those fields stay hidden.
+  const models = state.options.models;
+  $("model").closest(".field").hidden = !models;
+  $("departure_date").closest(".field").hidden = !models;
+  if (models) {
+    $("model").value = defaults.options.model;
+    $("departure_date").value = String(defaults.options.departure_utc).slice(0, 10);
+    describeModel();
+  }
 }
 
 function describeChoices() {
@@ -132,6 +142,9 @@ function readMission() {
       track_mass: $("track_mass").checked,
       minimize: $("minimize").value,
       cross_check: $("cross_check").checked,
+      ...(state.options.models
+        ? { model: $("model").value, departure_utc: `${$("departure_date").value}T00:00:00` }
+        : {}),
     },
   };
 }
@@ -145,6 +158,12 @@ function readMission() {
 function describeImpulse() {
   const ve = Number($("exhaust_velocity_ms").value);
   $("isp-hint").textContent = ve > 0 ? `A specific impulse of ${formatNumber(ve / STANDARD_GRAVITY, 0)} s` : "";
+}
+
+/** Say what the chosen model is. */
+function describeModel() {
+  const model = (state.options.models ?? []).find((entry) => entry.id === $("model").value);
+  $("model-hint").textContent = model ? model.description : "";
 }
 
 /** What the electric engine's power and band of specific impulse give in thrust. */
@@ -273,6 +292,7 @@ function clearResult() {
   showError("");
   if (viewer) {
     viewer.setTrajectory(null);
+    viewer.setSun(null);
     viewer.setTarget(0, "");
     measurePanel();
   }
@@ -432,6 +452,7 @@ function showResult(solve, { reveal = true } = {}) {
       `${formatNumber(solve.scene.target.radius_km / 1e6, 1)} million km`,
     );
     viewer.setTrajectory(solve);
+    viewer.setSun(solve.model?.sun ?? null);
     viewer.fit("flight");
   }
   // Watch it appear: the path draws itself from the start, then waits at the end.
@@ -456,7 +477,8 @@ function setTime(tDays) {
   const phase = document.createElement("span");
   phase.className = burning ? "burning" : "";
   phase.textContent = burning ? "thrusting" : "coasting";
-  clock.append(day, ` of ${formatNumber(end, 1)} · `, phase);
+  const date = state.solve && state.solve.dates ? `${formatDate(state.solve.dates.departure_utc, state.time)} · ` : "";
+  clock.append(day, ` of ${formatNumber(end, 1)} · ${date}`, phase);
 }
 
 function setPlaying(playing) {
@@ -582,6 +604,7 @@ async function setMode(mode, view = null) {
     $("timeline").hidden = true;
     if (viewer) {
       viewer.setTrajectory(null);
+      viewer.setSun(null);
       viewer.setTarget(0, "");
       viewer.setStartOrbit(null);
     }
@@ -609,6 +632,7 @@ async function start() {
   fillSelect($("destination"), options.destinations, options.defaults.destination);
   // Older documents have no engine choices: those fields stay at thrusters.
   fillSelect($("engine"), options.engines ?? [{ id: "thrusters", label: "Thrusters on each axis" }], "thrusters");
+  if (options.models) fillSelect($("model"), options.models, "cr3bp");
   fillSelect($("minimize"), options.minimize ?? [{ id: "propellant", label: "Propellant" }], "propellant");
   $("keepout_km").min = options.limits.keepout_km.min;
   $("max_days").min = options.limits.max_days.min;
@@ -671,6 +695,7 @@ async function start() {
     if (["engine", "minimize", "track_mass"].includes(event.target.id)) settleEngine();
     if (["power_w", "efficiency_pct", "isp_min_s", "isp_max_s"].includes(event.target.id)) describeElectric();
     if (event.target.id === "exhaust_velocity_ms") describeImpulse();
+    if (event.target.id === "model") describeModel();
   });
   for (const when of ["off", "start", "end"]) {
     $(`flight-hill-${when}`).addEventListener("click", () => showFlightHill(when));

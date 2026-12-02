@@ -56,3 +56,14 @@ export function burnIntervals(nodeTimes, accelerations, limit, threshold = 0.01)
 export function burnTime(burns) {
   return burns.reduce((sum, [start, end]) => sum + (end - start), 0);
 }
+
+/**
+ * The Sun's direction in the rotating frame at a time, as a unit [x, y], from a
+ * solve's model.sun block (angles in degrees at node times). Null without the Sun.
+ */
+export function sunDirection(sun, tDays) {
+  if (!sun || !sun.t_days || sun.t_days.length === 0) return null;
+  const [degrees] = interpolate(sun.t_days, sun.angle_deg.map((a) => [a]), tDays);
+  const radians = (degrees * Math.PI) / 180;
+  return [Math.cos(radians), Math.sin(radians)];
+}

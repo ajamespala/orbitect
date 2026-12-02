@@ -243,6 +243,59 @@ def test_a_typical_hall_thruster_cannot_leave_and_says_what_to_try() -> None:
     assert "leaving at the best point" in said and "more power" in said
 
 
+def test_the_model_switch_reaches_the_problem_and_the_date_places_the_sun() -> None:
+    plain = Mission().problem()
+    assert type(plain.model.model).__name__ == "CR3BP"
+    with_sun = Mission(model="sun", departure_utc="2027-01-01")
+    assert type(with_sun.problem().model.model).__name__ == "BCR4BP"
+    # The stages that lead to it are flown without the Sun.
+    assert type(with_sun.problem(variant=False).model.model).__name__ == "CR3BP"
+    assert type(with_sun.problem(sun=False).model.model).__name__ == "CR3BP"
+    # The Sun's angle comes from the date: the Moon's mean elongation.
+    assert with_sun.sun_angle_deg == pytest.approx(83.07, abs=0.01)
+    week = Mission(model="sun", departure_utc="2027-01-08T00:00:00").sun_angle_deg
+    assert week is not None
+    # The Moon gains on the Sun by about 12.2 degrees a day, so the angle falls.
+    assert (83.07 - week) % 360.0 == pytest.approx(7 * 12.19, abs=0.2)
+    assert Mission().sun_angle_deg is None
+
+
+@pytest.mark.parametrize(
+    ("changes", "words"),
+    [
+        ({"model": "relativity"}, "no model named"),
+        ({"departure_utc": "soon"}, "is not a date"),
+    ],
+)
+def test_a_bad_model_or_date_is_refused_in_plain_words(changes: dict, words: str) -> None:
+    with pytest.raises(MissionError, match=words):
+        Mission(**changes)
+
+
+@pytest.mark.slow
+def test_the_escape_with_the_sun_on_a_date() -> None:
+    # With the Sun at 83 degrees, near the fidelity page's 90-degree row (266.7
+    # m/s in 53.3 days): one more solve, started from the answer without it.
+    sun = fly(Mission(model="sun", departure_utc="2027-01-01"))
+    assert sun.passed, sun.verdict
+    assert type(sun.solution.problem.model.model).__name__ == "BCR4BP"
+    assert sun.delta_v_ms == pytest.approx(267.5, abs=1.0)
+    assert sun.duration_days == pytest.approx(51.6, abs=1.0)
+    document = json.loads(json.dumps(solve_document(sun), allow_nan=False))
+    assert document["model"]["id"] == "sun" and document["model"]["label"] == "With the Sun"
+    assert document["model"]["sun_angle_deg"] == pytest.approx(83.07, abs=0.01)
+    angles = document["model"]["sun"]["angle_deg"]
+    assert len(angles) == len(document["model"]["sun"]["t_days"]) == len(sun.solution.t)
+    # It turns backward in the rotating frame, once in 29.5 days.
+    turned = angles[0] - angles[-1]
+    assert turned == pytest.approx(360.0 * sun.duration_days / 29.53, rel=0.03)
+    assert document["dates"] == {
+        "scale": "UTC",
+        "marked_start_utc": "2027-01-01T00:00:00",
+        "departure_utc": "2027-01-01T00:00:00",
+    }
+
+
 def test_the_tanks_are_a_limit_whenever_the_mass_is_carried() -> None:
     names = lambda problem: [c.name for c in problem.terminal]  # noqa: E731
     assert "Propellant on board" in names(Mission(track_mass=True).problem())

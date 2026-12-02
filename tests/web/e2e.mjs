@@ -282,6 +282,25 @@ try {
     assert.ok(await page.isHidden("#power-field"));
   });
 
+  await step("with the Sun on a date: the Sun's direction is drawn and the clock gives dates", async () => {
+    await page.evaluate(() => {
+      document.getElementById("advanced").open = true;
+    });
+    assert.equal(await page.inputValue("#model"), "cr3bp");
+    assert.equal(await page.inputValue("#departure_date"), "2027-01-01");
+    await page.selectOption("#model", "sun");
+    assert.match(await text("#model-hint"), /Sun's pull/);
+    await page.click("#solve");
+    await page.waitForSelector("#result:not([hidden])", { timeout: SOLVE_TIMEOUT_MS });
+    const deltaV = Number(await text("#delta-v"));
+    assert.ok(Math.abs(deltaV - 267.5) < 1.5, `delta-v with the Sun ${deltaV} m/s`);
+    assert.equal(await text("#badge-mark"), "PASS");
+    assert.match(await text("#clock"), /1 Jan 2027/);
+    assert.match(await text("#labels"), /To the Sun/);
+    await page.click("#reset");
+    assert.equal(await page.inputValue("#model"), "cr3bp");
+  });
+
   await step("instant burns are the floor for leaving at once, and say what they spend", async () => {
     await page.evaluate(() => {
       document.getElementById("advanced").open = true;
