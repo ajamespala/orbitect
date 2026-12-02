@@ -758,7 +758,7 @@ flights cost more: from the southern L2 halo to the northern butterfly, about
 paths that arrive for nothing, its manifolds. Where they meet on a plane
 through the Moon, the crossing costs little or nothing, and takes weeks. The
 designer looks for them when the two orbits' marked points lie on either side
-of the Moon, and says so when it does not. Between the L1 and L2 Lyapunov
+of the Moon and both orbits are unstable, and says why when it does not. Between the L1 and L2 Lyapunov
 orbits of the same energy the crossing is free and takes 28 days; to a stable
 orbit such as the butterfly nothing arrives for free.
 

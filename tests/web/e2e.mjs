@@ -877,7 +877,7 @@ try {
     assert.match(await text("#design-headline"), /Cheapest direct route: \d{3} m\/s in 3\.0 days, \d+ kg/);
     assert.ok((await page.locator('#design-table tbody tr[data-kind="direct"]').count()) >= 1);
     assert.match(await text("#design-verdict"), /PASS · It can be flown and it is a local optimum/);
-    assert.match(await text("#design-low-energy"), /The plane through the Moon/);
+    assert.match(await text("#design-low-energy"), /Not sought: one of the two orbits is stable/);
     // Two different orbits, said plainly.
     await page.selectOption("#design-to", "halo_l2_southern");
     await page.click("#design-go");

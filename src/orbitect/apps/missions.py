@@ -3935,11 +3935,22 @@ class DesignedTransfer:
     section: str
 
 
+def _grows(orbit: PeriodicOrbit) -> bool:
+    """Return True if the orbit has a direction that grows, which a manifold needs."""
+    stability = floquet(CR3BP(EARTH_MOON.mu), orbit.x0, orbit.period)
+    mode = stability.dominant
+    return mode.unstable is not None and mode.stable is not None
+
+
 def _section_between(departure: PeriodicOrbit, arrival: PeriodicOrbit) -> Section | None:
-    """Return the plane through the Moon, when the two orbits lie on either side of it."""
+    """Return the plane through the Moon, when the two orbits lie on either side of it.
+
+    None when they do not, or when either orbit is stable: a stable orbit has
+    no manifold to leave or arrive along.
+    """
     moon = departure.system.x_secondary
     a, b = departure.x0[0] - moon, arrival.x0[0] - moon
-    if a * b >= 0.0:
+    if a * b >= 0.0 or not (_grows(departure) and _grows(arrival)):
         return None
     from_near = a < 0.0
     sign = -1.0 if from_near else 1.0
@@ -3973,12 +3984,22 @@ def design_orbit_transfer(
     departure = load_orbit(pair.departure)
     arrival = pair.arrival_target()
     section = None if isinstance(arrival, CircularOrbit) else _section_between(departure, arrival)
-    said = (
-        "The plane through the Moon: the two orbits' marked points lie on either side of it."
-        if section is not None
-        else "Not sought: routes along the manifolds are looked for between orbits whose "
-        "marked points lie on either side of the Moon."
-    )
+    if section is not None:
+        said = (
+            "The plane through the Moon: the two orbits' marked points lie on either side of it."
+        )
+    elif isinstance(arrival, CircularOrbit):
+        said = "Not sought: a low lunar orbit is reached by a descent, not along a manifold."
+    elif not (_grows(departure) and _grows(arrival)):
+        said = (
+            "Not sought: one of the two orbits is stable, so nothing leaves or arrives "
+            "along it for free."
+        )
+    else:
+        said = (
+            "Not sought: routes along the manifolds are looked for between orbits whose "
+            "marked points lie on either side of the Moon."
+        )
     trade = design_transfer(
         departure,
         arrival,
