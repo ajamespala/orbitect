@@ -272,7 +272,7 @@ try {
     // It opens on the cheapest answer that obeys the zone, with its pass or fail.
     assert.match(await text("#route-detail"), /Direct, thrusting · With the keep-out zone/);
     assert.match(await text("#route-detail"), /PASS.*can be flown and is a local optimum/s);
-    assert.match(await text("#route-detail"), /84\.4\s*kg/);
+    assert.match(await text("#route-detail"), /106\.\d\s*kg/);
     const aimed = page.locator('#routes-list li[data-kind="aimed"]');
     assert.match(await aimed.locator('.variant[data-zone="true"]').textContent(), /No answer.*0 of 60/);
     assert.equal(await aimed.locator('.variant[data-zone="false"] .point.pass').count(), 3);

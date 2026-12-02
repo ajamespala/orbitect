@@ -66,6 +66,11 @@
             <div class="field">
               <label for="exhaust_velocity_ms">Exhaust velocity</label>
               <div class="unit"><input id="exhaust_velocity_ms" name="exhaust_velocity_ms" type="number" inputmode="decimal" step="any" min="0" required /><span>m/s</span></div>
+              <p class="hint" id="isp-hint"></p>
+            </div>
+            <div class="field">
+              <label for="propellant_on_board_kg">Propellant on board</label>
+              <div class="unit"><input id="propellant_on_board_kg" name="propellant_on_board_kg" type="number" inputmode="decimal" step="any" min="0" required /><span>kg</span></div>
             </div>
             <div class="field">
               <label for="max_days">Longest flight</label>
@@ -76,6 +81,18 @@
               <div class="unit"><input id="keepout_km" name="keepout_km" type="number" inputmode="decimal" step="any" required /><span>km</span></div>
             </div>
             <div class="field wide">
+              <label for="engine">Engine</label>
+              <select id="engine" name="engine" aria-describedby="engine-hint"></select>
+            </div>
+            <div class="field wide">
+              <label for="minimize">Make as small as possible</label>
+              <select id="minimize" name="minimize" aria-describedby="engine-hint"></select>
+            </div>
+            <div class="field wide">
+              <label class="check"><input type="checkbox" id="track_mass" name="track_mass" /> The spacecraft gets lighter as it burns</label>
+            </div>
+            <p class="hint wide" id="engine-hint"></p>
+            <div class="field wide">
               <label for="free_departure">Leave the orbit</label>
               <select id="free_departure" name="free_departure">
                 <option value="false">At the marked start</option>
@@ -83,7 +100,7 @@
               </select>
             </div>
           </fieldset>
-          <p class="hint">Thrust is available along each axis. Exhaust velocity only sets how much propellant the delta-v costs. Choosing the best point to leave from takes a second solve.</p>
+          <p class="hint">With thrusters, thrust is available along each axis. Exhaust velocity sets how much propellant the delta-v costs, and how fast the spacecraft gets lighter when that is counted. Choosing the best point to leave from, another engine or another thing to minimize each takes one more solve.</p>
           <button type="button" class="link" id="reset">Reset to defaults</button>
         </details>
 
@@ -113,6 +130,7 @@
           </div>
         </dl>
         <p class="hint" id="burn-summary"></p>
+        <p class="tanks" id="propellant-left" role="status" hidden></p>
         <div id="reports"></div>
         <details class="checks" id="prices" hidden>
           <summary>What each limit costs</summary>

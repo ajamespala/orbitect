@@ -61,7 +61,9 @@ from orbitect.apps.missions import (
     CLOSURE_LIMIT_KM,
     DEFAULT_FAMILY,
     DESTINATIONS,
+    ENGINES,
     MAX_DAYS_RANGE,
+    MINIMIZE,
     MOON_RADIUS_KM,
     ROUTE_KINDS,
     FamilyRibbon,
@@ -123,6 +125,17 @@ _FRAME = "rotating"
 _DAY_S = 86400.0
 
 
+def _finite(value: Any) -> Any:
+    """Return a JSON value with every NaN or infinity, at any depth, made null."""
+    if isinstance(value, float):
+        return _number(value)
+    if isinstance(value, dict):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_finite(item) for item in value]
+    return value
+
+
 def _number(value: float) -> float | None:
     """Return a JSON-safe float: JSON has no NaN or infinity, so those become null."""
     value = float(value)
@@ -152,6 +165,9 @@ def mission_document(mission: Mission) -> dict[str, Any]:
             "keepout_km": mission.keepout_km,
             "max_days": mission.max_days,
             "free_departure": mission.free_departure,
+            "engine": mission.engine,
+            "track_mass": mission.track_mass,
+            "minimize": mission.minimize,
         },
     }
 
@@ -208,6 +224,14 @@ def options_document() -> dict[str, Any]:
         "destinations": [
             {"id": d.id, "label": d.label, "description": d.description}
             for d in DESTINATIONS.values()
+        ],
+        "engines": [
+            {"id": key, "label": label, "description": text}
+            for key, (label, text) in ENGINES.items()
+        ],
+        "minimize": [
+            {"id": key, "label": label, "description": text}
+            for key, (label, text) in MINIMIZE.items()
         ],
         "defaults": mission_document(Mission()),
         "limits": {
@@ -319,7 +343,7 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
     # The disposal sphere is the first terminal constraint; its radius is where
     # the squared-distance form crosses zero at the center.
     target_km = float(units.length_to_km(math.sqrt(-problem.terminal[0].value(np.zeros(6)))))
-    return {
+    document = {
         "schema": SOLVE_SCHEMA,
         "version": __version__,
         "request": mission_document(mission),
@@ -330,6 +354,19 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "departure_days": result.departure_days,
             "passed": result.passed,
             "verdict": result.verdict,
+        },
+        # What the vehicle burns, and whether the tanks hold it. Checked after the
+        # solve: the solver does not yet take the propellant on board as a limit.
+        "propellant": {
+            "burned_kg": result.propellant_kg,
+            "on_board_kg": mission.vehicle.propellant_on_board_kg,
+            "left_kg": result.propellant_left_kg,
+            "passed": result.enough_propellant,
+            "follows": "mass"
+            if result.solution.summary().get("propellant_fraction") is not None
+            else ("delta_v" if result.spent_ms == result.delta_v_ms else "thruster_effort"),
+            "thruster_effort_ms": result.solution.summary()["per_axis_effort_ms"],
+            "specific_impulse_s": mission.vehicle.specific_impulse_s,
         },
         "measures": solution.measures(),
         "trajectory": {
@@ -377,6 +414,9 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "cost_type": problem.cost.value,
         },
     }
+    # An instant burn has infinite thrust energy, which JSON cannot carry: null.
+    finite: dict[str, Any] = _finite(document)
+    return finite
 
 
 def families_document() -> dict[str, Any]:

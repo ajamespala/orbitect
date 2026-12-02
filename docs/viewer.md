@@ -40,12 +40,66 @@ Nothing is loaded from other sites: three.js is bundled with the package.
 
   | Setting | Default | Meaning |
   | --- | --- | --- |
-  | Spacecraft mass | 1,000 kg | With the thrust, sets the thrust acceleration |
+  | Spacecraft mass | 1,000 kg | At the start, propellant included; with the thrust, sets the thrust acceleration |
   | Thrust | 1 N | Available along each axis |
-  | Exhaust velocity | 3,000 m/s | Converts delta-v to propellant; does not change the trajectory |
+  | Propellant on board | 200 kg | What the tanks hold; a flight that needs more fails, and the page says how much is left |
+  | Exhaust velocity | 3,000 m/s | Converts what the engine spends (thruster effort, or delta-v for one engine) to propellant; changes the trajectory only when the spacecraft gets lighter as it burns |
   | Longest flight | 120 days | Upper limit on the flight time |
   | Keep-out zone around the Moon | 62,112 km | The trajectory stays outside this sphere; at least the Moon's radius |
   | Leave the orbit | at the marked start | Or at the best point on the orbit, found by a second solve |
+  | Engine | thrusters on each axis | Or one engine that points anywhere, or instant burns |
+  | Make as small as possible | propellant | Or thrust energy, or flight time; thrusters only |
+  | The spacecraft gets lighter as it burns | off | Carry the mass in the dynamics; not with instant burns, and minimizing propellant only |
+
+The exhaust velocity is shown as a specific impulse too, $I_{sp} = v_e / g_0$ with
+$g_0 = 9.80665$ m/s², since engines are often sold by it: 3,000 m/s is 306 s.
+After a flight the page says how much propellant is left of what is on board, or
+fails the flight plainly when it needs more. The solver does not yet take the
+tanks as a limit, so this is checked after the solve; the engine is adding it.
+
+#### The engine, the cost and the mass
+
+Three choices change the problem itself, not just its numbers.
+
+*Instant burns* model an engine that burns in an instant, as a chemical one nearly
+does. The thrust can then be as large as it likes, so leaving at once costs the
+least it can: it is the floor under every direct answer. For the reference escape
+it is one burn of 163.6 m/s against 264.6 for 1 N thrusters.
+
+*What to make as small as possible* is the cost. Propellant is the delta-v,
+$\int |u|\,dt$ summed over the axes for thrusters. Thrust energy,
+$\int |u|^2\,dt$, favors gentle, long burns over short, hard ones: the right
+measure for an engine whose limit is its power. Flight time asks for the fastest
+way out whatever it costs. The three answers differ, and the page shows each one's
+delta-v, propellant and days side by side with the default's.
+
+*The spacecraft gets lighter as it burns* adds the mass to the state, with
+$\dot m = -\sum_i |T_i| / v_e$ for a thruster on each axis, so the same thrust
+gives more acceleration as the tanks empty. The propellant is then what the
+dynamics burned. For the reference escape: 102.9 kg and 244.0 m/s, against
+106.2 kg and 264.6 m/s with the mass held fixed. The delta-v is the path's, the
+integral of the acceleration's size; the propellant follows the thruster effort,
+308.7 m/s here, because each axis that fires burns its own.
+
+| Choice, reference escape | Delta-v | Propellant | Flight | Checks |
+| --- | --- | --- | --- | --- |
+| Thrusters, propellant (default) | 264.6 m/s | 106.2 kg | 42.5 days | pass |
+| Instant burns | 163.6 m/s | 53.1 kg | 37.5 days | pass |
+| One engine, leaving at the best point, 50 days | 135.9 m/s | 44.3 kg | 38.0 days | pass |
+| Thrusters, thrust energy | 272.5 m/s | 137.0 kg | 120.0 days | pass |
+| Thrusters, flight time | 2,126.1 m/s | 707.0 kg | 14.2 days | pass |
+| Thrusters, getting lighter | 244.0 m/s | 102.9 kg | 42.6 days | pass |
+
+Leaving and staying out is harder: with instant burns no trajectory is found, and
+with the mass carried it runs past the time limit. The page says so in plain
+words.
+
+*One engine that points anywhere* has its thrust limited in size rather than
+along each axis, and its propellant follows the delta-v. From the marked start
+of the reference halo a 1 N engine has no way out past the keep-out zone: that is
+a result, not a failure of the solver (the [escape page](escape.md), "One engine
+and a free start"). Leaving at the best point on the orbit, within 50 days, it
+needs 135.9 m/s and 44.3 kg in 38.0 days and passes, in about a minute.
 
 ### What you get
 
@@ -73,7 +127,9 @@ Nothing is loaded from other sites: three.js is bundled with the package.
 ![Close to the Moon on day 2 of the flight: the burn, in amber, carries the spacecraft over the Moon and around the edge of the keep-out zone](images/viewer_departure.png)
 
 The default mission is the reference escape and gives its reference answer: 264.6 m/s,
-84.4 kg and 42.5 days, with every check in both reports passed. Letting the solver choose where to
+106.2 kg and 42.5 days, with every check in both reports passed. The propellant
+follows the thruster effort, 337 m/s, not the path's delta-v: a thruster on each
+axis burns on each axis it fires, and the page says so under the numbers. Letting the solver choose where to
 leave the orbit brings it down to 156.9 m/s. Seven of the nine start orbits solve,
 in 10 seconds to 2 minutes. The low lunar orbit and the butterfly orbit pass inside the
 default keep-out zone, and the engine does not yet find a way out for them; the
@@ -284,8 +340,10 @@ not would say so.
 
 A design question has a trade for an answer, not a number. The third tab puts
 every kind of answer the engine has for one trip on one chart: delta-v on the
-left axis, the same axis in propellant for the chosen spacecraft on the right,
-and flight time along the bottom. The delta-v axis is logarithmic, because the
+left axis, the same axis in propellant for the chosen spacecraft with one
+engine on the right, and flight time along the bottom. Thrusters on each axis
+burn more than their delta-v suggests, on each axis they fire, so each of their
+points carries its own propellant in the list. The delta-v axis is logarithmic, because the
 answers span six orders of magnitude. The trip, the spacecraft and the keep-out
 zone are the ones set under Plan a flight.
 
@@ -308,7 +366,7 @@ For the reference trip, leaving the L2 halo with a 1 N, 1,000 kg spacecraft:
 
 | Kind | With the 62,112 km zone | Without it |
 | --- | --- | --- |
-| Direct, thrusting | 264.6 m/s, 84.4 kg, 42.5 days | 227.8 m/s, 73.1 kg, 57.6 days |
+| Direct, thrusting | 264.6 m/s, 106.2 kg, 42.5 days | 227.8 m/s, 78.6 kg, 57.6 days |
 | Direct, one instant burn | 163.6 m/s, 53.1 kg, 37.5 days | 149.2 m/s, 48.5 kg, 49.0 days |
 | A small burn, then a long coast | none: all 224 burns tried end in the zone | 5.0 m/s in 56 days, 2.0 in 79, 0.5 in 94, 0.08 in 138 |
 | A small burn, aimed | none: all 60 trajectories that leave the orbit enter the zone | 0.095 m/s in 100 days, 0.014 in 118, 0.0007 in 150 |
@@ -488,7 +546,7 @@ Positions are measured from the Earth-Moon barycenter.
   },
   "summary": {
     "delta_v_ms": 264.6,
-    "propellant_kg": 84.4,
+    "propellant_kg": 106.2,
     "duration_days": 42.5,
     "departure_days": 0.0,
     "passed": true,
@@ -763,7 +821,7 @@ A finished trade job carries an `orbitect.trade/1` document:
         {
           "flight_days": 42.5,
           "delta_v_ms": 264.6,
-          "propellant_kg": 84.4,
+          "propellant_kg": 106.2,
           "passed": true,
           "verdict": "The trajectory can be flown and is a local optimum",
           "detail": "Thrusting at up to 1 N on each axis, then coasting",
@@ -940,6 +998,14 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `refine_in_stages` | Planned, F4. The same over years, with progress |
 | `continue_through` | Planned, F4. The same through a sequence of models |
 | `cross_check_gmat` | Planned, F4. The GMAT cross-check as a table |
+| `lunar_field` | Planned, F4. The Moon's measured gravity as a switch on a model, with its degree as a setting |
+| `read_shadr` | Planned, F4. Stays out of the first version: a field from the user's own file |
+| `fetch_field` | Planned, F4. The full field, downloaded on request with progress |
+| `fetch_lunar_kernels` | Planned, F4. The Moon's orientation data, downloaded on first use with progress |
+| `lunar_axes` | Planned, F4. The Moon drawn turning as it really does |
+| `locked_axes` | Planned, F4. The same without the orientation data, approximately |
+| `lunar_gravity` | Planned, F4. The Moon's measured gravity as one switch, with a notice when the offline orientation is in use |
+| `IauLunarAxes` | Planned, F4. The Moon drawn turning, without any download |
 | `Extended(model, constants, totals, clock)` | Planned, F5. A vehicle whose thrust level, exhaust velocity or departure date the solver chooses, with the chosen values in the results panel |
 | `state_limit(model, name)` | Planned, F5. A budget as a setting of a mission: engine-on time, time inside a region |
 | `auto_scaling(problem, guess)` | Stays out. A solver setting with a safe default; its sizes are shown under advanced settings only if asked for |

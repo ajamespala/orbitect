@@ -61,3 +61,14 @@ export function formatSpan(days) {
   if (days < 730) return `${formatNumber(days / 30.44, 0)} months`;
   return `${formatNumber(days / 365.25, 0)} years`;
 }
+
+/** One plain sentence on what the propellant follows, for the chosen engine. */
+export function propellantBasis(options, measures) {
+  const engine = options.engine ?? "thrusters";
+  if (options.track_mass) return "It is what the flight burned, the spacecraft getting lighter as it went.";
+  if (engine !== "thrusters") return "One engine spends propellant on the delta-v itself.";
+  return (
+    "A thruster on each axis burns on each axis it fires, so the propellant follows the " +
+    `thruster effort, ${formatNumber(measures.per_axis_effort_ms, 1)} m/s, not the path's delta-v.`
+  );
+}

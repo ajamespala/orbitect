@@ -99,6 +99,7 @@ the same example is a
 - `orbitect.models.bcr4bp`: the bicircular four-body model, the CR3BP with the Sun on a circle, on the same model interface, with the Sun's angle at departure as a setting.
 - `orbitect.models.ephemeris`: point-mass n-body dynamics with the bodies where JPL's DE440 says they are, read through SPICE as an optional extra, on the same model interface.
 - `orbitect.models.perturbations`: solar radiation pressure with the Earth's and the Moon's shadow as smooth functions, and gravity harmonics of any degree and order, added to any model.
+- `orbitect.models.gravity_field` and `orbitect.models.lunar_orientation`: the Moon's gravity field as GRAIL measured it, shipped to degree 100 with its provenance, any other field read from its file, and the Moon's true orientation from JPL's kernel.
 - `orbitect.propagate.regularized`: propagation in a stretched time, for accuracy through close approaches.
 - `orbitect.orbits.transition`: an orbit carried from the CR3BP into the four-body model and the ephemeris by multiple shooting, held as near the original as continuity allows.
 - `orbitect.verify.gmat`: the same flight propagated here and in NASA's GMAT, as an optional cross-check.
