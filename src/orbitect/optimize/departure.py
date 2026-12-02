@@ -363,6 +363,7 @@ class DepartureMap:
         *,
         rtol: float = DEFAULT_RTOL,
         atol: float = DEFAULT_ATOL,
+        problem: Problem | None = None,
     ) -> BurnCandidate:
         """Fly an aim through the propagator with the problem's own vehicle.
 
@@ -379,12 +380,17 @@ class DepartureMap:
             predicted flight time plus two revolutions.
         rtol, atol : float
             Integrator tolerances.
+        problem : Problem, optional
+            Fly the aim in this problem instead of the map's own: the same
+            burn at the same time, under another model, vehicle or set of
+            limits. It answers whether a departure aimed in one model survives
+            in a higher-fidelity one.
 
         Returns
         -------
         BurnCandidate
         """
-        problem = self.problem
+        problem = self.problem if problem is None else problem
         thrust = _full_thrust(problem, aim.direction)
         if not thrust > 0.0:
             raise ScanError("the vehicle cannot thrust in the direction of this aim")

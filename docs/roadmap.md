@@ -155,17 +155,17 @@ Carry designs from the CR3BP into the real Sun–Earth–Moon system.
 
 - Smooth building blocks for models: interpolation tables in one and two dimensions, and smooth versions of steps, signs and absolute values, each evaluated on numbers and on symbols alike. They carry the Earth's and the Moon's shadow for radiation pressure and solar-electric power here, and engine performance tables in Phase 6.
 
-- Time scales: UTC, TT, TDB, and lunar time once NASA's Coordinated Lunar Time strategy (due by Dec 31, 2026) is public.
+- Time scales: UTC, TT, TDB (done), and lunar time once NASA's Coordinated Lunar Time strategy (due by Dec 31, 2026) is public. It was not yet when the time scales were built.
 
 - Model continuation from CR3BP to four-body to ephemeris by multiple shooting.
 
 - Cross-validation against NASA's GMAT.
 
-- [ ] A 9:2 NRHO converged in the ephemeris model over a multi-year span
+- [x] A 9:2 NRHO converged in the ephemeris model over a multi-year span: 759 days (118 revolutions, 2.08 years) on DE440, continuous to 4.3 mm, every perilune at least 1,090 km above the surface
 
-- [ ] Reference escape re-checked with the Sun: does the closed L2 corridor stay closed?
+- [x] Reference escape re-checked with the Sun: does the closed L2 corridor stay closed? No. The Sun changes the Jacobi constant by far more than the seal's margin; the CR3BP's sealed escape returns within three months for 4 of 24 Sun angles, and a sealed escape solved with the Sun returns after 56 days. See [higher-fidelity models](fidelity.md)
 
-- [ ] One propagation matches GMAT to within 1 km after 30 days
+- [x] One propagation matches GMAT to within 1 km after 30 days: 2.1 m against GMAT R2026a as packaged by the third-party gmatpy, from the 9:2 NRHO's apolune through four lunar passes, with the ephemeris, constants and forces matched
 
 ### Phase 6 · Mission design applications (~105 h)
 
@@ -371,7 +371,7 @@ Finding the least-thrust trajectories the dynamics allow runs through every phas
 | 2 (done) | The burn scan: flies small burns through the propagator and finds routes of a different kind, such as a 0.5 m/s disposal that takes 94 days. It gives the baseline every optimized answer is compared with. |
 | 3 (done) | The price of every constraint, which says what a keepout zone or a time limit costs; instant burns, the floor for a direct exit; and the vehicle's mass, so a low-energy route can be stated in kilograms: 0.5 m/s is 0.17 kg of a 1,000 kg vehicle. The scan's burns can also be shrunk one at a time through the propagator, which turns its single number into a curve of delta-v against flight time. Optimizing the long, sensitive flights it finds is not solved here; see the open problem below. |
 | 4 (done) | Invariant manifolds of the departure orbit: the directions along which a small push grows, computed instead of scanned and searched (done: the best burn on the reference halo is at perilune along the velocity, and aimed burns are four to seven times smaller than scanned ones). Which starting orbits a keepout sphere allows (done: small L2 Lyapunov orbits can be left for millimetres per second with the sphere in force). Multiple shooting with nodes placed by how much each arc grows a change (done: both long seeds refined to local optima with instant burns, 5 m/s to 3.23 and 50 m/s to 13.3). Heteroclinic connections: transfers that cost nothing (done). Zero-velocity surfaces: which ways out are open at a given energy (done). |
-| 5 | The Sun. Low-energy routes of the weak-stability kind exist only with a fourth body, and a low-energy answer found in the CR3BP has to survive in the real system. |
+| 5 | The Sun. Low-energy routes of the weak-stability kind exist only with a fourth body, and a low-energy answer found in the CR3BP has to survive in the real system. So far: it does not survive as aimed. The Sun moves a vehicle on the halo thousands of times farther than a millimetre-per-second burn does, and the Sun's angle at departure decides whether an unpowered vehicle leaves in 58 days or not in 400. The route has to be designed from the halo's counterpart with the Sun. |
 | 6 | The trade tools: delta-v against flight time and kind of engine, for any start and destination. |
 | 7 | Global search for the best of all local optima; methods with step limits (sequential convex programming, differential dynamic programming) for very sensitive flights; and robustness, because a trajectory that relies on sensitivity needs navigation to match. |
 | 8 | The orbit itself becomes an unknown. Instead of the cheapest route between two given orbits, the search looks for a repeating or connecting orbit that carries the mission on the dynamics alone, so propellant goes only to the small visiting vehicles and the orbit's upkeep. |
