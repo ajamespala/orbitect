@@ -540,6 +540,10 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `synodic_frame` | Planned, F4. The rotating view of a dated trajectory |
 | `frame.to_inertial` | Planned, F4. The inertial view of a trajectory |
 | `frame.to_rotating` | Planned, F4. The rotating view of a dated trajectory |
+| `EphemerisModel.from_spice` | Planned, F4. The model switch: the full ephemeris |
+| `Perturbed` | Planned, F4. Sunlight and uneven gravity as switches on a model |
+| `sunlight.sunlight` | Planned, F4. A trajectory shaded where it is in shadow |
+| `propagate_regularized` | Planned, F4. A drawing of a close pass with its steps |
 
 ## How it is built
 
