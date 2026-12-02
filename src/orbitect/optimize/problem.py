@@ -42,7 +42,7 @@ from orbitect.models.thrust import OpenLoop
 from orbitect.propagate.controlled import propagate_control
 from orbitect.propagate.propagator import propagate
 
-__all__ = ["Constraint", "Cost", "Problem", "outside_sphere", "surface_floors"]
+__all__ = ["Constraint", "Cost", "EndCost", "Problem", "outside_sphere", "surface_floors"]
 
 
 class Cost(Enum):
@@ -69,6 +69,14 @@ class Cost(Enum):
     TIME = "time"
     r"""Elapsed time :math:`t_f - t_0`."""
 
+    END = "end"
+    r"""A function of the final state, :math:`\phi(x(t_f))`; see :class:`EndCost`.
+
+    With the vehicle's mass in the state it is the propellant itself, whatever
+    the engine; with a total or a constant in the state (see
+    :class:`orbitect.models.extended.Extended`) it is that total or constant.
+    """
+
     @property
     def label(self) -> str:
         """Plain-language name of the cost, for results and menus."""
@@ -80,7 +88,36 @@ _COST_LABELS = {
     Cost.CONTROL_ENERGY: "Thrust energy",
     Cost.DELTA_V: "Delta-v",
     Cost.TIME: "Flight time",
+    Cost.END: "Value at the end",
 }
+
+
+@dataclass(frozen=True)
+class EndCost:
+    """What a problem with ``Cost.END`` minimizes: a function of the final state.
+
+    Parameters
+    ----------
+    name : str
+        Plain-language label, for example ``"Propellant"``.
+    function : callable
+        The function, written on the scalar state components with arithmetic
+        only, like a :class:`Constraint`'s.
+    unit : str
+        Unit the cost is reported in.
+    factor : float
+        Multiplies the function's value to give the cost in ``unit``.
+    """
+
+    name: str
+    function: Callable[[Sequence[Any]], Any]
+    unit: str = ""
+    factor: float = 1.0
+
+    def value(self, x: ArrayLike) -> float:
+        """Evaluate the function on one state."""
+        arr = np.asarray(x, dtype=np.float64)
+        return float(self.function([arr[i] for i in range(arr.shape[0])]))
 
 
 @dataclass(frozen=True)
@@ -275,6 +312,19 @@ class Problem:
         Initial time.
     scales : UnitScales
         Units used to report results in km, m/s and days. Defaults to Earth-Moon.
+    start_lower, start_upper : array_like, shape (n,), optional
+        Lets the solver choose components of the initial state: each component
+        with a number in both arrays may start anywhere between the two, and a
+        component with NaN in both starts at ``x0``. This is how a constant
+        carried as a state is chosen, and how a clock state frees the date of
+        departure; see :class:`orbitect.models.extended.Extended`.
+    whole : sequence of int
+        Indices of state components whose starting value must be a whole number,
+        such as a number of engines. Each must be free to start within bounds.
+        :func:`orbitect.optimize.whole.solve_whole` enforces it; the other
+        solvers treat the value as real.
+    end_cost : EndCost, optional
+        What ``Cost.END`` minimizes. Required with that cost, and unused otherwise.
     """
 
     model: ControlledModel
@@ -291,6 +341,10 @@ class Problem:
     control_norm_max: float | None = None
     departure_window: tuple[float, float] | None = None
     time_tiebreak: float = 1e-3
+    start_lower: NDArray[np.float64] | None = None
+    start_upper: NDArray[np.float64] | None = None
+    whole: tuple[int, ...] = ()
+    end_cost: EndCost | None = None
 
     def __post_init__(self) -> None:
         n, m = self.model.state_dim, self.model.control_dim
@@ -332,6 +386,28 @@ class Problem:
                     f"got {(early, late)}"
                 )
             object.__setattr__(self, "departure_window", (early, late))
+        if (self.start_lower is None) != (self.start_upper is None):
+            raise ValueError("give both start_lower and start_upper, or neither")
+        if self.start_lower is not None and self.start_upper is not None:
+            low = _read_only(self.start_lower, (n,), "start_lower")
+            high = _read_only(self.start_upper, (n,), "start_upper")
+            free = ~np.isnan(low)
+            if np.any(free != ~np.isnan(high)):
+                raise ValueError("start_lower and start_upper must be NaN in the same places")
+            if np.any(low[free] > high[free]) or not np.all(np.isfinite(low[free] + high[free])):
+                raise ValueError("start bounds must be finite, with lower not above upper")
+            if np.any((x0[free] < low[free]) | (x0[free] > high[free])):
+                raise ValueError("x0 must lie within the start bounds")
+            if self.departure_window is not None:
+                raise ValueError("a departure window and free start values cannot be combined")
+            object.__setattr__(self, "start_lower", low)
+            object.__setattr__(self, "start_upper", high)
+        whole = tuple(int(i) for i in self.whole)
+        if any(not self.start_free[i] for i in whole):
+            raise ValueError("every whole-number component needs start bounds")
+        object.__setattr__(self, "whole", whole)
+        if (self.cost is Cost.END) != (self.end_cost is not None):
+            raise ValueError("end_cost goes with Cost.END, and only with it")
         for constraint in self.path:
             worst = float(constraint.margin(x0))
             if worst < 0.0:
@@ -339,6 +415,13 @@ class Problem:
                     f"x0 violates the path constraint {constraint.name!r} "
                     f"(margin {worst:.3g} {constraint.margin_unit})".rstrip()
                 )
+
+    @property
+    def start_free(self) -> NDArray[np.bool_]:
+        """Which components of the initial state the solver may choose, shape (n,)."""
+        if self.start_lower is None:
+            return np.zeros(self.x0.shape[0], dtype=np.bool_)
+        return np.asarray(~np.isnan(self.start_lower))
 
     def with_cost(self, cost: Cost) -> Problem:
         """Return the same problem with a different quantity to minimize.

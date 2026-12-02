@@ -116,6 +116,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orbitect.core import units
+from orbitect.models.extended import position_dim
 from orbitect.models.thrust import OpenLoop
 from orbitect.optimize.problem import Constraint, Cost, Problem
 from orbitect.optimize.symbolic import dynamics_function, split
@@ -271,6 +272,14 @@ class Duals:
     impulse : numpy.ndarray, optional
         For a model whose burns act in an instant: multipliers of the bounds on
         each burn's components, shape (mesh points, m).
+    start : numpy.ndarray, optional
+        Multipliers of the bounds on the initial state, shape (n,): of the
+        fixed value for a fixed component, and of the start bounds for one the
+        solver chose, where it is zero unless the value sits on a bound.
+    linked_time : float
+        For a phase followed by another: what the later phases would save per
+        unit of time if this one ended later. It adds to ``flight_time`` in
+        the balance the Hamiltonian must meet. Zero for a single phase.
     """
 
     costate_before: NDArray[np.float64]
@@ -288,6 +297,8 @@ class Duals:
     control_between: NDArray[np.float64] | None = None
     control_norm_between: NDArray[np.float64] | None = None
     impulse: NDArray[np.float64] | None = None
+    start: NDArray[np.float64] | None = None
+    linked_time: float = 0.0
 
     @property
     def costate(self) -> NDArray[np.float64]:
@@ -1434,63 +1445,256 @@ class _Rows:
         self.size += count
 
 
-def solve_on_mesh(
-    problem: Problem,
-    guess: Guess,
-    mesh: ArrayLike | int = 50,
-    *,
-    method: str = "hermite_simpson",
-    degree: int = 4,
-    tol: float = 1e-8,
-    max_iter: int = 3000,
-    max_seconds: float | None = None,
-    verbose: bool = False,
-    warm_start: bool = False,
-) -> Solution:
-    """Solve a problem by direct collocation on a fixed mesh.
+@dataclass(frozen=True)
+class Scaling:
+    """Typical sizes of a problem's unknowns, used to bring them all near one.
+
+    The solver works with each unknown divided by its size. Nothing about the
+    problem or its answer changes; what changes is how hard the solver finds
+    it. A low Earth orbit in Earth-Moon units has positions near 0.02,
+    velocities near 8 and a period near 0.01, and a solver that treats a step
+    of 0.01 alike in all three makes slow work of it.
+
+    Parameters
+    ----------
+    state : array_like, shape (n,)
+        Typical size of each state component, positive.
+    control : float
+        Typical size of the control.
+    time : float
+        Typical flight time.
+    rows : bool
+        Also scale each constraint and the cost, from their derivatives at the
+        starting guess: a constraint whose largest derivative with respect to
+        the scaled unknowns is outside ``band`` is divided by it.
+    band : tuple of float
+        Sizes inside this band are left alone, by :func:`auto_scaling` and for
+        the constraints. A problem already near unit size is then solved exactly
+        as it would be without scaling.
+    """
+
+    state: NDArray[np.float64]
+    control: float = 1.0
+    time: float = 1.0
+    rows: bool = True
+    band: tuple[float, float] = (1e-2, 1e2)
+
+    def __post_init__(self) -> None:
+        state = np.array(self.state, dtype=np.float64)
+        sizes = np.concatenate([state, [self.control, self.time]])
+        if state.ndim != 1 or not (np.all(np.isfinite(sizes)) and np.all(sizes > 0.0)):
+            raise ValueError("every size must be finite and positive")
+        if not 0.0 < self.band[0] <= 1.0 <= self.band[1]:
+            raise ValueError(f"band must satisfy 0 < low <= 1 <= high, got {self.band}")
+        state.flags.writeable = False
+        object.__setattr__(self, "state", state)
+
+    @property
+    def trivial(self) -> bool:
+        """Whether every size is one, so that nothing is scaled."""
+        return bool(np.all(self.state == 1.0) and self.control == 1.0 and self.time == 1.0)
+
+    def summary(self) -> dict[str, Any]:
+        """Return the sizes as plain numbers, nondimensional."""
+        return {
+            "state": [float(v) for v in self.state],
+            "control": float(self.control),
+            "time": float(self.time),
+            "rows": bool(self.rows),
+        }
+
+
+def auto_scaling(
+    problem: Problem, guess: Guess, *, band: tuple[float, float] = (1e-2, 1e2), rows: bool = True
+) -> Scaling:
+    """Read a problem's typical sizes from its bounds and its starting guess.
+
+    Positions share one size, the largest distance from the origin along the
+    guess, and velocities share another, so the geometry is not distorted. Any
+    other state component (a mass, a constant, a total) takes the larger of its
+    start bounds and its largest value along the guess. The control takes its
+    largest bound and the time the guess's duration. A size inside ``band`` is
+    set to one.
 
     Parameters
     ----------
     problem : Problem
-        The problem to solve.
+        The problem to be solved.
     guess : Guess
-        Starting point. It is interpolated onto the mesh by fraction of flight
-        time, so any grid and any final time will do. A guess that roughly obeys
-        the dynamics converges far more reliably than a straight line.
-    mesh : array_like or int
-        Mesh fractions from 0 to 1, or a number of evenly spaced intervals.
-    method : {"hermite_simpson", "radau", "birkhoff"}
-        The transcription. Hermite-Simpson puts a cubic on each mesh interval and
-        is fourth-order accurate. Radau puts a polynomial of the given degree on
-        each interval and is accurate to order ``2 * degree - 1``, so smooth
-        stretches need far fewer intervals; its thrust may jump at mesh points.
-        Birkhoff collocates at Lobatto points with the state's rates of change
-        as unknowns of their own; it is accurate to order ``2 * degree`` and
-        stays well conditioned at high degree.
-    degree : int
-        For Radau: collocation points per mesh interval. For Birkhoff: degree of
-        the control polynomial on each interval, which has one more node than
-        that. At least 2. Above 10 the control is held within its limits at its
-        nodes only, which suits thrust that stays clear of them.
-    tol : float
-        IPOPT convergence tolerance on the scaled optimality error.
-    max_iter : int
-        Iteration limit.
-    max_seconds : float, optional
-        Wall-clock limit on the solve, in seconds. When it runs out the solve
-        stops and the result has ``success`` False and the status
-        ``"Maximum_WallTime_Exceeded"``. No limit by default.
-    verbose : bool
-        Print IPOPT's iteration log.
-    warm_start : bool
-        Set when the guess is already close to a solution, such as the solution on
-        a coarser mesh. The solver then starts near it instead of first pushing
-        every variable away from its bounds.
+        The starting guess.
+    band : tuple of float
+        Sizes between these two values are left at one.
+    rows : bool
+        Passed on to :class:`Scaling`.
 
     Returns
     -------
-    Solution
-        Check ``success`` before using it.
+    Scaling
+    """
+    half = position_dim(problem.model)
+    reach = np.abs(guess.x).max(axis=0)
+    state = reach.copy()
+    state[:half] = float(np.linalg.norm(guess.x[:, :half], axis=1).max())
+    state[half : 2 * half] = float(np.linalg.norm(guess.x[:, half : 2 * half], axis=1).max())
+    if problem.start_lower is not None and problem.start_upper is not None:
+        free = problem.start_free
+        bound = np.maximum(np.abs(problem.start_lower), np.abs(problem.start_upper))
+        state[free] = np.maximum(state[free], bound[free])
+    control = float(np.maximum(np.abs(problem.control_lower), np.abs(problem.control_upper)).max())
+    if problem.control_norm_max is not None:
+        control = min(control, problem.control_norm_max)
+    time = float(guess.t[-1] - guess.t[0])
+
+    def settle(size: float) -> float:
+        return 1.0 if band[0] <= size <= band[1] or not size > 0.0 else float(size)
+
+    return Scaling(
+        state=np.array([settle(float(v)) for v in state]),
+        control=settle(control),
+        time=settle(time),
+        rows=rows,
+        band=band,
+    )
+
+
+@dataclass
+class _Transcription:
+    """One phase as a nonlinear program: unknowns, bounds, rows and a decoder."""
+
+    w: ca.MX
+    lower: NDArray[np.float64]
+    upper: NDArray[np.float64]
+    initial: NDArray[np.float64]
+    sizes: NDArray[np.float64]
+    rows: _Rows
+    constraints: ca.MX
+    objective: ca.MX
+    start: ca.MX  # the state the phase starts from
+    end: ca.MX  # the state it ends in, after any last burn
+    start_time: ca.MX
+    duration: ca.MX
+    expand: bool
+    finish: Callable[..., Solution]
+
+
+def _solve_program(
+    w: ca.MX,
+    objective: ca.MX,
+    constraints: ca.MX,
+    bounds: tuple[NDArray[np.float64], ...],
+    initial: NDArray[np.float64],
+    sizes: NDArray[np.float64],
+    scaling: Scaling | None,
+    *,
+    expand: bool,
+    tol: float,
+    max_iter: int,
+    max_seconds: float | None,
+    verbose: bool,
+    warm_start: bool,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], str, int]:
+    """Solve a nonlinear program with IPOPT, scaled if asked.
+
+    Returns the unknowns, the multipliers of their bounds and of the rows, all
+    in the program's own units whatever the scaling, then IPOPT's return status
+    and iteration count.
+    """
+    lbw, ubw, lbg, ubg = bounds
+    # --- Solve ------------------------------------------------------------------
+    options = {
+        # Expanding to scalar operations is faster, but a spline cannot be expanded.
+        "expand": expand,
+        "print_time": False,
+        "ipopt.tol": tol,
+        "ipopt.max_iter": max_iter,
+        "ipopt.print_level": 5 if verbose else 0,
+        "ipopt.sb": "yes",
+    }
+    # IPOPT's default starting barrier parameter, 0.1, suits costs of order 100.
+    # These problems are nondimensional with costs of order one, and at 0.1 the
+    # barrier outweighs the cost: the first iterations fling the controls off
+    # their bounds and away from the guess. Starting two orders lower keeps the
+    # iterates near the guess; a warm start goes lower still and keeps the guess
+    # on its bounds.
+    if warm_start:
+        options |= {
+            "ipopt.warm_start_init_point": "yes",
+            "ipopt.mu_init": 1e-4,
+            "ipopt.warm_start_bound_push": 1e-8,
+            "ipopt.warm_start_bound_frac": 1e-8,
+            "ipopt.warm_start_slack_bound_push": 1e-8,
+            "ipopt.warm_start_slack_bound_frac": 1e-8,
+            "ipopt.warm_start_mult_bound_push": 1e-8,
+        }
+    else:
+        options["ipopt.mu_init"] = 1e-3
+    if max_seconds is not None:
+        if not max_seconds > 0.0:
+            raise ValueError(f"max_seconds must be positive, got {max_seconds!r}")
+        options["ipopt.max_wall_time"] = float(max_seconds)
+    try:
+        if scaling is None or scaling.trivial:
+            nlp = {"x": w, "f": objective, "g": constraints}
+            solver = ca.nlpsol("collocation", "ipopt", nlp, options)
+            result = solver(x0=initial, lbx=lbw, ubx=ubw, lbg=lbg, ubg=ubg)
+            stats = solver.stats()
+            values = np.array(result["x"]).ravel()
+            lam_w = np.array(result["lam_x"]).ravel()
+            lam_g = np.array(result["lam_g"]).ravel()
+        else:
+            # The solver's unknowns are the program's divided by their sizes.
+            program = ca.Function("program", [w], [objective, constraints])
+            scaled = ca.MX.sym("scaled", w.numel())
+            f, g = program(scaled * ca.DM(sizes))
+            row_sizes = np.ones(g.numel())
+            cost_size = 1.0
+            if scaling.rows:
+                # Each row, and the cost, divided by its largest derivative at
+                # the guess when that is outside the band.
+                low, high = scaling.band
+                slopes = ca.Function(
+                    "slopes", [scaled], [ca.jacobian(g, scaled), ca.gradient(f, scaled)]
+                )
+                jacobian, gradient = slopes(initial / sizes)
+                steepest = np.abs(jacobian.sparse()).max(axis=1).toarray().ravel()
+                outside = (steepest > high) | ((steepest < low) & (steepest > 0.0))
+                row_sizes = np.where(outside, steepest, 1.0)
+                top = float(np.abs(np.array(gradient)).max())
+                if top > high or 0.0 < top < low:
+                    cost_size = top
+            nlp = {"x": scaled, "f": f / cost_size, "g": g / ca.DM(row_sizes)}
+            solver = ca.nlpsol("collocation", "ipopt", nlp, options)
+            result = solver(
+                x0=initial / sizes,
+                lbx=lbw / sizes,
+                ubx=ubw / sizes,
+                lbg=lbg / row_sizes,
+                ubg=ubg / row_sizes,
+            )
+            stats = solver.stats()
+            values = np.array(result["x"]).ravel() * sizes
+            lam_w = np.array(result["lam_x"]).ravel() * cost_size / sizes
+            lam_g = np.array(result["lam_g"]).ravel() * cost_size / row_sizes
+    except RuntimeError as error:
+        raise SolverError(str(error)) from error
+    return values, lam_w, lam_g, str(stats["return_status"]), int(stats["iter_count"])
+
+
+def _transcribe(
+    problem: Problem,
+    guess: Guess,
+    mesh: ArrayLike | int,
+    *,
+    method: str,
+    degree: int,
+    scaling: Scaling | None = None,
+    linked: bool = False,
+) -> _Transcription:
+    """Turn a problem into a nonlinear program on a fixed mesh, without solving it.
+
+    ``linked`` says the phase follows another: its start state and start time
+    are then unknowns for a linkage row to tie down, instead of the problem's
+    ``x0`` and ``t0``.
     """
     tau = _mesh(mesh)
     N = tau.size - 1  # mesh intervals
@@ -1510,6 +1714,7 @@ def solve_on_mesh(
             "engine, or Cost.L1_CONTROL for a thruster on each axis"
         )
     t0 = problem.t0
+    free = problem.start_free
     lower, upper = problem.control_lower, problem.control_upper
 
     # --- Nodes ------------------------------------------------------------------
@@ -1552,17 +1757,27 @@ def solve_on_mesh(
         U = controls.U
     window = problem.departure_window
     phase = ca.MX.sym("phase") if window is not None else ca.MX(0.0)
+    if linked and window is not None:
+        raise ValueError("a phase that follows another cannot have a departure window")
+    # A phase that follows another starts when and where that one ends: its
+    # start time is an unknown, tied to the earlier phase by a linkage row.
+    t_start = ca.MX.sym("t_start") if linked else ca.MX(t0)
     # Birkhoff's own unknowns: the state's rate of change at every node of every
     # interval. A node shared by two intervals has one for each.
     local = (np.arange(N)[:, None] * degree + np.arange(degree + 1)[None, :]).ravel()
     V = ca.MX.sym("V", n, local.size if method == "birkhoff" else 0)
     w = ca.vertcat(
-        ca.vec(X), *controls.variables, T, *([phase] if window is not None else []), ca.vec(V)
+        ca.vec(X),
+        *controls.variables,
+        T,
+        *([phase] if window is not None else []),
+        *([t_start] if linked else []),
+        ca.vec(V),
     )
     # After the states and controls come the flight time and, if there is one,
     # the departure phase.
     first_tail = n * (P + 1) + sum(variable.numel() for variable in controls.variables)
-    tail = 1 if window is None else 2
+    tail = 1 + (window is not None) + linked
 
     # --- Dynamics defects and cost ----------------------------------------------
     f = dynamics_function(problem.model)
@@ -1570,7 +1785,7 @@ def solve_on_mesh(
     running_fuel = fuel_cost and not impulsive  # a fuel cost that accrues over time
     # The thrust a fuel cost or a propellant flow charges for.
     paid = None if impulsive else controls.effort
-    t_nodes = t0 + phase + _row(fractions) * T
+    t_nodes = t_start + phase + _row(fractions) * T
     Xb = X[:, 1:]
     Xc = None  # states at interval midpoints, where Hermite-Simpson also has them
     dynamics = None  # Birkhoff's link between its rates and the model
@@ -1674,6 +1889,10 @@ def solve_on_mesh(
         # The cost is the sum of the burns.
         assert controls.effort is not None
         J = ca.sum2(controls.effort)
+    if problem.cost is Cost.END:
+        assert problem.end_cost is not None
+        end_cost = problem.end_cost
+        J = _constraint_function(Constraint("end cost", end_cost.function), n)(X_end)
     # Prefer the shorter of two equally cheap trajectories; see Problem.time_tiebreak.
     # Only the fuel costs need it: their trajectories end in a coast.
     tiebreak = problem.time_tiebreak if fuel_cost else 0.0
@@ -1713,12 +1932,13 @@ def solve_on_mesh(
     # Path constraints are imposed at every node after the first and, with
     # Hermite-Simpson, at every interval midpoint. A fixed start was checked when
     # the problem was built; a free one is constrained here like any other node.
+    open_start = window is not None or linked or bool(free.any())
     for index, constraint in enumerate(problem.path):
         fn = _constraint_function(constraint, n)
         rows.add(f"path {index} nodes", fn.map(P)(Xb), constraint.lower, constraint.upper)
         if Xc is not None:
             rows.add(f"path {index} midpoints", fn.map(N)(Xc), constraint.lower, constraint.upper)
-        if window is not None:
+        if open_start:
             rows.add(f"path {index} start", fn(X[:, 0]), constraint.lower, constraint.upper)
     for index, constraint in enumerate(problem.terminal):
         fn = _constraint_function(constraint, n)
@@ -1734,8 +1954,10 @@ def solve_on_mesh(
     # --- Bounds -----------------------------------------------------------------
     lbx = np.full((P + 1, n), -np.inf)
     ubx = np.full((P + 1, n), np.inf)
-    if window is None:
+    if window is None and not linked:
         lbx[0] = ubx[0] = problem.x0
+        if problem.start_lower is not None and problem.start_upper is not None:
+            lbx[0, free], ubx[0, free] = problem.start_lower[free], problem.start_upper[free]
     if problem.xf is not None and not impulsive:
         fixed = ~np.isnan(problem.xf)
         lbx[P, fixed] = ubx[P, fixed] = problem.xf[fixed]
@@ -1743,6 +1965,8 @@ def solve_on_mesh(
     tail_lo, tail_hi = (
         ([T_lo], [T_hi]) if window is None else ([T_lo, window[0]], [T_hi, window[1]])
     )
+    if linked:
+        tail_lo, tail_hi = [*tail_lo, -np.inf], [*tail_hi, np.inf]
     unbounded = np.full(V.numel(), np.inf)
     lbw = np.concatenate([lbx.ravel(), *controls.lower, tail_lo, -unbounded])
     ubw = np.concatenate([ubx.ravel(), *controls.upper, tail_hi, unbounded])
@@ -1754,15 +1978,19 @@ def solve_on_mesh(
     u_init = np.column_stack([np.interp(at_controls, s, guess.u[:, j]) for j in range(m)])
     u_init = np.clip(u_init, lower, upper)
     T_init = float(np.clip(guess.t[-1] - guess.t[0], T_lo, T_hi))
-    if window is None:
-        x_init[0] = problem.x0
+    if linked:
+        tail_init = [T_init, float(guess.t[0])]
+    elif window is None:
+        chosen = np.clip(x_init[0], lbx[0], ubx[0])
+        x_init[0] = np.where(free, chosen, problem.x0)
         tail_init = [T_init]
     else:
         tail_init = [T_init, float(np.clip(guess.phase, *window))]
     rate_init = np.zeros(0)
     if method == "birkhoff":
         # Start the rates at the model's dynamics along the guess.
-        times = t0 + (0.0 if window is None else tail_init[1]) + fractions * T_init
+        begin = float(guess.t[0]) if linked else t0 + (0.0 if window is None else tail_init[1])
+        times = begin + fractions * T_init
         rate_init = np.concatenate(
             [problem.model.rhs(float(times[i]), x_init[i], u_init[i]) for i in local]
         )
@@ -1785,55 +2013,38 @@ def solve_on_mesh(
         control_init = controls.initial(u_init)
     w0 = np.concatenate([x_init.ravel(), *control_init, tail_init, rate_init])
 
-    # --- Solve ------------------------------------------------------------------
-    options = {
-        # Expanding to scalar operations is faster, but a spline cannot be expanded.
-        "expand": window is None,
-        "print_time": False,
-        "ipopt.tol": tol,
-        "ipopt.max_iter": max_iter,
-        "ipopt.print_level": 5 if verbose else 0,
-        "ipopt.sb": "yes",
-    }
-    # IPOPT's default starting barrier parameter, 0.1, suits costs of order 100.
-    # These problems are nondimensional with costs of order one, and at 0.1 the
-    # barrier outweighs the cost: the first iterations fling the controls off
-    # their bounds and away from the guess. Starting two orders lower keeps the
-    # iterates near the guess; a warm start goes lower still and keeps the guess
-    # on its bounds.
-    if warm_start:
-        options |= {
-            "ipopt.warm_start_init_point": "yes",
-            "ipopt.mu_init": 1e-4,
-            "ipopt.warm_start_bound_push": 1e-8,
-            "ipopt.warm_start_bound_frac": 1e-8,
-            "ipopt.warm_start_slack_bound_push": 1e-8,
-            "ipopt.warm_start_slack_bound_frac": 1e-8,
-            "ipopt.warm_start_mult_bound_push": 1e-8,
-        }
-    else:
-        options["ipopt.mu_init"] = 1e-3
-    if max_seconds is not None:
-        if not max_seconds > 0.0:
-            raise ValueError(f"max_seconds must be positive, got {max_seconds!r}")
-        options["ipopt.max_wall_time"] = float(max_seconds)
-    try:
-        constraints = ca.vertcat(*rows.expressions)
-        nlp = {"x": w, "f": objective, "g": constraints}
-        solver = ca.nlpsol("collocation", "ipopt", nlp, options)
-        result = solver(
-            x0=w0,
-            lbx=lbw,
-            ubx=ubw,
-            lbg=np.concatenate(rows.lower),
-            ubg=np.concatenate(rows.upper),
+    # --- Sizes ------------------------------------------------------------------
+    # One typical size per unknown; see Scaling. A direction has size one.
+    sizes = np.ones(w0.size)
+    if scaling is not None:
+        if scaling.state.shape != (n,):
+            raise ValueError(f"scaling.state must have shape ({n},), got {scaling.state.shape}")
+        thrust = [np.where(np.isfinite(high), scaling.control, 1.0) for high in controls.upper]
+        sizes = np.concatenate(
+            [
+                np.tile(scaling.state, P + 1),
+                *thrust,
+                np.full(tail, scaling.time),
+                np.tile(scaling.state / scaling.time, V.numel() // n),
+            ]
         )
-        stats = solver.stats()
-        values = np.array(result["x"]).ravel()
-        lam_w = np.array(result["lam_x"]).ravel()
-        lam_g = np.array(result["lam_g"]).ravel()
-        trailing = values[first_tail : first_tail + tail]
+    constraints = ca.vertcat(*rows.expressions)
+    row_weights = ca.MX.sym("weights", rows.size)
+    pullback = ca.Function(
+        "pullback", [w, row_weights], [ca.jtimes(constraints, w, row_weights, True)]
+    )
 
+    def finish(
+        values: NDArray[np.float64],
+        lam_w: NDArray[np.float64],
+        lam_g: NDArray[np.float64],
+        status: str,
+        iterations: int,
+        start_pull: NDArray[np.float64] | None = None,
+        end_pull: NDArray[np.float64] | None = None,
+        time_pull: float = 0.0,
+    ) -> Solution:
+        trailing = values[first_tail : first_tail + tail]
         # --- Costates; see the module docstring ---------------------------------
         # The state at every mesh point sits between a past and a future part of
         # the Lagrangian. The future of mesh point k is interval k: its defects
@@ -1856,10 +2067,6 @@ def solve_on_mesh(
             owner[rows.blocks["final state"]] = N
         if window is not None:
             owner[rows.blocks["departure"]] = -1
-        row_weights = ca.MX.sym("weights", rows.size)
-        pullback = ca.Function(
-            "pullback", [w, row_weights], [ca.jtimes(constraints, w, row_weights, True)]
-        )
         sides = []
         for parity in (0, 1):
             masked = np.where((owner > -2) & (owner % 2 == parity), lam_g, 0.0)
@@ -1871,97 +2078,217 @@ def solve_on_mesh(
         # A fixed start or end adds its own multipliers on that side.
         costate_before[0] -= lam_w[:n]
         costate_after[N] += lam_w[n * P : n * (P + 1)]
+        # So does a linkage to the phase before or after.
+        if start_pull is not None:
+            costate_before[0] -= start_pull
+        if end_pull is not None:
+            costate_after[N] += end_pull
+
+        path_nodes = []
+        for index in range(len(problem.path)):
+            at_nodes = np.zeros(P + 1)
+            at_nodes[1:] = lam_g[rows.blocks[f"path {index} nodes"]]
+            if open_start:
+                at_nodes[0] = lam_g[rows.blocks[f"path {index} start"]][0]
+            path_nodes.append(at_nodes)
+        final_state = np.zeros(n)
+        if problem.xf is not None:
+            fixed = ~np.isnan(problem.xf)
+            if impulsive:
+                final_state[fixed] = lam_g[rows.blocks["final state"]]
+            else:
+                final_state[fixed] = lam_w[n * P : n * (P + 1)][fixed]
+        x_sol = values[: n * (P + 1)].reshape(P + 1, n)
+        u_sol = controls.decode(values[n * (P + 1) : first_tail])
+        control_multipliers, norm_multipliers = controls.multipliers(
+            u_sol,
+            lam_w[n * (P + 1) : first_tail],
+            {name: lam_g[rows.blocks[f"control {name}"]] for name in controls.rows},
+        )
+        impulses = impulse_multipliers = None
+        if impulsive:
+            # What was decoded are the burns, with the multipliers of their limits.
+            impulses, impulse_multipliers = u_sol, control_multipliers
+            u_sol = np.zeros((P + 1, m))
+            control_multipliers, norm_multipliers = np.zeros((P + 1, m)), None
+        paid_sol = None
+        if getattr(problem.model, "effort", None) is not None and controls.paid is not None:
+            paid_sol = controls.paid(values[n * (P + 1) : first_tail])
+        if control_count == P and not impulsive:
+            # The last node carries no control of its own: give it the value the last
+            # interval's control polynomial takes there, and no multiplier.
+            last = slice(P - degree, P)
+            carry = _lagrange_matrix(fractions[last], fractions[P:]) @ u_sol[last]
+            u_sol = np.vstack([u_sol, carry])
+            if paid_sol is not None:
+                reach = _lagrange_matrix(fractions[last], fractions[P:]) @ paid_sol[last]
+                paid_sol = np.append(paid_sol, reach)
+            control_multipliers = np.vstack([control_multipliers, np.zeros((1, m))])
+            if norm_multipliers is not None:
+                norm_multipliers = np.append(norm_multipliers, 0.0)
+        control_between = norm_between = None
+        if between is not None:
+            control_between, norm_between = _between_multipliers(
+                controls,
+                {name: lam_g[rows.blocks[f"between {name}"]] for name in between_rows},
+                sample.T @ u_sol[:control_count],
+            )
+        duals = Duals(
+            between=between,
+            between_map=between_map,
+            control_between=control_between,
+            control_norm_between=norm_between,
+            costate_before=costate_before,
+            costate_after=costate_after,
+            path=tuple(path_nodes),
+            path_mid=tuple(
+                lam_g[rows.blocks[f"path {index} midpoints"]] if Xc is not None else np.zeros(0)
+                for index in range(len(problem.path))
+            ),
+            terminal=np.array(
+                [
+                    lam_g[rows.blocks[f"terminal {index}"]][0]
+                    for index in range(len(problem.terminal))
+                ]
+            ),
+            control=control_multipliers,
+            control_norm=norm_multipliers,
+            final_state=final_state,
+            flight_time=float(lam_w[first_tail]),
+            departure=0.0 if window is None else float(lam_w[first_tail + 1]),
+            start=lam_w[:n].copy(),
+            linked_time=float(time_pull),
+            impulse=impulse_multipliers,
+        )
+
+        flight_time = float(trailing[0])
+        start_phase = 0.0 if window is None else float(trailing[1])
+        begin = float(trailing[-1]) if linked else t0
+        cost = float(objective_value(values)) - tiebreak * flight_time
+        return Solution(
+            problem=problem,
+            t=begin + start_phase + fractions * flight_time,
+            x=x_sol,
+            u=u_sol,
+            cost=cost,
+            success=status in _SUCCESS and math.isfinite(cost),
+            status=status,
+            iterations=iterations,
+            departure_phase=start_phase,
+            duals=duals,
+            knots=knots,
+            closed=method != "radau",
+            paid=paid_sol,
+            impulses=impulses,
+        )
+
+    objective_value = ca.Function("objective", [w], [objective])
+    return _Transcription(
+        w=w,
+        lower=lbw,
+        upper=ubw,
+        initial=w0,
+        sizes=sizes,
+        rows=rows,
+        constraints=constraints,
+        objective=objective,
+        start=X[:, 0],
+        end=X_end,
+        start_time=t_start + phase,
+        duration=T,
+        expand=window is None,
+        finish=finish,
+    )
+
+
+def solve_on_mesh(
+    problem: Problem,
+    guess: Guess,
+    mesh: ArrayLike | int = 50,
+    *,
+    method: str = "hermite_simpson",
+    degree: int = 4,
+    tol: float = 1e-8,
+    max_iter: int = 3000,
+    max_seconds: float | None = None,
+    verbose: bool = False,
+    warm_start: bool = False,
+    scaling: Scaling | str | None = "auto",
+) -> Solution:
+    """Solve a problem by direct collocation on a fixed mesh.
+
+    Parameters
+    ----------
+    problem : Problem
+        The problem to solve.
+    guess : Guess
+        Starting point. It is interpolated onto the mesh by fraction of flight
+        time, so any grid and any final time will do. A guess that roughly obeys
+        the dynamics converges far more reliably than a straight line.
+    mesh : array_like or int
+        Mesh fractions from 0 to 1, or a number of evenly spaced intervals.
+    method : {"hermite_simpson", "radau", "birkhoff"}
+        The transcription. Hermite-Simpson puts a cubic on each mesh interval and
+        is fourth-order accurate. Radau puts a polynomial of the given degree on
+        each interval and is accurate to order ``2 * degree - 1``, so smooth
+        stretches need far fewer intervals; its thrust may jump at mesh points.
+        Birkhoff collocates at Lobatto points with the state's rates of change
+        as unknowns of their own; it is accurate to order ``2 * degree`` and
+        stays well conditioned at high degree.
+    degree : int
+        For Radau: collocation points per mesh interval. For Birkhoff: degree of
+        the control polynomial on each interval, which has one more node than
+        that. At least 2. Above 10 the control is held within its limits at its
+        nodes only, which suits thrust that stays clear of them.
+    tol : float
+        IPOPT convergence tolerance on the scaled optimality error.
+    max_iter : int
+        Iteration limit.
+    max_seconds : float, optional
+        Wall-clock limit on the solve, in seconds. When it runs out the solve
+        stops and the result has ``success`` False and the status
+        ``"Maximum_WallTime_Exceeded"``. No limit by default.
+    verbose : bool
+        Print IPOPT's iteration log.
+    warm_start : bool
+        Set when the guess is already close to a solution, such as the solution on
+        a coarser mesh. The solver then starts near it instead of first pushing
+        every variable away from its bounds.
+
+    scaling : Scaling, "auto" or None
+        Typical sizes of the unknowns, which the solver divides them by.
+        ``"auto"`` reads them from the bounds and the guess with
+        :func:`auto_scaling` and changes nothing for a problem already near
+        unit size; None turns scaling off.
+
+    Returns
+    -------
+    Solution
+        Check ``success`` before using it.
+    """
+    if scaling == "auto":
+        scaling = auto_scaling(problem, guess)
+    elif isinstance(scaling, str):
+        raise ValueError(f"scaling must be a Scaling, 'auto' or None, got {scaling!r}")
+    if max_seconds is not None and not max_seconds > 0.0:
+        raise ValueError(f"max_seconds must be positive, got {max_seconds!r}")
+    part = _transcribe(problem, guess, mesh, method=method, degree=degree, scaling=scaling)
+    values, lam_w, lam_g, status, iterations = _solve_program(
+        part.w,
+        part.objective,
+        part.constraints,
+        (part.lower, part.upper, np.concatenate(part.rows.lower), np.concatenate(part.rows.upper)),
+        part.initial,
+        part.sizes,
+        scaling,
+        expand=part.expand,
+        tol=tol,
+        max_iter=max_iter,
+        max_seconds=max_seconds,
+        verbose=verbose,
+        warm_start=warm_start,
+    )
+    try:
+        return part.finish(values, lam_w, lam_g, status, iterations)
     except RuntimeError as error:
         raise SolverError(str(error)) from error
-
-    path_nodes = []
-    for index in range(len(problem.path)):
-        at_nodes = np.zeros(P + 1)
-        at_nodes[1:] = lam_g[rows.blocks[f"path {index} nodes"]]
-        if window is not None:
-            at_nodes[0] = lam_g[rows.blocks[f"path {index} start"]][0]
-        path_nodes.append(at_nodes)
-    final_state = np.zeros(n)
-    if problem.xf is not None:
-        fixed = ~np.isnan(problem.xf)
-        if impulsive:
-            final_state[fixed] = lam_g[rows.blocks["final state"]]
-        else:
-            final_state[fixed] = lam_w[n * P : n * (P + 1)][fixed]
-    x_sol = values[: n * (P + 1)].reshape(P + 1, n)
-    u_sol = controls.decode(values[n * (P + 1) : first_tail])
-    control_multipliers, norm_multipliers = controls.multipliers(
-        u_sol,
-        lam_w[n * (P + 1) : first_tail],
-        {name: lam_g[rows.blocks[f"control {name}"]] for name in controls.rows},
-    )
-    impulses = impulse_multipliers = None
-    if impulsive:
-        # What was decoded are the burns, with the multipliers of their limits.
-        impulses, impulse_multipliers = u_sol, control_multipliers
-        u_sol = np.zeros((P + 1, m))
-        control_multipliers, norm_multipliers = np.zeros((P + 1, m)), None
-    paid_sol = None
-    if getattr(problem.model, "effort", None) is not None and controls.paid is not None:
-        paid_sol = controls.paid(values[n * (P + 1) : first_tail])
-    if control_count == P and not impulsive:
-        # The last node carries no control of its own: give it the value the last
-        # interval's control polynomial takes there, and no multiplier.
-        last = slice(P - degree, P)
-        carry = _lagrange_matrix(fractions[last], fractions[P:]) @ u_sol[last]
-        u_sol = np.vstack([u_sol, carry])
-        if paid_sol is not None:
-            reach = _lagrange_matrix(fractions[last], fractions[P:]) @ paid_sol[last]
-            paid_sol = np.append(paid_sol, reach)
-        control_multipliers = np.vstack([control_multipliers, np.zeros((1, m))])
-        if norm_multipliers is not None:
-            norm_multipliers = np.append(norm_multipliers, 0.0)
-    control_between = norm_between = None
-    if between is not None:
-        control_between, norm_between = _between_multipliers(
-            controls,
-            {name: lam_g[rows.blocks[f"between {name}"]] for name in between_rows},
-            sample.T @ u_sol[:control_count],
-        )
-    duals = Duals(
-        between=between,
-        between_map=between_map,
-        control_between=control_between,
-        control_norm_between=norm_between,
-        costate_before=costate_before,
-        costate_after=costate_after,
-        path=tuple(path_nodes),
-        path_mid=tuple(
-            lam_g[rows.blocks[f"path {index} midpoints"]] if Xc is not None else np.zeros(0)
-            for index in range(len(problem.path))
-        ),
-        terminal=np.array(
-            [lam_g[rows.blocks[f"terminal {index}"]][0] for index in range(len(problem.terminal))]
-        ),
-        control=control_multipliers,
-        control_norm=norm_multipliers,
-        final_state=final_state,
-        flight_time=float(lam_w[first_tail]),
-        departure=0.0 if window is None else float(lam_w[first_tail + 1]),
-        impulse=impulse_multipliers,
-    )
-
-    flight_time = float(trailing[0])
-    start_phase = 0.0 if window is None else float(trailing[1])
-    cost = float(result["f"]) - tiebreak * flight_time
-    return Solution(
-        problem=problem,
-        t=t0 + start_phase + fractions * flight_time,
-        x=x_sol,
-        u=u_sol,
-        cost=cost,
-        success=stats["return_status"] in _SUCCESS and math.isfinite(cost),
-        status=str(stats["return_status"]),
-        iterations=int(stats["iter_count"]),
-        departure_phase=start_phase,
-        duals=duals,
-        knots=knots,
-        closed=method != "radau",
-        paid=paid_sol,
-        impulses=impulses,
-    )
