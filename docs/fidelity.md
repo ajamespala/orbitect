@@ -540,6 +540,107 @@ $\dot R\,\rho$ term is 1 km/s at the Moon's distance.
 Reference: Dei Tos and Topputo, "Trajectory refinement of three-body orbits in
 the real solar system model", *Advances in Space Research* 59 (2017).
 
+## The real system: an ephemeris n-body model
+
+The last step puts the bodies where they are. JPL's DE440 ephemeris gives the
+positions of the Sun, the Earth, the Moon and the planets at any date, and
+SPICE reads it.
+
+### The model
+
+The state is the spacecraft's position and velocity relative to a central
+body, along axes that do not turn (ICRF, which SPICE calls J2000). Every body
+is a point mass. The origin falls with the central body, so that acceleration
+is subtracted from every pull:
+
+$$
+\ddot r = -\frac{\mu_c\,r}{|r|^3}
+  + \sum_j \mu_j \left( \frac{r_j - r}{|r_j - r|^3} - \frac{r_j}{|r_j|^3} \right),
+$$
+
+with $r_j(t)$ the position of body $j$ relative to the center. Compared with
+the four-body model, the Moon is now on its real orbit: eccentric (its
+distance varies by 12 percent), tilted 5 degrees to the Sun's path, and pulled
+about by the Sun.
+
+**Tracks.** A model's equations have to evaluate on the optimizer's symbols as
+well as on numbers, and SPICE does neither symbols nor derivatives. So when a
+model is built, each body's position over the span of the flight is sampled
+from the ephemeris once and fitted with Chebyshev polynomials on four-day
+segments, which is how the ephemeris stores it too. From then on the model
+evaluates those polynomials, on numbers and symbols alike, and the fit's
+error against SPICE is measured and kept: 0.1 mm for the Moon and 2 mm for
+the Sun at the defaults.
+
+```python
+from orbitect.models.ephemeris import CircularTrack, EphemerisModel, PointMass
+
+# With SPICE (the optional extra): the Earth, the Moon and the Sun from DE440.
+#   model = EphemerisModel.from_spice(Epoch.from_utc("2026-12-01"), days=60)
+# Without it, any tracks will do. Two bodies on circles are the CR3BP again:
+mu = 1.215058560962404e-2
+model = EphemerisModel(
+    center=PointMass("EARTH", 1 - mu),
+    others=(PointMass("MOON", mu, CircularTrack(radius=1.0, rate=1.0)),),
+)
+start = model.from_rotating(halo_state, t=0.0)  # CR3BP coordinates in
+flown = propagate(model, start, (0.0, halo.period))
+print(model.to_rotating(flown.x[-1], halo.period))  # and out: back at the start
+```
+
+| Setting of `from_spice` | Default | Meaning |
+| --- | --- | --- |
+| `epoch` | required | The date of $t = 0$, an `Epoch` |
+| `days` | required | Span the model must cover after the epoch |
+| `center` | `"EARTH"` | The body states are measured from |
+| `bodies` | Earth, Moon, Sun | Every body that pulls on the spacecraft, by SPICE name |
+| `gm_km3s2` | DE440's values | Gravitational parameter of each body |
+| `segment_days`, `degree` | 4, 16 | Length of each fitted segment and the degree of its polynomials |
+| `margin_days` | 1 | Extra coverage before the epoch and after the span |
+| `kernels` | DE440 and leap seconds, from the `naif-de440` and `naif-leapseconds` packages | SPICE kernel files to load |
+
+SPICE and the kernels are an optional extra, never needed by the rest of the
+package: `pip install "orbitect[ephemeris]"`.
+
+`from_rotating` and `to_rotating` take a state between CR3BP coordinates and
+the model's own, through the [rotating frame at that date](#the-rotating-frame-at-a-date),
+in pulsating units by default. `model.date(t)` is the calendar date of a model
+time.
+
+### Checks
+
+- Two bodies on circles reproduce the CR3BP over a halo period to 2e-10, with
+  analytic tracks and with fitted ones.
+- With a Sun on a circle it agrees with the four-body model to within a
+  twentieth of what the Sun does, the rest being a term that model leaves out.
+- The Jacobian matches complex-step and finite differences, and the symbolic
+  equations match the numeric ones.
+- With DE440: the tracks match SPICE to a centimetre, and a ten-day flight
+  matches an independent integration that asks SPICE for the bodies at every
+  step, written the plain way in km and s, to under a metre.
+- Collocation with thrust locked off converges on the propagator's answer at
+  fourth order, with DE440's tracks.
+
+### Pitfalls
+
+- **A model covers a span.** Outside it the tracks are not valid and the
+  model refuses. Build it for the whole flight.
+- **Which GM.** The gravitational parameters must be the ones the ephemeris
+  was built with, or the Moon's orbit and the pull that holds it there
+  disagree. A comparison with another tool is only as good as the agreement of
+  these constants.
+- **The center is a small modeling choice.** The origin is taken to fall as
+  the modeled point masses pull it. The real Moon is also pulled by the
+  Earth's oblateness and the planets, about 1e-9 m/s² in all, and the
+  ephemeris has it moving accordingly. So the same flight computed about the
+  Earth and about the Moon differs by some 30 m after three days, growing with
+  the square of the time. The Earth is the better center and the default.
+- **No light time.** Positions are geometric, which is right for dynamics and
+  wrong for pointing an antenna.
+
+Reference: Park, Folkner, Williams and Boggs, "The JPL Planetary and Lunar
+Ephemerides DE440 and DE441", *The Astronomical Journal* 161 (2021).
+
 ## For the front end
 
 Everything on this page is a plain call that returns plain data.
@@ -555,6 +656,7 @@ Everything on this page is a plain call that returns plain data.
 | `Epoch.from_utc(text)`, `epoch.utc()`, `epoch.iso(scale)`, `epoch.jd(scale)`, `epoch.seconds(scale)`, `epoch + seconds` | An `Epoch`, or its date as text or a number in UTC, TAI, TT or TDB | Instant |
 | `mean_sun_phase_deg(epoch)` | The four-body model's `sun_phase_deg` for a departure at that date, degrees | Instant |
 | `synodic_frame(...)`, `frame.to_inertial(state, units)`, `frame.to_rotating(state, units)` | A `SynodicFrame`; states in km and km/s on the inertial side, nondimensional on the rotating side | Instant |
+| `EphemerisModel.from_spice(epoch, days)` | A model, accepted wherever the CR3BP is; `body_state(name, t)`, `from_rotating(state, t)`, `to_rotating(state, t)`, `date(t)` | 0.15 s for 60 days; needs the optional extra |
 | `smooth_step`, `smooth_sign`, `smooth_abs`, `smooth_max`, `smooth_min`, `clip` | The same kind of value they are given: a number, an array or a symbol | Instant |
 | `Table1D(x, values)`, `Table2D(x, y, values)` | A function of one or two variables: call it, or ask for `derivative(x)` or `gradient(x, y)` | Instant to build; a microsecond or so a lookup |
 
@@ -586,6 +688,10 @@ says so. A coast far from the Earth has few stored states, so draw it from
   CR3BP's halo with the Sun. Aims from the CR3BP can be flown with the Sun
   through `fly(aim, problem=...)`.
 - A coast's verdict is one sample of a chaotic flight.
+- The ephemeris model's bodies are points. Its states are inertial and
+  centered on a body, so problems posed in rotating coordinates (a keepout
+  sphere at a fixed place, the escape problem) do not yet carry over to it
+  unchanged.
 - A table costs every one of its intervals when it is evaluated on symbols, so
   tables inside an optimizer should stay at tens of points an axis.
 - The sealed escape's flight-time window, 45 to 51 days, was chosen for the

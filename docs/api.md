@@ -50,6 +50,12 @@
 .. automodule:: orbitect.models.functions
 ```
 
+## Ephemeris n-body model
+
+```{eval-rst}
+.. automodule:: orbitect.models.ephemeris
+```
+
 ## Smooth building blocks and tables
 
 ```{eval-rst}
