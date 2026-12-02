@@ -59,6 +59,8 @@ try {
   // families: the one the browser opens on, and one with orbits either side of the zone.
   const chosen = ["--start", "halo_l2_southern", "--start", "low_prograde_eastern"];
   chosen.push("--family", "halo-l2-s", "--family", "dro");
+  // And the halos computed from the model, with the butterflies that leave them.
+  chosen.push("--computed", "halo-l2-s", "--computed", "halo-l2-s.2");
   const exported = spawnSync(PYTHON, ["-m", "orbitect.apps.web.demo", site, ...chosen], {
     stdio: "inherit",
   });
@@ -163,6 +165,35 @@ try {
     assert.match(await text("#family-count"), /^5 of 8 orbits/);
   });
 
+  await step("the computed halos and their butterflies are in the demo", async () => {
+    await page.selectOption("#family", "halo-l2-s");
+    await page.waitForFunction(
+      () => document.getElementById("member-title").textContent === "Orbit 1 of 41",
+    );
+    await page.click("#source-computed");
+    await page.waitForFunction(() => document.querySelectorAll("#along-marks button").length === 3);
+    assert.equal(await page.locator("#branch-list li").count(), 3);
+    await page.click("#along-marks button:nth-child(3)");
+    assert.match(await text("#member-branch"), /Butterfly orbits, southern/);
+    await page.click("#member-branch .follow");
+    await page.waitForFunction(
+      () => document.getElementById("branch-title").textContent === "Butterfly orbits, southern"
+        && !document.getElementById("member").hidden,
+    );
+    assert.equal(await text("#member-title"), "Orbit 1 of 60");
+    assert.equal(await text("#member-period"), "12.2");
+    if (SHOTS) {
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: `${SHOTS}/demo-butterflies.png` });
+    }
+    // A branch the demo does not carry says so, and the way back still works.
+    await page.click("#family-back");
+    await page.waitForFunction(() => document.getElementById("family-trail").hidden);
+    await page.click("#branch-list li:nth-child(2) .follow");
+    await page.waitForSelector("#family-error:not([hidden])");
+    assert.match(await text("#family-error"), /not part of the demo/);
+  });
+
   await step("a family left out of the demo says so", async () => {
     await page.selectOption("#family", "lyapunov-l1");
     await page.waitForSelector("#family-error:not([hidden])");
@@ -175,6 +206,7 @@ try {
     assert.deepEqual(requests.filter((path) => path.includes("/api/")), []);
     assert.ok(requests.some((path) => path.endsWith("/demo/manifest.json")));
     assert.ok(requests.some((path) => path.endsWith("/demo/families/dro.json")));
+    assert.ok(requests.some((path) => path.endsWith("/demo/computed/halo-l2-s.2.json")));
     assert.deepEqual(errors, []);
   });
 
