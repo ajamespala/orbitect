@@ -68,6 +68,18 @@
 .. automodule:: orbitect.propagate.regularized
 ```
 
+## Carrying an orbit into another model
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.transition
+```
+
+## Cross-check against GMAT
+
+```{eval-rst}
+.. automodule:: orbitect.verify.gmat
+```
+
 ## Smooth building blocks and tables
 
 ```{eval-rst}

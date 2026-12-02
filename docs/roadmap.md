@@ -155,7 +155,7 @@ Carry designs from the CR3BP into the real Sun–Earth–Moon system.
 
 - Smooth building blocks for models: interpolation tables in one and two dimensions, and smooth versions of steps, signs and absolute values, each evaluated on numbers and on symbols alike. They carry the Earth's and the Moon's shadow for radiation pressure and solar-electric power here, and engine performance tables in Phase 6.
 
-- Time scales: UTC, TT, TDB, and lunar time once NASA's Coordinated Lunar Time strategy (due by Dec 31, 2026) is public.
+- Time scales: UTC, TT, TDB (done), and lunar time once NASA's Coordinated Lunar Time strategy (due by Dec 31, 2026) is public. It was not yet when the time scales were built.
 
 - Model continuation from CR3BP to four-body to ephemeris by multiple shooting.
 
@@ -165,7 +165,7 @@ Carry designs from the CR3BP into the real Sun–Earth–Moon system.
 
 - [x] Reference escape re-checked with the Sun: does the closed L2 corridor stay closed? No. The Sun changes the Jacobi constant by far more than the seal's margin; the CR3BP's sealed escape returns within three months for 4 of 24 Sun angles, and a sealed escape solved with the Sun returns after 56 days. See [higher-fidelity models](fidelity.md)
 
-- [ ] One propagation matches GMAT to within 1 km after 30 days
+- [x] One propagation matches GMAT to within 1 km after 30 days: 2.1 m, from the 9:2 NRHO's apolune through four lunar passes, with the ephemeris, constants and forces matched
 
 ### Phase 6 · Mission design applications (~105 h)
 
