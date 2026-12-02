@@ -722,7 +722,7 @@ optional settings:
 
 | Setting | Meaning |
 | --- | --- |
-| `max_seconds` | Wall-clock limit. The work is done in units (one candidate flown, one family member found) and the clock is checked between them, so a call stops within one unit of the limit and returns what it has, with `complete` False |
+| `max_seconds` | Wall-clock limit. The work is done in units (one candidate flown, one family member found) and the clock is checked between them. A family's walk also carries the limit into each unit: into every correction and every trial orbit it flies, so a walk stops within a fraction of a second of its limit even when one orbit alone would take minutes. A call returns what it has, with `complete` False |
 | `progress` | A callable handed a `ProgressUpdate` after each unit: `done`, `total` (None where it is not known in advance), `message`, `elapsed_s` and `fraction` |
 
 They are on `scan_burns`, `map_departures`, `continue_family`, `compute_family`
@@ -732,6 +732,19 @@ the members it reached, each with its stability, and gives the reason in
 `compute_family` raises `TimeLimitReachedError` only if the limit runs out while a
 parent family is still being walked, when there is nothing of the family asked
 for to return.
+
+A limit can be set around any block of code that flies trajectories:
+
+```python
+from orbitect.propagate import PropagationError, time_limit
+
+with time_limit(5.0):
+    ...  # a propagation still running after five seconds raises PropagationError
+```
+
+`time_limit(None)` does nothing, and a block inside another cannot extend the
+outer limit. Correctors treat the error as a trial orbit that could not be
+flown, which is how a family's walk uses it.
 
 `solve` predates this and keeps its own names: `max_seconds`, after which the
 result has `success` False and the status `Maximum_WallTime_Exceeded`, and

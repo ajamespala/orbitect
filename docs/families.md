@@ -950,6 +950,13 @@ Everything on this page is a plain call that returns plain data.
 `max_seconds` and `progress`, as described in the [guide](guide.md). A family or a tube cut short
 by its limit has `complete` False and holds what was reached.
 
+A walk also gives up on any single trial orbit that takes more than `patience`
+(default 25) times the slowest member accepted so far, and never less than one
+second, and shortens its step instead. This is what lets a family that grows
+toward a body end on its own: the L3 Lyapunov family, whose large members graze
+the Earth, takes about half a minute where it took several. `progress` is told
+each time the step is shortened.
+
 A family is a ribbon of orbits: draw each member from its state and period
 (propagate one period), color it by `stable` or by its stability index, and use
 `arclength` as the slider that moves along the family. `family.member(s)` gives

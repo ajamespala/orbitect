@@ -39,6 +39,7 @@ another branch.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
@@ -48,6 +49,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from orbitect.core.progress import ProgressCallback, Watch
 from orbitect.orbits.shooting import ShootingEquations, ShootingError, correct
+from orbitect.propagate.propagator import time_limit
 
 __all__ = ["ContinuationError", "Curve", "tangent", "trace_curve"]
 
@@ -125,6 +127,7 @@ def trace_curve(
     tol: float = 1e-11,
     max_iterations: int = 8,
     max_seconds: float | None = None,
+    patience: float = 25.0,
     progress: ProgressCallback | None = None,
     on_point: Callable[[NDArray[np.float64]], None] | None = None,
 ) -> Curve:
@@ -168,6 +171,11 @@ def trace_curve(
         Tolerance on the equations at each solution.
     max_iterations : int
         Newton updates allowed per solution before the step is halved.
+    patience : float
+        How long one trial solution may take before the walk gives up on it
+        and shortens the step: this many times the slowest solution accepted
+        so far, and never less than one second. A trial that dives at a body
+        can otherwise take minutes to fly.
     max_seconds : float, optional
         Wall-clock limit in seconds. The walk stops within one solution of it
         and returns what it has, with ``complete`` False.
@@ -203,11 +211,16 @@ def trace_curve(
         raise ValueError(f"cannot step {stepped!r}; the unknowns are {list(names)}")
     if not 0.0 < min_step <= step <= max_step:
         raise ValueError("need 0 < min_step <= step <= max_step")
+    if patience <= 0.0:
+        raise ValueError("patience must be positive")
     heading, index = names.index(name), names.index(stepped)
     min_cos = float(np.cos(np.radians(max_turn_deg)))
 
     try:
-        first = correct(equations, start, tol=tol, max_iterations=max_iterations + 12)
+        began = time.monotonic()
+        with time_limit(max_seconds):
+            first = correct(equations, start, tol=tol, max_iterations=max_iterations + 12)
+        slowest = time.monotonic() - began
     except ShootingError as error:
         raise ContinuationError(f"the starting point could not be corrected: {error}") from error
     direction = tangent(first.jacobian)
@@ -268,28 +281,33 @@ def trace_curve(
             else:
                 predicted = here + size * along
                 row, target = along, float(along @ predicted)
+            began = time.monotonic()
             try:
-                trial = correct(
-                    equations,
-                    predicted,
-                    rows=row,
-                    targets=[target],
-                    tol=tol,
-                    max_iterations=max_iterations,
-                )
-                new_tangent = tangent(trial.jacobian)
-                if new_tangent @ along < 0.0:
-                    new_tangent = -new_tangent
-                moved = float(np.linalg.norm(trial.unknowns - here))
-                wandered = float(np.linalg.norm(trial.unknowns - predicted))
-                if new_tangent @ along >= min_cos and wandered <= 0.5 * moved:
-                    accepted = (trial, new_tangent, moved)
+                with time_limit(watch.remaining), time_limit(max(1.0, patience * slowest)):
+                    trial = correct(
+                        equations,
+                        predicted,
+                        rows=row,
+                        targets=[target],
+                        tol=tol,
+                        max_iterations=max_iterations,
+                    )
+                    new_tangent = tangent(trial.jacobian)
+                    if new_tangent @ along < 0.0:
+                        new_tangent = -new_tangent
+                    moved = float(np.linalg.norm(trial.unknowns - here))
+                    wandered = float(np.linalg.norm(trial.unknowns - predicted))
+                    if new_tangent @ along >= min_cos and wandered <= 0.5 * moved:
+                        accepted = (trial, new_tangent, moved)
             except ShootingError:
                 pass
             if accepted is None:
                 size *= 0.5
                 if size < min_step:
                     break
+                watch.tell(len(points), None, f"shortening the step to {size:.3g}")
+            else:
+                slowest = max(slowest, time.monotonic() - began)
         if out_of_time:
             reason, complete = watch.reason, False
             break

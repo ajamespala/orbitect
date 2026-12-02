@@ -2,6 +2,7 @@
 
 import math
 import os
+import time
 
 import numpy as np
 import pytest
@@ -364,3 +365,21 @@ def test_a_resonance_wider_than_the_moons_orbit_starts_clear_of_the_moon() -> No
     # Inside the Moon's orbit the default is what it was.
     inner = compute_family("resonant", branch="31", max_members=2)
     assert len(inner) >= 2
+
+
+def test_a_family_that_dives_at_a_body_keeps_to_its_time_limit() -> None:
+    # The L3 Lyapunov family grows until it grazes the Earth, where each trial
+    # orbit gets slow to fly. The limit must hold there too.
+    began = time.monotonic()
+    family = compute_family("lyapunov", libration_point=3, max_seconds=4.0)
+    assert time.monotonic() - began < 5.5
+    assert len(family) > 5
+
+
+@pytest.mark.slow
+def test_the_l3_lyapunov_family_ends_on_its_own() -> None:
+    began = time.monotonic()
+    family = compute_family("lyapunov", libration_point=3)
+    assert time.monotonic() - began < 240.0
+    assert family.complete
+    assert len(family) > 45
