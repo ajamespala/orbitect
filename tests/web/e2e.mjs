@@ -68,7 +68,11 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(`page error: ${error.message}`));
-  page.on("requestfailed", (request) => errors.push(`request failed: ${request.url()}`));
+  page.on("requestfailed", (request) => {
+    // A wait the page set aside on purpose, as when leaving a tab, is not a failure.
+    if (request.failure()?.errorText === "net::ERR_ABORTED") return;
+    errors.push(`request failed: ${request.url()}`);
+  });
   const shot = async (name) => {
     if (!SHOTS) return;
     mkdirSync(SHOTS, { recursive: true });
