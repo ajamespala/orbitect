@@ -112,12 +112,14 @@ to try: leave at the best point, allow a longer flight, or add power. That is
 the price of the zone for a low-thrust vehicle, not a flaw of the solver; it
 pairs with the low-energy routes on the trade view, which need the zone gone.
 
-*A high-thrust electric example.* With the band opened down to 250 s and the
-thrust capped at 1.41 N, the same reach as two 1 N thrusters on a diagonal, the
-engine leaves at once: 70.0 kg against 102.9 kg for 1 N thrusters at 3,000 m/s,
-firing on average at 3,502 m/s, 357 s. That is a chemical engine's specific
-impulse, so this is an idealized engine that throttles across a very wide band,
-not a Hall thruster, and the page's Isp beside the result says so. Leaving at
+*A high-thrust electric example.* With the band opened to 250 to 15,000 s and
+the thrust capped at 1.41 N, the same reach as two 1 N thrusters on a diagonal,
+the engine leaves at once: 70.0 kg against 102.9 kg for 1 N thrusters at
+3,000 m/s. It fires from 260 s, a chemical engine's specific impulse, up to about
+12,000 s, and on average at 3,502 m/s, 357 s. No single real engine spans that
+band, so this is an idealized engine, and the specific impulse beside the result
+says so. Checked against a Hall thruster's 3,000 s ceiling, the same flight fails
+plainly: it would have to throttle below 0.122 N. Leaving at
 the best point with 1 N, the solver reaches about 25 kg but stops short of a
 converged answer that passes the optimality check. An electric solve is three
 solves in a row and can take about six minutes, so the page gives it three
@@ -171,7 +173,7 @@ integral of the acceleration's size; the propellant follows the thruster effort,
 | Thrusters, getting lighter | 244.0 m/s | 102.9 kg | 42.6 days | pass |
 | Thrusters, flight time, getting lighter, 200 kg in the tanks | 531.1 m/s | 200.0 kg | 23.3 days | pass |
 | Electric engine, 3 kW at 60 percent, 1,500 to 3,000 s | none: 0.245 N cannot clear the zone | | | fail |
-| High-thrust electric, 3 kW, down to 250 s, up to 1.41 N | 254.1 m/s | 70.0 kg | 64.7 days | pass |
+| High-thrust electric, 3 kW, 250 to 15,000 s, up to 1.41 N | 254.1 m/s | 70.0 kg | 64.7 days | pass |
 
 Leaving and staying out is harder: with instant burns no trajectory is found, and
 with the mass carried it runs past the time limit. The page says so in plain

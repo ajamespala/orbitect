@@ -282,22 +282,34 @@ def test_the_fastest_flight_the_tanks_allow_prices_the_tanks() -> None:
 
 
 @pytest.mark.slow
-def test_the_electric_engine_flies_gently_and_keeps_to_its_tanks() -> None:
-    # 3 kW at 60 percent and up to 1.41 N, from the marked start: about 70 kg
-    # against 102.9 kg for 1 N thrusters at 3,000 m/s, because the engine picks a
-    # higher exhaust velocity where gentle thrust is enough.
-    electric = fly(Mission(engine="electric", vehicle=Vehicle(thrust_n=1.4142)))
+def test_a_high_thrust_electric_engine_flies_gently_and_keeps_to_its_tanks() -> None:
+    # 3 kW at 60 percent, down to 250 s and up to 1.41 N, from the marked start:
+    # about 70 kg against 102.9 kg for 1 N thrusters at 3,000 m/s. It fires from
+    # 260 s to about 12,000 s, which no single real engine does, and the page
+    # prints that range beside the result.
+    wide = Vehicle(thrust_n=1.4142, isp_min_s=250.0, isp_max_s=15_000.0)
+    electric = fly(Mission(engine="electric", vehicle=wide))
     assert electric.passed, electric.verdict
     assert electric.propellant_kg == pytest.approx(70.0, abs=0.5)
     assert electric.delta_v_ms == pytest.approx(254.1, abs=2.0)
     assert electric.duration_days == pytest.approx(64.7, abs=2.0)
+    assert electric.isp_range_s is not None
+    low, high = electric.isp_range_s
+    assert low == pytest.approx(259.6, abs=2.0) and 10_000.0 < high < 15_000.0
     document = json.loads(json.dumps(solve_document(electric), allow_nan=False))
     tanks = document["propellant"]
-    assert tanks["follows"] == "mass" and tanks["enforced"]
+    assert tanks["follows"] == "mass" and tanks["enforced"] and tanks["isp_in_band"]
     assert tanks["effective_exhaust_velocity_ms"] == pytest.approx(3502.0, rel=0.02)
     assert document["control"]["limit_type"] == "magnitude"
     assert document["request"]["vehicle"]["power_w"] == 3000.0
     assert any(price["name"] == "Propellant on board" for price in document["prices"])
+    # The same flight for an engine that cannot fire above 3,000 s fails plainly:
+    # it would have to throttle below its 0.122 N.
+    narrow = replace(electric.mission, vehicle=replace(wide, isp_max_s=3000.0))
+    checked = replace(electric, mission=narrow)
+    assert not checked.isp_in_band and not checked.passed
+    assert "cannot throttle that low" in checked.verdict
+    assert "0.122 N at 3,000 s" in checked.verdict
 
 
 @pytest.mark.parametrize("efficiency", [0.0, -0.1, 1.2, math.nan])
