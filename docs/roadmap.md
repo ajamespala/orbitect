@@ -165,7 +165,7 @@ Carry designs from the CR3BP into the real Sun–Earth–Moon system.
 
 - [x] Reference escape re-checked with the Sun: does the closed L2 corridor stay closed? No. The Sun changes the Jacobi constant by far more than the seal's margin; the CR3BP's sealed escape returns within three months for 4 of 24 Sun angles, and a sealed escape solved with the Sun returns after 56 days. See [higher-fidelity models](fidelity.md)
 
-- [x] One propagation matches GMAT to within 1 km after 30 days: 2.1 m, from the 9:2 NRHO's apolune through four lunar passes, with the ephemeris, constants and forces matched
+- [x] One propagation matches GMAT to within 1 km after 30 days: 2.1 m against GMAT as packaged by the third-party gmatpy, from the 9:2 NRHO's apolune through four lunar passes, with the ephemeris, constants and forces matched
 
 ### Phase 6 · Mission design applications (~105 h)
 
