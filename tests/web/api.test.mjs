@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ApiError, createApi, createStaticApi } from "../../src/orbitect/apps/web/static/js/api.js";
+import {
+  ApiError,
+  computedKey,
+  createApi,
+  createStaticApi,
+  familyRequest,
+} from "../../src/orbitect/apps/web/static/js/api.js";
 
 /** A fetch stand-in that answers from a script and records what was asked. */
 function scripted(answers) {
@@ -183,4 +189,124 @@ test("a demo with missing files fails in plain words", async () => {
   await assert.rejects(gone.options(), { code: "http_error", message: /could not be loaded/ });
   const down = createStaticApi({ fetch: async () => { throw new TypeError("fetch failed"); } });
   await assert.rejects(down.options(), { code: "offline", message: /could not be loaded/ });
+});
+
+test("families fetch the menu, and a family is a job to wait for", async () => {
+  const { fetch, calls } = scripted([
+    { body: { schema: "orbitect.families/1" } },
+    { status: 202, body: { id: "j7", kind: "family", status: "queued" } },
+    { body: { id: "j7", status: "running", progress: { message: "Measuring orbit 3 of 8", fraction: 0.25 } } },
+    { body: { id: "j7", status: "done", result: { schema: "orbitect.family/1", id: "dro" } } },
+  ]);
+  const api = createApi({ fetch, sleep: noSleep });
+  assert.deepEqual(await api.families(), { schema: "orbitect.families/1" });
+  const fractions = [];
+  const family = await api.family("dro", {
+    onUpdate: (job) => fractions.push(job.progress ? job.progress.fraction : null),
+  });
+  assert.equal(family.id, "dro");
+  assert.deepEqual(fractions, [null, 0.25, null]);
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.url}`), [
+    "GET api/families",
+    "POST api/jobs",
+    "GET api/jobs/j7",
+    "GET api/jobs/j7",
+  ]);
+  assert.deepEqual(JSON.parse(calls[1].body), { kind: "family", request: { id: "dro" } });
+});
+
+test("a family that cannot be measured rejects with the server's reason", async () => {
+  const { fetch } = scripted([
+    { status: 422, body: { error: { code: "unknown_family", message: "There is no orbit family named 'x'." } } },
+  ]);
+  const api = createApi({ fetch, sleep: noSleep });
+  await assert.rejects(api.family("x"), (error) => {
+    assert.ok(error instanceof ApiError);
+    assert.equal(error.code, "unknown_family");
+    return true;
+  });
+});
+
+test("the demo reads families from files, or says a family is not in it", async () => {
+  const manifest = {
+    solves: {},
+    families: {
+      dro: { file: "families/dro.json" },
+      "short-l5": { error: { code: "time_limit", message: "It took too long." } },
+    },
+  };
+  const { fetch, calls } = scripted([
+    { body: { schema: "orbitect.families/1" } },
+    { body: manifest },
+    { body: { schema: "orbitect.family/1", id: "dro" } },
+  ]);
+  const api = createStaticApi({ fetch });
+  assert.deepEqual(await api.families(), { schema: "orbitect.families/1" });
+  const seen = [];
+  const family = await api.family("dro", { onUpdate: (job) => seen.push(job.status) });
+  assert.equal(family.id, "dro");
+  assert.deepEqual(seen, ["done"]);
+  assert.deepEqual(calls.map((c) => c.url), ["demo/families.json", "demo/manifest.json", "demo/families/dro.json"]);
+  // The manifest is read once. A family left out, or one that failed, says why.
+  await assert.rejects(api.family("halo-l1-n"), (error) => error.code === "not_in_demo");
+  await assert.rejects(api.family("short-l5"), (error) => error.message === "It took too long.");
+  assert.equal(calls.length, 3);
+});
+
+test("a demo exported before families existed still says so plainly", async () => {
+  const { fetch } = scripted([{ body: { solves: {} } }]);
+  const api = createStaticApi({ fetch });
+  await assert.rejects(api.family("dro"), (error) => error.code === "not_in_demo");
+});
+
+test("a computed family is asked for with the branch points taken", async () => {
+  assert.deepEqual(familyRequest("dro"), { id: "dro" });
+  assert.deepEqual(familyRequest("dro", "catalog", [3]), { id: "dro" });
+  assert.deepEqual(familyRequest("halo-l2-s", "computed"), { id: "halo-l2-s", source: "computed", branch: [] });
+  assert.equal(computedKey("halo-l2-s"), "halo-l2-s");
+  assert.equal(computedKey("halo-l2-s", [2, 0]), "halo-l2-s.2.0");
+
+  const { fetch, calls } = scripted([
+    { status: 202, body: { id: "j9", status: "done", result: { label: "Butterfly orbits, southern" } } },
+  ]);
+  const api = createApi({ fetch, sleep: noSleep });
+  const family = await api.family("halo-l2-s", { source: "computed", branch: [2] });
+  assert.equal(family.label, "Butterfly orbits, southern");
+  assert.deepEqual(JSON.parse(calls[0].body), {
+    kind: "family",
+    request: { id: "halo-l2-s", source: "computed", branch: [2] },
+  });
+});
+
+test("the demo keeps computed families apart from the catalog's", async () => {
+  const manifest = {
+    families: { "halo-l2-s": { file: "families/halo-l2-s.json" } },
+    computed: {
+      "halo-l2-s": { file: "computed/halo-l2-s.json" },
+      "halo-l2-s.2": { file: "computed/halo-l2-s.2.json" },
+    },
+  };
+  const { fetch, calls } = scripted([
+    { body: manifest },
+    { body: { source: "catalog" } },
+    { body: { source: "computed" } },
+    { body: { label: "Butterfly orbits, southern" } },
+  ]);
+  const api = createStaticApi({ fetch });
+  assert.equal((await api.family("halo-l2-s")).source, "catalog");
+  assert.equal((await api.family("halo-l2-s", { source: "computed" })).source, "computed");
+  const branch = await api.family("halo-l2-s", { source: "computed", branch: [2] });
+  assert.equal(branch.label, "Butterfly orbits, southern");
+  assert.deepEqual(calls.map((c) => c.url), [
+    "demo/manifest.json",
+    "demo/families/halo-l2-s.json",
+    "demo/computed/halo-l2-s.json",
+    "demo/computed/halo-l2-s.2.json",
+  ]);
+  // A branch the demo does not carry says so.
+  await assert.rejects(
+    api.family("halo-l2-s", { source: "computed", branch: [1] }),
+    (error) => error.code === "not_in_demo",
+  );
+  await assert.rejects(api.family("dro", { source: "computed" }), (error) => error.code === "not_in_demo");
 });

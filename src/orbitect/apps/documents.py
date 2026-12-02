@@ -10,12 +10,20 @@ Three documents, each tagged with a ``schema`` name and version:
 ``orbitect.solve/1``
     A solved mission: headline numbers, every measure of the trajectory, the
     flown trajectory, the thrust history and the reports that check it.
+``orbitect.families/1``
+    The families of periodic orbits that can be browsed, with plain-language
+    names.
+``orbitect.family/1``
+    One family as a ribbon of orbits: each member's path over one period, its
+    stability and its closest pass of the Moon, in order along the family. A
+    family computed from the model also lists its branch points, each with the
+    request that asks for the family leaving there.
 
 Conventions: every key that holds a physical quantity ends in its unit (``_km``,
-``_kms``, ``_ms``, ``_ms2``, ``_days``, ``_kg``, ``_n``), and every block of states
-names its frame. Positions are measured from the Earth-Moon barycenter. In the
-rotating frame the x-axis points from the Earth to the Moon and z is along the
-orbital angular momentum.
+``_kms``, ``_ms``, ``_ms2``, ``_days``, ``_kg``, ``_n``; ``_nd`` for the engine's
+nondimensional units), and every block of states names its frame. Positions are
+measured from the Earth-Moon barycenter. In the rotating frame the x-axis points
+from the Earth to the Moon and z is along the orbital angular momentum.
 
 The trajectory in a solve document is the flown one: the thrust history integrated
 by the propagator, which is what the feasibility report checks. The control is
@@ -40,12 +48,16 @@ from numpy.typing import NDArray
 
 from orbitect import __version__
 from orbitect.apps.missions import (
+    DEFAULT_FAMILY,
     DESTINATIONS,
     MAX_DAYS_RANGE,
     MOON_RADIUS_KM,
+    FamilyRibbon,
     Mission,
     MissionResult,
+    family_infos,
     moon_distance_km,
+    orbit_path,
     start_label,
 )
 from orbitect.core import units
@@ -53,14 +65,18 @@ from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
 from orbitect.orbits.catalog import list_orbits, load_orbit
-from orbitect.propagate.propagator import propagate
 from orbitect.verify.feasibility import Check, FeasibilityReport
 from orbitect.verify.pontryagin import PontryaginReport
 
 __all__ = [
+    "FAMILIES_SCHEMA",
+    "FAMILY_SCHEMA",
     "OPTIONS_SCHEMA",
     "ORBIT_SCHEMA",
     "SOLVE_SCHEMA",
+    "families_document",
+    "family_document",
+    "family_request_document",
     "mission_document",
     "options_document",
     "orbit_document",
@@ -70,6 +86,8 @@ __all__ = [
 OPTIONS_SCHEMA = "orbitect.options/1"
 ORBIT_SCHEMA = "orbitect.orbit/1"
 SOLVE_SCHEMA = "orbitect.solve/1"
+FAMILIES_SCHEMA = "orbitect.families/1"
+FAMILY_SCHEMA = "orbitect.family/1"
 
 _FRAME = "rotating"
 _DAY_S = 86400.0
@@ -172,9 +190,6 @@ def options_document() -> dict[str, Any]:
 def orbit_document(name: str, *, points: int = 361) -> dict[str, Any]:
     """Return one period of a shipped orbit, sampled evenly along its path.
 
-    Even spacing in distance, not time, keeps the fast pass close to the Moon as
-    smooth on screen as the slow far side.
-
     Parameters
     ----------
     name : str
@@ -192,19 +207,8 @@ def orbit_document(name: str, *, points: int = 361) -> dict[str, Any]:
     KeyError
         If there is no orbit with that name.
     """
-    if points < 2:
-        raise ValueError(f"points must be at least 2, got {points}")
     orbit = load_orbit(name)
-    model = CR3BP(orbit.system.mu)
-    span = (0.0, orbit.period)
-    # Measure distance along the path on a fine grid, then pick the times at which
-    # the spacecraft has covered equal shares of it.
-    fine = np.linspace(*span, 40 * points)
-    path = propagate(model, orbit.x0, span, t_eval=fine).x[:, :3]
-    covered = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))])
-    times = np.interp(np.linspace(0.0, covered[-1], points), covered, fine)
-    times[0], times[-1] = span
-    flown = propagate(model, orbit.x0, span, t_eval=times)
+    t, x = orbit_path(CR3BP(orbit.system.mu), orbit.x0, orbit.period, points=points)
     return {
         "schema": ORBIT_SCHEMA,
         "id": name,
@@ -212,8 +216,8 @@ def orbit_document(name: str, *, points: int = 361) -> dict[str, Any]:
         "description": orbit.description,
         "period_days": orbit.period_days,
         "frame": _FRAME,
-        "t_days": _rows(np.asarray(units.time_to_days(flown.t, orbit.system))),
-        "position_km": _rows(np.asarray(units.length_to_km(flown.x[:, :3], orbit.system))),
+        "t_days": _rows(np.asarray(units.time_to_days(t, orbit.system))),
+        "position_km": _rows(np.asarray(units.length_to_km(x[:, :3], orbit.system))),
     }
 
 
@@ -341,5 +345,177 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "nodes": int(solution.t.size),
             "cost": solution.cost,
             "cost_type": problem.cost.value,
+        },
+    }
+
+
+def families_document() -> dict[str, Any]:
+    """Return the families of orbits that can be browsed.
+
+    Returns
+    -------
+    dict
+        An ``orbitect.families/1`` document: each family's id, plain-language
+        label and description, the heading it is listed under, how many members
+        it has and the range of their periods, and whether it can also be
+        computed from the model. ``default`` is the family a browser should open
+        on.
+    """
+    return {
+        "schema": FAMILIES_SCHEMA,
+        "version": __version__,
+        "default": DEFAULT_FAMILY,
+        "families": [
+            {
+                "id": info.id,
+                "label": info.label,
+                "description": info.description,
+                "group": info.group,
+                "members": info.members,
+                "period_days": {"min": info.period_days[0], "max": info.period_days[1]},
+                "computable": info.computable,
+            }
+            for info in family_infos().values()
+        ],
+    }
+
+
+def family_request_document(
+    family_id: str,
+    source: str = "catalog",
+    branch: Sequence[int] = (),
+    max_members: int | None = None,
+) -> dict[str, Any]:
+    """Return the request body that asks for a family.
+
+    A catalog family is named by its id alone. A computed one also says which
+    branch points were taken to reach it and how many orbits were asked for.
+    """
+    if source == "catalog":
+        return {"id": family_id, "source": source}
+    return {
+        "id": family_id,
+        "source": source,
+        "branch": [int(index) for index in branch],
+        "max_members": max_members,
+    }
+
+
+def family_document(ribbon: FamilyRibbon) -> dict[str, Any]:
+    """Return a family of orbits as an ``orbitect.family/1`` document.
+
+    Parameters
+    ----------
+    ribbon : FamilyRibbon
+        A family prepared by :func:`orbitect.apps.missions.browse_family`.
+
+    Returns
+    -------
+    dict
+        The family's name and description, and under ``members`` each orbit in
+        order along the family: where it is along the family (``arclength_nd``),
+        its period, Jacobi constant, stability and closest pass of the Moon's
+        center, a state on it, and its path over one period in the rotating
+        frame. Positions are rounded to the km and times to about a second. A
+        member stays outside a sphere around the Moon exactly when its
+        ``moon_closest_km`` is larger than the sphere's radius. ``scene`` gives
+        the Moon's center and radius.
+
+        For a computed family, ``bifurcations`` lists the members at which its
+        stability changes: the kind, where along the family, the orbit's path,
+        and under ``request`` what to ask for to get the family that leaves
+        there (null where none does). ``parent`` says which family this one
+        left, and where; it is null for a family that was asked for by name.
+    """
+    info = ribbon.info
+    system = EARTH_MOON
+    members: list[dict[str, Any]] = []
+    for index, member in enumerate(ribbon.members):
+        stability = member.stability
+        positions = np.asarray(units.length_to_km(member.x[:, :3], system))
+        members.append(
+            {
+                "index": index,
+                "arclength_nd": member.arclength,
+                "period_days": member.orbit.period_days,
+                "jacobi_nd": member.orbit.jacobi,
+                "moon_closest_km": member.moon_closest_km,
+                "stability": {
+                    "stable": stability.stable,
+                    "stability_index": stability.stability_index,
+                    "growth_per_revolution": stability.growth,
+                    "tenfold_days": _number(stability.tenfold_days),
+                    "modes": [
+                        {"kind": mode.kind, "label": mode.label} for mode in stability.modes
+                    ],
+                },
+                "state_nd": _rows(member.orbit.x0),
+                "t_days": _rows(np.round(np.asarray(units.time_to_days(member.t, system)), 5)),
+                "position_km": [[round(v) for v in row] for row in _rows(positions)],
+            }
+        )
+    periods = [member.orbit.period_days for member in ribbon.members]
+
+    def request(branch: Sequence[int]) -> dict[str, Any]:
+        return family_request_document(info.id, ribbon.source, branch, ribbon.max_members)
+
+    bifurcations = []
+    for index, point in enumerate(ribbon.branch_points):
+        found = point.bifurcation
+        summary = found.summary()
+        bifurcations.append(
+            {
+                "index": index,
+                "kind": found.kind,
+                "title": point.title,
+                "label": found.label,
+                "arclength_nd": found.arclength,
+                "period_days": summary["period_days"],
+                "jacobi_nd": summary["jacobi"],
+                "new_family_period_days": summary["new_family_period_days"],
+                "leaves": point.branch_label,
+                "request": None
+                if point.branch_label is None
+                else request([*ribbon.branch, index]),
+                "state_nd": _rows(np.asarray(found.orbit.x0)),
+                "t_days": _rows(np.round(np.asarray(units.time_to_days(point.t, system)), 5)),
+                "position_km": [
+                    [round(v) for v in row]
+                    for row in _rows(np.asarray(units.length_to_km(point.x[:, :3], system)))
+                ],
+            }
+        )
+    parent = None
+    if ribbon.branch:
+        parent = {
+            "request": request(ribbon.branch[:-1]),
+            "bifurcation": ribbon.branch[-1],
+            "arclength_nd": ribbon.parent_arclength,
+        }
+    return {
+        "schema": FAMILY_SCHEMA,
+        "version": __version__,
+        "id": info.id,
+        "label": ribbon.label,
+        "description": ribbon.description,
+        "group": info.group,
+        "source": ribbon.source,
+        "request": request(ribbon.branch),
+        "parent": parent,
+        "summary": {
+            "members": len(members),
+            "stable_members": sum(member["stability"]["stable"] for member in members),
+            "period_days": {"min": min(periods), "max": max(periods)},
+            "arclength_nd": members[-1]["arclength_nd"],
+        },
+        "frame": _FRAME,
+        "members": members,
+        "bifurcations": bifurcations,
+        "scene": {
+            "frame": _FRAME,
+            "moon": {
+                "center_km": _position_km(system.x_secondary),
+                "radius_km": MOON.radius_km,
+            },
         },
     }

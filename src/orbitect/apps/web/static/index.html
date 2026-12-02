@@ -4,15 +4,15 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Orbitect</title>
-    <meta name="description" content="Pick a start orbit and a destination near the Moon and see a checked trajectory in 3D." />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0d13'/%3E%3Cellipse cx='16' cy='16' rx='11' ry='5' fill='none' stroke='%2345d0c1' stroke-width='2' transform='rotate(-28 16 16)'/%3E%3Ccircle cx='16' cy='16' r='3.4' fill='%23e8ebf1'/%3E%3C/svg%3E" />
+    <meta name="description" content="Plan a flight near the Moon and see a checked trajectory in 3D, or browse the families of orbits there." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0d13'/%3E%3Cellipse cx='16' cy='16' rx='11' ry='5' fill='none' stroke='%23a394ff' stroke-width='2' transform='rotate(-28 16 16)'/%3E%3Ccircle cx='16' cy='16' r='3.4' fill='%23e8ebf1'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="css/style.css" />
     <script type="importmap">
       { "imports": { "three": "./vendor/three/three.module.min.js" } }
     </script>
   </head>
   <body>
-    <canvas id="view" aria-label="3D view of the Earth, the Moon, the start orbit and the trajectory"></canvas>
+    <canvas id="view" aria-label="3D view of the Earth, the Moon and the orbits and trajectories on show"></canvas>
     <div id="labels" aria-hidden="true"></div>
 
     <main class="panel" id="panel">
@@ -27,6 +27,12 @@
         </div>
       </header>
 
+      <div class="tabs" role="tablist" aria-label="What to do">
+        <button type="button" role="tab" id="tab-mission" aria-controls="mission-pane" aria-selected="true">Plan a flight</button>
+        <button type="button" role="tab" id="tab-orbits" aria-controls="orbits-pane" aria-selected="false">Browse orbits</button>
+      </div>
+
+      <div id="mission-pane" role="tabpanel" aria-labelledby="tab-mission">
       <p class="note" id="demo-note" hidden>
         This is a demo: the answers were computed ahead of time with the default
         spacecraft. To change the settings and run your own solves, install Orbitect
@@ -121,6 +127,69 @@
           <p class="fine" id="solver-line"></p>
         </details>
       </section>
+      </div>
+
+      <div id="orbits-pane" role="tabpanel" aria-labelledby="tab-orbits" hidden>
+        <div class="field">
+          <label for="family">Family of orbits</label>
+          <select id="family" aria-describedby="family-hint"></select>
+          <p class="hint" id="family-hint"></p>
+        </div>
+        <div class="field" id="source-field" hidden>
+          <span class="field-label" id="source-label">Orbits from</span>
+          <div class="tabs choice" role="group" aria-labelledby="source-label">
+            <button type="button" id="source-catalog" aria-pressed="true">JPL's catalog</button>
+            <button type="button" id="source-computed" aria-pressed="false">The model</button>
+          </div>
+          <p class="hint" id="source-hint">
+            Computed from the model there are more orbits, and the points where other
+            families branch off are found. It takes up to a minute.
+          </p>
+        </div>
+        <div class="trail" id="family-trail" hidden>
+          <button type="button" class="link" id="family-back"></button>
+          <h2 id="branch-title"></h2>
+          <p class="hint" id="branch-hint"></p>
+        </div>
+        <p class="status" id="family-status" role="status" aria-live="polite" hidden></p>
+        <div class="progress" id="family-progress" hidden><i id="family-progress-bar"></i></div>
+        <p class="error" id="family-error" role="alert" hidden></p>
+
+        <section class="result" id="member" aria-labelledby="member-title" hidden>
+          <h2 id="member-title"></h2>
+          <dl class="metrics two">
+            <div>
+              <dt>One lap takes</dt>
+              <dd><span id="member-period"></span><small>days</small></dd>
+            </div>
+            <div>
+              <dt>Closest to the Moon</dt>
+              <dd><span id="member-closest"></span><small>km from its center</small></dd>
+            </div>
+          </dl>
+          <p class="stability" id="member-stability">
+            <i class="swatch" id="member-swatch"></i>
+            <b id="member-verdict"></b>
+            <span id="member-detail"></span>
+          </p>
+          <div class="callout" id="member-branch" hidden></div>
+          <ul class="check-list" id="member-checks"></ul>
+          <p class="hint" id="family-count"></p>
+          <section class="branches" id="branches" aria-labelledby="branches-title" hidden>
+            <h2 id="branches-title">Where other families leave</h2>
+            <ul class="check-list" id="branch-list"></ul>
+          </section>
+          <details class="advanced" id="orbit-advanced">
+            <summary>Advanced</summary>
+            <div class="field">
+              <label for="browse-keepout">Keep-out zone around the Moon</label>
+              <div class="unit"><input id="browse-keepout" type="number" inputmode="decimal" step="any" min="0" /><span>km</span></div>
+            </div>
+            <dl class="measure-list" id="member-numbers"></dl>
+            <p class="fine" id="family-source"></p>
+          </details>
+        </section>
+      </div>
     </main>
 
     <aside class="viewbar" id="viewbar" aria-label="View">
@@ -130,15 +199,34 @@
       </div>
       <div class="segmented" role="group" aria-label="Zoom to">
         <button type="button" id="fit-system">Earth and Moon</button>
-        <button type="button" id="fit-flight" disabled>Whole flight</button>
+        <button type="button" id="fit-flight" class="mission-only" disabled>Whole flight</button>
+        <button type="button" id="fit-family" class="orbits-only" disabled>This family</button>
       </div>
-      <ul class="legend" aria-label="Legend">
+      <ul class="legend mission-only" aria-label="Legend">
         <li><i class="line burn"></i>Thrusting</li>
         <li><i class="line coast"></i>Coasting</li>
         <li><i class="line orbit"></i>Start orbit</li>
         <li><i class="zone"></i>Keep-out zone</li>
       </ul>
+      <ul class="legend orbits-only" aria-label="Legend">
+        <li><i class="line stable"></i>Stable orbit</li>
+        <li><i class="line ramp"></i>Unstable: slow to fast</li>
+        <li><i class="line faded"></i>Enters the keep-out zone</li>
+        <li class="computed-only"><i class="line branch"></i>Another family leaves here</li>
+        <li class="branch-only"><i class="line parent"></i>The family it leaves</li>
+        <li><i class="zone"></i>Keep-out zone</li>
+      </ul>
     </aside>
+
+    <footer class="timeline along" id="along" hidden>
+      <span class="along-title" id="along-title">Along the family</span>
+      <div class="scrub">
+        <div class="strip" id="along-strip" aria-hidden="true"></div>
+        <div class="marks" id="along-marks"></div>
+        <input type="range" id="along-slider" min="0" max="1" step="any" value="0" aria-labelledby="along-title" />
+      </div>
+      <output class="clock" id="along-readout" for="along-slider"></output>
+    </footer>
 
     <footer class="timeline" id="timeline" hidden>
       <button type="button" class="play" id="play" aria-label="Play the flight">

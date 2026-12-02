@@ -772,6 +772,153 @@ Reference: Koon, Lo, Marsden and Ross, "Heteroclinic connections between
 periodic orbits and resonance transitions in celestial mechanics", Chaos 10
 (2000).
 
+## Where a coasting spacecraft cannot go
+
+### The Jacobi constant as a wall
+
+Every section above used the Jacobi constant as a label. It is also a fence.
+With $v$ the speed in the rotating frame,
+
+$$
+C = 2\,\Omega(x, y, z) - v^2, \qquad
+2\,\Omega = x^2 + y^2 + \frac{2(1-\mu)}{r_1} + \frac{2\mu}{r_2},
+$$
+
+and a speed squared cannot be negative. A spacecraft that coasts with Jacobi
+constant $C$ can only be where
+
+$$
+2\,\Omega(x, y, z) \ge C .
+$$
+
+That set is its *Hill region*. Its boundary, where the speed would be zero, is
+the *zero-velocity surface*. Nothing about the trajectory is needed to draw it:
+the surface depends on the position and one number.
+
+$\Omega$ is large in three places: close to the Earth, close to the Moon, and
+far from the axis the system turns about, where the $x^2 + y^2$ term wins. So at
+a high Jacobi constant the Hill region is three separate rooms: one around each
+body and one outside. A spacecraft in one room stays there, however chaotic its
+path.
+
+### Five gateways
+
+The rooms join where $\Omega$ has a saddle, and its saddles are the libration
+points. Each point's Jacobi constant, taken at rest there, is the value below
+which that way opens:
+
+| Opens | Jacobi constant | What changes |
+| --- | --- | --- |
+| L1 | 3.188341 | The rooms around the Earth and the Moon join |
+| L2 | 3.172160 | The way out past the Moon opens |
+| L3 | 3.012147 | The way out on the far side of the Earth opens |
+| L4, L5 | 2.987997 | Nothing in the orbital plane is forbidden |
+
+The last value is exactly $3 - \mu(1 - \mu)$. `gateways` computes all five for
+any mass ratio, and `open_gateways` says which are open at a given constant.
+
+```python
+from orbitect.orbits.hill import gateways, open_gateways, speed
+
+print(gateways(model))
+print(open_gateways(model, halo.jacobi))
+```
+
+An open gateway allows a passage and does not promise one. With the Jacobi
+constant 0.002 below L2's, a spacecraft 100,000 km beyond the Moon and aimed
+straight at it is still turned aside: the neck there is 12,000 km to each side
+and the turning frame bends the path away from it. The trajectories that
+do go through are the ones inside the manifold tubes of the Lyapunov orbit in
+the neck, which is why the sections above matter.
+
+A closed gateway is a promise. That same spacecraft with the constant 0.001
+above L2's never comes closer to the barycenter than L2 in 200 days of flight.
+This is what the reference escape's final condition buys: it ends with the
+Jacobi constant 0.001 above L2's, outside, and the way back is shut for good.
+
+The shipped orbits sort themselves by which ways are open:
+
+| Orbit | Jacobi constant | Open |
+| --- | --- | --- |
+| 3:1 resonant | 3.3696 | None: it is in the Earth's room |
+| Low prograde | 3.1827 | L1 |
+| Butterfly | 3.0911 | L1, L2 |
+| Southern L2 halo | 3.0512 | L1, L2 |
+| Gateway's orbit | 3.0489 | L1, L2 |
+| Distant retrograde | 2.9263 | All |
+| L1 Lyapunov | 2.9111 | All |
+
+Every halo in the family can leave past L2 with no change of energy at all,
+which is the physical reason its cheapest departures cost millimetres per
+second. The low prograde orbit cannot: at its Jacobi constant L2 is shut, and
+no small push changes that. It first has to lower its constant by 0.0105.
+
+### What a burn does to the wall
+
+A burn changes the speed at a fixed position, so along the velocity it changes
+the Jacobi constant by
+
+$$
+\Delta C = -2\,v\,\Delta v .
+$$
+
+The same burn moves the wall most where the spacecraft is fastest. On the
+reference halo, 1 m/s changes $C$ by 0.0037 at perilune, where the speed is
+1,908 m/s, and by 0.00018 at apolune, where it is 95 m/s. This is the Oberth
+effect in the rotating frame, and it is a second reason, beside the gain of the
+previous section, that perilune is where a burn is worth most.
+
+`speed(model, positions, jacobi)` gives the speed the constant implies at any
+position, and not-a-number where the spacecraft cannot be, which makes it the
+coloring of a map.
+
+### In three dimensions
+
+The table's last row is true only in the plane. Away from it there is no
+$x^2 + y^2$ term to help: on the axis the system turns about, $2\,\Omega$ falls
+off as $2/|z|$, so the spacecraft can never be higher than about $2/C$ above the
+plane. For the reference halo that ceiling is 254,000 km up. Below L4's value
+the forbidden region leaves the orbital plane and stays as two bowls above and
+below it, around that axis. It never disappears.
+
+```python
+from orbitect.orbits.hill import zero_velocity_curve, zero_velocity_surface
+
+curves = zero_velocity_curve(model, 3.1)  # in the orbital plane
+upright = zero_velocity_curve(model, 2.9, plane="xz", bounds=(-1.5, 1.5, -1.2, 1.2))
+surface = zero_velocity_surface(model, halo.jacobi)  # a mesh of triangles
+print(len(curves), len(upright), surface.vertices.shape, surface.open)
+```
+
+`zero_velocity_curve` cuts the surface with a plane and returns closed lines.
+In the orbital plane their number tells the story of the first table: three
+curves above L1's value, two between L1 and L2, one horseshoe between L2 and
+L3, two lobes around L4 and L5 below L3, and none below L4.
+`zero_velocity_surface` returns the surface itself as vertices and triangles.
+Both find the surface on a grid and then move every point onto it with Newton's
+method along the gradient the dynamics model already supplies, so each returned
+point satisfies $2\,\Omega = C$ to rounding (measured $10^{-15}$) whatever the
+grid.
+
+### Pitfalls
+
+- **It bounds a coast, not a burn.** Thrust changes $C$, so a powered arc walks
+  through the wall. Draw the surface for the Jacobi constant of each coast.
+- **Only in the three-body model.** With the Sun, or the Moon's eccentricity,
+  $C$ drifts and the wall leaks slowly. A sealed escape is sealed in this model;
+  the higher-fidelity models of Phase 5 measure how well that holds.
+- **Rotating frame.** The surface is fixed in the frame that turns with the
+  Moon. In an inertial picture it turns once a month.
+- **Allowed is not reachable.** The region says where a trajectory may be, not
+  where it goes. Reaching a room through a neck is the manifolds' business.
+- **Grid resolution.** A neck narrower than a grid cell can be drawn closed when
+  it is open, or the reverse. `open_gateways` is exact; trust it over the
+  picture, and raise `samples` near a gateway's value.
+
+Reference: Szebehely, *Theory of Orbits* (1967), chapter 4; Koon, Lo, Marsden
+and Ross, *Dynamical Systems, the Three-Body Problem and Mission Design*,
+chapter 2.
+
 ## For the front end
 
 Everything on this page is a plain call that returns plain data.
@@ -792,8 +939,16 @@ Everything on this page is a plain call that returns plain data.
 | `crossings(model, start, section, duration)` | Every crossing of a plane along a flight: `time` and `state` | Under 0.1 s |
 | `cut_manifold(model, tube, section, duration)` | A `Cut`: where each trajectory of a manifold crosses the plane, and `rows()` | About 0.1 s a trajectory |
 | `find_connections(model, orbit_a, orbit_b, section, duration=...)` | A list of `Connection`: `summary()`, `is_free()`, `delta_v_ms`, `flight_days`, and `fly(model)` for the path | 10 to 30 s |
+| `gateways(model)`, `open_gateways(model, jacobi)` | The Jacobi constant at which each libration point opens, and which are open: dictionaries keyed `L1` to `L5` | Instant |
+| `speed(model, positions, jacobi)` | The speed at each position, nondimensional, and not-a-number where a coast cannot be | Instant |
+| `zero_velocity_curve(model, jacobi, plane=..., offset=...)` | A list of closed lines, each an array of points (n, 3), nondimensional, rotating frame | About 0.02 s |
+| `zero_velocity_surface(model, jacobi, samples=49)` | A `ZeroVelocitySurface`: `vertices`, `triangles`, `open`, and `summary()` with `vertices_km` and `triangles` as lists | 0.04 s at 25 samples, 0.2 s at 49, 1.2 s at 97 |
 | `sample_family(family, ...)` | Shipped members of one of the 42 Earth-Moon families, with no download | Instant |
 | `list_families()` | The families that `sample_family` accepts | Instant |
+
+`continue_family`, `compute_family` and `manifold` take `max_seconds` and
+`progress`, as described in the [guide](guide.md). A family or a tube cut short
+by its limit has `complete` False and holds what was reached.
 
 A family is a ribbon of orbits: draw each member from its state and period
 (propagate one period), color it by `stable` or by its stability index, and use
@@ -810,6 +965,14 @@ A section is a plot of its own: each cut is a curve in the plane of two
 coordinates, and a connection is a point where two curves cross. `Cut.rows()`
 gives the points, and `Connection.fly(model)` gives the path to draw in the 3D
 view.
+
+A Hill region is a translucent surface in the 3D view and a shaded area in a
+plan view: send `ZeroVelocitySurface.summary()` straight to a mesh, or shade the
+plane by `speed` and outline it with `zero_velocity_curve`. Tie the Jacobi
+constant to a slider and the gateways open and close as it moves;
+`open_gateways` gives the plain labels ("the way out past the Moon is open").
+The surface has 38,000 vertices at the default 49 samples and four times that
+at 97, so use 25 while a slider is being dragged.
 
 Each mode's `kind` is one of `center`, `saddle`, `flip_saddle` or `spiral`, and
 its `label` is the plain-language version. `Floquet.summary()` is ready to send

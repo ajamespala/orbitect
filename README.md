@@ -45,6 +45,7 @@ conditions for a local optimum, with the price of every limit. Details are in
 - `orbitect.core.systems`: the CR3BP mass ratio and characteristic units, with
   Earth-Moon values from JPL's Three-Body Periodic Orbits catalog.
 - `orbitect.core.units`: conversions between km, s and nondimensional units.
+- `orbitect.core.progress`: the progress report and time limit shared by every call that can run long.
 - `orbitect.core.frames`: frame-tagged states and rotating-inertial transforms.
 - `orbitect.models.cr3bp`: CR3BP equations of motion, analytic Jacobian, Jacobi constant and Lagrange points.
 - `orbitect.propagate`: propagation of any model, with the state transition matrix and events.
@@ -53,20 +54,24 @@ conditions for a local optimum, with the price of every limit. Details are in
 - `orbitect.orbits.correct`: differential corrector that turns an approximate state into a periodic orbit.
 - `orbitect.orbits.shooting`, `orbitect.orbits.continuation` and `orbitect.orbits.family`: periodic orbits as roots of shooting equations with one or several arcs, pseudo-arclength and natural-parameter continuation, and families that can be searched by period, Jacobi constant or position and measured against a keepout radius.
 - `orbitect.orbits.poincare` and `orbitect.orbits.connections`: Poincaré sections, the cut of a manifold by a plane, and transfers from one periodic orbit to another along their manifolds, free where the manifolds meet.
+- `orbitect.orbits.hill`: where a coasting spacecraft can and cannot go at a given Jacobi constant: which of the five gateways are open, zero-velocity curves in any plane and the zero-velocity surface as a mesh.
 - `orbitect.orbits.manifolds`: the stable and unstable manifolds of a periodic orbit, and at every point of the orbit the direction of the small burn that grows fastest and how effective it is.
 - `orbitect.optimize.departure`: low-energy departures aimed by the unstable manifold instead of scanned: a map of where the trajectories that leave an orbit go, the smallest burn for each flight time, and each aim flown and checked.
 - `orbitect.orbits.atlas`: orbit families computed from the model alone for any three-body system: Lyapunov, halo, butterfly, distant retrograde and resonant orbits, each from a seed that simple physics supplies.
 - `orbitect.orbits.bifurcation`: where a family folds, where another family crosses it and where one of twice the period branches off, located along any family, with the new family continued from that point.
 - `orbitect.orbits.stability`: Floquet multipliers and signed stability indices of a periodic orbit, with the directions along which a small deviation grows and decays.
 - `orbitect.models.two_body`: two-body and J2 models for Earth orbits, on the same model interface.
+- `orbitect.models.bcr4bp`: the bicircular four-body model, the CR3BP with the Sun on a circle, on the same model interface, with the Sun's angle at departure as a setting.
 - `orbitect.models.thrust`: thrust added to any model, as an acceleration, as a force on a vehicle that carries its mass, as an electric engine at constant power or as burns that act in an instant, and open-loop flight of a control history.
 - `orbitect.optimize.symbolic`: the same model equations as CasADi functions, so the optimizer and the propagator share one set of dynamics.
 - `orbitect.optimize.problem`: how a trajectory problem is posed: dynamics, controls bounded per axis or in magnitude, path and terminal constraints, cost, free final time and a free point of departure.
 - `orbitect.optimize.collocation`: direct collocation solved with IPOPT through CasADi, with three transcriptions: Hermite-Simpson, Radau and Birkhoff.
+- `orbitect.optimize.multishoot`: multiple shooting, for flights too sensitive for collocation: arcs flown by the propagator and made to join, nodes placed so that no arc grows a change too much, instant burns at the nodes or a thrust held over each arc, with or without the vehicle's mass.
 - `orbitect.optimize.indirect`: indirect shooting on Pontryagin's conditions, seeded by a direct solution, with smoothing and homotopy from thrust energy to the fuel cost.
 - `orbitect.optimize.refine`: mesh refinement that adds nodes until the solution matches the propagator, respects its constraints between nodes and resolves its thrust switches.
 - `orbitect.verify.feasibility`: flies a solution's control through the propagator and gives a pass or fail on every constraint and on the state error.
 - `orbitect.verify.pontryagin`: checks a solution against Pontryagin's conditions for a local optimum, from costates mapped out of the solver's multipliers, and gives the price of every limit: m/s per km of keepout, per day of flight time, per unit of thrust.
+- `orbitect.verify.coast`: what happens after the engine is off: a coast of years in any model, and a plain answer to whether the vehicle comes back.
 - `orbitect.optimize.scan`: a burn scan that flies one short burn at many places, to find cheap trajectories, trade delta-v against flight time and seed the optimizer.
 - `orbitect.optimize.guess`: burn-then-coast shooting to find a starting guess.
 - `orbitect.verify.benchmarks`: the escape reference problem and its reference values.

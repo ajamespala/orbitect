@@ -6,6 +6,7 @@ import {
   formatLimit,
   formatMeasured,
   formatNumber,
+  formatSpan,
   formatUnit,
   splitUnit,
 } from "../../src/orbitect/apps/web/static/js/format.js";
@@ -77,4 +78,14 @@ test("formatUnit writes powers as superscripts", () => {
   assert.equal(formatUnit("m^2/s^3"), "m²/s³");
   assert.equal(formatUnit("s^-1"), "s⁻¹");
   assert.equal(formatUnit("m/s per km"), "m/s per km");
+});
+
+test("formatSpan says a length of time the way a person would", () => {
+  assert.equal(formatSpan(4.91), "4.9 days");
+  assert.equal(formatSpan(23.4), "23 days");
+  assert.equal(formatSpan(99.4), "99 days");
+  assert.equal(formatSpan(140), "5 months");
+  assert.equal(formatSpan(2957), "8 years");
+  assert.equal(formatSpan(null), "\u2013");
+  assert.equal(formatSpan(Infinity), "\u2013");
 });

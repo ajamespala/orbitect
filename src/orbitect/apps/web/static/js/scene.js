@@ -1,9 +1,11 @@
-// The 3D view: Earth, Moon, start orbit, keep-out zone and the trajectory.
+// The 3D view: Earth, Moon, keep-out zone, and either a start orbit with its
+// trajectory or a family of orbits drawn as a ribbon.
 //
 // Scene units are thousands of km, with z up as in the rotating frame. Everything
 // that sits still in the rotating frame lives in one group. In the "stars held
 // still" view that group is turned by the frame angle at the current time, and
-// the trajectory is redrawn point by point in the inertial frame.
+// the trajectory, or the chosen orbit of a family, is redrawn point by point in
+// the inertial frame.
 
 import * as THREE from "three";
 
@@ -12,6 +14,7 @@ import { LineGeometry } from "../vendor/three/LineGeometry.js";
 import { LineMaterial } from "../vendor/three/LineMaterial.js";
 import { OrbitControls } from "../vendor/three/OrbitControls.js";
 import { frameAngle, pathToInertial } from "./frames.js";
+import { farthestPoint, lapsToDraw, repeatPath, stabilityColor } from "./ribbon.js";
 import { bracket, interpolate, levelsAt } from "./track.js";
 
 const KM = 1e-3;
@@ -27,6 +30,8 @@ const COLOR = {
   zone: 0xff7a7a,
   guide: 0x5c6677,
   craft: 0xffffff,
+  branch: 0xffffff,
+  parent: 0x7d8798,
 };
 
 // Looking from the -y side and above, so the Moon is to the right of the Earth.
@@ -103,6 +108,7 @@ export class Viewer {
     this.keepout = null;
     this.target = null;
     this.track = null;
+    this.ribbon = null;
     this.flight = null;
     this.onTick = null;
     this.lastFrame = performance.now();
@@ -344,6 +350,94 @@ export class Viewer {
     return burning;
   }
 
+  /**
+   * Draw a family of orbits from an orbitect.family/1 document as a ribbon, one
+   * line per member colored by its stability, or clear it with null. The orbits
+   * at its branch points are drawn in white. backdrop is the family this one
+   * left, if any, drawn dimly behind it with the orbit where the two meet.
+   */
+  setRibbon(family, { backdrop = null } = {}) {
+    if (this.ribbon) {
+      for (const label of this.ribbon.labels) this.removeLabel(label);
+      dispose(this.ribbon.group);
+      if (this.ribbon.trace) dispose(this.ribbon.trace);
+      this.ribbon = null;
+    }
+    if (!family) return;
+    const group = new THREE.Group();
+    const box = new THREE.Box3();
+    const labels = [];
+    const draw = (path, style) => {
+      const positions = flat(path);
+      const line = this.makeLine(positions, style);
+      line.material.transparent = true;
+      group.add(line);
+      return { line, positions };
+    };
+    if (backdrop) {
+      for (const member of backdrop.members) {
+        draw(member.position_km, { color: COLOR.parent, width: 1, opacity: 0.3 });
+      }
+    }
+    const lines = family.members.map((member) => {
+      const { line, positions } = draw(member.position_km, {
+        color: stabilityColor(member),
+        width: 1.2,
+      });
+      box.union(new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(positions, 3)));
+      return line;
+    });
+    // In white: the orbits where other families leave this one, and the orbit
+    // where this one left its parent. A turning point, where nothing leaves, is
+    // marked on the slider only.
+    const meets = backdrop && family.parent ? [backdrop.bifurcations[family.parent.bifurcation]] : [];
+    for (const point of [...family.bifurcations.filter((item) => item.leaves), ...meets]) {
+      const { line } = draw(point.position_km, { color: COLOR.branch, width: 1.5, opacity: 0.9 });
+      line.renderOrder = 3;
+    }
+    const marker = this.makeDot(COLOR.craft, 7);
+    group.add(marker);
+    this.rotating.add(group);
+    const label = this.addLabel("", marker, "chosen");
+    labels.push(label);
+    this.ribbon = { family, group, lines, box, marker, label, labels, trace: null, chosen: -1 };
+  }
+
+  /**
+   * Bring one member of the ribbon forward and fade the members that enter a
+   * sphere of radiusKm around the Moon.
+   */
+  styleRibbon(chosen, radiusKm) {
+    if (!this.ribbon) return;
+    const { family, lines, marker, label } = this.ribbon;
+    lines.forEach((line, i) => {
+      const outside = family.members[i].moon_closest_km > radiusKm;
+      line.material.linewidth = i === chosen ? 3.6 : 1.2;
+      line.material.opacity = i === chosen ? 1 : outside ? 0.9 : 0.36;
+      line.renderOrder = i === chosen ? 5 : 1;
+    });
+    if (chosen !== this.ribbon.chosen) {
+      const member = family.members[chosen];
+      // The label sits at the orbit's far point from the Moon, clear of the Moon's own.
+      const moon = family.scene.moon.center_km;
+      const far = member.position_km[farthestPoint(member.position_km, moon)];
+      marker.position.fromArray(far.map((v) => v * KM));
+      label.element.textContent = `Orbit ${chosen + 1}`;
+      // The same orbit with the stars held still. It no longer closes on itself:
+      // lap after lap it follows the Moon around the Earth, so a month of it is drawn.
+      if (this.ribbon.trace) dispose(this.ribbon.trace);
+      const flown = repeatPath(member, lapsToDraw(member.period_days, this.rate));
+      const inertial = pathToInertial(flown.positions, flown.times, this.rate);
+      this.ribbon.trace = this.makeLine(flat(inertial), {
+        color: stabilityColor(member),
+        width: 2.4,
+      });
+      this.scene.add(this.ribbon.trace);
+      this.ribbon.chosen = chosen;
+    }
+    this.applyFrame();
+  }
+
   /** Choose what stays still: "rotating" (the Moon) or "inertial" (the stars). */
   setFrame(mode) {
     this.mode = mode;
@@ -357,6 +451,13 @@ export class Viewer {
       this.track.rotating.visible = !inertial;
       this.track.inertial.visible = inertial;
     }
+    if (this.ribbon) {
+      // The ribbon's shapes belong to the rotating frame. With the stars held
+      // still only the chosen orbit is shown, as it would be seen from outside.
+      this.ribbon.group.visible = !inertial;
+      for (const label of this.ribbon.labels) label.element.hidden = inertial;
+      if (this.ribbon.trace) this.ribbon.trace.visible = inertial;
+    }
   }
 
   // --- Camera ----------------------------------------------------------------------------
@@ -367,17 +468,31 @@ export class Viewer {
     this.resize();
   }
 
-  /** Frame the Earth, the Moon and the start orbit ("system") or the whole flight. */
+  /**
+   * Frame the Earth, the Moon and the start orbit ("system"), the whole flight
+   * ("flight") or the family of orbits on show ("family").
+   */
   fit(what, { animate = true } = {}) {
     const box = new THREE.Box3();
-    for (const body of Object.values(this.bodies)) box.expandByPoint(body.position);
-    if (this.neighborhood) box.union(this.neighborhood);
-    if (this.startOrbit) box.union(this.startOrbit.box);
-    if (this.keepout) box.union(this.keepout.box);
-    if (what === "flight" && this.track) box.union(this.track.box);
+    if (what === "family" && this.ribbon) {
+      box.copy(this.ribbon.box);
+      if (this.bodies.Moon) box.expandByPoint(this.bodies.Moon.position);
+    } else {
+      for (const body of Object.values(this.bodies)) box.expandByPoint(body.position);
+      if (this.neighborhood) box.union(this.neighborhood);
+      if (this.startOrbit) box.union(this.startOrbit.box);
+      if (this.keepout) box.union(this.keepout.box);
+      if (what === "flight" && this.track) box.union(this.track.box);
+    }
     const sphere = box.getBoundingSphere(new THREE.Sphere());
-    // The flight is drawn about the barycenter in either frame, so center it there.
-    if (what === "flight") {
+    // A flight, or an orbit seen with the stars held still, is drawn about the
+    // barycenter, so center it there.
+    const circling = what === "family" && this.mode === "inertial" && this.ribbon;
+    if (circling && this.ribbon.trace) {
+      box.setFromBufferAttribute(this.ribbon.trace.geometry.attributes.instanceStart);
+      box.getBoundingSphere(sphere);
+    }
+    if (what === "flight" || circling) {
       sphere.radius += sphere.center.length();
       sphere.center.set(0, 0, 0);
     }

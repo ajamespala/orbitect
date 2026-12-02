@@ -5,13 +5,28 @@ from pathlib import Path
 
 import pytest
 
-from orbitect.apps.documents import SOLVE_SCHEMA, options_document, orbit_document
-from orbitect.apps.missions import DESTINATIONS, Mission
+from orbitect.apps.documents import (
+    FAMILY_SCHEMA,
+    SOLVE_SCHEMA,
+    families_document,
+    family_document,
+    options_document,
+    orbit_document,
+)
+from orbitect.apps.missions import DESTINATIONS, FamilyRibbon, Mission
 from orbitect.apps.web import STATIC_DIR
-from orbitect.apps.web.demo import DEMO_SCHEMA, MODE_TAG, export_demo, main, solve_key
+from orbitect.apps.web.demo import (
+    DEMO_COMPUTED,
+    DEMO_SCHEMA,
+    MODE_TAG,
+    computed_key,
+    export_demo,
+    main,
+    solve_key,
+)
 from orbitect.orbits.catalog import list_orbits
 
-from stub_solver import StubSolver, finds_nothing
+from stub_solver import StubBrowser, StubSolver, finds_no_family, finds_nothing
 
 
 def strict(path: Path) -> dict:
@@ -24,12 +39,15 @@ def strict(path: Path) -> dict:
 
 
 @pytest.fixture
-def site(tmp_path: Path, stub: StubSolver) -> Path:
+def site(tmp_path: Path, stub: StubSolver, stub_browser: StubBrowser) -> Path:
     lines: list[str] = []
     export_demo(
         tmp_path,
         starts=["halo_l2_southern", "low_prograde_eastern"],
+        families=["dro", "short-l5"],
+        computed=["halo-l2-s", "halo-l2-s.2"],
         solver=stub,
+        browser=stub_browser,
         log=lines.append,
     )
     (tmp_path / "log.txt").write_text("\n".join(lines))
@@ -86,6 +104,46 @@ def test_manifest_lists_each_solve_or_its_reason(site: Path, stub: StubSolver) -
     ]
 
 
+def test_site_has_the_family_menu_and_each_family_or_its_reason(
+    site: Path, ribbon: FamilyRibbon, stub_browser: StubBrowser
+) -> None:
+    assert strict(site / "demo/families.json") == json.loads(json.dumps(families_document()))
+    manifest = strict(site / "demo/manifest.json")
+    assert manifest["families"] == {
+        "dro": {"file": "families/dro.json"},
+        "short-l5": {
+            "error": {
+                "code": "time_limit",
+                "message": "No trajectory was found within 300 seconds, so the search "
+                "was stopped.",
+            }
+        },
+    }
+    document = strict(site / "demo/families/dro.json")
+    assert document["schema"] == FAMILY_SCHEMA
+    assert document == json.loads(json.dumps(family_document(ribbon)))
+    assert [p.name for p in (site / "demo/families").iterdir()] == ["dro.json"]
+    assert stub_browser.calls == ["dro", "short-l5", "halo-l2-s", "halo-l2-s"]
+
+
+def test_site_has_the_computed_families_asked_for(site: Path, stub_browser: StubBrowser) -> None:
+    manifest = strict(site / "demo/manifest.json")
+    assert manifest["computed"] == {
+        "halo-l2-s": {"file": "computed/halo-l2-s.json"},
+        "halo-l2-s.2": {"file": "computed/halo-l2-s.2.json"},
+    }
+    assert strict(site / "demo/computed/halo-l2-s.2.json")["schema"] == FAMILY_SCHEMA
+    # The catalog families first, then each computed one with the branch points taken.
+    assert stub_browser.asked[2:] == [
+        {"source": "computed", "branch": [], "max_members": 60},
+        {"source": "computed", "branch": [2], "max_members": 60},
+    ]
+    assert computed_key("halo-l2-s") == "halo-l2-s"
+    assert computed_key("halo-l2-s", [2, 0]) == "halo-l2-s.2.0"
+    # What a demo carries by default: two families and one branch off each.
+    assert DEMO_COMPUTED == ("halo-l2-s", "halo-l2-s.2", "lyapunov-l2", "lyapunov-l2.0")
+
+
 NOTHING_FOUND = {
     "error": {
         "code": "no_trajectory",
@@ -97,7 +155,12 @@ NOTHING_FOUND = {
 
 def test_a_solve_that_finds_nothing_is_recorded_with_its_reason(tmp_path: Path) -> None:
     manifest = export_demo(
-        tmp_path, starts=["halo_l2_southern"], solver=finds_nothing, log=lambda _: None
+        tmp_path,
+        starts=["halo_l2_southern"],
+        families=[],
+        computed=[],
+        solver=finds_nothing,
+        log=lambda _: None,
     )
     assert manifest["solves"][solve_key("halo_l2_southern", "leave_earth_moon")] == NOTHING_FOUND
     assert not (tmp_path / "demo/solves").exists()
@@ -106,11 +169,14 @@ def test_a_solve_that_finds_nothing_is_recorded_with_its_reason(tmp_path: Path) 
 def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
     lines: list[str] = []
     starts = ["distant_retrograde", "low_prograde_eastern", "halo_l2_southern"]
-    manifest = export_demo(tmp_path, starts=starts, solver=finds_nothing, jobs=2, log=lines.append)
+    chosen = {"starts": starts, "families": ["dro", "halo-l2-s"], "computed": ["dro.0"]}
+    stand_ins = {"solver": finds_nothing, "browser": finds_no_family}
+    manifest = export_demo(tmp_path, **chosen, **stand_ins, jobs=2, log=lines.append)
     # Same manifest, in the same order, as one at a time.
-    assert manifest == export_demo(
-        tmp_path / "again", starts=starts, solver=finds_nothing, log=lambda _: None
-    )
+    assert manifest == export_demo(tmp_path / "again", **chosen, **stand_ins, log=lambda _: None)
+    assert list(manifest["families"]) == ["dro", "halo-l2-s"]
+    assert manifest["families"]["dro"]["error"]["code"] == "no_family"
+    assert manifest["computed"]["dro.0"]["error"]["code"] == "no_family"
     assert list(manifest["solves"]) == [
         solve_key(start, destination) for start in starts for destination in DESTINATIONS
     ]
@@ -118,22 +184,37 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
     refused = manifest["solves"][solve_key("low_prograde_eastern", "leave_and_stay_out")]
     assert refused["error"]["code"] == "start_in_keepout"
     assert [line.split(":")[0] for line in lines] == [
-        f"{start} -> {destination}" for start in starts for destination in DESTINATIONS
+        *(f"{start} -> {destination}" for start in starts for destination in DESTINATIONS),
+        "family dro",
+        "family halo-l2-s",
+        "computed dro.0",
     ]
     with pytest.raises(ValueError, match="jobs must be at least 1"):
-        export_demo(tmp_path, solver=finds_nothing, jobs=0)
+        export_demo(tmp_path, solver=finds_nothing, browser=finds_no_family, jobs=0)
 
 
 def test_export_reports_each_solve_and_can_be_repeated(site: Path, stub: StubSolver) -> None:
     log = (site / "log.txt").read_text().splitlines()
-    assert len(log) == 4
+    assert len(log) == 8
+    assert log[6].startswith("computed halo-l2-s: 8 orbits")
+    assert log[7].startswith("computed halo-l2-s.2: 8 orbits")
     assert log[0].startswith("halo_l2_southern -> leave_earth_moon: 264.6 m/s, pass")
     assert log[2].startswith("low_prograde_eastern -> leave_earth_moon: none (start_in_keepout)")
+    assert log[4].startswith("family dro: 8 orbits")
+    assert log[5].startswith("family short-l5: none (time_limit)")
     # A second export into the same folder replaces the data and keeps one switch.
     (site / "demo/stale.json").write_text("{}")
     (site / "CNAME").write_text("example.org")
-    export_demo(site, starts=["halo_l2_southern"], solver=stub, log=lambda _: None)
+    export_demo(
+        site,
+        starts=["halo_l2_southern"],
+        families=[],
+        computed=[],
+        solver=stub,
+        log=lambda _: None,
+    )
     assert not (site / "demo/stale.json").exists()
+    assert not (site / "demo/families").exists() and not (site / "demo/computed").exists()
     assert (site / "CNAME").read_text() == "example.org"
     assert (site / "index.html").read_text().count(MODE_TAG) == 1
     assert len(strict(site / "demo/manifest.json")["solves"]) == 2
@@ -145,6 +226,11 @@ def test_unknown_start_is_refused_before_anything_is_written(
     target = tmp_path / "site"
     with pytest.raises(KeyError, match="unknown orbit 'atlantis'"):
         export_demo(target, starts=["atlantis"], solver=stub)
+    with pytest.raises(KeyError, match="unknown family 'atlantis'"):
+        export_demo(target, starts=[], families=["atlantis"], solver=stub)
+    for key in ("atlantis", "halo-l2-s.two", "halo-l2-s/2"):
+        with pytest.raises(KeyError, match="unknown computed family"):
+            export_demo(target, starts=[], families=[], computed=[key], solver=stub)
     assert not target.exists() and stub.calls == []
 
 
@@ -153,24 +239,37 @@ def test_command_line_exports_the_chosen_starts(
 ) -> None:
     asked: dict = {}
 
-    def fake_export(
-        out_dir: Path, *, starts: list[str] | None, time_limit_s: float, jobs: int
-    ) -> dict:
-        asked.update(out_dir=out_dir, starts=starts, time_limit_s=time_limit_s, jobs=jobs)
-        return {"solves": {"a|b": {"file": "x"}, "c|d": {"error": {}}}}
+    def fake_export(out_dir: Path, **chosen: object) -> dict:
+        asked.clear()
+        asked.update(out_dir=out_dir, **chosen)
+        return {
+            "solves": {"a|b": {"file": "x"}, "c|d": {"error": {}}},
+            "families": {"dro": {"file": "y"}},
+            "computed": {"dro": {"error": {}}},
+        }
 
     monkeypatch.setattr("orbitect.apps.web.demo.export_demo", fake_export)
-    assert main([str(tmp_path), "--start", "halo_l2_southern", "--start", "lyapunov_l1"]) == 0
+    chosen = ["--start", "halo_l2_southern", "--start", "lyapunov_l1", "--family", "dro"]
+    assert main([str(tmp_path), *chosen]) == 0
     assert asked == {
         "out_dir": tmp_path,
         "starts": ["halo_l2_southern", "lyapunov_l1"],
+        "families": ["dro"],
+        "computed": None,
         "time_limit_s": 300.0,
         "jobs": 1,
     }
-    assert f"Wrote 1 of 2 solves to {tmp_path}" in capsys.readouterr().out
-    # With no --start, every orbit is solved.
+    wrote = "Wrote 1 of 2 solves, 1 of 1 orbit families and 0 of 1 computed families to"
+    assert f"{wrote} {tmp_path}" in capsys.readouterr().out
+    # With no --start and no --family, everything is included.
     main([str(tmp_path), "--time-limit", "45", "--jobs", "4"])
-    assert asked["starts"] is None and asked["time_limit_s"] == 45.0 and asked["jobs"] == 4
+    assert asked["starts"] is None and asked["families"] is None
+    assert asked["time_limit_s"] == 45.0 and asked["jobs"] == 4
+    # Computed families can be chosen, or switched off.
+    main([str(tmp_path), "--computed", "halo-l2-s", "--computed", "halo-l2-s.2"])
+    assert asked["computed"] == ["halo-l2-s", "halo-l2-s.2"]
+    main([str(tmp_path), "--computed", "none"])
+    assert asked["computed"] == []
 
 
 def test_demo_module_does_not_need_the_web_extra() -> None:

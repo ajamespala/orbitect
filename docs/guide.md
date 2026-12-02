@@ -69,6 +69,7 @@ system from a periodic orbit.
 | `exhaust_velocity_ms` | none | Carry the vehicle's mass, with this exhaust velocity. `a_max_ms2` is then thrust per unit of initial mass; see below |
 | `impulsive` | off | Treat every burn as an instant change of velocity; see below. `a_max_ms2` then plays no part |
 | `max_burn_ms` | 1,000 | With `impulsive`: the largest velocity change of one burn on each axis, m/s |
+| `model` | the CR3BP | The ballistic model the vehicle flies in. A `BCR4BP` adds the Sun, at the angle it is given; see [higher-fidelity models](fidelity.md) |
 
 ### Any problem: `Problem`
 
@@ -182,6 +183,8 @@ the wrong time shows up as a primer vector longer than one somewhere else.
 | `directions` | `"velocity"` | Along and against the velocity, or a list of fixed directions |
 | `max_flight_time` | the problem's limit | Longest flight to allow. Cheap trajectories are often slow |
 | `rtol`, `atol` | 1e-10, 1e-12 | Integrator tolerances for the search |
+| `max_seconds` | none | Wall-clock limit; the scan returns what it has flown, with `complete` False |
+| `progress` | none | Called with a `ProgressUpdate` after each candidate |
 
 A scan's `refine(candidate)` shrinks a burn that arrives, and `trade(flight_times)`
 does so for several limits on flight time.
@@ -463,11 +466,154 @@ at perilune, along or against the velocity.
 | `max_coast` | the problem's longest flight | Longest unpowered flight of a mapped trajectory |
 | `settle` | 10 | How many times a burn's deviation must grow before the map is trusted with it. It sets the largest burn the theory will aim |
 | `frame_samples` | 200 | Points round the orbit at which a burn's effect is computed |
+| `max_seconds`, `progress` | none | A time limit and a progress callback, as for `scan_burns` |
 
 The theory covers small burns and long flights only. For this halo that is
 below about 0.4 m/s and beyond about 100 days; a scan covers the rest. The
 [families page](families.md) has the theory
 and its limits.
+
+### Refined by multiple shooting
+
+A scan candidate is one burn. Its local optimum needs every burn's size, time
+and direction adjusted together, and collocation cannot do that for these
+flights. The reason is in the numbers: the 56-day flight above multiplies a
+change at its burn about 200,000 times by its end, so the straight-line picture
+of the dynamics that any solver steps along is only right for changes too small
+to be useful.
+
+*Multiple shooting* cuts the flight into arcs. The state at the start of each
+arc becomes an unknown, each arc is flown separately through the propagator, and
+the arcs are required to join:
+
+$$
+\varphi\bigl(x_i^+, u_i;\ t_i, t_{i+1}\bigr) - x_{i+1} = 0,
+\qquad i = 0, \dots, N - 1 .
+$$
+
+Here $\varphi$ is the propagator's flight from node $i$ to the next, $x_i^+$ is
+the state at node $i$ after any burn there, and $u_i$ is the thrust on the arc.
+The solver needs how each arc's end depends on its start and its thrust, and
+those come from integrating the model's own Jacobians along the arc:
+
+$$
+\dot\Phi = A\,\Phi, \qquad \dot\Psi = A\,\Psi + B, \qquad
+\Phi = \frac{\partial x(t)}{\partial x_i^+}, \quad
+\Psi = \frac{\partial x(t)}{\partial u_i} .
+$$
+
+No arc is long enough to grow a change by more than a chosen factor, so the
+straight-line picture holds over steps of useful size. `shooting_mesh` places
+the nodes by that rule: wherever the state transition matrix since the last
+node reaches the factor. On a slow coast that is a node every week or more;
+through a low pass of the Moon they come much closer together.
+
+The control is the simplest one that covers both kinds of engine. With burns
+that act in an instant there is a burn at every node. Otherwise a thrust is held
+constant over each arc, and a vehicle that carries its mass is flown like any
+other.
+
+```python
+from orbitect.optimize.multishoot import solve_shooting
+
+instant = escape_problem(keepout_km=None, max_days=60, impulsive=True, single_thruster=True)
+refined = solve_shooting(instant.replace(time_tiebreak=0.0), nudges.guess(quick))
+print(refined.status)
+print(f"{refined.delta_v_ms:.2f} m/s, arriving on day {refined.tf / day:.0f}")
+print(feasibility_report(refined, samples=200))
+```
+
+The scan's 5 m/s becomes 3.23 m/s for the same 56 days: one burn at perilune,
+where the [manifold](families.md) says a burn is worth most. The answer is a
+local optimum of the shooting problem and passes the feasibility report, which
+flies it in one piece from its start and ends 0.4 m from where the solver said.
+The second hard seed, a 50 m/s burn with a close lunar pass on day 42, comes
+down to 13.3 m/s the same way.
+
+A solve has three parts, and each is there because the simpler version failed
+on these flights:
+
+1. **Join.** A scan's burn takes an hour and a half; as an instant burn it
+   lands somewhere else, so the arcs of the guess do not meet. The first solve
+   finds the nearest trajectory whose arcs do.
+2. **Lower the cost inside a box.** The flight time and every node's state may
+   move only by `step` in one solve. The box then moves to the answer, twice the
+   size if the answer reached its edge, a quarter the size if the solve ended
+   worse than it began. Without the box the optimizer takes one step on trust
+   and never comes back.
+3. **Look between the points.** Path constraints are imposed at a few points of
+   each arc. After each solve every arc is flown again and looked at closely,
+   and wherever a constraint is broken between the points, the worst place
+   joins them. Without this the direct exit cuts 10,000 km into the keepout
+   sphere between two points that both satisfy it.
+
+The fuel costs have a corner where a burn is zero, which is where most burns
+end up. Each burn is carried as a size times a direction of unit length, which
+makes the cost exactly linear. An idle burn then keeps whatever direction it
+was given, and a wrong one can hide a cheaper answer. So at every idle node the
+solver asks the primer vector's question, whether a burn in any direction would
+pay, and turns the burn that way if so. `optimality` reports both parts of the
+first-order conditions: zero at a local optimum.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `mesh` | from `shooting_mesh` | Node times as fractions of the flight |
+| `growth` | 1000 | Most an arc may multiply a change at its start. Smaller means more, shorter arcs |
+| `samples` | 4 | Points of each arc where path constraints are imposed to begin with |
+| `step` | 0.02 | Size of the first box, nondimensional: about 7,800 km and 20 m/s |
+| `passes` | 80 | Most solves inside a box. Used up, the answer still joins and flies, and its status says it was still moving |
+| `tol` | 1e-9 | Largest constraint violation, gaps between arcs included |
+| `max_iterations` | 150 | Most iterations of the optimizer in each of its runs |
+| `max_seconds`, `progress` | none | A time limit and a progress callback, as for `scan_burns` |
+
+On direct transfers it gives the answers collocation does:
+
+| Direct exit from the halo | Shooting | Collocation |
+| --- | --- | --- |
+| Instant burns, keepout sphere | 163.6 m/s | 163.6 m/s |
+| Instant burns, no keepout sphere | 149.2 m/s | |
+| One 1.41 N engine, 7 arcs | 229.3 m/s | 229.0 m/s |
+| The same engine with its mass, 7 arcs | 218.0 m/s, 7.3% of the mass | 217.6 m/s |
+
+The sphere costs the instant-burn exit 14 m/s. Held thrust is a coarser control
+than collocation's, so its answers sit a little above: 0.15% here, with four
+arcs for a two-day burn. And at the low-energy end, from
+the two seeds collocation cannot refine:
+
+| Long flight, no keepout sphere | Seed | Shooting | |
+| --- | --- | --- | --- |
+| Instant burns, 56 days | 5 m/s | 3.23 m/s | Local optimum |
+| Instant burns, 42 days past the Moon | 50 m/s | 13.3 m/s | Local optimum |
+| One 1 N engine, 56 days | 5 m/s | 3.90 m/s | Flies; three passes, not finished |
+| The same engine with its mass, 66 days | 5 m/s | 3.29 m/s, 1.1 kg of 1,000 kg | Flies; three passes, not finished |
+
+The last two rows are the honest state of an engine of limited thrust on these
+flights. The solver joins the seed's arcs and lowers its cost, and every answer
+it returns flies. Left to run it had not reached a local optimum in ten
+minutes: a burn at perilune is a few short arcs at full thrust beside arcs that
+are weeks long, and the optimizer makes slow work of the mix. `passes` bounds
+the work, and the status says whether the solve finished.
+
+**Pitfalls.**
+
+- **A local optimum of this problem.** Burns can happen only at nodes, or a
+  thrust only change at them. More nodes can find a cheaper answer.
+- **Local, like any refinement.** The 3.23 m/s is the best flight of this
+  shape. The 0.014 m/s flights of the previous section leave revolutions later
+  and are a different shape; shooting refines whichever it is given.
+- **Held thrust is coarse.** A long burn whose direction turns needs several
+  arcs: `shooting_mesh(..., burn_arcs=8)`.
+- **No costates.** The result has no multipliers mapped to costates, so the
+  Pontryagin report does not apply. `optimality` is the check it has.
+- **Slower per iteration than collocation.** Every evaluation flies every arc
+  with its sensitivities: a minute or two for a two-month flight.
+- **An instant-burn answer does not yet start an engine.** A solution can be
+  the guess for another problem, and the solver turns each instant burn into a
+  short arc of thrust. On the 56-day flight the arcs of that guess could not be
+  made to join. Start an engine from a scan's guess, which that engine flew.
+
+Reference: Bock and Plitt, "A multiple shooting algorithm for direct solution
+of optimal control problems", IFAC Proceedings 17 (1984).
 
 ## Checking optimality
 
@@ -530,12 +676,70 @@ includes the small price on flight time (`time_tiebreak`).
 - **Every solve is local.** It returns the best trajectory near its starting
   point. Compare it with the scan's baseline, and try more than one start.
 
+## For the front end
+
+Everything on this page is a plain call that returns plain data. Each result
+has a `summary()` or `rows()` whose keys end in their unit and whose values go
+straight into JSON.
+
+| Call | Returns | Time |
+| --- | --- | --- |
+| `scan_burns(problem, delta_vs, waits)` | A `BurnScan`: `candidates`, `arrivals()`, `cheapest()`, `frontier()`, `rows()` and `complete` | About 0.25 s for each candidate that coasts 100 days, and a hundredth of that for one that ends at once: 32 small burns from the halo in 8 s, 9 direct ones in 0.1 s |
+| `scan.refine(candidate)` | A `BurnCandidate` with a smaller burn | About 0.4 s a trial: 5 s at 12 trials, up to 2 minutes at the default 300 |
+| `scan.trade(flight_times)` | One `BurnCandidate` per flight-time limit | One `refine` per limit: 15 s for two limits at 12 trials |
+| `scan.rows(candidates)` | One dictionary per candidate: `delta_v_ms`, `burn_start_days`, `burn_hours`, `direction`, `flight_days`, `outcome` | Instant |
+| `map_departures(problem, period)` | A `DepartureMap`: `rows()`, `aims(...)`, `trade(...)` (a `BurnScan`) and `complete` | About 10 s, then 1 s an aim |
+| `solve(problem, guess)` | A `Solution`: `summary()`, `rows()`, `measures()`, `success` | 9 s for the reference escape with Hermite-Simpson (306 nodes), 6 s with Radau; 0.3 s for the short transfer above. Single-engine and no-keepout solves can take minutes |
+| `solve_indirect(problem, seed)` | A `Solution`, with a mesh point at every switch | 10 s for the short transfer above |
+| `solve_shooting(problem, guess)` | A `ShootingSolution`: a `Solution` with `defect`, `infeasibility`, `optimality` and `growth`, and the same `summary()` and `rows()` | 1 to 3 s for a transfer with a closed form, 30 s for a direct exit, 1 to 3 minutes for a two-month low-energy flight. Takes `max_seconds` and `progress`; cut short it has status `TIMED_OUT` and holds where it was |
+| `shooting_mesh(problem, guess)` | Node times as fractions of the flight, from 0 to 1 | About 1 s |
+| `feasibility_report(solution)` | A `FeasibilityReport`: `passed`, `rows()`, `summary()`, and the flown `t` and `x` | 0.3 s |
+| `pontryagin_report(solution)` | A `PontryaginReport`: `passed`, `rows()`, `price_rows()`, `summary()`, and `switching` | 0.5 s |
+
+Times are for one core of a current laptop-class machine.
+
+**What the dictionaries hold.**
+
+| Call | Keys |
+| --- | --- |
+| `solution.summary()` | `converged`, `status`, `iterations`, `nodes`, `mesh_intervals`, `cost`, `minimized`, `delta_v_ms`, `per_axis_effort_ms`, `thrust_energy_m2s3`, `flight_days`, `departure_days`; with a mass `propellant_fraction`; for instant burns `burns`, each with `t_days`, `delta_v_ms` and `size_ms` |
+| `shooting.summary()` | Everything in `solution.summary()`, and `arcs`, `defect_km`, `defect_ms`, `optimality`, `largest_arc_growth` |
+| `solution.rows()` | One per node: `t_days`, `state`, `control`, `acceleration_ms2`, `position_km`, `velocity_kms`; with a mass `mass_fraction`. These are the solver's nodes. Draw the flown trajectory from the feasibility report's `t` and `x` |
+| `report.rows()` | One per check: `name` (with its unit in square brackets), `desired`, `value`, `passed` |
+| `feasibility.summary()` | `passed`, `verdict`, `checks`, `average_position_error_km`, `largest_position_error_km`, `endpoint_position_error_km`, `average_velocity_error_ms`, `endpoint_velocity_error_ms` |
+| `optimality.summary()` | `passed`, `verdict`, `checks`, `prices`, `hamiltonian_expected` |
+| `optimality.price_rows()` | One per limit: `name`, `active`, `value`, `unit`. Prices come in different units, so each row names its own |
+
+`converged` says the solver finished. Whether the answer can be flown and
+whether it is a local optimum are the two reports' `passed`.
+
+**Time limits and progress.** The calls that can run long take the same two
+optional settings:
+
+| Setting | Meaning |
+| --- | --- |
+| `max_seconds` | Wall-clock limit. The work is done in units (one candidate flown, one family member found) and the clock is checked between them, so a call stops within one unit of the limit and returns what it has, with `complete` False |
+| `progress` | A callable handed a `ProgressUpdate` after each unit: `done`, `total` (None where it is not known in advance), `message`, `elapsed_s` and `fraction` |
+
+They are on `scan_burns`, `map_departures`, `continue_family`, `compute_family`
+and `manifold`. A scan cut short holds the candidates it flew; a family holds
+the members it reached, each with its stability, and gives the reason in
+`reason`; a departure map marks what it did not reach as `"not flown"`.
+`compute_family` raises `TimeLimitReachedError` only if the limit runs out while a
+parent family is still being walked, when there is nothing of the family asked
+for to return.
+
+`solve` predates this and keeps its own names: `max_seconds`, after which the
+result has `success` False and the status `Maximum_WallTime_Exceeded`, and
+`callback(solution, error)`, called after each mesh refinement. `refine` and
+`trade` are bounded by `max_trials`.
+
 ## Known limits
 
-- Seeds for long, low-energy flights do not yet converge in the optimizer. The
-  scan finds them and shrinks them one burn at a time through the propagator; a
-  full optimization of them is parked as an
-  [open problem](https://github.com/ajamespala/orbitect/blob/main/docs/roadmap.md#open-problems) for the methods of later phases.
+- Collocation does not converge from seeds for long, low-energy flights. Use
+  `solve_shooting` for those. It refines the flight it is given and does not
+  jump to a longer, cheaper one; the scan's `trade` and `map_departures` are
+  how those are found.
 - Solves for a single steerable engine are the slowest and least robust.
 - Minimum time with a mass in the model and a thrust reversal: the trajectory is
   sound and passes the feasibility report, but the solver's multipliers at the
@@ -557,5 +761,7 @@ includes the small price on flight time (`time_tiebreak`).
   phase.
 - Without a keepout sphere, direct-exit solves can fail near the Moon, where the
   dynamics are stiff.
-- The model is the Earth-Moon CR3BP. It has no Sun, which matters beyond about a
-  million km from Earth.
+- The default model is the Earth-Moon CR3BP, which has no Sun. The Sun matters
+  beyond about a million km from Earth, and for every low-energy route; pass
+  `model=BCR4BP.from_system(...)` to add it. See
+  [higher-fidelity models](fidelity.md) for what changes.

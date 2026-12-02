@@ -12,6 +12,12 @@
 .. automodule:: orbitect.core.units
 ```
 
+## Progress and time limits
+
+```{eval-rst}
+.. automodule:: orbitect.core.progress
+```
+
 ## Frames
 
 ```{eval-rst}
@@ -22,6 +28,14 @@
 
 ```{eval-rst}
 .. automodule:: orbitect.models.cr3bp
+```
+
+## Four-body model with the Sun
+
+```{eval-rst}
+.. automodule:: orbitect.models.bcr4bp
+
+.. automodule:: orbitect.models.functions
 ```
 
 ## Two-body and J2 models
@@ -182,10 +196,22 @@
 .. automodule:: orbitect.orbits.connections
 ```
 
+## Hill regions and zero-velocity surfaces
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.hill
+```
+
 ## Departures aimed by the manifold
 
 ```{eval-rst}
 .. automodule:: orbitect.optimize.departure
+```
+
+## Multiple shooting
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.multishoot
 ```
 
 ## Propagation checks
@@ -198,6 +224,12 @@
 
 ```{eval-rst}
 .. automodule:: orbitect.verify.feasibility
+```
+
+## The coast after a flight
+
+```{eval-rst}
+.. automodule:: orbitect.verify.coast
 ```
 
 ## Pontryagin report

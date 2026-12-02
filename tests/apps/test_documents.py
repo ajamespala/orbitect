@@ -7,16 +7,30 @@ import numpy as np
 import pytest
 
 from orbitect.apps.documents import (
+    FAMILIES_SCHEMA,
+    FAMILY_SCHEMA,
     OPTIONS_SCHEMA,
     ORBIT_SCHEMA,
     SOLVE_SCHEMA,
+    families_document,
+    family_document,
+    family_request_document,
     mission_document,
     options_document,
     orbit_document,
     solve_document,
 )
-from orbitect.apps.missions import DESTINATIONS, Mission, MissionResult, Vehicle
+from orbitect.apps.missions import (
+    DEFAULT_FAMILY,
+    DESTINATIONS,
+    FamilyRibbon,
+    Mission,
+    MissionResult,
+    Vehicle,
+    family_infos,
+)
 from orbitect.core import units
+from orbitect.core.bodies import MOON
 from orbitect.core.systems import EARTH_MOON
 from orbitect.orbits.catalog import list_orbits, load_orbit
 
@@ -292,3 +306,167 @@ def test_non_finite_values_never_reach_json(result: MissionResult) -> None:
     document = strict_json(solve_document(replace(result, report=broken)))
     assert document["reports"][0]["checks"][-1]["value"] is None
     assert document["reports"][0]["passed"] is False and document["summary"]["passed"] is False
+
+
+# --- Families ----------------------------------------------------------------------------
+
+UNITS = ("_km", "_kms", "_ms", "_ms2", "_days", "_kg", "_n", "_nd")
+# Keys that hold no physical quantity: names, counts, flags, pure ratios and blocks.
+PLAIN = {
+    "index",
+    "stability",
+    "stable",
+    "stability_index",
+    "growth_per_revolution",
+    "modes",
+    "kind",
+    "label",
+}
+
+
+def test_families_document_is_the_menu() -> None:
+    menu = strict_json(families_document())
+    assert menu["schema"] == FAMILIES_SCHEMA and menu["default"] == DEFAULT_FAMILY
+    assert [entry["id"] for entry in menu["families"]] == list(family_infos())
+    halos = next(entry for entry in menu["families"] if entry["id"] == "halo-l2-s")
+    assert halos["label"] == "L2 halo orbits, southern" and halos["group"] == "Around L2"
+    assert halos["members"] == 41
+    assert halos["period_days"]["min"] == pytest.approx(3.19, abs=0.01)
+    assert halos["period_days"]["max"] == pytest.approx(15.14, abs=0.01)
+    for entry in menu["families"]:
+        assert entry["label"] and entry["description"].endswith(".") and entry["group"]
+    assert halos["computable"] is True
+    assert sum(entry["computable"] for entry in menu["families"]) == 23
+
+
+def test_family_document_names_the_family_and_its_frame(ribbon: FamilyRibbon) -> None:
+    document = strict_json(family_document(ribbon))
+    assert document["schema"] == FAMILY_SCHEMA and document["id"] == "dro"
+    assert document["label"] == "Distant retrograde orbits" and document["source"] == "catalog"
+    assert (
+        document["request"] == family_request_document("dro") == {"id": "dro", "source": "catalog"}
+    )
+    assert document["frame"] == "rotating" and document["scene"]["frame"] == "rotating"
+    moon = document["scene"]["moon"]
+    assert moon["radius_km"] == MOON.radius_km
+    assert moon["center_km"] == pytest.approx([EARTH_MOON.x_secondary * LU, 0.0, 0.0])
+    assert document["bifurcations"] == [] and document["parent"] is None
+    summary = document["summary"]
+    assert summary["members"] == 8 == len(document["members"])
+    assert summary["stable_members"] == sum(m.stability.stable for m in ribbon.members)
+    assert summary["arclength_nd"] == ribbon.members[-1].arclength
+    periods = [m.orbit.period_days for m in ribbon.members]
+    assert summary["period_days"] == {"min": min(periods), "max": max(periods)}
+
+
+def test_family_members_carry_units_and_the_engines_numbers(ribbon: FamilyRibbon) -> None:
+    document = strict_json(family_document(ribbon))
+    for index, (row, member) in enumerate(zip(document["members"], ribbon.members, strict=True)):
+        # Every key ends in its unit or holds no physical quantity.
+        for key in [*row, *row["stability"]]:
+            assert key.endswith(UNITS) or key in PLAIN, key
+        assert row["index"] == index
+        assert row["arclength_nd"] == member.arclength
+        assert row["period_days"] == member.orbit.period_days
+        assert row["jacobi_nd"] == member.orbit.jacobi
+        assert row["moon_closest_km"] == member.moon_closest_km
+        assert row["state_nd"] == list(member.orbit.x0)
+        stability = row["stability"]
+        assert stability["stable"] is member.stability.stable
+        assert stability["stability_index"] == member.stability.stability_index
+        assert stability["growth_per_revolution"] == member.stability.growth
+        # A stable orbit has no time to grow tenfold: null, never infinity.
+        if member.stability.stable:
+            assert stability["tenfold_days"] is None
+        else:
+            assert stability["tenfold_days"] == member.stability.tenfold_days
+        assert [mode["kind"] for mode in stability["modes"]] == [
+            mode.kind for mode in member.stability.modes
+        ]
+        assert all(mode["label"] for mode in stability["modes"])
+
+
+def test_family_paths_are_closed_orbits_in_km(ribbon: FamilyRibbon) -> None:
+    document = strict_json(family_document(ribbon))
+    moon = np.array(document["scene"]["moon"]["center_km"])
+    for row, member in zip(document["members"], ribbon.members, strict=True):
+        path = np.array(row["position_km"])
+        times = np.array(row["t_days"])
+        assert path.shape == (181, 3) and times.shape == (181,)
+        # Whole km and about a second: enough to draw, and a third of the size.
+        assert path.dtype.kind == "i" or np.all(path == np.round(path))
+        np.testing.assert_allclose(path, member.x[:, :3] * LU, atol=0.5)
+        np.testing.assert_allclose(times, units.time_to_days(member.t), atol=5e-6)
+        assert times[0] == 0.0 and times[-1] == pytest.approx(row["period_days"], abs=5e-6)
+        assert np.linalg.norm(path[-1] - path[0]) <= 2.0
+        np.testing.assert_allclose(path[0], np.array(row["state_nd"][:3]) * LU, atol=0.5)
+        # The closest pass is never further out than the nearest point drawn.
+        assert row["moon_closest_km"] <= np.linalg.norm(path - moon, axis=1).min() + 1.0
+    # The page's keep-out test is the adapter's.
+    outside = [row["moon_closest_km"] > 62_112.0 for row in document["members"]]
+    assert outside == ribbon.outside(62_112.0)
+
+
+def test_family_document_stays_small(ribbon: FamilyRibbon) -> None:
+    text = json.dumps(family_document(ribbon), allow_nan=False, separators=(",", ":"))
+    # About 6 kB an orbit, so the largest shipped family is a quarter of a megabyte.
+    assert len(text) / len(ribbon) < 7_000
+
+
+def test_computed_family_lists_its_branch_points(computed_halos: FamilyRibbon) -> None:
+    document = strict_json(family_document(computed_halos))
+    assert document["source"] == "computed" and document["parent"] is None
+    assert document["label"] == "L2 halo orbits, southern"
+    asked = {"id": "halo-l2-s", "source": "computed", "branch": [], "max_members": 60}
+    assert document["request"] == asked == family_request_document("halo-l2-s", "computed", (), 60)
+    points = document["bifurcations"]
+    assert [point["index"] for point in points] == [0, 1, 2]
+    assert [point["kind"] for point in points] == ["fold", "period_doubling", "period_doubling"]
+    assert [point["title"] for point in points] == [
+        "Turning point",
+        "Period doubling",
+        "Period doubling",
+    ]
+    for point, found in zip(points, computed_halos.branch_points, strict=True):
+        for key in point:
+            assert key.endswith(UNITS) or key in {*PLAIN, "title", "leaves", "request"}, key
+        assert point["arclength_nd"] == found.bifurcation.arclength
+        assert point["period_days"] == found.bifurcation.orbit.period_days
+        assert point["jacobi_nd"] == found.bifurcation.orbit.jacobi
+        assert point["label"] == found.bifurcation.label
+        path = np.array(point["position_km"])
+        assert path.shape == (61, 3) and np.linalg.norm(path[-1] - path[0]) <= 2.0
+        assert len(point["t_days"]) == 61 and point["t_days"][-1] == pytest.approx(
+            point["period_days"], abs=5e-6
+        )
+    fold, doubling, butterfly = points
+    # Nothing leaves at a fold; a doubling starts a family with twice the period.
+    assert fold["leaves"] is None and fold["request"] is None
+    assert fold["new_family_period_days"] is None
+    assert doubling["leaves"] == "A family of orbits that close after two laps"
+    assert doubling["request"] == {**asked, "branch": [1]}
+    assert butterfly["leaves"] == "Butterfly orbits, southern"
+    assert butterfly["request"] == {**asked, "branch": [2]}
+    assert butterfly["new_family_period_days"] == pytest.approx(2 * 6.0919, abs=1e-3)
+    # Branch points sit inside the family, where the slider can reach them.
+    assert 0.0 < fold["arclength_nd"] < butterfly["arclength_nd"]
+    assert butterfly["arclength_nd"] < document["summary"]["arclength_nd"]
+
+
+def test_branched_family_names_its_parent(
+    computed_halos: FamilyRibbon, butterflies: FamilyRibbon
+) -> None:
+    document = strict_json(family_document(butterflies))
+    assert document["id"] == "halo-l2-s" and document["label"] == "Butterfly orbits, southern"
+    assert "wings" in document["description"]
+    asked = {"id": "halo-l2-s", "source": "computed", "branch": [2], "max_members": 60}
+    assert document["request"] == asked
+    assert document["parent"] == {
+        "request": {**asked, "branch": []},
+        "bifurcation": 2,
+        "arclength_nd": computed_halos.branch_points[2].bifurcation.arclength,
+    }
+    assert document["summary"]["members"] == 60
+    # Its own branch points lead one step further.
+    for point in document["bifurcations"]:
+        assert point["request"] == {**asked, "branch": [2, point["index"]]}

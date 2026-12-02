@@ -69,6 +69,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orbitect.core import units
+from orbitect.core.progress import ProgressCallback, Watch
 from orbitect.optimize.problem import Constraint, Problem
 from orbitect.optimize.scan import (
     _RAMP,
@@ -167,6 +168,10 @@ class DepartureMap:
     noise : float
         Amplitude of the growing mode that the stored orbit's own failure to
         close exactly amounts to at ``x0``.
+    complete : bool
+        False if a time limit ended the mapping before every amplitude was
+        flown. Those not reached have the outcome ``"not flown"``, and aims are
+        drawn only from the ones that were.
     """
 
     problem: Problem
@@ -179,6 +184,7 @@ class DepartureMap:
     growth_slope: float = 0.0
     period_slope: float = 0.0
     noise: float = 0.0
+    complete: bool = True
 
     @property
     def reached(self) -> NDArray[np.bool_]:
@@ -357,6 +363,7 @@ class DepartureMap:
         *,
         rtol: float = DEFAULT_RTOL,
         atol: float = DEFAULT_ATOL,
+        problem: Problem | None = None,
     ) -> BurnCandidate:
         """Fly an aim through the propagator with the problem's own vehicle.
 
@@ -373,12 +380,17 @@ class DepartureMap:
             predicted flight time plus two revolutions.
         rtol, atol : float
             Integrator tolerances.
+        problem : Problem, optional
+            Fly the aim in this problem instead of the map's own: the same
+            burn at the same time, under another model, vehicle or set of
+            limits. It answers whether a departure aimed in one model survives
+            in a higher-fidelity one.
 
         Returns
         -------
         BurnCandidate
         """
-        problem = self.problem
+        problem = self.problem if problem is None else problem
         thrust = _full_thrust(problem, aim.direction)
         if not thrust > 0.0:
             raise ScanError("the vehicle cannot thrust in the direction of this aim")
@@ -496,6 +508,8 @@ def map_departures(
     settle: float = 10.0,
     rtol: float = 1e-10,
     atol: float = 1e-12,
+    max_seconds: float | None = None,
+    progress: ProgressCallback | None = None,
 ) -> DepartureMap:
     """Map where the trajectories that leave a periodic orbit go.
 
@@ -530,6 +544,12 @@ def map_departures(
         the mapped one. Burns too large to leave that room are not aimed.
     rtol, atol : float
         Integrator tolerances for the mapped flights.
+    max_seconds : float, optional
+        Wall-clock limit in seconds. Mapping stops within one flight of it and
+        the map is returned with ``complete`` False.
+    progress : callable, optional
+        Called with a :class:`~orbitect.core.progress.ProgressUpdate` after each
+        mapped trajectory is flown.
 
     Returns
     -------
@@ -571,9 +591,16 @@ def map_departures(
 
     steps = offset / frame.growth ** ((np.arange(samples) + 0.5) / samples)
     amplitudes = np.concatenate([steps, -steps])
+    watch = Watch(max_seconds, progress)
+    complete = True
     outcomes = []
     coasts = []
     for amplitude in amplitudes:
+        if watch.expired:
+            complete = False
+            outcomes.append("not flown")
+            coasts.append(0.0)
+            continue
         outcome, flown = fly_to_regions(
             ballistic,
             start + amplitude * frame.growing[0],
@@ -585,6 +612,7 @@ def map_departures(
         )
         outcomes.append(outcome)
         coasts.append(float(flown.t[-1] - flown.t[0]))
+        watch.tell(len(outcomes), amplitudes.size, f"departure {len(outcomes)}: {outcome}")
     growth_slope, period_slope = _family_slopes(ballistic, start, period, frame)
     return DepartureMap(
         problem,
@@ -597,6 +625,7 @@ def map_departures(
         growth_slope,
         period_slope,
         noise,
+        complete,
     )
 
 

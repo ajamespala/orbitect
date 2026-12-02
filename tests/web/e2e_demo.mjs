@@ -55,12 +55,15 @@ let server;
 let browser;
 let failed = false;
 try {
-  // Two starts: one that solves, and one the default keep-out zone refuses.
-  const exported = spawnSync(
-    PYTHON,
-    ["-m", "orbitect.apps.web.demo", site, "--start", "halo_l2_southern", "--start", "low_prograde_eastern"],
-    { stdio: "inherit" },
-  );
+  // Two starts: one that solves, and one the default keep-out zone refuses. Two
+  // families: the one the browser opens on, and one with orbits either side of the zone.
+  const chosen = ["--start", "halo_l2_southern", "--start", "low_prograde_eastern"];
+  chosen.push("--family", "halo-l2-s", "--family", "dro");
+  // And the halos computed from the model, with the butterflies that leave them.
+  chosen.push("--computed", "halo-l2-s", "--computed", "halo-l2-s.2");
+  const exported = spawnSync(PYTHON, ["-m", "orbitect.apps.web.demo", site, ...chosen], {
+    stdio: "inherit",
+  });
   assert.equal(exported.status, 0, "the export failed");
 
   const port = await freePort();
@@ -133,9 +136,77 @@ try {
     assert.ok(await page.isHidden("#result"));
   });
 
+  await step("the orbit browser shows a precomputed family", async () => {
+    await page.click("#tab-orbits");
+    await page.waitForSelector("#member:not([hidden])", { timeout: 15_000 });
+    assert.equal(await page.locator("#family option").count(), 42);
+    assert.equal(await page.inputValue("#family"), "halo-l2-s");
+    assert.equal(await text("#member-title"), "Orbit 1 of 41");
+    assert.equal(await text("#member-closest"), "51,650");
+    assert.match(await text("#family-count"), /^0 of 41 orbits/);
+    assert.equal(await page.locator("#along-strip i").count(), 41);
+    await page.focus("#along-slider");
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await text("#member-title"), "Orbit 2 of 41");
+    if (SHOTS) {
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: `${SHOTS}/demo-family.png` });
+    }
+  });
+
+  await step("the keep-out zone can be moved in the demo: nothing is recomputed", async () => {
+    await page.selectOption("#family", "dro");
+    await page.waitForFunction(
+      () => document.getElementById("member-title").textContent === "Orbit 1 of 8",
+    );
+    assert.match(await text("#family-count"), /^6 of 8 orbits/);
+    await page.click("#orbit-advanced summary");
+    await page.fill("#browse-keepout", "200000");
+    assert.match(await text("#family-count"), /^5 of 8 orbits/);
+  });
+
+  await step("the computed halos and their butterflies are in the demo", async () => {
+    await page.selectOption("#family", "halo-l2-s");
+    await page.waitForFunction(
+      () => document.getElementById("member-title").textContent === "Orbit 1 of 41",
+    );
+    await page.click("#source-computed");
+    await page.waitForFunction(() => document.querySelectorAll("#along-marks button").length === 3);
+    assert.equal(await page.locator("#branch-list li").count(), 3);
+    await page.click("#along-marks button:nth-child(3)");
+    assert.match(await text("#member-branch"), /Butterfly orbits, southern/);
+    await page.click("#member-branch .follow");
+    await page.waitForFunction(
+      () => document.getElementById("branch-title").textContent === "Butterfly orbits, southern"
+        && !document.getElementById("member").hidden,
+    );
+    assert.equal(await text("#member-title"), "Orbit 1 of 60");
+    assert.equal(await text("#member-period"), "12.2");
+    if (SHOTS) {
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: `${SHOTS}/demo-butterflies.png` });
+    }
+    // A branch the demo does not carry says so, and the way back still works.
+    await page.click("#family-back");
+    await page.waitForFunction(() => document.getElementById("family-trail").hidden);
+    await page.click("#branch-list li:nth-child(2) .follow");
+    await page.waitForSelector("#family-error:not([hidden])");
+    assert.match(await text("#family-error"), /not part of the demo/);
+  });
+
+  await step("a family left out of the demo says so", async () => {
+    await page.selectOption("#family", "lyapunov-l1");
+    await page.waitForSelector("#family-error:not([hidden])");
+    assert.match(await text("#family-error"), /not part of the demo/);
+    assert.ok(await page.isHidden("#member"));
+    assert.ok(await page.isHidden("#along"));
+  });
+
   await step("the page never asked for the solve API", async () => {
     assert.deepEqual(requests.filter((path) => path.includes("/api/")), []);
     assert.ok(requests.some((path) => path.endsWith("/demo/manifest.json")));
+    assert.ok(requests.some((path) => path.endsWith("/demo/families/dro.json")));
+    assert.ok(requests.some((path) => path.endsWith("/demo/computed/halo-l2-s.2.json")));
     assert.deepEqual(errors, []);
   });
 

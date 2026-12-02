@@ -1,8 +1,15 @@
-"""Shared fixtures: one real reference solve for every test of the apps layer."""
+"""Shared fixtures: one real reference solve and one real family for the apps tests."""
 
 import pytest
 
-from orbitect.apps.missions import Mission, MissionResult, Progress, fly
+from orbitect.apps.missions import (
+    FamilyRibbon,
+    Mission,
+    MissionResult,
+    Progress,
+    browse_family,
+    fly,
+)
 
 
 @pytest.fixture(scope="session")
@@ -15,3 +22,34 @@ def updates() -> list[Progress]:
 def result(updates: list[Progress]) -> MissionResult:
     """The default mission, the reference escape, solved once."""
     return fly(Mission(), progress=updates.append)
+
+
+@pytest.fixture(scope="session")
+def family_updates() -> list[Progress]:
+    """Progress updates from measuring the session's family, filled by ``ribbon``."""
+    return []
+
+
+@pytest.fixture(scope="session")
+def ribbon(family_updates: list[Progress]) -> FamilyRibbon:
+    """The distant retrograde orbits, measured once: some inside the default
+    keep-out zone and some outside, most stable and a few not quite."""
+    return browse_family("dro", progress=family_updates.append)
+
+
+@pytest.fixture(scope="session")
+def follow_updates() -> list[Progress]:
+    """Progress updates from following the halos, filled by ``computed_halos``."""
+    return []
+
+
+@pytest.fixture(scope="session")
+def computed_halos(follow_updates: list[Progress]) -> FamilyRibbon:
+    """The southern L2 halos followed from the model, with their branch points."""
+    return browse_family("halo-l2-s", source="computed", points=61, progress=follow_updates.append)
+
+
+@pytest.fixture(scope="session")
+def butterflies(computed_halos: FamilyRibbon) -> FamilyRibbon:
+    """The family that leaves the halos at their last period doubling."""
+    return browse_family("halo-l2-s", source="computed", branch=[2], points=61)

@@ -6,6 +6,7 @@ import os
 import numpy as np
 import pytest
 
+from orbitect.core.progress import ProgressUpdate, TimeLimitReachedError
 from orbitect.core.systems import EARTH_MOON, System
 from orbitect.models.cr3bp import CR3BP
 from orbitect.orbits.atlas import (
@@ -292,3 +293,36 @@ def test_unknown_requests_are_refused() -> None:
         compute_family("lyapunov")
     with pytest.raises(ValueError, match='branch as "N" or "S"'):
         compute_family("halo", libration_point=2)
+
+
+# --- Progress and time limits ------------------------------------------------------
+
+
+def test_atlas_reports_progress_through_parents_and_child() -> None:
+    seen: list[ProgressUpdate] = []
+    family = compute_family(
+        "halo", libration_point=2, branch="S", max_members=3, progress=seen.append
+    )
+    assert family.complete and len(family) == 3
+    # The Lyapunov family is walked first, to the point where the halos leave it,
+    # and each message names the family it belongs to.
+    names = [update.message.split(" member ")[0] for update in seen]
+    assert names[0] == "lyapunov" and names[-1] == "halo"
+    assert names.count("halo") == 3
+    assert names == sorted(names, key=lambda name: name != "lyapunov")
+    assert all("period" in update.message and "days" in update.message for update in seen)
+
+
+def test_atlas_stops_at_its_time_limit() -> None:
+    # Cut short while the family asked for is being walked: a partial family,
+    # with the limit the caller set named as the reason.
+    partial = compute_family("dro", max_members=400, max_seconds=1.0)
+    assert not partial.complete
+    assert partial.reason == "the time limit of 1 s was reached"
+    assert 1 <= len(partial) < 400
+    assert partial.stable.all()
+    # Cut short while a parent is still being walked: nothing to return.
+    with pytest.raises(TimeLimitReachedError, match="lyapunov family was still being walked"):
+        compute_family("halo", libration_point=2, branch="S", max_seconds=0.3)
+    # A limit with room to spare changes nothing.
+    assert compute_family("dro", max_members=3, max_seconds=60.0).complete
