@@ -325,12 +325,23 @@ def feasibility_report(
         label = f"{constraint.name}: smallest margin{_unit(constraint)}"
         checks.append(Check(label, _limit(constraint), margin, margin >= -constraint.tolerance))
 
+    flown_at, solved_at, width = at_nodes, solved, half
+    if hasattr(problem.model, "cartesian"):
+        # A state that is not positions and velocities is converted to them.
+        at_knots = solution.knot_times
+        flown_at = problem.model.cartesian(at_knots, at_nodes)
+        solved_at = problem.model.cartesian(at_knots, solved)
+        width = 3
     position_error = np.asarray(
-        units.length_to_km(np.linalg.norm(at_nodes[:, :half] - solved[:, :half], axis=1), scales)
+        units.length_to_km(
+            np.linalg.norm(flown_at[:, :width] - solved_at[:, :width], axis=1), scales
+        )
     )
     velocity_error = 1e3 * np.asarray(
         units.velocity_to_kms(
-            np.linalg.norm(at_nodes[:, half : 2 * half] - solved[:, half : 2 * half], axis=1),
+            np.linalg.norm(
+                flown_at[:, width : 2 * width] - solved_at[:, width : 2 * width], axis=1
+            ),
             scales,
         )
     )

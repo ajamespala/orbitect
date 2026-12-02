@@ -6,6 +6,9 @@ engine, within *what* budget, in *how many* stages. This page adds the pieces
 that turn the one into the other, each with the theory in a few lines and an
 example that runs.
 
+This page is also a
+[notebook](https://github.com/ajamespala/orbitect/blob/main/docs/notebooks/bigger_problems.ipynb).
+
 | You want | Use |
 | --- | --- |
 | The solver to choose a thrust level, an exhaust velocity or a date | A constant or a clock carried as a state: `Extended`, with start bounds on the problem |

@@ -653,7 +653,7 @@ def _prices(
     prices: list[Price] = []
 
     # --- The start --------------------------------------------------------------
-    if problem.departure_window is None:
+    if problem.departure_window is None and half > 0:
         start = duals.costate_before[0]
         prices += [
             Price(
@@ -813,6 +813,11 @@ def _prices(
     # --- Flight time and the departure window -----------------------------------
     shortest, longest = (bound - problem.t0 for bound in problem.tf_bounds)
     ranges = [("flight", duals.flight_time, float(t[-1] - t[0]), shortest, longest)]
+    clock = getattr(problem.model, "independent_unit", None)
+    span_unit = "day"
+    if clock is not None:
+        # The flight is measured in the model's own independent variable.
+        span_unit, per_day = clock[0], factor * clock[1]
     if problem.departure_window is not None:
         ranges.append(
             ("departure", duals.departure, solution.departure_phase, *problem.departure_window)
@@ -822,7 +827,7 @@ def _prices(
         products.append(abs(multiplier) * distance)
         on_limit = abs(multiplier) > distance
         size = abs(multiplier) * per_day if on_limit else 0.0
-        unit = f"{cost_unit} per day"
+        unit = f"{cost_unit} per {span_unit}"
         if low == high:
             better = "longer" if multiplier > 0.0 else "shorter"
             prices.append(Price(f"Flight time (fixed; {better} is cheaper)", "yes", size, unit))
