@@ -19,6 +19,7 @@ from orbitect.apps.missions import (
     Progress,
     TimeLimitError,
     Vehicle,
+    ephemeris_available,
     fly,
     moon_distance_km,
     start_label,
@@ -467,15 +468,20 @@ def test_verdict_separates_flyable_from_optimal(result: MissionResult) -> None:
 
 def test_progress_tells_the_story_in_order(updates: list[Progress], result: MissionResult) -> None:
     stages = [update.stage for update in updates]
-    # One search, the optimization passes, then the two checks, the coasts and the stops.
-    assert stages[0] == "guess" and stages[-4:] == ["verify"] * 4
-    assert stages[1:-4] == ["optimize"] * (len(stages) - 5)
-    assert [update.message for update in updates[-4:]] == [
+    # One search, the optimization passes, then the two checks, the coasts and
+    # the stops, and the flight in the full ephemeris when the extra is there.
+    checks = [
         "Flying it through the propagator to check",
         "Checking it against the conditions for a local optimum",
         "Coasting on for ten years, with the Sun and without",
         "Stopping the engine early, to see what leaving needs",
     ]
+    if ephemeris_available():
+        checks.append("Flying it again in the full ephemeris")
+    last = len(checks)
+    assert stages[0] == "guess" and stages[-last:] == ["verify"] * last
+    assert stages[1:-last] == ["optimize"] * (len(stages) - last - 1)
+    assert [update.message for update in updates[-last:]] == checks
     refinements = [update for update in updates if update.nodes is not None]
     assert len(refinements) >= 2
     assert refinements[-1].delta_v_ms == pytest.approx(result.delta_v_ms)
@@ -560,3 +566,58 @@ def test_stops_start_from_the_flown_state(result: MissionResult) -> None:
             first = coast.report.rows()[0]
             assert first["t_days"] == pytest.approx(0.0, abs=1e-9)
             assert np.allclose(first["position_km"], units.length_to_km(flown, scales), atol=1.0)
+
+
+def test_without_the_extra_there_is_no_ephemeris_flight(
+    result: MissionResult, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import orbitect.apps.missions as missions
+
+    monkeypatch.setattr(missions, "ephemeris_available", lambda: False)
+    assert missions.ephemeris_check(result.mission, result.solution) is None
+    document = solve_document(replace(result, ephemeris=None))["ephemeris"]
+    assert document["available"] is False and document["coast"] is None
+    assert document["note"].endswith('pip install "orbitect[ephemeris]".')
+
+
+@pytest.mark.network
+def test_the_reference_escape_flown_again_in_the_full_ephemeris(result: MissionResult) -> None:
+    # Needs the optional extra, which CI's network job installs. On 1 Jan 2027
+    # the ending stays away for ten years in the real system, as with the Sun.
+    pytest.importorskip("spiceypy")
+    pytest.importorskip("naif_de440")
+    check = result.ephemeris
+    assert check is not None
+    coast = check.coast
+    assert coast.model == "ephemeris" and coast.report.passed
+    assert coast.report.verdict.startswith("Stays away for 10.0 years")
+    # Turned back into the rotating frame, it starts where the flight ended.
+    end = units.length_to_km(np.asarray(result.solution.x[-1, :3]))
+    assert coast.rotating_km is not None
+    assert np.allclose(coast.rotating_km[0], end, atol=1.0)
+    # The reference halo passes 2,600 km from the Moon's center: the Moon's
+    # measured gravity is checked, and it stays above the surface.
+    field = check.moon_field
+    assert field is not None and field.passed and field.degree == 20
+    assert field.lowest_altitude_km > 0.0 and 10.0 < field.drift_km < 5000.0
+    document = solve_document(result)["ephemeris"]
+    assert document["available"] and document["coast"]["model"] == "ephemeris"
+    assert document["coast"]["path"]["frame"] == "rotating"
+    assert set(document["moon_field"]) == {
+        "passed",
+        "verdict",
+        "days",
+        "degree",
+        "lowest_altitude_km",
+        "drift_km",
+        "orientation",
+    }
+
+
+@pytest.mark.network
+def test_a_start_far_from_the_moon_has_no_field_check() -> None:
+    pytest.importorskip("spiceypy")
+    pytest.importorskip("naif_de440")
+    from orbitect.apps.missions import moon_field_check
+
+    assert moon_field_check(Mission(start="distant_retrograde")) is None

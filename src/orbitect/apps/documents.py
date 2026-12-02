@@ -62,6 +62,7 @@ from orbitect.apps.missions import (
     DEFAULT_FAMILY,
     DESTINATIONS,
     ENGINES,
+    EPHEMERIS_EXTRA,
     MAX_DAYS_RANGE,
     MINIMIZE,
     MODELS,
@@ -352,7 +353,11 @@ def _coast_document(
     rows = report.rows()
     t = np.array([float(row["t_days"]) for row in rows])
     position = np.array([row["position_km"] for row in rows], dtype=np.float64)
-    distance = np.array([float(row["distance_km"]) for row in rows])
+    if coast.rotating_km is not None:
+        # A coast in a model whose states are not rotating: drawn in the
+        # rotating frame of each date, measured from the Earth-Moon barycenter.
+        position = np.asarray(coast.rotating_km, dtype=np.float64)
+    distance = np.linalg.norm(position, axis=1)
     near = np.flatnonzero(distance <= COAST_DRAW_KM)
     # Up to where it first goes past the drawing's edge, thinned evenly.
     end = int(near[-1]) + 1 if near.size else 1
@@ -377,6 +382,40 @@ def _coast_document(
             "drawn_to_km": COAST_DRAW_KM,
             "t_days": _rows(np.round(t[keep] + flight_days, 3)),
             "position_km": _rows(np.round(position[keep], 1)),
+        },
+    }
+
+
+def _ephemeris_document(result: MissionResult) -> dict[str, Any]:
+    """Return the answer flown again in the full ephemeris, or why it was not."""
+    check = result.ephemeris
+    if check is None:
+        return {
+            "available": False,
+            "note": "Not flown in the full ephemeris: that needs the optional extra, "
+            f"{EPHEMERIS_EXTRA}.",
+            "coast": None,
+            "moon_field": None,
+        }
+    field = check.moon_field
+    return {
+        "available": True,
+        "note": "The answer's ending flown again with the Sun, the Earth and the Moon where "
+        "they are on the date (JPL's DE440). The engine cannot yet solve in this model, "
+        "so this is a flight of the answer, not a new answer.",
+        # Drawn in the rotating frame of the Earth and the Moon on each date,
+        # scaled by their distance then, so the Moon stays in its place.
+        "coast": _coast_document(check.coast, result.duration_days),
+        "moon_field": None
+        if field is None
+        else {
+            "passed": field.passed,
+            "verdict": field.verdict,
+            "days": field.days,
+            "degree": field.degree,
+            "lowest_altitude_km": round(field.lowest_altitude_km, 1),
+            "drift_km": round(field.drift_km, 1),
+            "orientation": field.orientation,
         },
     }
 
@@ -467,6 +506,9 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
         # The engine stopped early: the flight coasted on from points before its
         # end, each in both models, so a page can say how much of the thrust
         # leaving needs. The coasts' days count from departure.
+        # The answer flown again in the full ephemeris, when the optional extra
+        # is installed: a flight of the answer, not a solve in that model.
+        "ephemeris": _ephemeris_document(result),
         "stops": [
             {
                 "day": round(stop.day, 3),
