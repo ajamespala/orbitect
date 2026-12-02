@@ -1,0 +1,133 @@
+# Departures and disposals
+
+Leaving the Earth-Moon system from any orbit, at any thrust level, and making
+sure the vehicle stays gone. The planner compares engines on the direct way
+out, sets the low-energy way out beside them, and judges every ending as a
+disposal.
+
+## Judging a disposal
+
+**The idea.** A disposal is judged two ways.
+
+*A long coast in the best model available.* The end state is flown on with no
+thrust, ten years by default, and must not come back within the distance of
+L2 from the barycenter. With the Sun in the model the outcome depends on where
+the Sun is, so a flight designed in the CR3BP is coasted with the real Sun at
+eight angles, every 45 degrees (results nearly repeat every 180).
+
+*The Sun-Earth Jacobi constant of the orbit it is left on.* Far from the Moon,
+the bicircular model written about the Earth-Moon barycenter B is the
+Sun-Earth restricted problem with the Earth and the Moon as one mass at B. In
+a frame that turns with the Sun-B line at the Sun's mean motion $n_s$, about
+the Sun-B barycenter G, both B and the Sun stand still. With $r$ and $v$ the
+position and velocity in the Earth-Moon rotating frame, $r_s$ the Sun's
+position there and $m_s$ its mass (Earth-Moon units: the Earth-Moon mass is
+one),
+
+$$
+\rho = r - \frac{m_s}{1 + m_s}\, r_s, \qquad
+w = v + (1 - n_s)\, \hat z \times r,
+$$
+
+$$
+C_{SE} = \frac{1}{(n_s a_s)^2} \left( n_s^2 (\rho_x^2 + \rho_y^2)
+    + \frac{2 m_s}{|r - r_s|} + \frac{2}{|r|} - |w|^2 \right).
+$$
+
+$\rho$ is the position from G and $w$ the velocity in the turning frame: the
+Earth-Moon frame turns at one, the Sun-B frame at $n_s$, and B stands still in
+both. Divided by $(n_s a_s)^2$ this is the Jacobi constant of the Sun-Earth
+problem in its own units, with mass ratio $\mu_{SE} = 1/(1 + m_s) = 3.04
+\times 10^{-6}$.
+
+**Intuition.** Like the Earth-Moon constant, it fences off where a vehicle
+can go. Above the value at the Sun-Earth L1 point, 3.000898, the necks at L1
+and L2 about 1.5 million km out are both shut, and a vehicle outside the
+Earth's region can never get back in. It is the right fence for a disposal
+because it belongs to the Sun's own problem: the Sun cannot change it, which
+is exactly what undid the Earth-Moon seal. Only the Moon changes it, and only
+nearby.
+
+**Checks in the tests.** With the Moon's mass set to zero the model is the
+Sun-Earth problem exactly, and the constant is kept to $10^{-12}$ along a
+260-day flight; with the real Moon it drifts by $10^{-6}$ a million km out. A
+vehicle standing still at the Sun-Earth L1 or L2 point, at any Sun angle,
+gives the gateway values to $10^{-9}$.
+
+**Pitfalls.** A vehicle still near the Earth also has a high value, so the
+fence counts only for an end state farther from B than the Sun-Earth L1
+point. The constant is not exactly kept in the real system: the Moon, the
+eccentricity of the Earth's orbit and the planets move it slowly, so a margin
+of a few times $10^{-6}$ is thin. The coasts are the test; the gateway and the
+Earth-Moon seal are reported beside them as the reasons to expect the result.
+The Earth-Moon seal (a final Jacobi constant above L2's, `close_corridor`)
+stays as a check and an optional constraint; with the Sun on it is no
+guarantee (see the [fidelity page](fidelity.md)).
+
+Reference: Koon, Lo, Marsden and Ross, *Dynamical Systems, the Three-Body
+Problem and Space Mission Design* (2011), chapters 2 and 3.
+
+```python
+import numpy as np
+
+from orbitect.apps.disposal import judge_disposal, sun_earth_gateway
+from orbitect.models.bcr4bp import BCR4BP
+
+gateway = sun_earth_gateway(BCR4BP.from_system())
+print(f"Sun-Earth L1 {gateway.jacobi_l1:.6f}, L2 {gateway.jacobi_l2:.6f}")
+
+# Two million km out and moving away at 410 m/s, judged at eight Sun angles.
+state = np.array([5.2, 0.0, 0.0, 0.4, 0.0, 0.0])
+verdict = judge_disposal(0.0, state, days=365.25)
+print(verdict.summary()["check"], verdict.summary()["lowest_gateway_margin"])
+```
+
+PLANNER
+
+## Settings
+
+| Where | Setting | Default | Meaning |
+| --- | --- | --- | --- |
+| `judge_disposal` | `model` | none | The model with the Sun the flight was designed in; without it the real Sun at each angle |
+| | `sun_phases_deg` | every 45 degrees | The Sun's angles at the end of the flight to judge at |
+| | `days` | 3,652.5 | Length of each coast: ten years |
+| | `coast` | `True` | Fly the coasts; `False` gives the gateway and seal values at once |
+| | `max_seconds`, `progress` | none | Time limit, which reaches into each coast, and progress after each |
+| `plan_departure` | `orbit` | `"halo_l2_southern"` | The orbit left: a shipped orbit's name |
+| | `engines` | instant burns; 2 mm/s^2 | `Engine(name, exhaust_velocity_ms, a_max_ms2, carry_mass)` for each |
+| | `keepout_km` | 62,112 | The keepout sphere around the Moon; `None` for none |
+| | `seal` | `False` | Also require the Earth-Moon seal on the direct exits |
+| | `max_days` | 120 | Longest direct flight |
+| | `mass_kg` | 1,000 | The vehicle's starting mass |
+| | `baseline`, `baseline_burns_ms`, `baseline_points`, `baseline_days` | on; 0.5 to 50 m/s; 16; 150 | The low-energy scan: burn sizes, points around the orbit and longest coast |
+| | `judge`, `sun_phases_deg`, `coast_days` | on; every 45 degrees; 3,652.5 | How each ending is judged |
+| | `max_seconds`, `progress` | none | Time limit, which reaches into each solve, the scan and each coast |
+| `Engine` | `exhaust_velocity_ms` | 3,000 | Gives the propellant |
+| | `a_max_ms2` | none | Thrust per unit of initial mass; none for instant burns |
+| | `carry_mass` | `True` | Carry the mass in the dynamics |
+
+## For the front end
+
+| Call | Returns | Time |
+| --- | --- | --- |
+| `sun_earth_jacobi(model, t, x)` | The Sun-Earth Jacobi constant of states in the bicircular model | Instant |
+| `sun_earth_gateway(model)` | A `Gateway`: `jacobi_l1`, `jacobi_l2`, `distance_l1`, `distance_l2`, `mu` | Instant |
+| `judge_disposal(t, x)` | A `DisposalVerdict`: `checks`, `gateway`, `closed`, `stayed_away`, `sealed`, `passed`, `summary()`, `rows()` | Under a second a year of coast at each angle. Takes `max_seconds` and `progress` |
+| `plan_departure()` | A `DepartureTrade`: `options`, `summary()`, `rows()` | Minutes. Takes `max_seconds` and `progress` |
+
+**What the dictionaries hold.**
+
+| Call | Keys |
+| --- | --- |
+| `verdict.summary()` | `check` ("pass" or "fail": stayed away in every coast), `stayed_away`, `gateway_closed`, `sun_angles`, `came_back`, `lowest_gateway_margin`, `gateway_jacobi_l1`, `gateway_jacobi_l2`, `earth_moon_jacobi`, `earth_moon_l2`, `earth_moon_sealed`, `complete` |
+| `verdict.rows()` | One per Sun angle: `sun_phase_deg`, `sun_earth_jacobi`, `gateway_margin`, `outside_earth_region`, `gateway` ("closed" or "open"), `coast` ("stayed away", "came back", "cut short" or "not flown"), `return_days`, `closest_km` |
+| `departure.summary()` | `orbit`, `keepout_km`, `mass_kg`, `cheapest`, `cheapest_delta_v_ms`, `cheapest_propellant_kg`, `low_energy_found`, `complete` |
+| `departure.rows()` | One per option: `name`, `kind` ("direct" or "low-energy"), `found`, `delta_v_ms`, `propellant_kg`, `flight_days`, `check`, `came_back`, `sun_angles`, `gateway_closed`, `lowest_gateway_margin`, `earth_moon_sealed` |
+
+## Known limits
+
+- The Sun-Earth constant is computed in the bicircular model. In the
+  ephemeris model the Sun's orbit is not a circle; there the coasts are the
+  test.
+- Each direct exit is a local optimum from one seed, the reference escape with
+  1 mm/s^2 on each axis.
