@@ -94,6 +94,34 @@ Between the L1 and L2 Lyapunov orbits at one energy it finds 300 m/s in 4 days,
 is the [transfers page](https://ajamespala.github.io/orbitect/transfers.html),
 and the same example is a [notebook](docs/notebooks/orbit_transfers.ipynb).
 
+**Sizing an engine.** The exhaust velocity, thrust level or power that spends
+the least propellant on a flight, chosen by the solver and confirmed by solving
+at fixed values on either side. This one takes about a minute.
+
+```py
+from orbitect.apps.sizing import escape_sizing_problem, escape_sizing_seed, size_constant
+from orbitect.core import units
+
+TO_ND = float(units.velocity_to_nd(1e-3))  # m/s to Earth-Moon units
+problem = escape_sizing_problem()  # leaving a lunar halo orbit, engine at fixed power
+trade = size_constant(
+    problem,
+    "Exhaust velocity",
+    [v * TO_ND for v in (2700.0, 3300.0, 4000.0)],
+    escape_sizing_seed(problem),
+    unit="m/s",
+    factor=1.0 / TO_ND,
+    initial_mass_kg=1000.0,
+)
+print(trade.summary())
+```
+
+Leaving the L2 halo for good on an engine of fixed jet power, 3,193 m/s spends
+102.35 kg of a 1,000 kg vehicle, against 102.48 and 102.51 kg at 3% either
+side and 102.55 kg at the best of the fixed levels tried. The worked example
+is on the [bigger problems page](https://ajamespala.github.io/orbitect/problems.html),
+and the same example is in a [notebook](docs/notebooks/bigger_problems.ipynb).
+
 ## What's here
 
 - `orbitect.core.systems`: the CR3BP mass ratio and characteristic units, with

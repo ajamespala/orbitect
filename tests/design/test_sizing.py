@@ -116,3 +116,32 @@ def test_bad_settings_are_refused() -> None:
     )
     with pytest.raises(ValueError, match="Extended"):
         size_constant(plain, "Exhaust velocity", [3.0, 4.0], seed)
+
+
+@pytest.mark.slow
+def test_gate_the_exhaust_velocity_on_the_escape_is_confirmed_on_both_sides() -> None:
+    # The reference escape with an engine of fixed jet power, as in the docs.
+    from orbitect.apps.sizing import escape_sizing_problem, escape_sizing_seed
+    from orbitect.core import units
+
+    to_nd = float(units.velocity_to_nd(1e-3))
+    problem = escape_sizing_problem(exhaust_velocity_range_ms=(2000.0, 6000.0))
+    trade = size_constant(
+        problem,
+        "Exhaust velocity",
+        [v * to_nd for v in (2700.0, 3300.0, 4000.0)],
+        escape_sizing_seed(problem),
+        unit="m/s",
+        factor=1.0 / to_nd,
+        initial_mass_kg=1000.0,
+    )
+    summary = trade.summary()
+    assert summary["check"] == "pass", trade.rows()
+    fixed = [row["propellant_kg"] for row in trade.rows()[:3]]
+    assert fixed == pytest.approx([105.65, 102.55, 106.16], abs=0.1)
+    assert 3100.0 < summary["chosen"] < 3300.0
+    assert summary["propellant_kg"] == pytest.approx(102.35, abs=0.1)
+    free = trade.free.solution  # type: ignore[union-attr]
+    assert feasibility_report(free).passed
+    report = pontryagin_report(free)
+    assert report.passed, str(report)

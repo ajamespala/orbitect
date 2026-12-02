@@ -23,7 +23,9 @@ NOTEBOOKS = {
     "problems.md": "bigger_problems.ipynb",
     "transfers.md": "orbit_transfers.ipynb",
 }
-BLOCK = re.compile(r"```python\n(.*?)```\n?", re.DOTALL)
+# A `{code-block} python` block is an example too slow for the docs test: the
+# page shows it unrun, and the notebook carries it like any other.
+BLOCK = re.compile(r"```(?:python|\{code-block\} python)\n(.*?)```\n?", re.DOTALL)
 SETUP = (
     "This notebook is generated from the project's documentation page "
     "`docs/{page}`; the page's examples are run by the test suite. "
