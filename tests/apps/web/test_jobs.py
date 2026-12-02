@@ -7,7 +7,18 @@ import pytest
 
 from orbitect.apps.documents import FAMILY_SCHEMA, SOLVE_SCHEMA, mission_document
 from orbitect.apps.missions import Mission, MissionError
-from orbitect.apps.web.jobs import Job, JobQueue, QueueFullError, Task, family_task, solve_task
+from orbitect.apps.web.jobs import (
+    TRADE_TIME_FACTOR,
+    Job,
+    JobQueue,
+    QueueFullError,
+    Task,
+    family_task,
+    manifold_task,
+    solve_task,
+    trade_task,
+)
+from orbitect.orbits.catalog import load_orbit
 
 from stub_solver import StubBrowser, StubSolver
 
@@ -229,3 +240,73 @@ def test_a_family_that_cannot_be_had_is_refused_before_it_is_queued(
     with pytest.raises(MissionError) as refused:
         family_task(browser=stub_browser, **asked)
     assert refused.value.code == code and stub_browser.calls == []
+
+
+def test_tubes_are_a_job_on_the_same_queue(queue: JobQueue, flier) -> None:
+    halo = load_orbit("halo_l2_southern")
+    task = manifold_task(list(halo.x0), halo.period_days, kind="stable", flier=flier)
+    assert task.kind == "manifold"
+    assert task.request == {
+        "state_nd": list(halo.x0),
+        "period_days": halo.period_days,
+        "kind": "stable",
+        "days": 120.0,
+        "starts": 24,
+        "name": "orbit",
+    }
+    done = wait_for(queue.submit(task), queue)
+    assert done["kind"] == "manifold" and done["status"] == "done"
+    assert done["result"]["schema"] == "orbitect.manifold/1"
+    assert flier.asked[0]["kind"] == "stable" and flier.asked[0]["time_limit_s"] == 42.0
+    # Leaving and arriving are different work; so is another orbit.
+    other = manifold_task(list(halo.x0), halo.period_days, flier=flier)
+    assert other.key != task.key
+    with pytest.raises(MissionError, match="between 5 and 365 days"):
+        manifold_task(list(halo.x0), halo.period_days, days=1000.0, flier=flier)
+
+
+def test_a_trade_is_a_job_with_a_longer_time_limit(queue: JobQueue, comparer) -> None:
+    task = trade_task(Mission(), [150.0, 60.0], comparer, kinds=["direct", "aimed"])
+    assert task.kind == "trade" and task.time_factor == TRADE_TIME_FACTOR == 5.0
+    assert task.request == {
+        **mission_document(Mission()),
+        "flight_days": [60.0, 150.0],
+        "kinds": ["direct", "aimed"],
+    }
+    done = wait_for(queue.submit(task), queue)
+    assert done["kind"] == "trade" and done["status"] == "done"
+    assert done["result"]["schema"] == "orbitect.trade/1"
+    # Five of the queue's 42-second limits: a trade is several solves in a row.
+    assert comparer.asked[0]["time_limit_s"] == 210.0
+    assert comparer.asked[0]["kinds"] == ["direct", "aimed"]
+    assert trade_task(Mission(), [60.0], comparer).key != task.key
+    with pytest.raises(MissionError, match="between 2 and 365 days"):
+        trade_task(Mission(), [9999.0], comparer)
+
+
+def test_cancelling_frees_the_worker_for_the_next_job(
+    queue: JobQueue, stub: StubSolver, solving
+) -> None:
+    stub.gate.clear()
+    running = queue.submit(solving())
+    waiting = queue.submit(solving(max_days=60.0))
+    behind = queue.submit(solving(max_days=61.0))
+    assert stub.started.wait(timeout=10.0)
+    # A job that is waiting never runs.
+    assert queue.cancel(waiting.id) is waiting
+    assert queue.document(waiting)["status"] == "failed"
+    assert queue.document(waiting)["error"] == {
+        "code": "cancelled",
+        "message": "The work was set aside before it finished.",
+    }
+    # A running one stops at its next progress update, and the next job runs.
+    assert queue.cancel(running.id) is running
+    stub.gate.set()
+    assert wait_for(running, queue)["error"]["code"] == "cancelled"
+    assert wait_for(behind, queue)["status"] == "done"
+    assert [mission.max_days for mission in stub.calls] == [120.0, 61.0]
+    # A finished job is left alone, an unknown one is not there, and a cancelled
+    # mission asked for again is new work.
+    assert queue.cancel(behind.id) is behind and queue.document(behind)["status"] == "done"
+    assert queue.cancel("nope") is None
+    assert queue.submit(solving(max_days=60.0)) is not waiting

@@ -61,6 +61,11 @@ try {
   chosen.push("--family", "halo-l2-s", "--family", "dro");
   // And the halos computed from the model, with the butterflies that leave them.
   chosen.push("--computed", "halo-l2-s", "--computed", "halo-l2-s.2");
+  // And the tubes of one near-rectilinear halo orbit, leaving and arriving.
+  chosen.push("--tubes", "halo-l2-s.m32");
+  // The reference trip's trade, with two of its four kinds of answer to keep this quick:
+  // the direct exits and the burns aimed by the manifold.
+  chosen.push("--trade-kind", "direct", "--trade-kind", "aimed");
   const exported = spawnSync(PYTHON, ["-m", "orbitect.apps.web.demo", site, ...chosen], {
     stdio: "inherit",
   });
@@ -154,6 +159,33 @@ try {
     }
   });
 
+  await step("an orbit's tubes are in the demo, and an orbit without them says so", async () => {
+    await page.click("#tubes-show");
+    await page.waitForSelector("#tubes-error:not([hidden])");
+    assert.match(await text("#tubes-error"), /tubes are not part of the demo/);
+    await page.evaluate(() => {
+      const slider = document.getElementById("along-slider");
+      slider.value = 2.05;
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      slider.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    assert.equal(await text("#member-title"), "Orbit 33 of 41");
+    await page.click("#tubes-show");
+    await page.waitForSelector("#tubes-result:not([hidden])");
+    const zone = page.locator('#tubes-endings tr[data-ending="keepout"] td');
+    assert.deepEqual(await zone.allTextContents(), ["Enters the keep-out zone", "48", "–"]);
+    assert.match(await text("#tubes-push"), /along the direction of travel/);
+    await page.click("#tubes-stable");
+    await page.waitForFunction(
+      () => /drift onto this orbit/.test(document.getElementById("tubes-lead").textContent),
+    );
+    if (SHOTS) {
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: `${SHOTS}/demo-tubes.png` });
+    }
+    await page.click("#tubes-hide");
+  });
+
   await step("the keep-out zone can be moved in the demo: nothing is recomputed", async () => {
     await page.selectOption("#family", "dro");
     await page.waitForFunction(
@@ -200,6 +232,54 @@ try {
     assert.match(await text("#family-error"), /not part of the demo/);
     assert.ok(await page.isHidden("#member"));
     assert.ok(await page.isHidden("#along"));
+  });
+
+  await step("the trade chart puts every answer for the reference trip side by side", async () => {
+    await page.click("#tab-mission");
+    await page.selectOption("#start", "halo_l2_southern");
+    await page.selectOption("#destination", "leave_earth_moon");
+    await page.click("#tab-routes");
+    assert.equal(await text("#routes-trip"), "From the L2 halo orbit. Destination: Leave the Earth-Moon system.");
+    await page.click("#compare");
+    await page.waitForSelector("#chart-card:not([hidden])", { timeout: 15_000 });
+    // Two direct exits and three aimed burns; the aimed ones need the zone gone.
+    assert.equal(await page.locator("#trade-chart .mark").count(), 5);
+    assert.equal(await page.locator('#trade-chart .mark[data-zone="true"]').count(), 1);
+    assert.equal(await page.locator('#trade-chart .mark[data-kind="aimed"]').count(), 3);
+    assert.equal(await page.locator("#trade-chart polyline.series").count(), 1);
+    assert.match(await text("#trade-chart"), /Flight time, days.*Delta-v, m\/s.*Propellant/s);
+    // The least delta-v that passed its checks, with the zone and without.
+    assert.equal(await text("#cheapest-zone"), "264.6");
+    assert.match(await text("#cheapest-zone-days"), /m\/s in 4[23] days/);
+    assert.equal(await text("#cheapest-free"), "0.00068");
+    assert.match(await text("#cheapest-free-days"), /m\/s in 150 days/);
+    // It opens on the cheapest answer that obeys the zone, with its pass or fail.
+    assert.match(await text("#route-detail"), /Direct, thrusting · With the keep-out zone/);
+    assert.match(await text("#route-detail"), /PASS.*can be flown and is a local optimum/s);
+    assert.match(await text("#route-detail"), /84\.4\s*kg/);
+    const aimed = page.locator('#routes-list li[data-kind="aimed"]');
+    assert.match(await aimed.locator('.variant[data-zone="true"]').textContent(), /No answer.*0 of 60/);
+    assert.equal(await aimed.locator('.variant[data-zone="false"] .point.pass').count(), 3);
+    await aimed.locator('.variant[data-zone="false"] .point').last().click();
+    assert.match(await text("#route-detail"), /A small burn, aimed · Without the keep-out zone/);
+    assert.match(await text("#route-detail"), /PASS.*Flown through the propagator: it arrives/s);
+    assert.match(await text("#route-detail"), /0\.23\s*g/);
+    // The same point can be chosen on the chart.
+    await page.locator('#trade-chart .mark[data-kind="direct"][data-zone="false"]').click();
+    assert.match(await text("#route-detail"), /Direct, thrusting · Without the keep-out zone/);
+    assert.match(await text("#route-detail"), /227\.[78]/);
+    if (SHOTS) {
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: `${SHOTS}/demo-trade.png` });
+    }
+    // Another start orbit's trade is not in the demo.
+    await page.click("#tab-mission");
+    await page.selectOption("#start", "lyapunov_l1");
+    await page.click("#tab-routes");
+    assert.ok(await page.isHidden("#chart-card"));
+    await page.click("#compare");
+    await page.waitForSelector("#routes-error:not([hidden])");
+    assert.match(await text("#routes-error"), /not part of the demo/);
   });
 
   await step("the page never asked for the solve API", async () => {

@@ -7,9 +7,12 @@ from orbitect.apps.missions import (
     Mission,
     MissionResult,
     Progress,
+    Tubes,
     browse_family,
     fly,
+    fly_tubes,
 )
+from orbitect.orbits.catalog import load_orbit
 
 
 @pytest.fixture(scope="session")
@@ -53,3 +56,18 @@ def computed_halos(follow_updates: list[Progress]) -> FamilyRibbon:
 def butterflies(computed_halos: FamilyRibbon) -> FamilyRibbon:
     """The family that leaves the halos at their last period doubling."""
     return browse_family("halo-l2-s", source="computed", branch=[2], points=61)
+
+
+@pytest.fixture(scope="session")
+def tube_updates() -> list[Progress]:
+    """Progress updates from flying the session's tubes, filled by ``tubes``."""
+    return []
+
+
+@pytest.fixture(scope="session")
+def tubes(tube_updates: list[Progress]) -> Tubes:
+    """The trajectories that leave the reference halo, from eight points round it."""
+    halo = load_orbit("halo_l2_southern")
+    return fly_tubes(
+        halo.x0, halo.period_days, starts=8, name="L2 halo orbit", progress=tube_updates.append
+    )

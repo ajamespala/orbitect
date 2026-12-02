@@ -3,6 +3,7 @@
 
 import { createApi, createStaticApi } from "./api.js";
 import { createBrowser } from "./browse.js";
+import { createComparer } from "./compare.js";
 import {
   formatElapsed,
   formatLimit,
@@ -30,8 +31,9 @@ const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matc
 const form = $("mission");
 
 const state = {
-  mode: "mission", // "mission" plans a flight; "orbits" browses families
+  mode: "mission", // "mission" plans a flight, "orbits" browses families, "routes" compares
   browser: null,
+  comparer: null,
   options: null,
   solve: null, // the orbitect.solve/1 document on show
   pending: null, // AbortController of the solve being waited for
@@ -382,25 +384,37 @@ function measurePanel() {
 
 /** The address says which tab is open, so a link can point at a family. */
 function modeFromAddress() {
+  if (window.location.hash === "#routes") return { mode: "routes", view: null };
   const match = /^#orbits(?:\/(.+))?$/.exec(window.location.hash);
   return match ? { mode: "orbits", view: parseView(match[1]) } : { mode: "mission", view: null };
 }
 
 function writeAddress(view = null) {
-  const hash = state.mode === "orbits" ? `#orbits${view ? `/${viewKey(view)}` : ""}` : "";
+  const orbits = `#orbits${view ? `/${viewKey(view)}` : ""}`;
+  const hash = { orbits, routes: "#routes" }[state.mode] ?? "";
   if (hash !== window.location.hash) {
     window.history.replaceState(null, "", hash || window.location.pathname + window.location.search);
   }
 }
 
 async function setMode(mode, view = null) {
+  const before = state.mode;
   state.mode = mode;
   document.body.dataset.mode = mode;
-  for (const name of ["mission", "orbits"]) {
+  for (const name of ["mission", "orbits", "routes"]) {
     $(`tab-${name}`).setAttribute("aria-selected", String(name === mode));
     $(`${name}-pane`).hidden = name !== mode;
   }
-  if (mode === "orbits") {
+  if (before === "orbits" && mode !== "orbits") state.browser.leave();
+  if (before === "routes" && mode !== "routes") state.comparer.leave();
+  if (mode === "routes") {
+    // A chart, not a scene: the flight on show waits for the way back.
+    setPlaying(false);
+    stopReveal();
+    $("timeline").hidden = true;
+    writeAddress();
+    state.comparer.enter();
+  } else if (mode === "orbits") {
     // Hand the view over: the flight and its start orbit come back with the other tab.
     setPlaying(false);
     stopReveal();
@@ -413,7 +427,6 @@ async function setMode(mode, view = null) {
     writeAddress(view ?? state.browser.view);
     await state.browser.enter(view);
   } else {
-    state.browser.leave();
     writeAddress();
     drawKeepout();
     if (state.solve) showResult(state.solve, { reveal: false });
@@ -456,8 +469,20 @@ async function start() {
     onChange: (view) => writeAddress(view),
     onLayout: measurePanel,
   });
+  state.comparer = createComparer({
+    api,
+    readMission,
+    describeTrip: () => {
+      const name = (select) => select.options[select.selectedIndex].textContent;
+      return `From the ${name($("start"))}. Destination: ${name($("destination"))}.`;
+    },
+  });
   const opening = modeFromAddress();
-  if (opening.mode === "orbits") {
+  if (opening.mode === "routes") {
+    drawKeepout();
+    await drawStartOrbit({ refit: "jump" });
+    setMode("routes");
+  } else if (opening.mode === "orbits") {
     if (viewer) viewer.fit("system", { animate: false });
     // The page is ready before the family is: a computed one can take a minute.
     setMode("orbits", opening.view);
@@ -467,6 +492,7 @@ async function start() {
   }
   $("tab-mission").addEventListener("click", () => state.mode !== "mission" && setMode("mission"));
   $("tab-orbits").addEventListener("click", () => state.mode !== "orbits" && setMode("orbits"));
+  $("tab-routes").addEventListener("click", () => state.mode !== "routes" && setMode("routes"));
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
