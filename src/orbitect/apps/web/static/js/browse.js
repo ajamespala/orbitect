@@ -16,6 +16,14 @@ import {
   staysOutside,
   viewKey,
 } from "./ribbon.js";
+import {
+  describeHill,
+  fromSlider,
+  gatewayMarks,
+  hillKey,
+  sliderSpan,
+  toSlider,
+} from "./hill.js";
 import { countEndings, cssEndingColor, describePush, tubesKey } from "./tubes.js";
 
 const $ = (id) => document.getElementById(id);
@@ -65,6 +73,8 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     tubesKind: "unstable",
     tubesPending: null, // AbortController of the tubes being waited for
     tubesLoaded: new Map(), // tubes key -> orbitect.manifold/1 document
+    // The forbidden region: on show or not, the request in flight, regions seen.
+    hill: { on: false, pending: null, timer: null, gateways: null, loaded: new Map() },
     radius: options.defaults.options.keepout_km,
   };
 
@@ -87,6 +97,7 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
   /** Show nothing: no family is loaded, or the one asked for is on its way. */
   function clear() {
     hideTubes();
+    hideHill();
     state.family = null;
     state.backdrop = null;
     $("member").hidden = true;
@@ -140,6 +151,19 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
           : `Lowest point ${formatNumber(-height, 0)} km below the surface: it would hit the Moon`,
       ),
     );
+    // Its own check: flown in the model for one period, it comes back to where it began.
+    if (member.closure_km !== undefined && state.family.closure_limit_km !== undefined) {
+      const limit = state.family.closure_limit_km;
+      const gap = member.closure_km;
+      const said = gap < 1 ? `${formatNumber(gap * 1000, gap < 0.01 ? 2 : 0)} m` : `${formatNumber(gap, 1)} km`;
+      $("member-checks").append(
+        checkElement(
+          "Comes back to its start after one period",
+          gap <= limit,
+          `Ends ${said} from where it began, flown in the model; the limit is ${formatNumber(limit, 0)} km`,
+        ),
+      );
+    }
 
     const count = countMembers(members, state.radius);
     const stable = count.stable === 1 ? "1 is stable" : `${count.stable} are stable`;
@@ -273,10 +297,91 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
 
   function choose(index, { moveSlider = true } = {}) {
     if (index !== state.chosen || !state.family) hideTubes();
+    const moved = index !== state.chosen;
     state.chosen = index;
     if (moveSlider) $("along-slider").value = state.family.members[index].arclength_nd;
     describeMember();
     if (viewer) viewer.styleRibbon(index, state.radius);
+    // The forbidden region follows the chosen orbit's energy.
+    if (state.hill.on && moved) showHill();
+  }
+
+  // --- Where it can never go ------------------------------------------------------------
+
+  function hillError(message) {
+    $("hill-error").textContent = message;
+    $("hill-error").hidden = !message;
+  }
+
+  function hideHill() {
+    if (state.hill.pending) state.hill.pending.abort();
+    clearTimeout(state.hill.timer);
+    state.hill = { ...state.hill, on: false, pending: null, document: null };
+    $("hill-panel").hidden = true;
+    $("hill-show").hidden = false;
+    document.body.removeAttribute("data-hill");
+    hillError("");
+    if (viewer) viewer.setHill(null);
+  }
+
+  function drawHill(hill) {
+    const orbit = state.family.members[state.chosen].jacobi_nd;
+    const said = describeHill(hill, orbit);
+    $("hill-headline").textContent = said.headline;
+    $("hill-lines").replaceChildren(...said.lines.map((line) => element("li", "", line)));
+    $("hill-jacobi").textContent = said.jacobi;
+    $("hill-note").textContent = said.note;
+    $("hill-note").hidden = !said.note;
+    $("hill-result").hidden = false;
+    document.body.setAttribute("data-hill", "");
+    if (viewer) viewer.setHill(hill);
+  }
+
+  /** Trace the region at a Jacobi constant: the chosen orbit's, unless one is given. */
+  async function showHill(jacobi = null) {
+    const member = state.family.members[state.chosen];
+    const at = jacobi ?? member.jacobi_nd;
+    state.hill.on = true;
+    $("hill-show").hidden = true;
+    $("hill-panel").hidden = false;
+    hillError("");
+    // The slider spans every gateway and this orbit's energy.
+    const slider = $("hill-energy");
+    const gateways = state.hill.gateways;
+    if (gateways) {
+      const span = sliderSpan(gateways, member.jacobi_nd);
+      slider.min = toSlider(span.high);
+      slider.max = toSlider(span.low);
+      $("hill-marks").replaceChildren(
+        ...gatewayMarks(gateways, span).map(({ name, at: where }) => {
+          const mark = element("span", "", name);
+          mark.style.left = `${100 * where}%`;
+          return mark;
+        }),
+      );
+    }
+    if (jacobi === null) slider.value = toSlider(at);
+    if (state.hill.pending) state.hill.pending.abort();
+    const pending = new AbortController();
+    state.hill.pending = pending;
+    try {
+      const key = hillKey(at);
+      const hill = state.hill.loaded.get(key) ?? (await api.hill(at, { signal: pending.signal }));
+      if (state.hill.pending !== pending || !state.hill.on) return;
+      state.hill.pending = null;
+      state.hill.loaded.set(key, hill);
+      if (!state.hill.gateways) {
+        // The gateways arrive with the first region; now the slider can be laid out.
+        state.hill.gateways = hill.gateways_nd;
+        showHill(jacobi);
+        return;
+      }
+      drawHill(hill);
+    } catch (error) {
+      if (error.name === "AbortError" || state.hill.pending !== pending) return;
+      state.hill.pending = null;
+      hillError(error.message);
+    }
   }
 
   // --- One family -----------------------------------------------------------------------
@@ -367,6 +472,7 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
 
   function draw(family, backdrop = null) {
     hideTubes();
+    hideHill();
     state.family = family;
     state.backdrop = backdrop;
     showStatus("");
@@ -486,6 +592,15 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     if (state.tubes) drawTubes();
   });
 
+  $("hill-show").addEventListener("click", () => showHill());
+  $("hill-hide").addEventListener("click", hideHill);
+  $("hill-reset").addEventListener("click", () => showHill());
+  $("hill-energy").addEventListener("input", () => {
+    // Traced as the handle moves, a few times a second at most.
+    clearTimeout(state.hill.timer);
+    state.hill.timer = setTimeout(() => showHill(fromSlider($("hill-energy").value)), 60);
+  });
+
   $("tubes-show").addEventListener("click", () => showTubes());
   $("tubes-unstable").addEventListener("click", () => showTubes("unstable"));
   $("tubes-stable").addEventListener("click", () => showTubes("stable"));
@@ -519,6 +634,7 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     /** Put the browser away and take its orbits out of the view. */
     leave() {
       hideTubes();
+      hideHill();
       state.active = false;
       if (state.pending) state.pending.abort();
       state.pending = null;

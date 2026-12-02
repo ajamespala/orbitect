@@ -33,6 +33,7 @@ const COLOR = {
   craft: 0xffffff,
   branch: 0xffffff,
   parent: 0x7d8798,
+  forbidden: 0xc8b07e,
 };
 
 // Looking from the -y side and above, so the Moon is to the right of the Earth.
@@ -111,6 +112,7 @@ export class Viewer {
     this.track = null;
     this.ribbon = null;
     this.tubes = null;
+    this.hill = null;
     this.flight = null;
     this.onTick = null;
     this.lastFrame = performance.now();
@@ -519,6 +521,47 @@ export class Viewer {
     this.applyFrame();
   }
 
+  /**
+   * Draw the region a spacecraft with one Jacobi constant can never enter, from an
+   * orbitect.hill/1 document, or clear it with null: the zero-velocity surface as
+   * a faint shell and its outline in the plane of the Moon's orbit. It belongs to
+   * the rotating frame, so it is hidden while the stars are held still.
+   */
+  setHill(hill) {
+    if (this.hill) {
+      dispose(this.hill.group);
+      this.hill = null;
+    }
+    if (!hill) return;
+    const group = new THREE.Group();
+    const { vertices_km: vertices, triangles } = hill.surface;
+    if (triangles.length > 0) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(flat(vertices), 3));
+      geometry.setIndex(triangles.flat());
+      geometry.computeVertexNormals();
+      const shell = new THREE.Mesh(
+        geometry,
+        new THREE.MeshLambertMaterial({
+          color: COLOR.forbidden,
+          transparent: true,
+          opacity: 0.14,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      shell.renderOrder = 0;
+      group.add(shell);
+    }
+    for (const curve of hill.curves_km) {
+      const closed = [...curve, curve[0]];
+      group.add(this.makeLine(flat(closed), { color: COLOR.forbidden, width: 1.6, opacity: 0.85 }));
+    }
+    this.rotating.add(group);
+    this.hill = { group, document: hill };
+    this.applyFrame();
+  }
+
   /** Choose what stays still: "rotating" (the Moon) or "inertial" (the stars). */
   setFrame(mode) {
     this.mode = mode;
@@ -532,6 +575,7 @@ export class Viewer {
       this.track.rotating.visible = !inertial;
       this.track.inertial.visible = inertial;
     }
+    if (this.hill) this.hill.group.visible = !inertial;
     if (this.tubes) {
       this.tubes.rotating.visible = !inertial;
       this.tubes.inertial.visible = inertial;

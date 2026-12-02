@@ -18,6 +18,7 @@
   --burn: #ffb347;
   --coast: #a9c9ff;
   --zone: #ff7a7a;
+  --forbidden: #c8b07e;
   --pass: #3fd08f;
   --fail: #ff7a7a;
   --radius: 14px;
@@ -201,6 +202,7 @@ body {
 
 body:not([data-source="computed"]) .computed-only,
 body:not([data-tubes]) .tubes-only,
+body:not([data-hill]) .hill-only,
 body:not([data-branched]) .branch-only {
   display: none !important;
 }
@@ -666,11 +668,13 @@ button:disabled {
 
 /* Where an orbit leads with no thrust: its tubes, counted by how they end. */
 
-.tubes {
+.tubes,
+.hill {
   margin-top: 12px;
 }
 
-.tubes h2 {
+.tubes h2,
+.hill h2 {
   margin: 0 0 8px;
   font-size: 12px;
   font-weight: 600;
@@ -1569,4 +1573,62 @@ input[type="range"]::-moz-range-thumb {
   .status::before {
     animation-duration: 2.4s;
   }
+}
+
+/* Where an orbit can never go: the forbidden region and the energy slider. */
+
+.hill .headline {
+  margin: 10px 0 4px;
+  font-weight: 600;
+}
+
+.hill .ways {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.energy-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.energy-label span {
+  color: var(--faint);
+}
+
+.energy {
+  position: relative;
+  padding-bottom: 18px;
+}
+
+.energy input {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.energy .marks span {
+  position: absolute;
+  bottom: 0;
+  transform: translateX(-50%);
+  font-size: 11px;
+  color: var(--forbidden);
+  white-space: nowrap;
+}
+
+.energy .marks span::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  width: 1px;
+  height: 8px;
+  background: var(--forbidden);
+}
+
+.legend .line.forbidden {
+  background: var(--forbidden);
 }

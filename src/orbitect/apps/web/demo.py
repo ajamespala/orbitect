@@ -18,6 +18,8 @@ The output folder holds the viewer's own files and a ``demo`` folder::
     demo/computed/<key>.json           the same for a family computed from the model
     demo/tubes/<key>.json              an orbitect.manifold/1 document per orbit and kind
     demo/trades/<start>--<destination>.json   an orbitect.trade/1 document per trip
+    demo/hill/<regime>.json            an orbitect.hill/1 document for each range of
+                                       energy between two gateways
 
 ``index.html`` gains one line that tells the page to read these files instead of
 calling the solve API. A mission that cannot be posed or solved is recorded in
@@ -43,12 +45,14 @@ from orbitect import __version__
 from orbitect.apps.documents import (
     families_document,
     family_document,
+    hill_document,
     manifold_document,
     options_document,
     orbit_document,
     solve_document,
     trade_document,
 )
+from orbitect.apps.hill import hill_region, regime_jacobis
 from orbitect.apps.missions import (
     DESTINATIONS,
     ROUTE_KINDS,
@@ -129,6 +133,10 @@ def _trade_one(
         outcome = f"{sum(len(series.points) for series in trade.series)} answers"
     seconds = time.monotonic() - began
     return document, error, f"trade {start} -> {destination}: {outcome} ({seconds:.0f} s)"
+
+
+DEMO_HILL_SAMPLES = 21
+"""Samples a side of the demo's Hill regions: about 330 kB each."""
 
 
 def tubes_key(family_id: str, member: int, kind: str) -> str:
@@ -473,6 +481,17 @@ def export_demo(
                 compared[key] = {"file": file}
             log(line)
 
+    # The Hill region changes shape only where a gateway opens, so one region for
+    # each range between two gateways shows every shape for a fifth of the bytes
+    # of a fine slider. The page snaps to the range an energy falls in.
+    regions: dict[str, Any] = {}
+    for regime, jacobi in regime_jacobis().items():
+        region = hill_region(jacobi, samples=DEMO_HILL_SAMPLES)
+        file = f"hill/{regime}.json"
+        _write(demo / file, hill_document(region, exact=False))
+        regions[regime] = {"file": file, "jacobi_nd": jacobi}
+    log(f"hill regions: {len(regions)}")
+
     manifest = {
         "schema": DEMO_SCHEMA,
         "version": __version__,
@@ -481,6 +500,7 @@ def export_demo(
         "computed": followed,
         "tubes": flown,
         "trades": compared,
+        "hill": {"gateways_nd": hill_region(3.0, samples=9).gateways, "regimes": regions},
     }
     _write(demo / "manifest.json", manifest)
     return manifest

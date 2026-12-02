@@ -186,6 +186,20 @@ try {
     await page.click("#tubes-hide");
   });
 
+  await step("the forbidden region is in the demo, one shape for each range of energy", async () => {
+    await page.click("#hill-show");
+    await page.waitForSelector("#hill-result:not([hidden])");
+    assert.match(await text("#hill-headline"), /^Open past the Moon/);
+    assert.match(await text("#hill-note"), /The demo shows one shape for each range/);
+    await page.$eval("#hill-energy", (slider) => {
+      slider.value = slider.min;
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await page.waitForFunction(() => /Every gateway shut/.test(document.getElementById("hill-headline").textContent));
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/demo-hill.png` });
+    await page.click("#hill-hide");
+  });
+
   await step("the keep-out zone can be moved in the demo: nothing is recomputed", async () => {
     await page.selectOption("#family", "dro");
     await page.waitForFunction(
@@ -287,6 +301,7 @@ try {
     assert.ok(requests.some((path) => path.endsWith("/demo/manifest.json")));
     assert.ok(requests.some((path) => path.endsWith("/demo/families/dro.json")));
     assert.ok(requests.some((path) => path.endsWith("/demo/computed/halo-l2-s.2.json")));
+    assert.ok(requests.some((path) => path.includes("/demo/hill/")));
     assert.deepEqual(errors, []);
   });
 

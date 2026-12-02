@@ -7,6 +7,7 @@ import pytest
 
 from orbitect.apps.documents import (
     FAMILY_SCHEMA,
+    HILL_SCHEMA,
     SOLVE_SCHEMA,
     families_document,
     family_document,
@@ -367,3 +368,22 @@ def test_demo_module_does_not_need_the_web_extra() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, check=False
     )
     assert done.returncode == 0, done.stderr
+
+
+def test_site_has_one_hill_region_for_each_range_of_energy(site: Path) -> None:
+    manifest = json.loads((site / "demo" / "manifest.json").read_text())
+    hill = manifest["hill"]
+    assert list(hill["regimes"]) == ["closed", "L1", "L2", "L3", "L4"]
+    sizes = []
+    for regime, entry in hill["regimes"].items():
+        path = site / "demo" / entry["file"]
+        document = json.loads(path.read_text())
+        assert document["schema"] == HILL_SCHEMA and document["exact"] is False
+        assert document["jacobi_nd"] == entry["jacobi_nd"]
+        assert sum(document["open"].values()) == {"closed": 0, "L1": 1, "L2": 2, "L3": 3}.get(
+            regime, 5
+        )
+        sizes.append(path.stat().st_size)
+    # The five together stay under 2 MB.
+    assert sum(sizes) < 2e6
+    assert hill["gateways_nd"]["L1"] > hill["gateways_nd"]["L2"]

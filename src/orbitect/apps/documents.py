@@ -56,7 +56,9 @@ from scipy.interpolate import BPoly
 from scipy.spatial import cKDTree
 
 from orbitect import __version__
+from orbitect.apps.hill import HillRegion
 from orbitect.apps.missions import (
+    CLOSURE_LIMIT_KM,
     DEFAULT_FAMILY,
     DESTINATIONS,
     MAX_DAYS_RANGE,
@@ -83,6 +85,7 @@ from orbitect.verify.pontryagin import PontryaginReport
 __all__ = [
     "FAMILIES_SCHEMA",
     "FAMILY_SCHEMA",
+    "HILL_SCHEMA",
     "MANIFOLD_SCHEMA",
     "OPTIONS_SCHEMA",
     "ORBIT_SCHEMA",
@@ -91,6 +94,7 @@ __all__ = [
     "families_document",
     "family_document",
     "family_request_document",
+    "hill_document",
     "manifold_document",
     "manifold_request_document",
     "mission_document",
@@ -108,6 +112,7 @@ FAMILIES_SCHEMA = "orbitect.families/1"
 FAMILY_SCHEMA = "orbitect.family/1"
 MANIFOLD_SCHEMA = "orbitect.manifold/1"
 TRADE_SCHEMA = "orbitect.trade/1"
+HILL_SCHEMA = "orbitect.hill/1"
 
 _FRAME = "rotating"
 _DAY_S = 86400.0
@@ -438,8 +443,10 @@ def family_document(ribbon: FamilyRibbon) -> dict[str, Any]:
         center, a state on it, and its path over one period in the rotating
         frame. Positions are rounded to the km and times to about a second. A
         member stays outside a sphere around the Moon exactly when its
-        ``moon_closest_km`` is larger than the sphere's radius. ``scene`` gives
-        the Moon's center and radius.
+        ``moon_closest_km`` is larger than the sphere's radius. Each member's
+        ``closure_km`` is how far it ends from where it began after one period,
+        flown in the model; it passes as periodic within ``closure_limit_km``.
+        ``scene`` gives the Moon's center and radius.
 
         For a computed family, ``bifurcations`` lists the members at which its
         stability changes: the kind, where along the family, the orbit's path,
@@ -460,6 +467,7 @@ def family_document(ribbon: FamilyRibbon) -> dict[str, Any]:
                 "period_days": member.orbit.period_days,
                 "jacobi_nd": member.orbit.jacobi,
                 "moon_closest_km": member.moon_closest_km,
+                "closure_km": member.closure_km,
                 "stability": {
                     "stable": stability.stable,
                     "stability_index": stability.stability_index,
@@ -529,6 +537,7 @@ def family_document(ribbon: FamilyRibbon) -> dict[str, Any]:
             "arclength_nd": members[-1]["arclength_nd"],
         },
         "frame": _FRAME,
+        "closure_limit_km": CLOSURE_LIMIT_KM,
         "members": members,
         "bifurcations": bifurcations,
         "scene": {
@@ -844,4 +853,47 @@ def trade_document(trade: RouteTrade) -> dict[str, Any]:
             for series in trade.series
         ],
         "cheapest": {"with_zone": cheapest(True), "without_zone": cheapest(False)},
+    }
+
+
+def _whole_km(positions_nd: NDArray[np.float64]) -> list[list[int]]:
+    """Return positions, nondimensional, in whole km."""
+    km = np.asarray(units.length_to_km(np.asarray(positions_nd)[:, :3], EARTH_MOON))
+    return [[round(v) for v in row] for row in km.tolist()]
+
+
+def hill_document(region: HillRegion, *, exact: bool = True) -> dict[str, Any]:
+    """Return a Hill region as an ``orbitect.hill/1`` document.
+
+    Parameters
+    ----------
+    region : HillRegion
+        From :func:`orbitect.apps.hill.hill_region`.
+    exact : bool
+        False when the region stands in for a nearby Jacobi constant, as in a
+        demo that ships one region for each range between two gateways.
+
+    Returns
+    -------
+    dict
+        The Jacobi constant, the value at which each gateway opens and which
+        are open, the plain labels, and the boundary of the forbidden region in
+        the rotating frame: ``surface`` as a mesh, vertices in whole km and
+        triangles as triples of vertex indices, and ``curves_km``, its outline in
+        the plane of the Moon's orbit as closed lines.
+    """
+    return {
+        "schema": HILL_SCHEMA,
+        "version": __version__,
+        "jacobi_nd": region.jacobi,
+        "exact": exact,
+        "gateways_nd": dict(region.gateways),
+        "open": dict(region.open),
+        "labels": region.labels,
+        "frame": _FRAME,
+        "surface": {
+            "vertices_km": _whole_km(region.surface.vertices),
+            "triangles": region.surface.triangles.tolist(),
+        },
+        "curves_km": [_whole_km(curve) for curve in region.curves],
     }

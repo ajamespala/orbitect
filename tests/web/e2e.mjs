@@ -383,6 +383,48 @@ try {
     await page.keyboard.press("Home");
   });
 
+  await step("where an orbit can never go: the forbidden region opens and closes with energy", async () => {
+    // The first halo: L1 and L2 are open at its energy, L3 is not.
+    const headline = () => text("#hill-headline");
+    await page.click("#hill-show");
+    await page.waitForSelector("#hill-result:not([hidden])", { timeout: 10_000 });
+    assert.equal(await headline(), "Open past the Moon, at the orbit's own energy");
+    assert.match(await text("#hill-lines"), /The way out past the Moon is open/);
+    assert.match(await text("#hill-lines"), /The way out on the far side of the Earth is shut/);
+    assert.deepEqual(await page.locator("#hill-marks span").allTextContents(), ["L1", "L2", "L3", "L4, L5"]);
+    assert.ok(await page.isVisible(".legend .hill-only"));
+    assert.ok(await page.isHidden("#hill-note"));
+    await shot("10a-hill-region");
+    const slideEnergy = (end) =>
+      page.$eval(
+        "#hill-energy",
+        (slider, to) => {
+          slider.value = to === "least" ? slider.min : slider.max;
+          slider.dispatchEvent(new Event("input", { bubbles: true }));
+        },
+        end,
+      );
+    await slideEnergy("least");
+    await page.waitForFunction(() => /Every gateway shut/.test(document.getElementById("hill-headline").textContent));
+    assert.equal(await headline(), "Every gateway shut, with less energy than the orbit");
+    await slideEnergy("most");
+    await page.waitForFunction(() => /Nothing in the plane/.test(document.getElementById("hill-headline").textContent));
+    assert.match(await headline(), /with more energy than the orbit/);
+    await page.click("#hill-reset");
+    await page.waitForFunction(() => /own energy/.test(document.getElementById("hill-headline").textContent));
+    // Choosing another orbit keeps the region on show, at that orbit's energy.
+    await page.focus("#along-slider");
+    await page.keyboard.press("End");
+    await page.waitForFunction(() => /own energy/.test(document.getElementById("hill-headline").textContent));
+    assert.ok(await page.isVisible("#hill-result"));
+    // Each orbit's own check: it comes back to its start after one period.
+    assert.match(await text("#member-checks"), /Comes back to its start after one period/);
+    await page.click("#hill-hide");
+    assert.ok(await page.isHidden("#hill-panel"));
+    assert.ok(await page.isHidden(".legend .hill-only"));
+    await page.keyboard.press("Home");
+  });
+
   await step("with the stars held still the chosen orbit follows the Moon around", async () => {
     await page.click("#frame-inertial");
     await page.click("#fit-family");

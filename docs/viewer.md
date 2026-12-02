@@ -185,6 +185,50 @@ viewer says so.
 Each trajectory is drawn from where it has moved 1,000 km off the orbit; until
 then it is the orbit, lap after lap.
 
+### Where it can never go
+
+A coasting spacecraft in the three-body model keeps one number fixed, its
+Jacobi constant. In the frame that turns with the Moon, with positions and speeds
+in the model's units,
+
+$$
+C = 2\Omega(x, y, z) - v^2, \qquad
+\Omega = \tfrac{1}{2}(x^2 + y^2) + \frac{1 - \mu}{r_1} + \frac{\mu}{r_2},
+$$
+
+where $r_1$ and $r_2$ are the distances to the Earth and the Moon. So
+$v^2 = 2\Omega - C$, and since a speed squared cannot be negative, wherever
+$2\Omega < C$ the spacecraft can never be. The edge of that forbidden region, where
+the speed would be zero, is the zero-velocity surface. A higher $C$ means less
+energy and a larger forbidden region.
+
+The region changes shape only at the libration points, its gateways. As the
+energy rises the way between the Earth and the Moon opens at L1
+($C = 3.1883$), the way out past the Moon at L2 (3.1722), the way out on the far
+side of the Earth at L3 (3.0121), and below 2.9880 nothing in the plane of the
+Moon's orbit is forbidden. That is why a halo orbit around L2 can leave for
+nothing: at its energy the L2 gateway is already open.
+
+*Show where it can never go* draws the region at the chosen orbit's energy: a
+faint shell for the surface and a line for its edge in the plane of the Moon's
+orbit, with each gateway said open or shut. The energy slider below it moves the
+region through every shape, with the gateways marked, and *Back to this orbit's
+energy* returns to the orbit's own. Choosing another orbit keeps it on show at
+that orbit's energy.
+
+Three cautions. The region is a bound, not a route: an open gateway means the way
+is allowed, not that a coast takes it, which is what the tubes show. It is drawn
+only in the view that turns with the Moon, because in the other the bodies move
+and the constant does not hold. And a burn changes $C$, so for a powered flight
+it is the region of the coast after the last burn. Koon, Lo, Marsden and Ross,
+*Dynamical Systems, the Three-Body Problem and Space Mission Design* (2011),
+chapters 2 and 3, tell the whole story.
+
+Each orbit's checks now include its own: flown in the model for one period, it
+comes back to where it began, within 1 km. Every orbit of the catalog and of the
+atlas passes by many orders of magnitude; the check is there so that one that does
+not would say so.
+
 ## Compare routes
 
 ![One chart of delta-v and propellant against flight time for leaving the reference halo: two direct exits near 250 m/s, two instant burns near 160, and without the keep-out zone a falling line of small burns down to 0.0007 m/s at 150 days](images/viewer_trade.png)
@@ -351,6 +395,7 @@ each is a job: post it, then poll.
 | `GET /api/options` | start orbits, destinations, defaults, limits and the system's geometry |
 | `GET /api/orbits/{name}` | one period of a start orbit, for drawing |
 | `GET /api/families` | the families that can be browsed, with plain names |
+| `GET /api/hill?jacobi_nd=C` | the forbidden region at a Jacobi constant, at once (about 0.05 s); `samples` (9 to 61, default 25) sets the mesh's grid |
 | `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve`, `family`, `manifold` or `trade`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted. A manifold's request is an orbit's `state_nd` and `period_days`, with `kind`, `days` and `starts` if wanted. A trade's request is a mission, as for a solve, with `flight_days` and `kinds` if wanted |
 | `GET /api/jobs/{id}` | the job: `queued`, `running` with progress, `done` with a result, or `failed` with a reason |
 | `POST /api/solves`, `GET /api/solves/{id}` | the same for a solve alone: the body is the mission itself |
@@ -604,6 +649,26 @@ that matches the model's position, velocity and acceleration, good to about
 a small burn there starts, as a fraction of the best place, and `direction` is
 the unit vector to burn along, or against.
 
+### A Hill region
+
+`GET /api/hill` returns an `orbitect.hill/1` document:
+
+| Key | Meaning |
+| --- | --- |
+| `jacobi_nd` | The Jacobi constant |
+| `exact` | False in a demo, where one region stands for each range between two gateways |
+| `gateways_nd` | The value at which each of `L1` to `L5` opens |
+| `open` | Which are open at this constant |
+| `labels` | The same in plain words, from the way between the Earth and the Moon outward |
+| `frame` | `rotating`: the region exists only in the frame that turns with the Moon |
+| `surface` | The zero-velocity surface as a mesh: `vertices_km`, whole km, and `triangles`, triples of indices into them |
+| `curves_km` | Its edge in the plane of the Moon's orbit, as closed lines |
+
+At the default 25 samples the surface has about 9,500 vertices and 19,000
+triangles, about 490 kB of JSON. A family's members now also carry `closure_km`,
+how far each ends from where it began after one period, and the family
+`closure_limit_km`, the limit of the check.
+
 ### A trade
 
 A finished trade job carries an `orbitect.trade/1` document:
@@ -708,6 +773,11 @@ arriving: four files, 1.3 MB (0.5 MB compressed) and about a minute. `--tubes`
 chooses others by family and member, such as `halo-l2-s.m32`. For any other
 orbit the demo says its tubes are not included.
 
+It carries the forbidden region at five energies, one inside each range between
+two gateways, at 21 samples: five files, 1.6 MB (0.4 MB compressed) and under a
+second of the export. The page shows the one for the range the energy falls in
+and says so.
+
 And it carries the trade for the reference trip, one file of 6 kB that takes
 about five minutes of the export to make. `--trade ORBIT` chooses other start
 orbits, `--trade none` leaves it out, and `--trade-kind` limits the kinds of
@@ -739,11 +809,11 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `crossings` | Planned, F3. Poincaré sections |
 | `cut_manifold` | Planned, F3. Poincaré sections of a tube |
 | `find_connections` | Planned, F3. Free transfers between two orbits |
-| `gateways` | Planned, F3. Which gateways are open at an orbit's energy |
-| `open_gateways` | Planned, F3. The same, in plain words |
-| `speed` | Planned, F3. With the zero-velocity surfaces |
-| `zero_velocity_curve` | Planned, F3. The forbidden region in the plane of the Moon's orbit |
-| `zero_velocity_surface` | Planned, F3. The forbidden region in 3D, opening and closing with the Jacobi constant |
+| `gateways` | Shown. Browse orbits: *Where it can never go*, the marks on the energy slider |
+| `open_gateways` | Shown. Browse orbits: *Where it can never go*, each gateway open or shut in plain words |
+| `speed` | Stays out. The surface and its edge say everything a person needs; a map of speeds adds nothing they act on |
+| `zero_velocity_curve` | Shown. Browse orbits: *Where it can never go*, the edge in the plane of the Moon's orbit |
+| `zero_velocity_surface` | Shown. Browse orbits: *Where it can never go*, the faint shell, opening and closing with the energy slider |
 | `solve` | Shown. Plan a flight: *Find trajectory* |
 | `feasibility_report` | Shown. Plan a flight: *Can it be flown?* |
 | `pontryagin_report` | Shown. Plan a flight: *Is it a local optimum?* and what each limit costs |

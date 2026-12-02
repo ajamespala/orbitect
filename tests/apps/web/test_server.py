@@ -10,6 +10,7 @@ from orbitect import __version__
 from orbitect.apps.documents import (
     FAMILIES_SCHEMA,
     FAMILY_SCHEMA,
+    HILL_SCHEMA,
     OPTIONS_SCHEMA,
     ORBIT_SCHEMA,
     SOLVE_SCHEMA,
@@ -426,3 +427,19 @@ def test_real_solve_end_to_end_reproduces_the_reference() -> None:
     reports = done["result"]["reports"]
     assert [report["id"] for report in reports] == ["feasibility", "optimality"]
     assert all(check["passed"] for report in reports for check in report["checks"])
+
+
+def test_the_hill_region_is_answered_at_once(client: TestClient) -> None:
+    response = client.get("/api/hill", params={"jacobi_nd": 3.1})
+    assert response.status_code == 200
+    hill = response.json()
+    assert hill["schema"] == HILL_SCHEMA and hill["exact"]
+    assert hill["open"]["L2"] and not hill["open"]["L3"]
+    assert len(hill["surface"]["triangles"]) > 1000
+
+
+def test_a_hill_region_out_of_range_is_422_in_plain_words(client: TestClient) -> None:
+    response = client.get("/api/hill", params={"jacobi_nd": 3.1, "samples": 200})
+    assert response.status_code == 422
+    assert "samples a side" in response.json()["error"]["message"]
+    assert client.get("/api/hill").status_code == 422

@@ -45,7 +45,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from orbitect import __version__
-from orbitect.apps.documents import families_document, options_document, orbit_document
+from orbitect.apps.documents import (
+    families_document,
+    hill_document,
+    options_document,
+    orbit_document,
+)
+from orbitect.apps.hill import HILL_SAMPLES, hill_region
 from orbitect.apps.missions import (
     DEFAULT_FAMILY,
     DEFAULT_MEMBERS,
@@ -351,6 +357,11 @@ def create_app(
                 )
             )
         return start(solve_task(body.request.mission(), solver))
+
+    @app.get("/api/hill", response_model=None)
+    def hill(jacobi_nd: float, samples: int = HILL_SAMPLES) -> dict[str, Any]:
+        # About 0.05 s at the default samples: quick enough to answer at once.
+        return hill_document(hill_region(jacobi_nd, samples=samples))
 
     @app.get("/api/jobs/{job_id}", response_model=None)
     def get_job(job_id: str) -> dict[str, Any] | JSONResponse:
