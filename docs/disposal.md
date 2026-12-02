@@ -97,7 +97,7 @@ PLANNER
 | | `engines` | instant burns; 2 mm/s^2 | `Engine(name, exhaust_velocity_ms, a_max_ms2, carry_mass)` for each |
 | | `keepout_km` | 62,112 | The keepout sphere around the Moon; `None` for none |
 | | `seal` | `False` | Also require the Earth-Moon seal on the direct exits |
-| | `max_days` | 120 | Longest direct flight |
+| | `max_days` | 50 | Longest direct flight; a long limit lets finite-thrust solves wander |
 | | `mass_kg` | 1,000 | The vehicle's starting mass |
 | | `baseline`, `baseline_burns_ms`, `baseline_points`, `baseline_days` | on; 0.5 to 50 m/s; 16; 150 | The low-energy scan: burn sizes, points around the orbit and longest coast |
 | | `judge`, `sun_phases_deg`, `coast_days` | on; every 45 degrees; 3,652.5 | How each ending is judged |

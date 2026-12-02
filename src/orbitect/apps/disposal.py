@@ -593,7 +593,7 @@ def plan_departure(
     engines: Sequence[Engine] = DEFAULT_ENGINES,
     keepout_km: float | None = 62112.0,
     seal: bool = False,
-    max_days: float = 120.0,
+    max_days: float = 50.0,
     mass_kg: float = 1000.0,
     baseline: bool = True,
     baseline_burns_ms: Sequence[float] = (0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0),
@@ -626,7 +626,9 @@ def plan_departure(
         Also require the Earth-Moon seal (a final Jacobi constant above L2's)
         on the direct exits, as an optional constraint.
     max_days : float
-        Longest direct flight, in days.
+        Longest direct flight, in days. A long limit lets a finite-thrust solve
+        wander toward slow flights without settling; 50 days suits the halo
+        escapes.
     mass_kg : float
         The vehicle's starting mass, in kg.
     baseline : bool
@@ -688,13 +690,7 @@ def plan_departure(
             orbit=orbit, keepout_km=keepout_km, close_corridor=seal, max_days=max_days
         )
         try:
-            seed = solve(
-                reference,
-                burn_coast_guess(reference),
-                mesh=30,
-                method="radau",
-                max_seconds=watch.remaining,
-            )
+            seed = solve(reference, burn_coast_guess(reference), max_seconds=watch.remaining)
         except Exception:  # no seed: every engine is reported as not found
             seed = None
 
@@ -723,12 +719,14 @@ def plan_departure(
             )
         solution = None
         if seed is not None and seed.success:
+            # Instant burns settle fastest on Radau's mesh; finite burns on the
+            # default transcription.
+            options_for = {"mesh": 30, "method": "radau"} if engine.impulsive else {}
             solution = solve(
                 problem,
                 _adapted(seed.as_guess(), problem),
-                mesh=30,
-                method="radau",
                 max_seconds=watch.remaining,
+                **options_for,
             )
         if solution is None or not solution.success:
             options.append(missing(engine.name, "direct", solution))
