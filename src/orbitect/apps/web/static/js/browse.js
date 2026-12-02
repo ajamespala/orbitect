@@ -124,7 +124,6 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     const { members } = state.family;
     const member = members[state.chosen];
     const total = members.length;
-    const member = state.family.members[state.chosen];
     $("member-title").textContent =
       `Orbit ${state.chosen + 1} of ${total}` + (member.between ? ", found between the walk's orbits" : "");
     $("member-period").textContent = formatNumber(member.period_days, member.period_days < 10 ? 2 : 1);
