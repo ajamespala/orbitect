@@ -721,13 +721,13 @@ def plan_departure(
         if seed is not None and seed.success:
             # Instant burns settle fastest on Radau's mesh; finite burns on the
             # default transcription.
-            options_for = {"mesh": 30, "method": "radau"} if engine.impulsive else {}
-            solution = solve(
-                problem,
-                _adapted(seed.as_guess(), problem),
-                max_seconds=watch.remaining,
-                **options_for,
-            )
+            start = _adapted(seed.as_guess(), problem)
+            if engine.impulsive:
+                solution = solve(
+                    problem, start, mesh=30, method="radau", max_seconds=watch.remaining
+                )
+            else:
+                solution = solve(problem, start, max_seconds=watch.remaining)
         if solution is None or not solution.success:
             options.append(missing(engine.name, "direct", solution))
         else:

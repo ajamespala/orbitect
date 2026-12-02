@@ -117,3 +117,51 @@ def test_bad_settings_are_refused() -> None:
     with pytest.raises(ValueError, match="at least one"):
         judge_disposal(0.0, state, sun_phases_deg=[])
     assert math.isfinite(float(sun_earth_jacobi(REAL, 0.0, state)))
+
+
+def test_a_coasting_exit_cannot_shut_the_gateway_at_one_and_a_half_million_km() -> None:
+    # Brought to rest in the Sun-Earth frame, which gives the most a point can
+    # have, a vehicle 1.5 million km out is at or below the gateway in every
+    # direction: leaving through a neck needs a value below it, and stopping
+    # there cannot lift it above. Farther out along the Sun line it can.
+    gateway = sun_earth_gateway(REAL)
+    sun = np.asarray(REAL.sun_position(0.0))
+    along = sun / np.linalg.norm(sun)
+    across = np.array([-along[1], along[0], 0.0])
+    spin = -REAL.sun_rate
+
+    def at_rest(km: float, degrees: float) -> float:
+        angle = math.radians(degrees)
+        r = float(units.length_to_nd(km)) * (math.cos(angle) * along + math.sin(angle) * across)
+        v = -spin * np.array([-r[1], r[0], 0.0])
+        return float(sun_earth_jacobi(REAL, 0.0, np.concatenate([r, v])))
+
+    for degrees in (0.0, 45.0, 90.0, 135.0, 180.0):
+        assert at_rest(1.5e6, degrees) < gateway.jacobi_l1 + 1e-6
+    assert at_rest(5.0e6, 0.0) > gateway.jacobi_l1 + 1e-3
+    assert at_rest(5.0e6, 90.0) < gateway.jacobi_l1
+
+
+@pytest.mark.slow
+def test_the_planner_on_the_reference_halo_with_the_keepout_sphere() -> None:
+    from orbitect.apps.disposal import plan_departure
+
+    trade = plan_departure(coast_days=3652.5)
+    rows = {row["name"]: row for row in trade.rows()}
+    instant = rows["Chemical, instant burns"]
+    low = rows["Low thrust, 2 mm/s^2"]
+    # Direct and high thrust: the escape page's 163.6 m/s; long and low thrust,
+    # with the vehicle's mass: 192.8 m/s.
+    assert instant["found"] and instant["delta_v_ms"] == pytest.approx(163.6, abs=0.5)
+    assert low["found"] and low["delta_v_ms"] == pytest.approx(192.8, abs=1.0)
+    assert instant["propellant_kg"] == pytest.approx(
+        1000.0 * (1.0 - math.exp(-instant["delta_v_ms"] / 3000.0))
+    )
+    # Both stay away for ten years at all eight Sun angles, with the
+    # Sun-Earth gateway open behind them.
+    for row in (instant, low):
+        assert row["check"] == "pass" and row["came_back"] == 0 and row["sun_angles"] == 8
+        assert row["gateway_closed"] is False and row["lowest_gateway_margin"] < 0.0
+    # With the sphere there is no low-energy way out of this halo.
+    assert not rows["Low-energy baseline"]["found"]
+    assert trade.summary()["cheapest"] == "Chemical, instant burns"
