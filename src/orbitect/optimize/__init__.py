@@ -39,6 +39,7 @@ from orbitect.optimize.problem import (
 )
 from orbitect.optimize.refine import solve
 from orbitect.optimize.scan import BurnCandidate, BurnScan, ScanError, scan_burns
+from orbitect.optimize.whole import WholeSolution, solve_whole
 
 __all__ = [
     "TIMED_OUT",
@@ -62,6 +63,7 @@ __all__ = [
     "ShootingSolution",
     "Solution",
     "SolverError",
+    "WholeSolution",
     "auto_scaling",
     "burn_coast_guess",
     "coast_guess",
@@ -75,6 +77,7 @@ __all__ = [
     "solve_phases",
     "solve_phases_on_mesh",
     "solve_shooting",
+    "solve_whole",
     "state_limit",
     "surface_floors",
 ]
