@@ -54,8 +54,9 @@ x$ plus the pull of any end conditions.
 **Pitfalls.** A constant with nothing to trade against runs to a bound: more
 thrust at the same exhaust velocity is never worse, so "choose the thrust"
 alone has no interior answer. A real trade ties two things together, as power
-does below. A cost at the end has no small price on flight time to stop a
-trajectory from coasting on, so bound the flight time. Near the optimum the
+does below. A flight that ends in a coast can coast on for nothing, and a
+cost at the end does not by itself say when to stop: bound the flight time, or
+give the cost a small price on time with `EndCost(time_price=...)`. Near the optimum the
 cost is flat in the constant: here one percent in exhaust velocity moves the
 propellant by a part in 100,000, so the propellant is known far better than
 the constant.
@@ -419,6 +420,7 @@ Every choice on this page is a named setting with a default.
 | `Problem` | `start_lower`, `start_upper` | all fixed | Bounds on the start values the solver may choose; NaN keeps a component at `x0` |
 | | `whole` | none | Start values that must be whole numbers |
 | | `end_cost` | none | The `EndCost` that `Cost.END` minimizes |
+| `EndCost` | `time_price` | 0 | A small price on flight time added to what is minimized, for a flight that ends in a coast |
 | `state_limit` | `lower`, `upper` | no limit | Bounds on a named total or constant |
 | | `tolerance` | 1e-6 | Allowed violation when the flown flight is checked |
 | `Phases` | `links` | continuity | A `Link` per junction; its `function` maps an end state to the next start |

@@ -448,6 +448,12 @@ What stands in today: the viewer shrinks the zone in one step and, if the solve 
 
 Candidates: multiple shooting with its step limit (`solve_shooting`), which is what settled the long seeds above; a start from the departure map's aimed burns where the flight time allows one; and the second nonlinear programming engine of Phase 7.
 
+### Sizing an engine on the reference escape
+
+The solver can choose a constant such as an exhaust velocity (see the bigger problems page), and on test problems and an Earth-orbit climb the choice is confirmed by solving at fixed values on either side. On the reference escape it is not yet reliable. For the reference vehicle with an engine of fixed power (1 mm/s^2 at 3,000 m/s, so thrust falls as exhaust velocity rises) and 45 days allowed, solving at fixed exhaust velocities gives 105.7 kg at 2,700 m/s, 102.9 at 3,000, 102.6 at 3,300, 105.8 at 3,600 and 106.2 at 4,000: a minimum near 3,300 m/s. Left free, the solve settled once on a local optimum at 4,075 m/s and 106.1 kg that passes both reports, and from the 3,300 m/s answer it did not converge. Two of the fixed solves also failed from a neighboring answer. Minimizing propellant as a cost on the final state is less steady on this problem than the fuel costs are, with or without a small price on flight time.
+
+Candidates: continuation in the constant from a fixed solve, scaling the constant's state by its range, and the global search of Phase 7, since the curve has more than one valley.
+
 ## Advanced topics map
 
 Each topic lands in the first phase that has the tools it depends on. Manifolds, for example, wait for Phase 4 because they need the corrector, the STM and continuation.

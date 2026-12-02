@@ -218,7 +218,10 @@ def phased_pontryagin_report(
             # The Hamiltonian of what was minimized, less what a limit on the
             # phase's own duration holds back.
             level = float(report.hamiltonian[node]) + phase.duals.flight_time
-            sides.append(level + (problem.time_tiebreak if fuel else 0.0))
+            price = problem.time_tiebreak if fuel else 0.0
+            if problem.cost is Cost.END and problem.end_cost is not None:
+                price = problem.end_cost.time_price
+            sides.append(level + price)
         size = max(reports[k].hamiltonian_size, reports[k + 1].hamiltonian_size)
         step = abs(sides[0] - sides[1]) / size
         junctions.append(
