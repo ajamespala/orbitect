@@ -62,6 +62,14 @@
 .. automodule:: orbitect.models.perturbations
 ```
 
+## Gravity fields and the Moon's orientation
+
+```{eval-rst}
+.. automodule:: orbitect.models.gravity_field
+
+.. automodule:: orbitect.models.lunar_orientation
+```
+
 ## Propagation in a stretched time
 
 ```{eval-rst}

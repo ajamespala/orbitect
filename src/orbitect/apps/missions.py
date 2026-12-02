@@ -86,7 +86,7 @@ from orbitect.optimize import (
     scan_burns,
     solve,
 )
-from orbitect.optimize.problem import Problem
+from orbitect.optimize.problem import Cost, Problem
 from orbitect.orbits.atlas import ATLAS_FAMILIES, compute_family
 from orbitect.orbits.bifurcation import Bifurcation, branch_family, find_bifurcations
 from orbitect.orbits.catalog import PeriodicOrbit, list_orbits, load_orbit
@@ -105,9 +105,11 @@ __all__ = [
     "DEFAULT_FAMILY",
     "DEFAULT_MEMBERS",
     "DESTINATIONS",
+    "ENGINES",
     "FAMILY_SOURCES",
     "MAX_DAYS_RANGE",
     "MAX_MEMBERS_RANGE",
+    "MINIMIZE",
     "MOON_RADIUS_KM",
     "ROUTE_KINDS",
     "TUBE_DAYS_RANGE",
@@ -145,6 +147,41 @@ MOON_RADIUS_KM = MOON.radius_km
 """Mean radius of the Moon, in km. The smallest keep-out zone allowed."""
 
 MAX_DAYS_RANGE = (2.0, 365.0)
+
+ENGINES: dict[str, tuple[str, str]] = {
+    "thrusters": (
+        "Thrusters on each axis",
+        "Thrust up to the set value along each axis, for as long as it is needed.",
+    ),
+    "single": (
+        "One engine that points anywhere",
+        "Thrust limited in size, not along each axis, so the propellant follows the "
+        "delta-v. It often needs the freedom to leave at the best point on the orbit.",
+    ),
+    "instant": (
+        "Instant burns",
+        "An engine that burns in an instant, as a chemical one nearly does: the least that "
+        "leaving at once can cost.",
+    ),
+}
+"""The kinds of engine a mission can use: an id, a label and a sentence."""
+
+MINIMIZE: dict[str, tuple[str, str]] = {
+    "propellant": ("Propellant", "The least delta-v, and so the least propellant."),
+    "energy": (
+        "Thrust energy",
+        "The least energy put into thrusting: gentler, longer burns, for an engine whose "
+        "cost is its power.",
+    ),
+    "time": ("Flight time", "The shortest flight the thrust allows, whatever the propellant."),
+}
+"""What a mission can minimize: an id, a label and a sentence."""
+
+_COSTS: dict[str, Cost | None] = {
+    "propellant": None,
+    "energy": Cost.CONTROL_ENERGY,
+    "time": Cost.TIME,
+}
 """Shortest and longest value accepted for a mission's longest flight, in days."""
 
 # How far past the plain departure the sealed one is first guessed to end, in days.
@@ -265,29 +302,49 @@ def _positive(label: str, value: float) -> None:
         raise MissionError("invalid_value", f"{label} must be a positive number.")
 
 
+STANDARD_GRAVITY_MS2 = 9.80665
+"""Standard gravity, which turns an exhaust velocity into a specific impulse."""
+
+
 @dataclass(frozen=True)
 class Vehicle:
-    """The spacecraft, as far as a mass-agnostic solve needs to know it.
+    """The spacecraft.
 
     Parameters
     ----------
     mass_kg : float
-        Mass at the start, in kg.
+        Mass at the start, propellant included, in kg.
     thrust_n : float
-        Thrust available along each axis, in N.
+        Thrust of each thruster, or of the one engine, in N.
     exhaust_velocity_ms : float
-        Exhaust velocity (specific impulse times standard gravity), in m/s. Used
-        only to convert delta-v to propellant.
+        Exhaust velocity (specific impulse times standard gravity), in m/s. Sets
+        how much propellant the flight burns, and with the mass carried in the
+        model, how fast the spacecraft gets lighter.
+    propellant_on_board_kg : float
+        Propellant in the tanks at the start, in kg, part of ``mass_kg``. A
+        flight that needs more fails its propellant check. The solver does not
+        yet take it as a limit: it is checked after the solve.
     """
 
     mass_kg: float = 1000.0
     thrust_n: float = 1.0
     exhaust_velocity_ms: float = 3000.0
+    propellant_on_board_kg: float = 200.0
 
     def __post_init__(self) -> None:
         _positive("Spacecraft mass", self.mass_kg)
         _positive("Thrust", self.thrust_n)
         _positive("Exhaust velocity", self.exhaust_velocity_ms)
+        _positive("Propellant on board", self.propellant_on_board_kg)
+        if self.propellant_on_board_kg >= self.mass_kg:
+            raise MissionError(
+                "invalid_value", "The propellant on board must be less than the spacecraft's mass."
+            )
+
+    @property
+    def specific_impulse_s(self) -> float:
+        """The exhaust velocity as a specific impulse, in s (divided by 9.80665 m/s^2)."""
+        return self.exhaust_velocity_ms / STANDARD_GRAVITY_MS2
 
     @property
     def acceleration_ms2(self) -> float:
@@ -317,6 +374,14 @@ class Mission:
         Let the solver choose where on the start orbit to leave from, instead of
         the catalog state. The choice is limited to the stretch of the orbit
         around that state that lies outside the keep-out zone.
+    engine : str
+        A key of :data:`ENGINES`: thrusters on each axis, or instant burns.
+    track_mass : bool
+        Carry the spacecraft's mass in the dynamics, so that thrust accelerates
+        it more as propellant burns. Thrusters minimizing propellant only.
+    minimize : str
+        A key of :data:`MINIMIZE`. Thrusters only: instant burns always
+        minimize the delta-v.
 
     Raises
     ------
@@ -331,8 +396,26 @@ class Mission:
     keepout_km: float = 62112.0
     max_days: float = 120.0
     free_departure: bool = False
+    engine: str = "thrusters"
+    track_mass: bool = False
+    minimize: str = "propellant"
 
     def __post_init__(self) -> None:
+        if self.engine not in ENGINES:
+            raise MissionError("invalid_value", f"There is no engine named {self.engine!r}.")
+        if self.minimize not in MINIMIZE:
+            raise MissionError(
+                "invalid_value", f"There is nothing named {self.minimize!r} to minimize."
+            )
+        if self.engine != "thrusters" and self.minimize != "propellant":
+            raise MissionError(
+                "invalid_value", "Only thrusters can minimize something other than propellant."
+            )
+        if self.track_mass and (self.engine == "instant" or self.minimize != "propellant"):
+            raise MissionError(
+                "invalid_value",
+                "The mass can be tracked for thrusters or one engine, minimizing propellant.",
+            )
         if self.start not in list_orbits():
             raise MissionError("unknown_start", f"There is no start orbit named {self.start!r}.")
         if self.destination not in DESTINATIONS:
@@ -358,8 +441,17 @@ class Mission:
                 f"{self.keepout_km:,.0f} km keep-out zone. Shrink the zone to leave from here.",
             )
 
+    @property
+    def varied(self) -> bool:
+        """True if the last solve is posed differently from the stages that lead to it."""
+        return self.engine != "thrusters" or self.minimize != "propellant"
+
     def problem(
-        self, *, close_corridor: bool | None = None, free_departure: bool | None = None
+        self,
+        *,
+        close_corridor: bool | None = None,
+        free_departure: bool | None = None,
+        variant: bool = True,
     ) -> Problem:
         """Pose the mission as an optimal control problem.
 
@@ -371,6 +463,10 @@ class Mission:
         free_departure : bool, optional
             Override whether the point of departure is free. Defaults to the
             mission's own setting.
+        variant : bool
+            Pose the chosen engine and cost. False poses thrusters on each axis
+            minimizing propellant, the stages that lead to it. The mass, when
+            tracked, is carried either way.
 
         Returns
         -------
@@ -386,6 +482,10 @@ class Mission:
             max_days=self.max_days,
             close_corridor=close_corridor,
             free_departure=self.free_departure if free_departure is None else free_departure,
+            exhaust_velocity_ms=self.vehicle.exhaust_velocity_ms if self.track_mass else None,
+            impulsive=variant and self.engine == "instant",
+            single_thruster=variant and self.engine != "thrusters",
+            cost=_COSTS[self.minimize] if variant else None,
         )
 
 
@@ -445,9 +545,37 @@ class MissionResult:
 
     @property
     def propellant_kg(self) -> float:
-        """Propellant from the rocket equation at the vehicle's starting mass, in kg."""
+        """Propellant, in kg.
+
+        Burned in the dynamics when the mass is tracked. Otherwise from the
+        rocket equation at the vehicle's starting mass, applied to what the
+        vehicle spends propellant on: the per-axis effort for a thruster on each
+        axis, which burns on each axis it fires, and the delta-v for one engine
+        that points anywhere or for instant burns.
+        """
         vehicle = self.mission.vehicle
-        return propellant_mass(self.delta_v_ms, vehicle.mass_kg, vehicle.exhaust_velocity_ms)
+        fraction = self.solution.summary().get("propellant_fraction")
+        if fraction is not None:
+            return float(fraction) * vehicle.mass_kg
+        return propellant_mass(self.spent_ms, vehicle.mass_kg, vehicle.exhaust_velocity_ms)
+
+    @property
+    def propellant_left_kg(self) -> float:
+        """Propellant still in the tanks at arrival, in kg; negative if there was too little."""
+        return self.mission.vehicle.propellant_on_board_kg - self.propellant_kg
+
+    @property
+    def enough_propellant(self) -> bool:
+        """True if the flight needs no more propellant than is on board."""
+        return self.propellant_left_kg >= 0.0
+
+    @property
+    def spent_ms(self) -> float:
+        """What the vehicle spends propellant on, in m/s: per-axis effort or delta-v."""
+        problem = self.solution.problem
+        if problem.control_norm_max is not None or problem.cost is Cost.DELTA_V:
+            return self.delta_v_ms
+        return float(self.solution.summary()["per_axis_effort_ms"])
 
     @property
     def duration_days(self) -> float:
@@ -474,14 +602,22 @@ class MissionResult:
 
     @property
     def passed(self) -> bool:
-        """True if every report passed: it can be flown, and is a local optimum."""
-        return self.feasible and self.locally_optimal is not False
+        """True if every check passed.
+
+        It can be flown, it is a local optimum, and the propellant on board is enough.
+        """
+        return self.feasible and self.locally_optimal is not False and self.enough_propellant
 
     @property
     def verdict(self) -> str:
         """The outcome in plain words."""
         if not self.feasible:
             return "The trajectory did not pass its feasibility checks"
+        if not self.enough_propellant:
+            return (
+                f"The flight needs {self.propellant_kg:,.1f} kg of propellant, more than the "
+                f"{self.mission.vehicle.propellant_on_board_kg:,.1f} kg on board"
+            )
         if self.locally_optimal is None:
             return "The trajectory can be flown"
         if self.locally_optimal:
@@ -548,13 +684,13 @@ def fly(
         if progress is not None:
             progress(update)
 
-    def optimize(problem: Problem, guess: Guess, label: str) -> Solution:
+    def optimize(problem: Problem, guess: Guess, label: str, **how: Any) -> Solution:
         def refined(latest: Solution, error: float) -> None:
             nodes = int(latest.t.size)
             message = f"{label}: {latest.delta_v_ms:.1f} m/s on {nodes} points"
             tell(Progress("optimize", message, latest.delta_v_ms, nodes))
 
-        solution = solve(problem, guess, max_seconds=left(), callback=refined)
+        solution = solve(problem, guess, max_seconds=left(), callback=refined, **how)
         if solution.status == TIMED_OUT and time_limit_s is not None:
             raise TimeLimitError(time_limit_s)
         if not solution.success:
@@ -565,7 +701,7 @@ def fly(
     # leave from the catalog state, then free the point of departure, then seal
     # the way back.
     tell(Progress("guess", "Looking for a first trajectory"))
-    departure = mission.problem(close_corridor=False, free_departure=False)
+    departure = mission.problem(close_corridor=False, free_departure=False, variant=False)
     try:
         guess = burn_coast_guess(departure)
     except GuessError as error:
@@ -574,12 +710,21 @@ def fly(
     solution = optimize(departure, guess, "Optimizing the departure")
     if mission.free_departure:
         tell(Progress("optimize", "Choosing where on the orbit to leave from"))
-        freed = mission.problem(close_corridor=False)
+        freed = mission.problem(close_corridor=False, variant=False)
         solution = optimize(freed, solution.as_guess(), "Choosing where to leave")
     if DESTINATIONS[mission.destination].close_corridor:
         tell(Progress("optimize", "Adding the burn that seals the way back"))
-        sealed = mission.problem(close_corridor=True)
+        sealed = mission.problem(close_corridor=True, variant=False)
         solution = optimize(sealed, _sealing_guess(solution, sealed), "Sealing the way back")
+    if mission.varied:
+        # The chosen engine or cost, started from the answer for thrusters.
+        label = {
+            "instant": "Turning it into instant burns",
+            "single": "Turning it into one engine",
+        }.get(mission.engine, f"Minimizing {MINIMIZE[mission.minimize][0].lower()}")
+        tell(Progress("optimize", label))
+        how = {"mesh": 30, "method": "radau"} if mission.engine == "instant" else {}
+        solution = optimize(mission.problem(), solution.as_guess(), label, **how)
     tell(Progress("verify", "Flying it through the propagator to check"))
     report = feasibility_report(solution)
     tell(Progress("verify", "Checking it against the conditions for a local optimum"))

@@ -428,6 +428,26 @@ Candidates for what is still open:
 | Indirect shooting with homotopy, started from the instant-burn optimum | any | It carries the costates the shooting solution lacks |
 | Sequential convex programming, differential dynamic programming | 7 | Built around the step limit that made the difference here |
 
+### Taking the keep-out zone away from an instant-burn escape
+
+The direct escape from the 9:2 NRHO with one engine whose burns act in an instant solves in about 20 s with the 62,112 km keep-out zone: 163.6 m/s, started from the thrusting answer. Posed again without the zone and started from that optimum, `solve` does not settle. It runs to its time limit, and the cost it holds when stopped is far above where it started.
+
+What was tried, each from the answer with the zone, with 150 to 200 s allowed:
+
+| Attempt | Where it stood when stopped |
+| --- | --- |
+| No zone, 30 Radau intervals (the viewer's settings) | 2,573 m/s, still moving |
+| No zone, the default mesh and method | 308 m/s in four or more burns, still moving |
+| Zone shrunk to 30,000 km | 675 m/s, still moving |
+| Zone shrunk to 100 km above the lunar surface | 4,517 m/s, still moving |
+| No zone, stopped after 150 iterations | Burns of 0.03 m/s at every node and a path that does not yet obey the dynamics |
+
+The last row shows what happens: with the zone gone, the optimizer shrinks every burn first and then has to find a flight that leaves on almost nothing, through close lunar passes where a small change moves the end point a long way. That is the problem of the section above, met from the other side. A burn scan of the same problem (1 to 50 m/s, eight points around the orbit) found no escape inside 120 days to start from instead.
+
+What stands in today: the viewer shrinks the zone in one step and, if the solve without it does not settle, shows a stepped answer that stays clear of its smaller zone, and says so. `solve` keeps to `max_seconds` throughout, so nothing hangs.
+
+Candidates: multiple shooting with its step limit (`solve_shooting`), which is what settled the long seeds above; a start from the departure map's aimed burns where the flight time allows one; and the second nonlinear programming engine of Phase 7.
+
 ## Advanced topics map
 
 Each topic lands in the first phase that has the tools it depends on. Manifolds, for example, wait for Phase 4 because they need the corrector, the STM and continuation.

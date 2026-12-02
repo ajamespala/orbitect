@@ -2,6 +2,7 @@
 
 import math
 import os
+import time
 
 import numpy as np
 import pytest
@@ -326,3 +327,59 @@ def test_atlas_stops_at_its_time_limit() -> None:
         compute_family("halo", libration_point=2, branch="S", max_seconds=0.3)
     # A limit with room to spare changes nothing.
     assert compute_family("dro", max_members=3, max_seconds=60.0).complete
+
+
+@pytest.mark.slow
+def test_a_family_can_end_before_it_goes_below_the_surface() -> None:
+    # The southern L2 halos run down to the Moon. By default the family keeps
+    # the first member that passes below the surface, which marks where it
+    # meets the Moon; asked not to, it ends one member sooner and every member
+    # clears the surface.
+    moon_radius_km = 1737.4
+    kept = compute_family("halo", libration_point=2, branch="S")
+    clear = compute_family("halo", libration_point=2, branch="S", keep_below_surface=False)
+    lowest = kept.closest_approach_km()
+    assert lowest.min() < moon_radius_km
+    assert np.count_nonzero(lowest < moon_radius_km) == 1
+    assert clear.closest_approach_km().min() > moon_radius_km
+    assert len(clear) == len(kept) - 1
+    assert "stopping condition" in clear.reason
+    # The members they share are the same orbits.
+    below = int(np.argmin(lowest))
+    shared = np.delete(np.arange(len(kept)), below)
+    np.testing.assert_allclose(clear.x0, kept.x0[shared], rtol=0, atol=1e-12)
+
+
+def test_a_resonance_wider_than_the_moons_orbit_starts_clear_of_the_moon() -> None:
+    # At the old default eccentricity the 1:2 orbit's closest point was the
+    # Moon itself and its first orbit could not be corrected. The default now
+    # starts halfway out, and the family found is the catalog's 1:2.
+    family = compute_family("resonant", branch="12", max_members=6)
+    assert len(family) >= 6
+    catalog = sample_family("resonant", branch="12")
+    k = int(np.argmin(np.abs(catalog.x0[:, 0] - 0.5)))
+    nearest = int(np.argmin(np.abs(family.x0[:, 0] - catalog.x0[k, 0])))
+    assert abs(family.x0[nearest, 0] - catalog.x0[k, 0]) < 0.02
+    assert family.period[nearest] == pytest.approx(catalog.period[k], rel=2e-3)
+    assert family.x0[nearest, 4] == pytest.approx(catalog.x0[k, 4], rel=0.05)
+    # Inside the Moon's orbit the default is what it was.
+    inner = compute_family("resonant", branch="31", max_members=2)
+    assert len(inner) >= 2
+
+
+def test_a_family_that_dives_at_a_body_keeps_to_its_time_limit() -> None:
+    # The L3 Lyapunov family grows until it grazes the Earth, where each trial
+    # orbit gets slow to fly. The limit must hold there too.
+    began = time.monotonic()
+    family = compute_family("lyapunov", libration_point=3, max_seconds=4.0)
+    assert time.monotonic() - began < 5.5
+    assert len(family) > 5
+
+
+@pytest.mark.slow
+def test_the_l3_lyapunov_family_ends_on_its_own() -> None:
+    began = time.monotonic()
+    family = compute_family("lyapunov", libration_point=3)
+    assert time.monotonic() - began < 240.0
+    assert family.complete
+    assert len(family) > 45

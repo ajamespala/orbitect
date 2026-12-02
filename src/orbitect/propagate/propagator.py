@@ -13,8 +13,11 @@ so both see the same steps.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import math
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -24,7 +27,15 @@ from scipy.integrate import solve_ivp
 
 from orbitect.models.base import Model
 
-__all__ = ["DEFAULT_ATOL", "DEFAULT_RTOL", "Event", "PropagationError", "Trajectory", "propagate"]
+__all__ = [
+    "DEFAULT_ATOL",
+    "DEFAULT_RTOL",
+    "Event",
+    "PropagationError",
+    "Trajectory",
+    "propagate",
+    "time_limit",
+]
 
 # SciPy clamps rtol below 100 * machine epsilon (2.2e-14), so this is as tight as
 # its integrators go.
@@ -72,6 +83,39 @@ class Trajectory:
     t_events: tuple[NDArray[np.float64], ...]
     x_events: tuple[NDArray[np.float64], ...]
     terminated: bool
+
+
+# The moment, on the monotonic clock, by which every propagation started inside
+# a ``time_limit`` block must be done. None outside one.
+_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("deadline", default=None)
+
+
+@contextlib.contextmanager
+def time_limit(seconds: float | None) -> Iterator[None]:
+    """Give every propagation inside the block a shared wall-clock limit.
+
+    A solver that flies many trial trajectories, such as a corrector, cannot
+    hand a time limit to each: this lets its caller set one for all of them. A
+    propagation that is still running when the limit passes raises
+    :class:`PropagationError`, which those solvers already treat as a trial
+    that could not be flown.
+
+    Parameters
+    ----------
+    seconds : float or None
+        Seconds from now. None leaves any limit already in force as it is. A
+        block inside another cannot extend the outer one's limit.
+    """
+    if seconds is None:
+        yield
+        return
+    deadline = time.monotonic() + max(0.0, seconds)
+    outer = _DEADLINE.get()
+    token = _DEADLINE.set(deadline if outer is None else min(outer, deadline))
+    try:
+        yield
+    finally:
+        _DEADLINE.reset(token)
 
 
 def propagate(
@@ -140,6 +184,21 @@ def propagate(
     fun, y0 = (
         (augmented, np.concatenate([x0_arr, np.eye(n).ravel()])) if stm else (model.rhs, x0_arr)
     )
+
+    deadline = _DEADLINE.get()
+    if deadline is not None:
+        inner, calls = fun, 0
+
+        def timed(t: float, y: NDArray[np.float64]) -> NDArray[np.float64]:
+            # The clock is read every 32 evaluations: often enough to stop
+            # within milliseconds, rarely enough to cost nothing.
+            nonlocal calls
+            calls += 1
+            if calls % 32 == 0 and time.monotonic() > deadline:
+                raise PropagationError("the time limit was reached during a propagation")
+            return inner(t, y)
+
+        fun = timed
 
     def wrap(event: Event) -> Callable[[float, NDArray[np.float64]], float]:
         def wrapped(t: float, y: NDArray[np.float64]) -> float:

@@ -1,8 +1,11 @@
 """An electric engine at constant power: propellant is thrust energy."""
 
+import math
+
 import numpy as np
 import pytest
 
+from orbitect.core import units
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import AccelerationControl, PowerLimitedThrust
@@ -166,3 +169,82 @@ def test_hamiltonian_minimum_at_constant_power_matches_a_search(radius: float | 
         searched = float((energy + grid @ row + pull * energy).min())
         slope = 4.0 + float(np.abs(row).sum())
         assert searched - slope * (axis[1] - axis[0]) <= value <= searched + 1e-9
+
+
+# --- The escape with an engine at constant power -------------------------------------------
+
+
+def test_escape_problem_poses_the_constant_power_engine() -> None:
+    from orbitect.verify.benchmarks import escape_problem
+
+    problem = escape_problem(power_w=3000.0, efficiency=0.6, initial_mass_kg=1000.0)
+    assert isinstance(problem.model, PowerLimitedThrust)
+    # 1.8 W of jet power per kg of vehicle.
+    assert problem.model.specific_power == pytest.approx(
+        float(units.specific_power_to_nd(1.8)), rel=1e-14
+    )
+    assert problem.cost is Cost.CONTROL_ENERGY
+    assert problem.x0.size == 7 and problem.x0[-1] == 1.0
+    assert problem.control_norm_max == pytest.approx(problem.control_upper[0])
+    # Only the power per kg matters.
+    same = escape_problem(power_w=6000.0, efficiency=0.6, initial_mass_kg=2000.0)
+    assert same.model.specific_power == pytest.approx(problem.model.specific_power, rel=1e-14)
+    with pytest.raises(ValueError, match="thrust energy"):
+        escape_problem(power_w=3000.0, cost=Cost.DELTA_V)
+    with pytest.raises(ValueError, match="exhaust velocity"):
+        escape_problem(power_w=3000.0, exhaust_velocity_ms=3000.0)
+    with pytest.raises(ValueError, match="exhaust velocity"):
+        escape_problem(power_w=3000.0, impulsive=True)
+    with pytest.raises(ValueError, match="efficiency"):
+        escape_problem(power_w=3000.0, efficiency=1.5)
+    with pytest.raises(ValueError, match="positive"):
+        escape_problem(power_w=0.0)
+
+
+def test_low_energy_end_a_small_burn_spends_almost_nothing_at_constant_power() -> None:
+    # No keepout sphere: the 0.5 m/s disposal of the burn scan, flown with the
+    # constant-power engine and its mass. The scan's burn is at full thrust,
+    # so the propellant is thrust squared over twice the power, times its length.
+    from orbitect.optimize import scan_burns
+    from orbitect.verify.benchmarks import escape_problem
+
+    ms = float(units.velocity_to_nd(1e-3))
+    day = float(units.days_to_nd(1.0))
+    halo = load_orbit("halo_l2_southern")
+    plain = escape_problem(keepout_km=None, max_days=150.0)
+    electric = escape_problem(keepout_km=None, max_days=150.0, power_w=3000.0, efficiency=0.6)
+    waits = np.linspace(0.0, halo.period, 8, endpoint=False)
+    found = scan_burns(plain, [0.5 * ms], waits)
+    with_mass = scan_burns(electric, [0.5 * ms], waits)
+    assert found.arrivals() and with_mass.arrivals()
+    best = with_mass.cheapest(150.0 * day)
+    assert best.delta_v == pytest.approx(0.5 * ms)
+    spent = 1.0 - with_mass.guess(best).x[-1, -1]
+    thrust = best.thrust
+    expected = thrust * (0.5 * ms) / (2.0 * electric.model.specific_power)
+    assert spent == pytest.approx(expected, rel=0.1)
+    assert spent < 2e-4  # 0.14 kg of a 1,000 kg vehicle
+
+
+@pytest.mark.slow
+def test_direct_end_the_escape_at_constant_power_spends_what_theory_says() -> None:
+    # With the keepout sphere, a 1.41 N engine at 1.8 W/kg. The mass-agnostic
+    # thrust-energy answer starts the solve and predicts the propellant: the
+    # best path does not depend on the mass, so 1/m - 1 is its thrust energy
+    # over the power. The thrust limit binds briefly, so they agree to a percent.
+    from orbitect.optimize import burn_coast_guess
+    from orbitect.verify.benchmarks import escape_problem
+
+    limits = {"a_max_ms2": math.sqrt(2.0) * 1e-3, "max_days": 60.0}
+    light = escape_problem(single_thruster=True, cost=Cost.CONTROL_ENERGY, **limits)
+    smooth = solve(light, burn_coast_guess(light))
+    assert smooth.success, smooth.status
+    heavy = escape_problem(power_w=3000.0, efficiency=0.6, **limits)
+    start = Guess(smooth.t, np.column_stack([smooth.x, np.ones(smooth.t.size)]), smooth.u)
+    electric = solve(heavy, start)
+    assert feasibility_report(electric).passed
+    assert pontryagin_report(electric).passed
+    spent = 1.0 - electric.x[-1, -1]
+    predicted = 1.0 - 1.0 / (1.0 + smooth.control_energy / heavy.model.specific_power)
+    assert spent == pytest.approx(0.070, abs=0.002)
+    assert spent == pytest.approx(predicted, rel=0.01)

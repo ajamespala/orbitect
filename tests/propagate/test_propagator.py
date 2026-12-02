@@ -1,4 +1,5 @@
 import math
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -8,7 +9,7 @@ from orbitect.core import units
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.base import Model
 from orbitect.models.cr3bp import CR3BP
-from orbitect.propagate import PropagationError, propagate
+from orbitect.propagate import PropagationError, propagate, time_limit
 
 from tolerances import EPS
 
@@ -256,3 +257,43 @@ def test_stm_composes() -> None:
 def test_max_step_is_respected() -> None:
     traj = propagate(CR, HALO_X0, (0.0, 0.1), max_step=0.001)
     assert np.diff(traj.t).max() <= 0.001 * (1 + 4 * EPS)
+
+
+@dataclass(frozen=True)
+class Sluggish:
+    """The oscillator, with a right-hand side that takes a millisecond to evaluate."""
+
+    state_dim: int = 2
+
+    def rhs(self, t: float, x: np.ndarray) -> np.ndarray:
+        time.sleep(1e-3)
+        return np.array([x[1], -x[0]])
+
+    def jacobian(self, t: float, x: np.ndarray) -> np.ndarray:
+        return np.array([[0.0, 1.0], [-1.0, 0.0]])
+
+
+def test_a_time_limit_stops_a_slow_propagation() -> None:
+    # Unlimited, this flight needs thousands of evaluations: many seconds.
+    began = time.monotonic()
+    with time_limit(0.2), pytest.raises(PropagationError, match="time limit"):
+        propagate(Sluggish(), [1.0, 0.0], (0.0, 2000.0))
+    assert time.monotonic() - began < 0.6
+
+
+def test_a_time_limit_is_shared_and_cannot_be_extended_from_inside() -> None:
+    began = time.monotonic()
+    # None changes nothing, and an inner block cannot outlast the outer one.
+    with time_limit(0.2), time_limit(None), time_limit(60.0), pytest.raises(PropagationError):
+        propagate(Sluggish(), [1.0, 0.0], (0.0, 2000.0))
+    assert time.monotonic() - began < 0.6
+
+
+def test_a_time_limit_ends_with_its_block_and_leaves_quick_flights_alone() -> None:
+    with time_limit(30.0):
+        inside = propagate(Oscillator(), [1.0, 0.0], (0.0, 1.0))
+    with time_limit(0.0):
+        pass
+    after = propagate(Oscillator(), [1.0, 0.0], (0.0, 1.0))
+    np.testing.assert_array_equal(inside.x, after.x)
+    np.testing.assert_allclose(after.x[-1], [math.cos(1.0), -math.sin(1.0)], atol=1e-10)
