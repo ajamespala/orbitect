@@ -344,6 +344,19 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "passed": result.passed,
             "verdict": result.verdict,
         },
+        # What the vehicle burns, and whether the tanks hold it. Checked after the
+        # solve: the solver does not yet take the propellant on board as a limit.
+        "propellant": {
+            "burned_kg": result.propellant_kg,
+            "on_board_kg": mission.vehicle.propellant_on_board_kg,
+            "left_kg": result.propellant_left_kg,
+            "passed": result.enough_propellant,
+            "follows": "mass"
+            if result.solution.summary().get("propellant_fraction") is not None
+            else ("delta_v" if result.spent_ms == result.delta_v_ms else "thruster_effort"),
+            "thruster_effort_ms": result.solution.summary()["per_axis_effort_ms"],
+            "specific_impulse_s": mission.vehicle.specific_impulse_s,
+        },
         "measures": solution.measures(),
         "trajectory": {
             "frame": _FRAME,

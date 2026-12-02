@@ -94,7 +94,11 @@ class VehicleRequest(BaseModel):
     thrust_n: float = Field(default=_DEFAULT.vehicle.thrust_n, description="Thrust per axis, N.")
     exhaust_velocity_ms: float = Field(
         default=_DEFAULT.vehicle.exhaust_velocity_ms,
-        description="Exhaust velocity, m/s. Converts delta-v to propellant.",
+        description="Exhaust velocity, m/s: specific impulse times 9.80665 m/s^2.",
+    )
+    propellant_on_board_kg: float = Field(
+        default=_DEFAULT.vehicle.propellant_on_board_kg,
+        description="Propellant in the tanks at the start, kg, part of the mass.",
     )
 
 

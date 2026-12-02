@@ -1,6 +1,7 @@
 """Missions: plain choices become a problem, a solve and a checked answer."""
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -190,6 +191,28 @@ def test_instant_burns_are_the_floor_for_leaving_at_once() -> None:
     assert instant.spent_ms == instant.delta_v_ms
     assert instant.propellant_kg == pytest.approx(53.1, abs=0.2)
     assert instant.solution.summary()["burns"]
+
+
+def test_a_flight_that_needs_more_propellant_than_is_on_board_fails(
+    result: MissionResult,
+) -> None:
+    assert result.enough_propellant
+    assert result.propellant_left_kg == pytest.approx(200.0 - result.propellant_kg)
+    short = replace(result, mission=Mission(vehicle=Vehicle(propellant_on_board_kg=50.0)))
+    assert not short.enough_propellant and not short.passed
+    assert short.propellant_left_kg == pytest.approx(50.0 - result.propellant_kg)
+    assert short.verdict.startswith("The flight needs 106.")
+    assert "more than the 50.0 kg on board" in short.verdict
+
+
+@pytest.mark.parametrize("on_board", [0.0, 1000.0, 1500.0])
+def test_the_propellant_on_board_must_fit_in_the_spacecraft(on_board: float) -> None:
+    with pytest.raises(MissionError):
+        Vehicle(propellant_on_board_kg=on_board)
+
+
+def test_the_exhaust_velocity_reads_as_a_specific_impulse() -> None:
+    assert Vehicle().specific_impulse_s == pytest.approx(305.9, abs=0.1)
 
 
 def test_carrying_the_mass_burns_what_the_dynamics_say() -> None:

@@ -118,6 +118,8 @@ try {
     // A thruster on each axis burns on each axis: 106.2 kg from the per-axis effort.
     assert.ok(Math.abs(propellant - 106.2) / 106.2 < 0.01, `propellant ${propellant} kg`);
     assert.match(await text("#burn-summary"), /follows the thruster effort, 33\d\.\d m\/s/);
+    assert.match(await text("#propellant-left"), /^9\d\.\d kg of the 200 kg on board is left at arrival\.$/);
+    assert.match(await text("#isp-hint"), /specific impulse of 306 s/);
     const days = Number(await text("#duration"));
     assert.ok(days > 40 && days < 46, `flight time ${days} days`);
     assert.equal(await text("#badge-mark"), "PASS");

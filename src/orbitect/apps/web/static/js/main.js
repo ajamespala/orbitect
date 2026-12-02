@@ -20,7 +20,8 @@ import { burnIntervals, burnTime } from "./track.js";
 const $ = (id) => document.getElementById(id);
 const REVEAL_SECONDS = 3.2;
 const PLAY_SECONDS = 14;
-const VEHICLE_FIELDS = ["mass_kg", "thrust_n", "exhaust_velocity_ms"];
+const VEHICLE_FIELDS = ["mass_kg", "thrust_n", "exhaust_velocity_ms", "propellant_on_board_kg"];
+const STANDARD_GRAVITY = 9.80665;
 const OPTION_FIELDS = ["keepout_km", "max_days"];
 const PLAY_ICON = "M4 2.5v11l9-5.5z";
 const PAUSE_ICON = "M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z";
@@ -68,7 +69,9 @@ function applyDefaults() {
   const { defaults } = state.options;
   $("start").value = defaults.start;
   $("destination").value = defaults.destination;
-  for (const name of VEHICLE_FIELDS) $(name).value = defaults.vehicle[name];
+  // Older documents have no propellant on board: that field then starts empty.
+  for (const name of VEHICLE_FIELDS) $(name).value = defaults.vehicle[name] ?? "";
+  describeImpulse();
   for (const name of OPTION_FIELDS) $(name).value = defaults.options[name];
   $("free_departure").value = String(defaults.options.free_departure);
   if (state.options.engines) {
@@ -109,6 +112,12 @@ function readMission() {
  * propellant, and the mass is carried for any engine but instant burns, minimizing
  * propellant. Says what is chosen.
  */
+/** The exhaust velocity as a specific impulse, which is how engines are often sold. */
+function describeImpulse() {
+  const ve = Number($("exhaust_velocity_ms").value);
+  $("isp-hint").textContent = ve > 0 ? `A specific impulse of ${formatNumber(ve / STANDARD_GRAVITY, 0)} s` : "";
+}
+
 function settleEngine() {
   const thrusters = $("engine").value === "thrusters";
   const instant = $("engine").value === "instant";
@@ -248,6 +257,17 @@ function showResult(solve, { reveal = true } = {}) {
     `in ${count}.${leaves} Propellant is for a ${formatNumber(request.vehicle.mass_kg, 0)} kg spacecraft ` +
     `with ${formatNumber(request.vehicle.exhaust_velocity_ms, 0)} m/s exhaust velocity. ` +
     propellantBasis(request.options, measures);
+  // The tanks: what is left at arrival, or a plain fail when there is too little.
+  const tanks = solve.propellant;
+  $("propellant-left").hidden = !tanks;
+  if (tanks) {
+    $("propellant-left").className = `tanks ${tanks.passed ? "pass" : "fail"}`;
+    $("propellant-left").textContent = tanks.passed
+      ? `${formatNumber(tanks.left_kg, 1)} kg of the ${formatNumber(tanks.on_board_kg, 0)} kg on board is left at arrival.`
+      : `Fail: the flight needs ${formatNumber(tanks.burned_kg, 1)} kg, ` +
+        `${formatNumber(-tanks.left_kg, 1)} kg more than the ${formatNumber(tanks.on_board_kg, 0)} kg on board. ` +
+        "The solver does not yet take the tanks as a limit; this is checked after the solve.";
+  }
 
   $("reports").replaceChildren(...reports.map(reportElement));
   $("prices").hidden = prices.length === 0;
@@ -539,6 +559,7 @@ async function start() {
     if (event.target.id === "start") drawStartOrbit({ refit: "animate" });
     if (event.target.id === "keepout_km") drawKeepout();
     if (["engine", "minimize", "track_mass"].includes(event.target.id)) settleEngine();
+    if (event.target.id === "exhaust_velocity_ms") describeImpulse();
   });
   $("reset").addEventListener("click", () => {
     const startBefore = $("start").value;

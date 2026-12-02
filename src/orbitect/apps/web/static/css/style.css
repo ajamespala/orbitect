@@ -1718,3 +1718,18 @@ input[type="range"]::-moz-range-thumb {
 .legend .line.target {
   background: var(--target);
 }
+
+/* The tanks after a flight: what is left, or a plain fail. */
+
+.tanks {
+  margin: 6px 0 10px;
+  font-size: 13px;
+}
+
+.tanks.pass {
+  color: var(--pass);
+}
+
+.tanks.fail {
+  color: var(--fail);
+}

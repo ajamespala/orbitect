@@ -302,29 +302,49 @@ def _positive(label: str, value: float) -> None:
         raise MissionError("invalid_value", f"{label} must be a positive number.")
 
 
+STANDARD_GRAVITY_MS2 = 9.80665
+"""Standard gravity, which turns an exhaust velocity into a specific impulse."""
+
+
 @dataclass(frozen=True)
 class Vehicle:
-    """The spacecraft, as far as a mass-agnostic solve needs to know it.
+    """The spacecraft.
 
     Parameters
     ----------
     mass_kg : float
-        Mass at the start, in kg.
+        Mass at the start, propellant included, in kg.
     thrust_n : float
-        Thrust available along each axis, in N.
+        Thrust of each thruster, or of the one engine, in N.
     exhaust_velocity_ms : float
-        Exhaust velocity (specific impulse times standard gravity), in m/s. Used
-        only to convert delta-v to propellant.
+        Exhaust velocity (specific impulse times standard gravity), in m/s. Sets
+        how much propellant the flight burns, and with the mass carried in the
+        model, how fast the spacecraft gets lighter.
+    propellant_on_board_kg : float
+        Propellant in the tanks at the start, in kg, part of ``mass_kg``. A
+        flight that needs more fails its propellant check. The solver does not
+        yet take it as a limit: it is checked after the solve.
     """
 
     mass_kg: float = 1000.0
     thrust_n: float = 1.0
     exhaust_velocity_ms: float = 3000.0
+    propellant_on_board_kg: float = 200.0
 
     def __post_init__(self) -> None:
         _positive("Spacecraft mass", self.mass_kg)
         _positive("Thrust", self.thrust_n)
         _positive("Exhaust velocity", self.exhaust_velocity_ms)
+        _positive("Propellant on board", self.propellant_on_board_kg)
+        if self.propellant_on_board_kg >= self.mass_kg:
+            raise MissionError(
+                "invalid_value", "The propellant on board must be less than the spacecraft's mass."
+            )
+
+    @property
+    def specific_impulse_s(self) -> float:
+        """The exhaust velocity as a specific impulse, in s (divided by 9.80665 m/s^2)."""
+        return self.exhaust_velocity_ms / STANDARD_GRAVITY_MS2
 
     @property
     def acceleration_ms2(self) -> float:
@@ -540,6 +560,16 @@ class MissionResult:
         return propellant_mass(self.spent_ms, vehicle.mass_kg, vehicle.exhaust_velocity_ms)
 
     @property
+    def propellant_left_kg(self) -> float:
+        """Propellant still in the tanks at arrival, in kg; negative if there was too little."""
+        return self.mission.vehicle.propellant_on_board_kg - self.propellant_kg
+
+    @property
+    def enough_propellant(self) -> bool:
+        """True if the flight needs no more propellant than is on board."""
+        return self.propellant_left_kg >= 0.0
+
+    @property
     def spent_ms(self) -> float:
         """What the vehicle spends propellant on, in m/s: per-axis effort or delta-v."""
         problem = self.solution.problem
@@ -572,14 +602,22 @@ class MissionResult:
 
     @property
     def passed(self) -> bool:
-        """True if every report passed: it can be flown, and is a local optimum."""
-        return self.feasible and self.locally_optimal is not False
+        """True if every check passed.
+
+        It can be flown, it is a local optimum, and the propellant on board is enough.
+        """
+        return self.feasible and self.locally_optimal is not False and self.enough_propellant
 
     @property
     def verdict(self) -> str:
         """The outcome in plain words."""
         if not self.feasible:
             return "The trajectory did not pass its feasibility checks"
+        if not self.enough_propellant:
+            return (
+                f"The flight needs {self.propellant_kg:,.1f} kg of propellant, more than the "
+                f"{self.mission.vehicle.propellant_on_board_kg:,.1f} kg on board"
+            )
         if self.locally_optimal is None:
             return "The trajectory can be flown"
         if self.locally_optimal:

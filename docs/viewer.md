@@ -40,8 +40,9 @@ Nothing is loaded from other sites: three.js is bundled with the package.
 
   | Setting | Default | Meaning |
   | --- | --- | --- |
-  | Spacecraft mass | 1,000 kg | With the thrust, sets the thrust acceleration |
+  | Spacecraft mass | 1,000 kg | At the start, propellant included; with the thrust, sets the thrust acceleration |
   | Thrust | 1 N | Available along each axis |
+  | Propellant on board | 200 kg | What the tanks hold; a flight that needs more fails, and the page says how much is left |
   | Exhaust velocity | 3,000 m/s | Converts what the engine spends (thruster effort, or delta-v for one engine) to propellant; changes the trajectory only when the spacecraft gets lighter as it burns |
   | Longest flight | 120 days | Upper limit on the flight time |
   | Keep-out zone around the Moon | 62,112 km | The trajectory stays outside this sphere; at least the Moon's radius |
@@ -49,6 +50,12 @@ Nothing is loaded from other sites: three.js is bundled with the package.
   | Engine | thrusters on each axis | Or one engine that points anywhere, or instant burns |
   | Make as small as possible | propellant | Or thrust energy, or flight time; thrusters only |
   | The spacecraft gets lighter as it burns | off | Carry the mass in the dynamics; not with instant burns, and minimizing propellant only |
+
+The exhaust velocity is shown as a specific impulse too, $I_{sp} = v_e / g_0$ with
+$g_0 = 9.80665$ m/s², since engines are often sold by it: 3,000 m/s is 306 s.
+After a flight the page says how much propellant is left of what is on board, or
+fails the flight plainly when it needs more. The solver does not yet take the
+tanks as a limit, so this is checked after the solve; the engine is adding it.
 
 #### The engine, the cost and the mass
 
@@ -333,8 +340,10 @@ not would say so.
 
 A design question has a trade for an answer, not a number. The third tab puts
 every kind of answer the engine has for one trip on one chart: delta-v on the
-left axis, the same axis in propellant for the chosen spacecraft on the right,
-and flight time along the bottom. The delta-v axis is logarithmic, because the
+left axis, the same axis in propellant for the chosen spacecraft with one
+engine on the right, and flight time along the bottom. Thrusters on each axis
+burn more than their delta-v suggests, on each axis they fire, so each of their
+points carries its own propellant in the list. The delta-v axis is logarithmic, because the
 answers span six orders of magnitude. The trip, the spacecraft and the keep-out
 zone are the ones set under Plan a flight.
 
@@ -357,7 +366,7 @@ For the reference trip, leaving the L2 halo with a 1 N, 1,000 kg spacecraft:
 
 | Kind | With the 62,112 km zone | Without it |
 | --- | --- | --- |
-| Direct, thrusting | 264.6 m/s, 84.4 kg, 42.5 days | 227.8 m/s, 73.1 kg, 57.6 days |
+| Direct, thrusting | 264.6 m/s, 106.2 kg, 42.5 days | 227.8 m/s, 78.6 kg, 57.6 days |
 | Direct, one instant burn | 163.6 m/s, 53.1 kg, 37.5 days | 149.2 m/s, 48.5 kg, 49.0 days |
 | A small burn, then a long coast | none: all 224 burns tried end in the zone | 5.0 m/s in 56 days, 2.0 in 79, 0.5 in 94, 0.08 in 138 |
 | A small burn, aimed | none: all 60 trajectories that leave the orbit enter the zone | 0.095 m/s in 100 days, 0.014 in 118, 0.0007 in 150 |
@@ -537,7 +546,7 @@ Positions are measured from the Earth-Moon barycenter.
   },
   "summary": {
     "delta_v_ms": 264.6,
-    "propellant_kg": 84.4,
+    "propellant_kg": 106.2,
     "duration_days": 42.5,
     "departure_days": 0.0,
     "passed": true,
@@ -812,7 +821,7 @@ A finished trade job carries an `orbitect.trade/1` document:
         {
           "flight_days": 42.5,
           "delta_v_ms": 264.6,
-          "propellant_kg": 84.4,
+          "propellant_kg": 106.2,
           "passed": true,
           "verdict": "The trajectory can be flown and is a local optimum",
           "detail": "Thrusting at up to 1 N on each axis, then coasting",

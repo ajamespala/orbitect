@@ -66,6 +66,11 @@
             <div class="field">
               <label for="exhaust_velocity_ms">Exhaust velocity</label>
               <div class="unit"><input id="exhaust_velocity_ms" name="exhaust_velocity_ms" type="number" inputmode="decimal" step="any" min="0" required /><span>m/s</span></div>
+              <p class="hint" id="isp-hint"></p>
+            </div>
+            <div class="field">
+              <label for="propellant_on_board_kg">Propellant on board</label>
+              <div class="unit"><input id="propellant_on_board_kg" name="propellant_on_board_kg" type="number" inputmode="decimal" step="any" min="0" required /><span>kg</span></div>
             </div>
             <div class="field">
               <label for="max_days">Longest flight</label>
@@ -125,6 +130,7 @@
           </div>
         </dl>
         <p class="hint" id="burn-summary"></p>
+        <p class="tanks" id="propellant-left" role="status" hidden></p>
         <div id="reports"></div>
         <details class="checks" id="prices" hidden>
           <summary>What each limit costs</summary>
