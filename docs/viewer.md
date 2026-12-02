@@ -1049,6 +1049,7 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `phased_report.summary` | Planned, F5. The pass or fail badge for the whole flight and for each phase |
 | `whole.summary` | Planned, F5. The whole number chosen and what rounding cost |
 | `whole.rows` | Planned, F5. The branches tried, as a short table |
+| `rotating_lunar_gravity(degree)` | Planned, F5. The Moon's uneven gravity as a switch on a CR3BP design, with its degree as a setting |
 | `station_keeping(orbit)` | Planned, F5. The station-keeping page: pick an orbit and the errors, see the budget per revolution and per year as a histogram over trials, with the uncontrolled orbit drawn leaving |
 | `crossing_sensitivity(model, t0, x0, count, span)` | Planned, F5. Used by the station-keeping page, not shown |
 | `target_burn(model, t0, x0, count, span)` | Planned, F5. Used by the station-keeping page, not shown |
