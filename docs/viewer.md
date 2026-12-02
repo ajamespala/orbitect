@@ -155,6 +155,27 @@ so the Moon in this view is where the circular model puts it on any date. A
 flight in the full ephemeris needs the engine to pose the escape in it, which it
 does not yet do.
 
+#### After the engine is off
+
+An escape is judged where the engine stops, 1.5 million km out. Whether the
+spacecraft then stays away is a separate question, and the answer depends on
+the model. After every solve the page coasts the flight on for ten years from
+its last burn, twice: in the model it was solved in, and in the other one (with
+the Sun if it was solved without, and without if with). Each gets a pass, it
+stays beyond the L2 point's distance, or a fail with the day it comes back.
+The coast in the solved model is drawn on after the flight, dimmer, out to 3
+million km.
+
+The reference escape shows why both are there. Without the Sun it comes back
+after 491 days: the circular three-body model conserves the Jacobi constant,
+and this flight's value still lets it fall back in. With the Sun it stays away
+for ten years, because the Sun changes that energy as it goes round. Neither is
+the truth, which needs the full ephemeris; together they say the ending is
+marginal, and the destination *Leave and stay out* exists for that. The
+pitfall is to read one coast as a prediction: three-body coasts are chaotic, and
+a coast is one sample of where the flight could go (the [fidelity
+page](fidelity.md) says the same of its own table). About half a second.
+
 #### A second opinion
 
 *Check the answer again by the indirect method* solves the flight a second way.
@@ -712,7 +733,13 @@ whenever the mass is carried) and, with the mass carried, the
 `effective_exhaust_velocity_ms` that would burn the same propellant at a fixed
 exhaust velocity; for the electric engine `isp_range_s`, the lowest and highest
 specific impulse it fired at, and `isp_in_band`, whether that stays within the
-vehicle's `isp_min_s` and `isp_max_s`; `control.limit_type` is `per_axis` for thrusters and
+vehicle's `isp_min_s` and `isp_max_s`; `model` names the model it was flown in
+(`cr3bp` or `sun`), with the Sun's angle at the marked start and, with the Sun,
+its angle in degrees at each node time under `sun`; `dates` gives the UTC date
+at the marked start and at departure, from which the time axis counts days;
+`coasts` holds the ten-year coast after the engine is off, in the solved model
+and in the other, each with `passed`, `verdict`, `return_days` and a drawn
+`path` whose days continue the flight's; `control.limit_type` is `per_axis` for thrusters and
 `magnitude` for one engine or the electric engine; `jacobi_nd` gives the flight's energy at its `start` and
 `end`; and a number that is infinite, such as an instant burn's thrust energy, is
 `null`.
@@ -1151,11 +1178,11 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `model.sun_position` | Stays out. The Sun is a hundred times farther than the scene reaches, so its direction, from `model.sun_angle`, is drawn instead |
 | `model.sun_angle` | Shown. Plan a flight: a ray toward the Sun that turns as the flight plays |
 | `escape_problem` | Shown. Plan a flight: every choice, and the model switch, pose the escape through it |
-| `coast_on` | Planned, F4. What happens after the engine is off: the long coast drawn on, with its verdict |
+| `coast_on` | Shown. Plan a flight: *After the engine is off*, ten years on in the model it was solved in and in the other, each with a pass or fail; the first drawn on after the flight |
 | `coast_from` | Planned, F4. The same long coast from any state |
 | `DepartureMap.fly` | Planned, F4. An aimed departure re-flown with the Sun, beside the CR3BP's |
-| `coast.summary` | Planned, F4. A Phase 5 call |
-| `coast.rows` | Planned, F4. A Phase 5 call |
+| `coast.summary` | Shown. Plan a flight: each coast's verdict, return day, closest and farthest distance in the solve document |
+| `coast.rows` | Shown. Plan a flight: the coast's path, drawn out to 3 million km |
 | `smooth_step` | Stays out. A building block for models, with nothing of its own to draw |
 | `smooth_sign` | Stays out. A building block for models |
 | `smooth_abs` | Stays out. A building block for models |

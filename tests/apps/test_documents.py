@@ -2,6 +2,7 @@
 
 import json
 import math
+from itertools import pairwise
 
 import numpy as np
 import pytest
@@ -525,3 +526,25 @@ def test_a_solve_without_the_sun_names_its_model_and_dates(document: dict) -> No
         "marked_start_utc": "2027-01-01T00:00:00",
         "departure_utc": "2027-01-01T00:00:00",
     }
+
+
+def test_a_solve_coasts_on_in_its_model_and_the_other(document: dict) -> None:
+    # The reference escape comes back after 491 days without the Sun (the
+    # fidelity page's first row) and stays away with it.
+    solved, other = document["coasts"]
+    assert solved["model"] == "cr3bp" and solved["label"].endswith("as solved")
+    assert not solved["passed"] and solved["returned"]
+    assert solved["verdict"] == "Returns after 491 days"
+    assert solved["return_days"] == pytest.approx(491.3, abs=0.5)
+    assert other["model"] == "sun" and other["label"] == "With the Sun"
+    assert other["passed"] and other["return_days"] is None
+    assert other["verdict"].startswith("Stays away for 10.0 years")
+    flight = document["summary"]["duration_days"]
+    for coast in (solved, other):
+        path = coast["path"]
+        assert path["frame"] == "rotating" and path["drawn_to_km"] == 3.0e6
+        assert 2 <= len(path["t_days"]) == len(path["position_km"]) <= 300
+        # It follows the flight on the time axis and stays inside the drawing.
+        assert path["t_days"][0] == pytest.approx(flight, abs=1e-3)
+        assert all(b > a for a, b in pairwise(path["t_days"]))
+        assert max(math.hypot(*p) for p in path["position_km"]) <= 3.0e6 + 1.0
