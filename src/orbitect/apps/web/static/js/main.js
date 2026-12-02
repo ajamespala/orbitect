@@ -20,6 +20,7 @@ import {
 import { describeHill } from "./hill.js";
 import { parseView, viewKey } from "./ribbon.js";
 import { Viewer } from "./scene.js";
+import { describeStops, stopLabel, stopRows } from "./stops.js";
 import { burnIntervals, burnTime } from "./track.js";
 
 const $ = (id) => document.getElementById(id);
@@ -358,6 +359,36 @@ function engineWords(request, tanks) {
   return `with ${formatNumber(vehicle.exhaust_velocity_ms, 0)} m/s exhaust velocity. `;
 }
 
+/** A list item with a PASS or FAIL mark, for a coast's verdict. */
+function verdictRow({ model, passed, text }) {
+  const row = element("li", passed ? "pass" : "fail");
+  row.dataset.model = model;
+  row.append(element("span", "mark", passed ? "PASS" : "FAIL"), element("span", "", text));
+  return row;
+}
+
+/** If the engine stopped early: a summary per model, a stop to choose and its coasts. */
+function showStops(stops) {
+  $("stops").hidden = stops.length === 0;
+  $("stop-summary").replaceChildren(...describeStops(stops).map(verdictRow));
+  const choose = (index) => {
+    $("stop-choices")
+      .querySelectorAll("button")
+      .forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
+    $("stop-rows").replaceChildren(...stopRows(stops[index]).map(verdictRow));
+    viewer?.showStop(index < 0 ? null : stops[index].coasts[0].path);
+  };
+  $("stop-choices").replaceChildren(
+    ...stops.map((stop, index) => {
+      const button = element("button", "", stopLabel(stop));
+      button.type = "button";
+      button.addEventListener("click", () => choose(index));
+      return button;
+    }),
+  );
+  choose(-1);
+}
+
 function showResult(solve, { reveal = true } = {}) {
   const { summary, reports, prices, measures, solver, request, control } = solve;
   $("badge").className = `badge ${summary.passed ? "pass" : "fail"}`;
@@ -398,6 +429,7 @@ function showResult(solve, { reveal = true } = {}) {
       return row;
     }),
   );
+  showStops(solve.stops ?? []);
   // The tanks: what is left at arrival, or a plain fail when there is too little.
   const tanks = solve.propellant;
   $("propellant-left").hidden = !tanks;

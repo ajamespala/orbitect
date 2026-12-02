@@ -36,6 +36,7 @@ const COLOR = {
   forbidden: 0xc8b07e,
   target: 0xff9ad5,
   sun: 0xffd27a,
+  stop: 0xb48cff,
 };
 
 // How far out the Sun's direction is drawn, in km: past the L2 point.
@@ -115,6 +116,7 @@ export class Viewer {
     this.keepout = null;
     this.target = null;
     this.track = null;
+    this.stop = null; // the coast after an early stop of the engine, when one is chosen
     this.ribbon = null;
     this.tubes = null;
     this.hill = null;
@@ -302,8 +304,31 @@ export class Viewer {
     this.target = { group, label: this.addLabel(text, anchor, "point") };
   }
 
+  /**
+   * Draw the coast after an early stop of the engine from a coast's path
+   * (rotating frame, km, days from departure), or clear it with null.
+   */
+  showStop(path) {
+    if (this.stop) {
+      dispose(this.stop.rotating);
+      dispose(this.stop.inertial);
+      this.stop = null;
+    }
+    if (path && path.t_days.length > 1) {
+      const style = { color: COLOR.stop, width: 1.6, opacity: 0.85 };
+      this.stop = {
+        rotating: this.makeLine(flat(path.position_km), style),
+        inertial: this.makeLine(flat(pathToInertial(path.position_km, path.t_days, this.rate)), style),
+      };
+      this.rotating.add(this.stop.rotating);
+      this.scene.add(this.stop.inertial);
+    }
+    this.applyFrame();
+  }
+
   /** Draw a solved trajectory from an orbitect.solve/1 document, or clear it with null. */
   setTrajectory(solve) {
+    this.showStop(null);
     if (this.track) {
       dispose(this.track.rotating);
       dispose(this.track.inertial);
@@ -687,6 +712,10 @@ export class Viewer {
         this.track.coast.rotating.visible = !inertial;
         this.track.coast.inertial.visible = inertial;
       }
+    }
+    if (this.stop) {
+      this.stop.rotating.visible = !inertial;
+      this.stop.inertial.visible = inertial;
     }
     if (this.hill) this.hill.group.visible = !inertial;
     if (this.transfer) {

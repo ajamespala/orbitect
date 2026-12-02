@@ -68,7 +68,7 @@ from orbitect.core import units
 from orbitect.core.bodies import MOON
 from orbitect.core.progress import ProgressUpdate, TimeLimitReachedError
 from orbitect.core.synodic import mean_sun_phase_deg
-from orbitect.core.systems import EARTH_MOON
+from orbitect.core.systems import EARTH_MOON, UnitScales
 from orbitect.core.time import Epoch
 from orbitect.models.base import Model, SymbolicModel
 from orbitect.models.bcr4bp import BCR4BP
@@ -76,6 +76,7 @@ from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import propellant_mass
 from orbitect.optimize import (
     TIMED_OUT,
+    Aim,
     BurnCandidate,
     BurnScan,
     Guess,
@@ -103,7 +104,7 @@ from orbitect.orbits.manifolds import FloquetFrame, Manifold, floquet_frame, man
 from orbitect.orbits.stability import Floquet, floquet
 from orbitect.propagate.propagator import propagate
 from orbitect.verify.benchmarks import escape_problem
-from orbitect.verify.coast import CoastReport, coast_on
+from orbitect.verify.coast import CoastReport, coast_from, coast_on
 from orbitect.verify.feasibility import FeasibilityReport, feasibility_report
 from orbitect.verify.pontryagin import PontryaginReport, pontryagin_report
 
@@ -119,6 +120,7 @@ __all__ = [
     "MINIMIZE",
     "MOON_RADIUS_KM",
     "ROUTE_KINDS",
+    "STOP_COUNT",
     "TUBE_DAYS_RANGE",
     "TUBE_KINDS",
     "TUBE_STARTS_RANGE",
@@ -135,6 +137,8 @@ __all__ = [
     "RoutePoint",
     "RouteSeries",
     "RouteTrade",
+    "Stop",
+    "SunFlight",
     "TimeLimitError",
     "Tubes",
     "Vehicle",
@@ -148,6 +152,7 @@ __all__ = [
     "moon_distance_km",
     "orbit_path",
     "start_label",
+    "stops_after",
 ]
 
 MOON_RADIUS_KM = MOON.radius_km
@@ -785,18 +790,103 @@ def coasts_after(mission: Mission, solution: Solution) -> tuple[Coast, ...]:
     ending, two models. About half a second.
     """
     days = COAST_YEARS * 365.25
+    return tuple(
+        Coast(key, label, coast_on(solution, days, model=None if key == mission.model else model))
+        for key, label, model in _coast_models(mission)
+    )
+
+
+STOP_COUNT = 4
+"""How many points of a flight an early stop of the engine is tried from."""
+
+
+@dataclass(frozen=True)
+class Stop:
+    """The engine stopped early: the flight coasted on from one of its own points.
+
+    Attributes
+    ----------
+    day : float
+        When the engine stops, in days after departure.
+    distance_km : float
+        How far the vehicle is from the center of the Earth and the Moon then, in km.
+    coasts : tuple of Coast
+        The coast from that point for :data:`COAST_YEARS`, in the model the
+        flight was solved in and in the other, as :func:`coasts_after` pairs
+        them: ``passed`` means it stays away.
+    """
+
+    day: float
+    distance_km: float
+    coasts: tuple[Coast, ...]
+
+
+def _coast_models(mission: Mission) -> tuple[tuple[str, str, SymbolicModel], ...]:
+    """Return the two models a coast is flown in: the solved one first, then the other."""
     sun = BCR4BP.from_system(sun_phase_deg=float(mean_sun_phase_deg(mission.epoch)))
     plain = CR3BP(EARTH_MOON.mu)
-    flown_in = MODELS[mission.model][0]
     other = "sun" if mission.model == "cr3bp" else "cr3bp"
+    models: dict[str, SymbolicModel] = {"sun": sun, "cr3bp": plain}
     return (
-        Coast(mission.model, f"{flown_in}, as solved", coast_on(solution, days)),
-        Coast(
-            other,
-            MODELS[other][0],
-            coast_on(solution, days, model=sun if other == "sun" else plain),
-        ),
+        (mission.model, f"{MODELS[mission.model][0]}, as solved", models[mission.model]),
+        (other, MODELS[other][0], models[other]),
     )
+
+
+def stops_after(
+    mission: Mission, solution: Solution, report: FeasibilityReport, count: int = STOP_COUNT
+) -> tuple[Stop, ...]:
+    """Coast a flight on from points before its end, as if the engine had stopped there.
+
+    The points are spread evenly in time from where the flight first passes
+    the L2 point's distance, which is where a coast's verdict starts to mean
+    something, to just before its end. A flight that never passes it has none.
+    Each point is coasted with :func:`orbitect.verify.coast.coast_from` from the
+    flown state, in the model the flight was solved in and in the other. About
+    0.3 s a coast.
+    """
+    problem = solution.problem
+    scales = problem.scales
+    radius = float(np.linalg.norm(CR3BP(EARTH_MOON.mu).lagrange_points()[1]))
+    states = np.asarray(report.x, dtype=np.float64)
+    distance = np.linalg.norm(states[:, :3], axis=1)
+    # A little past the radius, so the first coast does not start on its edge.
+    outside = np.flatnonzero(distance > 1.05 * radius)
+    if outside.size == 0 or count < 1:
+        return ()
+    first, last = float(report.t[outside[0]]), float(report.t[-1])
+    if not last > first:
+        return ()
+    duration = float(units.days_to_nd(COAST_YEARS * 365.25, scales))
+    models = _coast_models(mission)
+    stops: list[Stop] = []
+    for when in np.linspace(first, last, count + 1)[:-1]:
+        index = max(int(np.searchsorted(report.t, when)), int(outside[0]))
+        if distance[index] <= radius:
+            continue
+        coasts = tuple(
+            Coast(
+                key,
+                label,
+                coast_from(
+                    model,
+                    float(report.t[index]),
+                    states[index, :6],
+                    duration,
+                    return_radius=radius,
+                    scales=scales,
+                ),
+            )
+            for key, label, model in models
+        )
+        stops.append(
+            Stop(
+                day=float(units.time_to_days(report.t[index] - report.t[0], scales)),
+                distance_km=float(units.length_to_km(distance[index], scales)),
+                coasts=coasts,
+            )
+        )
+    return tuple(stops)
 
 
 @dataclass(frozen=True)
@@ -820,6 +910,9 @@ class MissionResult:
     coasts : tuple of Coast
         The flight coasting on after its last burn, in its own model and in the
         other: does it stay away?
+    stops : tuple of Stop
+        The flight coasted on from points before its end, as if the engine had
+        stopped there: how much of the thrust leaving needs.
     """
 
     mission: Mission
@@ -828,6 +921,7 @@ class MissionResult:
     optimality: PontryaginReport | None = None
     cross_check: CrossCheck | None = None
     coasts: tuple[Coast, ...] = ()
+    stops: tuple[Stop, ...] = ()
 
     @property
     def delta_v_ms(self) -> float:
@@ -1176,7 +1270,9 @@ def fly(
         checked = cross_check(solution)
     tell(Progress("verify", "Coasting on for ten years, with the Sun and without"))
     coasts = coasts_after(mission, solution)
-    return MissionResult(mission, solution, report, optimality, checked, coasts)
+    tell(Progress("verify", "Stopping the engine early, to see what leaving needs"))
+    stops = stops_after(mission, solution, report)
+    return MissionResult(mission, solution, report, optimality, checked, coasts, stops)
 
 
 # --- Orbit families, for a browser ----------------------------------------------------
@@ -2224,6 +2320,25 @@ _INSTANT_SECONDS = 300.0
 
 
 @dataclass(frozen=True)
+class SunFlight:
+    """A burn aimed without the Sun, flown again with it.
+
+    Attributes
+    ----------
+    passed : bool
+        True if it still arrives within the same limit on flight time.
+    flight_days : float
+        Days to arrival if it arrives, else to where the flight was stopped.
+    verdict : str
+        What happened, in plain words.
+    """
+
+    passed: bool
+    flight_days: float
+    verdict: str
+
+
+@dataclass(frozen=True)
 class RoutePoint:
     """One way to make the trip: what it costs, how long it takes, and whether it checks out.
 
@@ -2247,6 +2362,9 @@ class RoutePoint:
     arc_starts_days : tuple of float or None
         For an answer by multiple shooting, when each of its arcs starts, in days
         after departure, the first at zero. None for every other kind.
+    with_sun : SunFlight or None
+        For an aimed burn, the same burn at the same time flown with the Sun at
+        the trip's date. None for every other kind.
     """
 
     flight_days: float
@@ -2257,6 +2375,7 @@ class RoutePoint:
     detail: str
     limit_days: float | None = None
     arc_starts_days: tuple[float, ...] | None = None
+    with_sun: SunFlight | None = None
 
 
 @dataclass(frozen=True)
@@ -2354,12 +2473,17 @@ def _zone_margin_km(solution: Solution) -> float | None:
 
 
 def _burn_points(
-    mission: Mission, scan: BurnScan, found: Sequence[BurnCandidate], limits: Sequence[float]
+    mission: Mission,
+    scan: BurnScan,
+    found: Sequence[BurnCandidate],
+    limits: Sequence[float],
+    with_sun: Sequence[SunFlight] | None = None,
 ) -> tuple[RoutePoint, ...]:
     """Return a scan's burns, one for each limit on flight time, as points."""
     vehicle = mission.vehicle
     points: dict[tuple[float, float], RoutePoint] = {}
-    for row, limit in zip(scan.rows(found), limits, strict=True):
+    suns = [None] * len(found) if with_sun is None else list(with_sun)
+    for row, limit, sun in zip(scan.rows(found), limits, suns, strict=True):
         delta_v, days = float(row["delta_v_ms"]), float(row["flight_days"])  # type: ignore[arg-type]
         minutes = 60.0 * float(row["burn_hours"])  # type: ignore[arg-type]
         arrived = row["outcome"] == "reached"
@@ -2384,9 +2508,39 @@ def _burn_points(
                     f"{float(row['burn_start_days']):.1f}, then a coast"  # type: ignore[arg-type]
                 ),
                 limit_days=limit,
+                with_sun=sun,
             ),
         )
     return tuple(sorted(points.values(), key=lambda point: point.flight_days))
+
+
+def _sun_flight(
+    candidate: BurnCandidate,
+    limit_days: float,
+    scales: UnitScales,
+    idle: BurnCandidate | None = None,
+) -> SunFlight:
+    """Return an aimed burn flown with the Sun, as a plain pass or fail.
+
+    ``idle`` is the same start flown with the Sun and no burn. When it arrives
+    too, the verdict says so: the Sun, not the burn, carries the vehicle away.
+    """
+    days = float(units.time_to_days(candidate.flight_time, scales))
+    if candidate.reached:
+        verdict = f"With the Sun it arrives, in {days:.1f} days"
+        if idle is not None and idle.reached:
+            alone = float(units.time_to_days(idle.flight_time, scales))
+            verdict += (
+                f", but so does the orbit with no burn at all, in {alone:.1f} days: "
+                "the Sun, not the burn, decides this route"
+            )
+        return SunFlight(True, days, verdict)
+    broken = f"With the Sun it breaks a limit on day {days:.1f}: {candidate.outcome}"
+    why = {
+        "timeout": f"With the Sun it does not arrive within {limit_days:g} days",
+        "failed": "With the Sun the flight could not be followed to the end",
+    }.get(candidate.outcome, broken)
+    return SunFlight(False, days, why)
 
 
 def check_flight_days(flight_days: Sequence[float]) -> tuple[float, ...]:
@@ -2500,6 +2654,8 @@ def compare_routes(
         )
     orbit = load_orbit(mission.start)
     scales = orbit.system
+    # Aimed burns are flown again with the Sun, placed by the trip's date.
+    sun_model = BCR4BP.from_system(sun_phase_deg=float(mean_sun_phase_deg(mission.epoch)))
     day = float(units.days_to_nd(1.0, scales))
     meters_per_second = float(units.velocity_to_nd(1e-3, scales))
     began = time.monotonic()
@@ -2819,9 +2975,33 @@ def compare_routes(
             # The theory aims small burns only: the longer limits.
             aims = [d for d in limits if departures.aims(d * day)]
             if aims:
-                flown = departures.trade(np.array(aims) * day)
-                found = list(flown.candidates)
-                points = _burn_points(mission, flown, found, aims[: len(found)])
+                # As DepartureMap.trade: the smallest aim that arrives in time.
+                kept: list[tuple[float, Aim, BurnCandidate]] = []
+                for limit in aims:
+                    for aim in departures.aims(limit * day)[:8]:
+                        candidate = departures.fly(aim, limit * day)
+                        if candidate.reached:
+                            kept.append((limit, aim, candidate))
+                            break
+                # Each kept burn flown again with the Sun, at the trip's date.
+                tell(f"Aimed burns {where[zone]}, flown again with the Sun")
+                sunny = posed(zone, max_days=limits[-1], model=sun_model)
+                # The baseline: no burn at all, which the Sun alone may carry away.
+                idle = None
+                if kept:
+                    _, first_aim, _ = kept[0]
+                    idle = departures.fly(
+                        replace(first_aim, delta_v=1e-12), limits[-1] * day, problem=sunny
+                    )
+                suns = [
+                    _sun_flight(
+                        departures.fly(aim, limit * day, problem=sunny), limit, scales, idle
+                    )
+                    for limit, aim, _ in kept
+                ]
+                found = [candidate for _, _, candidate in kept]
+                flown = BurnScan(problem, tuple(found), limits[-1] * day)
+                points = _burn_points(mission, flown, found, [limit for limit, _, _ in kept], suns)
             arrive = int(np.count_nonzero(departures.reached))
             note = (
                 f"{arrive} of {departures.reached.size} trajectories that leave the orbit "

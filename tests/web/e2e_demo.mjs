@@ -113,6 +113,11 @@ try {
     assert.equal(await page.locator("#reports .report.pass").count(), 2);
     assert.ok(await page.isVisible("#prices"));
     assert.ok(await page.isVisible("#timeline"));
+    // After the engine is off, and if it stopped early: precomputed like the rest.
+    assert.equal(await page.locator("#coast-rows li").count(), 2);
+    assert.equal(await page.locator("#stop-choices button").count(), 4);
+    await page.locator("#stop-choices button").last().click();
+    assert.equal(await page.locator("#stop-rows li").count(), 2);
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true });
       await page.waitForTimeout(4500);
@@ -282,6 +287,8 @@ try {
     assert.match(await text("#route-detail"), /A small burn, aimed · Without the keep-out zone/);
     assert.match(await text("#route-detail"), /PASS.*Flown through the propagator: it arrives/s);
     assert.match(await text("#route-detail"), /0\.23\s*g/);
+    // Flown again with the Sun: it arrives, but the Sun alone would carry it away.
+    assert.match(await text("#route-detail .sun-check"), /PASS.*With the Sun it arrives.*the Sun, not the burn, decides this route/s);
     // The same point can be chosen on the chart.
     await page.locator('#trade-chart .mark[data-kind="direct"][data-zone="false"]').click();
     assert.match(await text("#route-detail"), /Direct, thrusting · Without the keep-out zone/);

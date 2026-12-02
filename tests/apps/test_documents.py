@@ -548,3 +548,23 @@ def test_a_solve_coasts_on_in_its_model_and_the_other(document: dict) -> None:
         assert path["t_days"][0] == pytest.approx(flight, abs=1e-3)
         assert all(b > a for a, b in pairwise(path["t_days"]))
         assert max(math.hypot(*p) for p in path["position_km"]) <= 3.0e6 + 1.0
+
+
+def test_a_solve_stops_the_engine_early_past_the_l2_distance(document: dict) -> None:
+    # Four stops between passing the L2 point's distance and the end, each
+    # coasted in both models. The reference escape comes back from every one
+    # without the Sun, as its end does, and stays away from every one with it.
+    stops = document["stops"]
+    flight = document["summary"]["duration_days"]
+    assert len(stops) == 4
+    days = [stop["day"] for stop in stops]
+    assert all(0.0 < a < b < flight for a, b in pairwise(days))
+    assert stops[0]["distance_km"] > 1.05 * 443_000
+    for stop in stops:
+        solved, other = stop["coasts"]
+        assert solved["model"] == "cr3bp" and not solved["passed"]
+        assert other["model"] == "sun" and other["passed"]
+        for coast in stop["coasts"]:
+            path = coast["path"]
+            assert 2 <= len(path["t_days"]) <= 100
+            assert path["t_days"][0] == pytest.approx(stop["day"], abs=1e-3)

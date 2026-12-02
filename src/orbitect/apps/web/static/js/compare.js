@@ -89,9 +89,18 @@ export function createComparer({ api, readMission, describeTrip, locked = false 
       tile.append(element("dt", "", name), figure);
       numbers.append(tile);
     }
+    // An aimed burn flown again with the Sun at the trip's date.
+    const sun = point.with_sun;
+    const withSun = [];
+    if (sun) {
+      const line = element("div", `badge sun-check ${sun.passed ? "pass" : "fail"}`);
+      line.append(element("span", "mark", sun.passed ? "PASS" : "FAIL"), element("span", "verdict", `${sun.verdict}.`));
+      withSun.push(line);
+    }
     detail.replaceChildren(
       element("h2", "", `${series.label} · ${zone}`),
       badge,
+      ...withSun,
       numbers,
       element("p", "hint", `${point.detail}. ${series.description}`),
       ...arcStrip(point),

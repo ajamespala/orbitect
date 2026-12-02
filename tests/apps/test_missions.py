@@ -11,6 +11,7 @@ from orbitect.apps.documents import solve_document
 from orbitect.apps.missions import (
     DESTINATIONS,
     MOON_RADIUS_KM,
+    STOP_COUNT,
     Mission,
     MissionError,
     MissionResult,
@@ -466,13 +467,14 @@ def test_verdict_separates_flyable_from_optimal(result: MissionResult) -> None:
 
 def test_progress_tells_the_story_in_order(updates: list[Progress], result: MissionResult) -> None:
     stages = [update.stage for update in updates]
-    # One search, the optimization passes, then the two checks and the coasts.
-    assert stages[0] == "guess" and stages[-3:] == ["verify", "verify", "verify"]
-    assert stages[1:-3] == ["optimize"] * (len(stages) - 4)
-    assert [update.message for update in updates[-3:]] == [
+    # One search, the optimization passes, then the two checks, the coasts and the stops.
+    assert stages[0] == "guess" and stages[-4:] == ["verify"] * 4
+    assert stages[1:-4] == ["optimize"] * (len(stages) - 5)
+    assert [update.message for update in updates[-4:]] == [
         "Flying it through the propagator to check",
         "Checking it against the conditions for a local optimum",
         "Coasting on for ten years, with the Sun and without",
+        "Stopping the engine early, to see what leaving needs",
     ]
     refinements = [update for update in updates if update.nodes is not None]
     assert len(refinements) >= 2
@@ -542,3 +544,19 @@ def test_no_trajectory_is_reported_in_plain_words() -> None:
         fly(weak)
     assert caught.value.code == "no_trajectory"
     assert caught.value.message.startswith("No trajectory was found.")
+
+
+def test_stops_start_from_the_flown_state(result: MissionResult) -> None:
+    # Each stop is the flown trajectory at that day, coasted on: its first
+    # stored state is the flight's own, so the coast picks up where it stopped.
+    report = result.report
+    scales = result.solution.problem.scales
+    days = np.asarray(units.time_to_days(report.t - report.t[0], scales))
+    assert len(result.stops) == STOP_COUNT
+    for stop in result.stops:
+        index = int(np.argmin(np.abs(days - stop.day)))
+        flown = np.asarray(report.x[index, :3])
+        for coast in stop.coasts:
+            first = coast.report.rows()[0]
+            assert first["t_days"] == pytest.approx(0.0, abs=1e-9)
+            assert np.allclose(first["position_km"], units.length_to_km(flown, scales), atol=1.0)

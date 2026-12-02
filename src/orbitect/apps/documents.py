@@ -339,7 +339,13 @@ COAST_DRAW_POINTS = 300
 """Most points of a coast's drawn path, kept to 0.1 km and a thousandth of a day."""
 
 
-def _coast_document(coast: Coast, flight_days: float) -> dict[str, Any]:
+STOP_DRAW_POINTS = 100
+"""Most points of the drawn path of a coast after an early stop of the engine."""
+
+
+def _coast_document(
+    coast: Coast, flight_days: float, points: int = COAST_DRAW_POINTS
+) -> dict[str, Any]:
     """Return one coast after the engine is off, with its path out to COAST_DRAW_KM."""
     report = coast.report
     summary = report.summary()
@@ -352,7 +358,7 @@ def _coast_document(coast: Coast, flight_days: float) -> dict[str, Any]:
     end = int(near[-1]) + 1 if near.size else 1
     if near.size and np.any(distance[:end] > COAST_DRAW_KM):
         end = int(np.argmax(distance > COAST_DRAW_KM))
-    keep = np.unique(np.linspace(0, max(end - 1, 0), min(end, COAST_DRAW_POINTS)).astype(int))
+    keep = np.unique(np.linspace(0, max(end - 1, 0), min(end, points)).astype(int))
     return {
         "model": coast.model,
         "label": coast.label,
@@ -458,6 +464,19 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
         "measures": solution.measures(),
         # After the engine is off: the flight coasted on, in its model and the other.
         "coasts": [_coast_document(coast, result.duration_days) for coast in result.coasts],
+        # The engine stopped early: the flight coasted on from points before its
+        # end, each in both models, so a page can say how much of the thrust
+        # leaving needs. The coasts' days count from departure.
+        "stops": [
+            {
+                "day": round(stop.day, 3),
+                "distance_km": round(stop.distance_km, 1),
+                "coasts": [
+                    _coast_document(coast, stop.day, STOP_DRAW_POINTS) for coast in stop.coasts
+                ],
+            }
+            for stop in result.stops
+        ],
         # The model it was flown in, and the dates: the time axis counts days from
         # the departure, which is the marked start's date plus departure_days.
         "model": _model_document(result, node_days),
@@ -1038,6 +1057,14 @@ def trade_document(trade: RouteTrade) -> dict[str, Any]:
             "arc_starts_days": None
             if point.arc_starts_days is None
             else list(point.arc_starts_days),
+            # An aimed burn flown again with the Sun at the trip's date; null otherwise.
+            "with_sun": None
+            if point.with_sun is None
+            else {
+                "passed": point.with_sun.passed,
+                "flight_days": point.with_sun.flight_days,
+                "verdict": point.with_sun.verdict,
+            },
         }
 
     def cheapest(zone: bool) -> dict[str, Any] | None:

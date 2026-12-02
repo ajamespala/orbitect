@@ -178,6 +178,26 @@ pitfall is to read one coast as a prediction: three-body coasts are chaotic, and
 a coast is one sample of where the flight could go (the [fidelity
 page](fidelity.md) says the same of its own table). About half a second.
 
+#### If the engine stopped early
+
+How much of the thrust does leaving need? Under the two coasts, the page
+coasts the flight on again from four earlier points, as if the engine had
+stopped there, each in both models. The points are spread evenly in time
+from where the flight first passes the L2 point's distance (before that a
+coast cannot be judged by whether it comes back past it) to just before the
+end. A line for each model says the earliest stop from which the flight stays
+away, and pressing a stop gives its two verdicts and draws its coast in
+violet.
+
+For the reference escape the two models disagree. Without the Sun the
+vehicle comes back from every stop, after 499 to 524 days, as it does from
+the end. With the Sun it stays away for ten years even when the engine stops
+on day 10, 474,000 km out, a quarter of the way through the flight. The rest of
+the thrust buys a margin the Sun does not ask for, in that sample. The same
+pitfall holds as for the coasts above: each stop is one sample of a chaotic
+flight, and the stops are a question to ask the design, not a cheaper design.
+About two and a half seconds for the eight coasts.
+
 #### A second opinion
 
 *Check the answer again by the indirect method* solves the flight a second way.
@@ -542,6 +562,27 @@ instead the chart shows the solver's own first-order measure, 7.4e-5 here, which
 is zero at a local optimum (the [guide](guide.md) explains both of its parts).
 It adds about two and a half minutes to the trade.
 
+### An aimed burn with the Sun
+
+A burn aimed by the unstable manifold is worked out in the circular
+three-body model, where the halo repeats forever and a burn of a millimetre per
+second is enough to leave it. The real halo has the Sun beside it. So each aimed
+burn is flown again, the same burn at the same time, in the four-body model
+with the Sun placed by the trip's date, and gets a second pass or fail under
+its point: does it still arrive within the same flight time?
+
+The answer for the reference trip is a lesson in reading a pass. On 1 Jan 2027
+every aimed burn arrives with the Sun, in 71 to 83 days. But the same orbit
+flown with the Sun and no burn at all also arrives, in 71.3 days. The Sun's pull
+moves a vehicle on the halo thousands of times farther than such a burn does
+(the [fidelity page](fidelity.md) measures it), so with the Sun the halo is no
+longer an orbit that repeats, and the vehicle drifts away on its own. The
+page flies that no-burn baseline too and says so whenever it arrives: "the Sun,
+not the burn, decides this route". The pitfall is to take the pass as proof
+that the aimed burn works in the real system. It shows the opposite: a route
+for the real system has to be designed from the halo's counterpart with the
+Sun, which is Phase 5's open work. About a second for each burn.
+
 ### Where the flight is cut into arcs
 
 Multiple shooting flies the trajectory as a chain of arcs and asks the solver to
@@ -697,7 +738,7 @@ each is a job: post it, then poll.
 | `GET /api/orbits/{name}` | one period of a start orbit, for drawing |
 | `GET /api/families` | the families that can be browsed, with plain names |
 | `GET /api/hill?jacobi_nd=C` | the forbidden region at a Jacobi constant, at once (about 0.05 s); `samples` (9 to 61, default 25) sets the mesh's grid |
-| `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve`, `family`, `manifold`, `trade`, `transfers` or `member`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted. A manifold's request is an orbit's `state_nd` and `period_days`, with `kind`, `days` and `starts` if wanted. A trade's request is a mission, as for a solve, with `flight_days`, `kinds` and `shooting_growth` (the most one shooting arc may multiply a change at its start, 10 to 1,000,000, default 1,000) if wanted; a point optimized by multiple shooting carries `arc_starts_days`, when each of its arcs starts, and every other point has it null. A transfers request is below. A member request names a computed `family` as a family job does, with `arclength_nd` (a place along it) or `period_days`, and returns an `orbitect.member/1` document whose `orbits` have the form of a family's members |
+| `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve`, `family`, `manifold`, `trade`, `transfers` or `member`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted. A manifold's request is an orbit's `state_nd` and `period_days`, with `kind`, `days` and `starts` if wanted. A trade's request is a mission, as for a solve, with `flight_days`, `kinds` and `shooting_growth` (the most one shooting arc may multiply a change at its start, 10 to 1,000,000, default 1,000) if wanted; a point optimized by multiple shooting carries `arc_starts_days`, when each of its arcs starts, and every other point has it null; an aimed point carries `with_sun`, the same burn flown with the Sun at the trip's date (`passed`, `flight_days`, `verdict`), and every other point has it null. A transfers request is below. A member request names a computed `family` as a family job does, with `arclength_nd` (a place along it) or `period_days`, and returns an `orbitect.member/1` document whose `orbits` have the form of a family's members |
 | `GET /api/jobs/{id}` | the job: `queued`, `running` with progress, `done` with a result, or `failed` with a reason |
 | `POST /api/solves`, `GET /api/solves/{id}` | the same for a solve alone: the body is the mission itself |
 
@@ -741,7 +782,9 @@ its angle in degrees at each node time under `sun`; `dates` gives the UTC date
 at the marked start and at departure, from which the time axis counts days;
 `coasts` holds the ten-year coast after the engine is off, in the solved model
 and in the other, each with `passed`, `verdict`, `return_days` and a drawn
-`path` whose days continue the flight's; `control.limit_type` is `per_axis` for thrusters and
+`path` whose days continue the flight's; `stops` holds the coasts after an
+early stop of the engine, each with its `day`, its `distance_km` and its two
+`coasts` in the same form; `control.limit_type` is `per_axis` for thrusters and
 `magnitude` for one engine or the electric engine; `jacobi_nd` gives the flight's energy at its `start` and
 `end`; and a number that is infinite, such as an instant burn's thrust energy, is
 `null`.
@@ -1181,8 +1224,8 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `model.sun_angle` | Shown. Plan a flight: a ray toward the Sun that turns as the flight plays |
 | `escape_problem` | Shown. Plan a flight: every choice, and the model switch, pose the escape through it |
 | `coast_on` | Shown. Plan a flight: *After the engine is off*, ten years on in the model it was solved in and in the other, each with a pass or fail; the first drawn on after the flight |
-| `coast_from` | Planned, F4. The same long coast from any state |
-| `DepartureMap.fly` | Planned, F4. An aimed departure re-flown with the Sun, beside the CR3BP's |
+| `coast_from` | Shown. Plan a flight: *If the engine stopped early*, four stops past the L2 point's distance, each coasted ten years in both models with a pass or fail, the chosen one drawn |
+| `DepartureMap.fly` | Shown. Compare routes: each aimed burn flown again with the Sun at the trip's date, with a pass or fail and the same orbit with no burn as the baseline |
 | `coast.summary` | Shown. Plan a flight: each coast's verdict, return day, closest and farthest distance in the solve document |
 | `coast.rows` | Shown. Plan a flight: the coast's path, drawn out to 3 million km |
 | `smooth_step` | Stays out. A building block for models, with nothing of its own to draw |
