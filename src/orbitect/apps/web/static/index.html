@@ -131,6 +131,15 @@
         </dl>
         <p class="hint" id="burn-summary"></p>
         <p class="tanks" id="propellant-left" role="status" hidden></p>
+        <div class="flight-hill" id="flight-hill">
+          <span class="label-text">Where it can never go</span>
+          <div class="tabs choice" role="group" aria-label="Where it can never go">
+            <button type="button" id="flight-hill-off" aria-pressed="true">Hidden</button>
+            <button type="button" id="flight-hill-start" aria-pressed="false">At the start</button>
+            <button type="button" id="flight-hill-end" aria-pressed="false">After the last burn</button>
+          </div>
+          <p class="hint" id="flight-hill-said" hidden></p>
+        </div>
         <div id="reports"></div>
         <details class="checks" id="prices" hidden>
           <summary>What each limit costs</summary>
@@ -260,6 +269,7 @@
               <p class="error" id="hill-error" role="alert" hidden></p>
               <div id="hill-result" hidden>
                 <p class="headline" id="hill-headline"></p>
+                <p class="hint" id="hill-reach"></p>
                 <ul class="ways" id="hill-lines"></ul>
                 <label class="energy-label" for="hill-energy">Energy <span>less · more</span></label>
                 <div class="energy">

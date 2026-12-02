@@ -270,7 +270,19 @@ faint shell for the surface and a line for its edge in the plane of the Moon's
 orbit, with each gateway said open or shut. The energy slider below it moves the
 region through every shape, with the gateways marked, and *Back to this orbit's
 energy* returns to the orbit's own. Choosing another orbit keeps it on show at
-that orbit's energy.
+that orbit's energy. A line says what is reachable without adding energy, from
+"only the region around the Earth, or the one around the Moon" with every gateway
+shut to "everywhere in the plane of the Moon's orbit" with all of them open, and
+in the 3D view each libration point's label says whether its gateway is open or
+shut.
+
+A solved flight offers the same region at its own energy, under the numbers:
+*At the start*, the energy of the orbit it leaves, and *After the last burn*,
+the energy it coasts away with. The second tells a sealed escape from an open one
+at a glance: sealed, the L2 gateway is shut behind the spacecraft and the
+forbidden region closes the way back in; open, the gateway stays open. That is a
+three-body result: with the Sun's pull the energy is no longer kept, and the long
+coast check takes over when the viewer brings the Sun in.
 
 Three cautions. The region is a bound, not a route: an open gateway means the way
 is allowed, not that a coast takes it, which is what the tubes show. It is drawn
@@ -533,7 +545,12 @@ done returns the same job, so a repeated request costs nothing. Errors come back
 
 A finished solve carries an `orbitect.solve/1` document. Every key that holds a
 physical quantity ends in its unit, and every block of states names its frame.
-Positions are measured from the Earth-Moon barycenter.
+Positions are measured from the Earth-Moon barycenter. Besides what the example
+shows, `propellant` gives what the flight burned, what was on board and what is
+left, with a pass or fail and what the propellant follows (`thruster_effort`,
+`delta_v` or `mass`); `jacobi_nd` gives the flight's energy at its `start` and
+`end`; and a number that is infinite, such as an instant burn's thrust energy, is
+`null`.
 
 ```json
 {
@@ -541,8 +558,10 @@ Positions are measured from the Earth-Moon barycenter.
   "request": {
     "start": "halo_l2_southern",
     "destination": "leave_earth_moon",
-    "vehicle": {"mass_kg": 1000.0, "thrust_n": 1.0, "exhaust_velocity_ms": 3000.0},
-    "options": {"keepout_km": 62112.0, "max_days": 120.0, "free_departure": false}
+    "vehicle": {"mass_kg": 1000.0, "thrust_n": 1.0, "exhaust_velocity_ms": 3000.0,
+                "propellant_on_board_kg": 200.0},
+    "options": {"keepout_km": 62112.0, "max_days": 120.0, "free_departure": false,
+                "engine": "thrusters", "track_mass": false, "minimize": "propellant"}
   },
   "summary": {
     "delta_v_ms": 264.6,

@@ -516,6 +516,7 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     const orbit = state.family.members[state.chosen].jacobi_nd;
     const said = describeHill(hill, orbit);
     $("hill-headline").textContent = said.headline;
+    $("hill-reach").textContent = said.reach;
     $("hill-lines").replaceChildren(...said.lines.map((line) => element("li", "", line)));
     $("hill-jacobi").textContent = said.jacobi;
     $("hill-note").textContent = said.note;
