@@ -643,8 +643,13 @@ class Solution:
     def delta_v(self) -> float:
         r"""Delta-v :math:`\int |u|\,dt` (Euclidean norm), nondimensional velocity.
 
-        For burns that act in an instant, the sum of their magnitudes.
+        For burns that act in an instant, the sum of their magnitudes. A model
+        that adds up its own delta-v as a state (one whose independent variable
+        is not time) is read from that state.
         """
+        index = getattr(self.problem.model, "delta_v_index", None)
+        if index is not None:
+            return float(self.end_state[index] - self.x[0, index])
         if self.impulses is not None:
             return float(np.linalg.norm(self.impulses, axis=1).sum())
         if self.knots is not None:
@@ -714,6 +719,13 @@ class Solution:
             "thrust_energy_m2s3": float(self.control_energy_m2s3),
             "flight_days": self.duration_days,
         }
+        clock = getattr(self.problem.model, "independent_unit", None)
+        if clock is not None:
+            # The independent variable is not time, so integrals over it are
+            # not the two measures below; the length of the flight in its own
+            # unit is reported instead.
+            del measures["per_axis_effort_ms"], measures["thrust_energy_m2s3"]
+            measures[f"{clock[0]}s"] = float(self.t[-1] - self.t[0]) / clock[1]
         spent = self.propellant_fraction
         if spent is not None:
             # With a mass the control is thrust per unit of initial mass, so the
@@ -784,9 +796,14 @@ class Solution:
             solver's nodes; the flown trajectory is in the feasibility report.
         """
         scales = self.problem.scales
-        days = np.asarray(units.time_to_days(self.t - self.t[0], scales))
+        model = self.problem.model
+        clock = getattr(model, "time_index", None)
+        elapsed = self.t - self.t[0] if clock is None else self.x[:, clock] - self.x[0, clock]
+        days = np.asarray(units.time_to_days(elapsed, scales))
         to_ms2 = 1e3 * float(units.accel_to_kms2(1.0, scales)) * self.thrust_factor
-        mass = getattr(self.problem.model, "mass_index", None)
+        mass = getattr(model, "mass_index", None)
+        # A model whose state is not positions and velocities converts it.
+        located = model.cartesian(self.t, self.x) if hasattr(model, "cartesian") else self.x
         rows = []
         for k in range(self.t.size):
             row: dict[str, Any] = {
@@ -795,12 +812,12 @@ class Solution:
                 "control": [float(v) for v in self.u[k]],
                 "acceleration_ms2": [float(v) * to_ms2 for v in self.u[k]],
             }
-            if self.x.shape[1] >= 6:
+            if located.shape[1] >= 6:
                 row["position_km"] = [
-                    float(v) for v in np.asarray(units.length_to_km(self.x[k, :3], scales))
+                    float(v) for v in np.asarray(units.length_to_km(located[k, :3], scales))
                 ]
                 row["velocity_kms"] = [
-                    float(v) for v in np.asarray(units.velocity_to_kms(self.x[k, 3:6], scales))
+                    float(v) for v in np.asarray(units.velocity_to_kms(located[k, 3:6], scales))
                 ]
             if mass is not None:
                 row["mass_fraction"] = float(self.x[k, mass] / self.x[0, mass])
@@ -827,7 +844,12 @@ class Solution:
     @property
     def duration_days(self) -> float:
         """Flight time in days."""
-        return float(units.time_to_days(self.t[-1] - self.t[0], self.problem.scales))
+        clock = getattr(self.problem.model, "time_index", None)
+        span = self.t[-1] - self.t[0]
+        if clock is not None:
+            # The independent variable is not time; the model keeps the time.
+            span = self.end_state[clock] - self.x[0, clock]
+        return float(units.time_to_days(span, self.problem.scales))
 
 
 def _polynomial(
