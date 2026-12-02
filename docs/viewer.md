@@ -115,8 +115,8 @@ pairs with the low-energy routes on the trade view, which need the zone gone.
 *A high-thrust electric example.* With the band opened to 250 to 15,000 s and
 the thrust capped at 1.41 N, the same reach as two 1 N thrusters on a diagonal,
 the engine leaves at once: 70.0 kg against 102.9 kg for 1 N thrusters at
-3,000 m/s. It fires from 260 s, a chemical engine's specific impulse, up to about
-12,000 s, and on average at 3,502 m/s, 357 s. No single real engine spans that
+3,000 m/s. It fires from 260 s, a chemical engine's specific impulse, up to
+8,000 to 12,000 s depending on the machine, and on average at 3,502 m/s, 357 s. No single real engine spans that
 band, so this is an idealized engine, and the specific impulse beside the result
 says so. Checked against a Hall thruster's 3,000 s ceiling, the same flight fails
 plainly: it would have to throttle below 0.122 N. Its cost barely changes with
