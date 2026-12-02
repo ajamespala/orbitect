@@ -369,6 +369,12 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "specific_impulse_s": mission.vehicle.specific_impulse_s,
         },
         "measures": solution.measures(),
+        # The flight's energy as it leaves and once its last burn is done: the
+        # forbidden region at the end shows whether the way back is open.
+        "jacobi_nd": {
+            "start": float(CR3BP(EARTH_MOON.mu).jacobi_constant(solution.x[0, :6])),
+            "end": float(CR3BP(EARTH_MOON.mu).jacobi_constant(solution.x[-1, :6])),
+        },
         "trajectory": {
             "frame": _FRAME,
             "source": "propagated",

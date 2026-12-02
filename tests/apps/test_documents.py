@@ -488,3 +488,13 @@ def test_branched_family_names_its_parent(
     # Its own branch points lead one step further.
     for point in document["bifurcations"]:
         assert point["request"] == {**asked, "branch": [2, point["index"]]}
+
+
+def test_a_solve_carries_its_energy_as_it_leaves_and_after_its_last_burn(
+    document: dict, result: MissionResult
+) -> None:
+    energy = document["jacobi_nd"]
+    # It leaves from the halo's catalog state, at the halo's own Jacobi constant.
+    assert energy["start"] == pytest.approx(load_orbit("halo_l2_southern").jacobi, abs=1e-6)
+    # Leaving takes energy: the constant falls, and the way past L2 stays open.
+    assert energy["end"] < energy["start"] < 3.1722

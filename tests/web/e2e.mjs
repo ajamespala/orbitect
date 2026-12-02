@@ -120,6 +120,16 @@ try {
     assert.match(await text("#burn-summary"), /follows the thruster effort, 33\d\.\d m\/s/);
     assert.match(await text("#propellant-left"), /^9\d\.\d kg of the 200 kg on board is left at arrival\.$/);
     assert.match(await text("#isp-hint"), /specific impulse of 306 s/);
+    // The forbidden region at the flight's energy after its last burn: the way past L2 is open.
+    await page.click("#flight-hill-end");
+    await page.waitForSelector("#flight-hill-said:not([hidden])");
+    assert.match(await text("#flight-hill-said"), /Reachable without adding energy/);
+    assert.match(await text("#flight-hill-said"), /The way out past the Moon is open/);
+    const points = await page.locator("#labels .label.point").allTextContents();
+    assert.ok(points.includes("L2 open"), points.join(", "));
+    await page.click("#flight-hill-off");
+    assert.ok(await page.isHidden("#flight-hill-said"));
+    assert.ok((await page.locator("#labels .label.point").allTextContents()).includes("L2"));
     const days = Number(await text("#duration"));
     assert.ok(days > 40 && days < 46, `flight time ${days} days`);
     assert.equal(await text("#badge-mark"), "PASS");
@@ -416,6 +426,7 @@ try {
     await page.click("#hill-show");
     await page.waitForSelector("#hill-result:not([hidden])", { timeout: 10_000 });
     assert.equal(await headline(), "Open past the Moon, at the orbit's own energy");
+    assert.match(await text("#hill-reach"), /^Reachable without adding energy: around the Earth and the Moon, and out past the Moon/);
     assert.match(await text("#hill-lines"), /The way out past the Moon is open/);
     assert.match(await text("#hill-lines"), /The way out on the far side of the Earth is shut/);
     assert.deepEqual(await page.locator("#hill-marks span").allTextContents(), ["L1", "L2", "L3", "L4, L5"]);
