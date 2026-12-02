@@ -18,6 +18,8 @@
   --burn: #ffb347;
   --coast: #a9c9ff;
   --zone: #ff7a7a;
+  --forbidden: #c8b07e;
+  --target: #ff9ad5;
   --pass: #3fd08f;
   --fail: #ff7a7a;
   --radius: 14px;
@@ -93,6 +95,10 @@ body {
   color: var(--orbit);
 }
 
+.label.push {
+  color: var(--burn);
+}
+
 /* Below its dot, so it clears the label of a body the orbit hugs. */
 .label.chosen {
   padding-top: 20px;
@@ -161,7 +167,9 @@ body {
 .tabs button {
   flex: 1;
   height: 32px;
-  font-size: 13px;
+  padding: 0 4px;
+  font-size: 12.5px;
+  white-space: nowrap;
   font-weight: 600;
   color: var(--muted);
   background: none;
@@ -194,13 +202,23 @@ body {
 }
 
 body:not([data-source="computed"]) .computed-only,
+body:not([data-tubes]) .tubes-only,
+body:not([data-hill]) .hill-only,
+body:not([data-transfers]) .transfers-only,
 body:not([data-branched]) .branch-only {
   display: none !important;
 }
 
 body[data-mode="orbits"] .mission-only,
+body[data-mode="routes"] .mission-only,
 body:not([data-mode="orbits"]) .orbits-only {
   display: none !important;
+}
+
+/* The trade view is a chart, not a scene: the view's own controls step aside. */
+body[data-mode="routes"] .viewbar,
+body[data-mode="routes"] #labels {
+  display: none;
 }
 
 .note {
@@ -650,6 +668,108 @@ button:disabled {
   margin-top: 4px;
 }
 
+/* Where an orbit leads with no thrust: its tubes, counted by how they end. */
+
+.tubes,
+.hill,
+.transfers {
+  margin-top: 12px;
+}
+
+.tubes h2,
+.hill h2,
+.transfers h2 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.secondary {
+  width: 100%;
+  height: 38px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+}
+
+.secondary:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.endings {
+  width: 100%;
+  margin: 10px 0 8px;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.endings th {
+  width: 62px;
+  padding: 0 0 6px 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--muted);
+  text-align: right;
+  vertical-align: bottom;
+}
+
+.endings th:first-child {
+  width: auto;
+  padding-left: 0;
+}
+
+.endings th:first-child,
+.endings td:first-child {
+  text-align: left;
+}
+
+.endings td {
+  padding: 7px 0;
+  text-align: right;
+  border-top: 1px solid var(--line);
+}
+
+.endings td:first-child::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--dot, var(--muted));
+}
+
+.endings td.none {
+  color: var(--faint);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+}
+
+.check input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 /* On the orbit where another family leaves: say so, and offer to follow it. */
 
 .callout {
@@ -848,6 +968,245 @@ button:disabled {
   white-space: nowrap;
 }
 
+/* --- The trade view: a chart over the scene, and its answers in the panel -------------- */
+
+.hint.lead {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+#compare {
+  margin-top: 14px;
+}
+
+.chart-card {
+  position: fixed;
+  top: var(--gap);
+  right: var(--gap);
+  bottom: var(--gap);
+  left: calc(var(--panel-width) + 2 * var(--gap));
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px 14px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+}
+
+.chart-card h2 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+#trade-chart {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+
+#trade-chart .grid {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+#trade-chart .grid.faint {
+  stroke: var(--line);
+}
+
+#trade-chart .tick {
+  font-size: 11px;
+  fill: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+#trade-chart .axis {
+  font-size: 11.5px;
+  fill: var(--text);
+}
+
+#trade-chart .series {
+  fill: none;
+  stroke-width: 1.6;
+  stroke-opacity: 0.7;
+}
+
+#trade-chart .mark {
+  stroke-width: 2;
+  cursor: pointer;
+}
+
+#trade-chart .mark.failed {
+  stroke-dasharray: 2 2;
+  fill-opacity: 0.35;
+}
+
+#trade-chart .mark.chosen {
+  stroke: var(--text);
+  stroke-width: 2.5;
+}
+
+#trade-chart .mark:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 6px 0 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.chart-legend li + li {
+  margin-top: 0;
+}
+
+.legend .dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.legend .dot.direct {
+  background: #ffb347;
+}
+
+.legend .dot.instant {
+  background: #ff8fb8;
+}
+
+.legend .dot.scanned {
+  background: #6fd3ff;
+}
+
+.legend .dot.aimed {
+  background: #3fd08f;
+}
+
+.legend .ring {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+}
+
+.legend .ring.filled {
+  background: var(--muted);
+}
+
+.route-detail {
+  margin: 12px 0 4px;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.route-detail h2 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+}
+
+.route-detail .metrics dd {
+  font-size: 17px;
+}
+
+.routes {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.route {
+  padding: 12px 0 10px;
+  border-top: 1px solid var(--line);
+}
+
+.route h3 {
+  margin: 0 0 6px;
+  font-size: 13.5px;
+  font-weight: 650;
+}
+
+.route h3::before {
+  content: "";
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--dot, var(--muted));
+}
+
+.variant {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.variant .which {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.variant .none {
+  font-size: 12.5px;
+  color: var(--faint);
+}
+
+.variant .note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.variant .point {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 9px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.variant .point:hover,
+.variant .point[aria-pressed="true"] {
+  border-color: var(--line-strong);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.variant .point .mark {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.variant .point.pass .mark {
+  color: var(--pass);
+}
+
+.variant .point.fail .mark {
+  color: var(--fail);
+}
+
 /* --- View controls and legend -------------------------------------------------------- */
 
 .viewbar {
@@ -950,6 +1309,10 @@ button:disabled {
 .legend .parent {
   background: #7d8798;
   opacity: 0.6;
+}
+
+.legend .push {
+  background: var(--burn);
 }
 
 .legend .faded {
@@ -1189,6 +1552,14 @@ input[type="range"]::-moz-range-thumb {
     bottom: calc(52vh + 10px);
   }
 
+  .chart-card {
+    top: 10px;
+    right: 10px;
+    left: 10px;
+    bottom: calc(52vh + 10px);
+    padding: 12px;
+  }
+
   .along-title {
     display: none;
   }
@@ -1206,4 +1577,144 @@ input[type="range"]::-moz-range-thumb {
   .status::before {
     animation-duration: 2.4s;
   }
+}
+
+/* Where an orbit can never go: the forbidden region and the energy slider. */
+
+.hill .headline {
+  margin: 10px 0 4px;
+  font-weight: 600;
+}
+
+.hill .ways {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.energy-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.energy-label span {
+  color: var(--faint);
+}
+
+.energy {
+  position: relative;
+  padding-bottom: 18px;
+}
+
+.energy input {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.energy .marks span {
+  position: absolute;
+  bottom: 0;
+  transform: translateX(-50%);
+  font-size: 11px;
+  color: var(--forbidden);
+  white-space: nowrap;
+}
+
+.energy .marks span::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  width: 1px;
+  height: 8px;
+  background: var(--forbidden);
+}
+
+.legend .line.forbidden {
+  background: var(--forbidden);
+}
+
+/* Free transfers across the Moon: the Poincaré section and the list. */
+
+.transfers .headline {
+  margin: 10px 0 8px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.section-plot {
+  margin: 0 0 10px;
+}
+
+.section-plot svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.section-plot .frame {
+  fill: rgba(255, 255, 255, 0.02);
+  stroke: var(--line-strong);
+}
+
+.section-plot .tick,
+.section-plot .axis {
+  fill: var(--faint);
+  font-size: 9px;
+}
+
+.section-plot .axis {
+  fill: var(--muted);
+}
+
+.section-plot .crossing {
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+.section-plot .crossing.leaving {
+  fill: var(--orbit);
+}
+
+.section-plot .crossing.arriving {
+  fill: var(--target);
+}
+
+.section-plot .meet {
+  fill: transparent;
+  pointer-events: all;
+  stroke: var(--text);
+  stroke-width: 1.4;
+  cursor: pointer;
+}
+
+.section-plot .meet.near {
+  stroke-dasharray: 2 2;
+}
+
+.section-plot .meet.chosen {
+  stroke: var(--accent);
+  stroke-width: 2.4;
+}
+
+.section-plot figcaption {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.check-list .pickable {
+  cursor: pointer;
+}
+
+.check-list .pickable.chosen {
+  box-shadow: inset 3px 0 0 var(--accent);
+  padding-left: 8px;
+}
+
+.legend .line.target {
+  background: var(--target);
 }

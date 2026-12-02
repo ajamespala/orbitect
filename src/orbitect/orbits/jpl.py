@@ -112,6 +112,68 @@ class OrbitFamily:
         """Periods in days, shape (n,)."""
         return np.asarray(units.time_to_days(self.period, self.system))
 
+    def _points(self) -> NDArray[np.float64]:
+        """Each member as a point: its state and its period."""
+        return np.column_stack([self.x0, self.period])
+
+    @property
+    def arclength(self) -> NDArray[np.float64]:
+        """Distance along the family to each member, in the order they are held.
+
+        The sum of the straight-line distances between consecutive members,
+        each taken as a point of its state and period, nondimensional, from
+        zero at the first. It is a slider position only when the members are
+        in order along the family; see :meth:`along`.
+        """
+        steps = np.linalg.norm(np.diff(self._points(), axis=0), axis=1)
+        return np.concatenate([[0.0], np.cumsum(steps)])
+
+    def along(self) -> OrbitFamily:
+        """Return the family with its members in order along it.
+
+        The catalog lists members by Jacobi constant, and along a family the
+        Jacobi constant can rise and fall again, so that order can jump back
+        and forth between two stretches. Here each member is followed by its
+        nearest neighbor not yet taken, starting from the end of the family
+        that gives the shortest path.
+        """
+        points = self._points()
+        count = len(self)
+        if count < 3:
+            return self
+        candidates = {
+            int(np.argmin(self.jacobi)),
+            int(np.argmax(self.jacobi)),
+            int(np.argmin(self.period)),
+            int(np.argmax(self.period)),
+        }
+        best_order: list[int] = []
+        best_length = np.inf
+        for first in sorted(candidates):
+            order, length = [first], 0.0
+            left = np.ones(count, dtype=bool)
+            left[first] = False
+            while left.any():
+                gaps = np.linalg.norm(points - points[order[-1]], axis=1)
+                gaps[~left] = np.inf
+                nearest = int(np.argmin(gaps))
+                length += float(gaps[nearest])
+                order.append(nearest)
+                left[nearest] = False
+            if length < best_length:
+                best_order, best_length = order, length
+        index = np.array(best_order)
+        return OrbitFamily(
+            self.family,
+            self.system,
+            self.libration_point,
+            self.branch,
+            self.x0[index],
+            self.period[index],
+            self.jacobi[index],
+            self.stability[index],
+        )
+
     def __getitem__(self, index: int) -> PeriodicOrbit:
         i = range(len(self))[index]
         label = "_".join(
@@ -330,7 +392,11 @@ def list_families() -> list[tuple[str, int | None, str | None]]:
 
 
 def sample_family(
-    family: str, *, libration_point: int | None = None, branch: str | None = None
+    family: str,
+    *,
+    libration_point: int | None = None,
+    branch: str | None = None,
+    order: str = "jacobi",
 ) -> OrbitFamily:
     """Return the shipped members of one Earth-Moon family. Needs no connection.
 
@@ -346,12 +412,21 @@ def sample_family(
         Lagrange point, where the family has one.
     branch : str, optional
         Branch label, where the family has one; see :func:`fetch_family`.
+    order : {"jacobi", "along"}
+        ``"jacobi"`` is the catalog's order, by Jacobi constant. ``"along"``
+        puts the members in order along the family, so that
+        :attr:`OrbitFamily.arclength` is a slider position; the two differ
+        where the Jacobi constant turns around along the family.
 
     Raises
     ------
     KeyError
         If no such family is shipped; the message lists the choices for ``family``.
+    ValueError
+        For an unknown ``order``.
     """
+    if order not in ("jacobi", "along"):
+        raise ValueError(f"order must be 'jacobi' or 'along', got {order!r}")
     samples = _samples()
     key = (family, libration_point, branch)
     if key not in samples:
@@ -362,4 +437,4 @@ def sample_family(
             f"no {family!r} family with libration_point={libration_point!r} and "
             f"branch={branch!r}; shipped (libration_point, branch) pairs: {shipped}"
         )
-    return samples[key]
+    return samples[key].along() if order == "along" else samples[key]

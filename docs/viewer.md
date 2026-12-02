@@ -1,10 +1,12 @@
 # The viewer
 
-The visual front end, in a 3D view of the Earth-Moon system. It does two things.
-*Plan a flight*: pick a start orbit and a destination, and watch a checked
-trajectory appear. *Browse orbits*: pick a family of periodic orbits and slide
-along it, with each orbit's stability and its distance from the Moon in plain
-words. It comes in two forms. The [demo](https://ajamespala.github.io/orbitect/app/) runs in a browser
+The visual front end, in a 3D view of the Earth-Moon system. It does three
+things. *Plan a flight*: pick a start orbit and a destination, and watch a
+checked trajectory appear. *Browse orbits*: pick a family of periodic orbits and
+slide along it, with each orbit's stability and its distance from the Moon in
+plain words. *Compare routes*: every kind of answer for one trip on one chart of
+delta-v and propellant against flight time, with a keep-out zone and without. It
+comes in two forms. The [demo](https://ajamespala.github.io/orbitect/app/) runs in a browser
 with nothing to install and shows answers computed ahead of time. The full viewer
 runs on your own machine, where a small web server does live solves with the same
 engine as the rest of the package.
@@ -150,6 +152,181 @@ the way: each orbit as it is found, then the search for branch points, then each
 orbit as it is measured. The same from an L2 Lyapunov orbit: its first branch
 point is where the halos leave the plane.
 
+### Where an orbit leads
+
+![The trajectories that drift off a near-rectilinear halo orbit with no thrust, in a 3D view: grey ones still nearby after 120 days, blue ones leaving the Earth-Moon system](images/viewer_tubes.png)
+
+An unstable orbit has trajectories that leave it and trajectories that arrive at
+it with no thrust at all: its tubes, or invariant manifolds, which the
+[families page](families.md) explains. *Show where this orbit leads* flies them
+for the chosen orbit, from 24 points round it on both sides, each for up to 120
+days.
+
+- **Leaving it, or arriving at it.** The two tubes. Arriving trajectories are
+  followed backward in time.
+- **How each one ends**, counted in a table with two columns, with the keep-out
+  zone and without it, so the price of the zone is on screen: leaves the
+  Earth-Moon system (1.5 million km out, the same goal as a planned flight),
+  still nearby when the time is up, enters the keep-out zone, hits the Moon or
+  the Earth. The trajectories are colored the same way. Moving the keep-out
+  radius recounts at once: the flights are flown without a zone and each carries
+  its closest pass of the Moon.
+- **Where a small burn does most.** Arrows round the orbit point the way a small
+  burn should go and are longest where it does most, with the best place marked
+  and said in a sentence.
+
+For the 6.5-day near-rectilinear halo orbit of the picture: with the 62,112 km
+zone all 48 trajectories end inside it, because the orbit itself goes there.
+Without the zone 7 leave the Earth-Moon system for nothing, 39 are still nearby
+after 120 days and 2 hit the Moon. A small burn does most at the closest pass of
+the Moon, along the direction of travel. A stable orbit has no tubes, and the
+viewer says so.
+
+Each trajectory is drawn from where it has moved 1,000 km off the orbit; until
+then it is the orbit, lap after lap.
+
+### Where it can never go
+
+A coasting spacecraft in the three-body model keeps one number fixed, its
+Jacobi constant. In the frame that turns with the Moon, with positions and speeds
+in the model's units,
+
+$$
+C = 2\Omega(x, y, z) - v^2, \qquad
+\Omega = \tfrac{1}{2}(x^2 + y^2) + \frac{1 - \mu}{r_1} + \frac{\mu}{r_2},
+$$
+
+where $r_1$ and $r_2$ are the distances to the Earth and the Moon. So
+$v^2 = 2\Omega - C$, and since a speed squared cannot be negative, wherever
+$2\Omega < C$ the spacecraft can never be. The edge of that forbidden region, where
+the speed would be zero, is the zero-velocity surface. A higher $C$ means less
+energy and a larger forbidden region.
+
+The region changes shape only at the libration points, its gateways. As the
+energy rises the way between the Earth and the Moon opens at L1
+($C = 3.1883$), the way out past the Moon at L2 (3.1722), the way out on the far
+side of the Earth at L3 (3.0121), and below 2.9880 nothing in the plane of the
+Moon's orbit is forbidden. That is why a halo orbit around L2 can leave for
+nothing: at its energy the L2 gateway is already open.
+
+*Show where it can never go* draws the region at the chosen orbit's energy: a
+faint shell for the surface and a line for its edge in the plane of the Moon's
+orbit, with each gateway said open or shut. The energy slider below it moves the
+region through every shape, with the gateways marked, and *Back to this orbit's
+energy* returns to the orbit's own. Choosing another orbit keeps it on show at
+that orbit's energy.
+
+Three cautions. The region is a bound, not a route: an open gateway means the way
+is allowed, not that a coast takes it, which is what the tubes show. It is drawn
+only in the view that turns with the Moon, because in the other the bodies move
+and the constant does not hold. And a burn changes $C$, so for a powered flight
+it is the region of the coast after the last burn. Koon, Lo, Marsden and Ross,
+*Dynamical Systems, the Three-Body Problem and Space Mission Design* (2011),
+chapters 2 and 3, tell the whole story.
+
+### Free transfers across the Moon
+
+An unstable orbit around L1 has trajectories that leave it with no thrust, and
+an orbit around L2 with the same Jacobi constant has trajectories that arrive at
+it. If the two tubes meet, a spacecraft can coast from one orbit to the other for
+nothing. Finding where they meet in six dimensions is hard; finding it on a plane
+is not. Cut both tubes with the plane through the Moon, perpendicular to the
+Earth-Moon line, and note two numbers at each crossing: where it crosses, as a
+distance from the Moon along the Moon's path ($y$), and how fast it moves along
+that path ($\dot y$). That plot is a Poincaré section. Each tube becomes a closed
+curve on it, and each point where the two curves cross is a transfer.
+
+For a planar orbit two numbers are enough: on the plane $x = 1 - \mu$ with
+$z = \dot z = 0$, the Jacobi constant fixes the last one,
+
+$$
+\dot x = \pm\sqrt{2\,\Omega(x, y) - C - \dot y^2},
+$$
+
+and the sign is the direction of crossing. Two trajectories with the same $C$
+that share $y$ and $\dot y$ on the plane share the whole state, so they are one
+trajectory. For a halo orbit the section shows a slice of four numbers, and the
+engine matches all four.
+
+*Find free transfers to the L2 Lyapunov orbits* (or to the L1 ones, or between
+the northern or the southern halos) shows on an orbit of a family that has a
+partner across the Moon. It computes the partner orbit with the same Jacobi
+constant from the model, cuts both tubes, refines every crossing into a transfer
+(`find_connections`) and then flies each one in one piece from its start, with no
+burn, as its own check. The section is drawn as a plot: teal for the trajectories
+leaving this orbit, pink for those arriving at the other, a ring for each
+transfer. Pressing a ring or a row chooses that transfer in the 3D view, in both
+frames.
+
+For orbit 9 of the L1 Lyapunov orbits computed from the model, with a Jacobi
+constant of 3.148: two free transfers to the L2 Lyapunov orbit, of 28.4 and 28.5
+days, both flown in one piece to within 50 m. They pass 16,700 and 32,900 km from
+the Moon's center, so with the 62,112 km keep-out zone there are none: the zone's
+price is the whole of the free route. At 3.157, one orbit back, the two tubes do
+not meet at their first crossing of the plane, and the viewer says no free transfer
+was found and lists the closest approaches as fails.
+
+Pitfalls. The two orbits must share the Jacobi constant exactly, which is why the
+partner is computed and not picked from a list. The plane through the Moon is the
+right section only for orbits on either side of it; the search is offered only
+there. And the transfer leaves its orbit 20 km off it and arrives 20 km off the
+other: an exact connection takes forever, since it leaves and arrives only in the
+limit. Koon, Lo, Marsden and Ross (2011), chapter 4, is the reference.
+
+Each orbit's checks now include its own: flown in the model for one period, it
+comes back to where it began, within 1 km. Every orbit of the catalog and of the
+atlas passes by many orders of magnitude; the check is there so that one that does
+not would say so.
+
+## Compare routes
+
+![One chart of delta-v and propellant against flight time for leaving the reference halo: two direct exits near 250 m/s, two instant burns near 160, and without the keep-out zone a falling line of small burns down to 0.0007 m/s at 150 days](images/viewer_trade.png)
+
+A design question has a trade for an answer, not a number. The third tab puts
+every kind of answer the engine has for one trip on one chart: delta-v on the
+left axis, the same axis in propellant for the chosen spacecraft on the right,
+and flight time along the bottom. The delta-v axis is logarithmic, because the
+answers span six orders of magnitude. The trip, the spacecraft and the keep-out
+zone are the ones set under Plan a flight.
+
+Four kinds of answer, each looked for with the zone (filled points) and without
+it (hollow points):
+
+| Kind | What it is | Checked by |
+| --- | --- | --- |
+| Direct, thrusting | Leave at once under the spacecraft's own thrust, optimized | Flying it, and Pontryagin's conditions |
+| Direct, one instant burn | The same for an engine that burns in an instant: the least that leaving at once can cost | Flying it, and Pontryagin's conditions |
+| A small burn, then a long coast | One small burn found by a scan and shrunk for each limit on flight time, then weeks of coasting on the orbit's instability | Flying it. Not optimized |
+| A small burn, aimed | The same route with the burn worked out from the orbit's unstable manifold | Flying it. Not optimized |
+
+Every point has a pass or fail and says what was checked. Pressing a point, on
+the chart or in the list, shows its delta-v in m/s, its propellant in kg or
+grams, its flight time in days, the verdict and how the trip is flown. A kind
+with no answer says why.
+
+For the reference trip, leaving the L2 halo with a 1 N, 1,000 kg spacecraft:
+
+| Kind | With the 62,112 km zone | Without it |
+| --- | --- | --- |
+| Direct, thrusting | 264.6 m/s, 84.4 kg, 42.5 days | 227.8 m/s, 73.1 kg, 57.6 days |
+| Direct, one instant burn | 163.6 m/s, 53.1 kg, 37.5 days | 149.2 m/s, 48.5 kg, 49.0 days |
+| A small burn, then a long coast | none: all 224 burns tried end in the zone | 5.0 m/s in 56 days, 2.0 in 79, 0.5 in 94, 0.08 in 138 |
+| A small burn, aimed | none: all 60 trajectories that leave the orbit enter the zone | 0.095 m/s in 100 days, 0.014 in 118, 0.0007 in 150 |
+
+That is the whole story of this trip on one screen. Among direct exits the zone
+costs 14 to 37 m/s. Its real price is the bottom two rows: with the zone there is
+no low-energy way out of this orbit at all, and without it leaving costs
+fractions of a gram, paid for in months. These are the values of the
+[escape page](escape.md), reproduced by the viewer's own adapter.
+
+Three cautions the chart also states. The low-energy points are flown, not
+optimized, and each is a burn that works, not the least that could. With no zone
+the direct solves need a gentle start: the zone is shrunk in steps and then
+removed, and for the instant burn the answer shown is the one with the zone
+shrunk to 40,373 km, which the flight stays 10,000 km clear of, so the zone does
+not shape it. And a trade is several solves and searches in a row: about five
+minutes for this trip, with progress on the way and up to fifteen allowed.
+
 ## From Python
 
 The viewer is a thin layer over `orbitect.apps.missions`, which works on its own:
@@ -204,6 +381,50 @@ butterflies = browse_family("halo-l2-s", source="computed", branch=[2])
 print(butterflies.label, butterflies.members[0].orbit.period_days)
 ```
 
+An orbit's tubes come from `fly_tubes`, which takes any state on a periodic
+orbit and its period:
+
+```python
+from collections import Counter
+
+from orbitect.apps.missions import fly_tubes
+
+orbit = halos.members[32].orbit
+tubes = fly_tubes(orbit.x0, orbit.period_days, starts=8)
+print("no zone:", Counter(tubes.outcomes()))
+print("with it:", Counter(tubes.outcomes(62112.0)))
+```
+
+Its settings are `kind` (`"unstable"` for leaving, `"stable"` for arriving),
+`days` (120; from 5 to 365), `starts` (24 points round the orbit, each on both
+sides; from 4 to 60) and `time_limit_s`.
+
+A trip's trade comes from `compare_routes`:
+
+```python
+from orbitect.apps.missions import Mission, compare_routes
+
+trade = compare_routes(Mission(), kinds=["aimed"], flight_days=[120, 150])
+for series in trade.series:
+    zone = "with the zone" if series.zone else "without it"
+    print(f"{series.label}, {zone}: {series.note}")
+    for point in series.points:
+        print(
+            f"  {point.delta_v_ms:.4f} m/s, {1000 * point.propellant_kg:.1f} g, "
+            f"{point.flight_days:.0f} days: {'pass' if point.passed else 'fail'}"
+        )
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `mission` | the reference escape | Start orbit, destination, vehicle and the zone's radius |
+| `kinds` | all four | Any of `direct`, `instant`, `scanned`, `aimed` |
+| `zones` | both | `True` for answers with the zone, `False` for those without |
+| `flight_days` | 60, 80, 100, 120, 150 | Limits on flight time for the two low-energy kinds; the longest is how long a coast may last |
+| `time_limit_s` | none | Stop looking after this long; kinds not reached say so |
+
+The settings of `browse_family`:
+
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `source` | `"catalog"` | `"computed"` follows the family from the model |
@@ -223,7 +444,8 @@ each is a job: post it, then poll.
 | `GET /api/options` | start orbits, destinations, defaults, limits and the system's geometry |
 | `GET /api/orbits/{name}` | one period of a start orbit, for drawing |
 | `GET /api/families` | the families that can be browsed, with plain names |
-| `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve` or `family`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted |
+| `GET /api/hill?jacobi_nd=C` | the forbidden region at a Jacobi constant, at once (about 0.05 s); `samples` (9 to 61, default 25) sets the mesh's grid |
+| `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve`, `family`, `manifold`, `trade` or `transfers`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted. A manifold's request is an orbit's `state_nd` and `period_days`, with `kind`, `days` and `starts` if wanted. A trade's request is a mission, as for a solve, with `flight_days` and `kinds` if wanted. A transfers request is below |
 | `GET /api/jobs/{id}` | the job: `queued`, `running` with progress, `done` with a result, or `failed` with a reason |
 | `POST /api/solves`, `GET /api/solves/{id}` | the same for a solve alone: the body is the mission itself |
 
@@ -243,7 +465,8 @@ curl -X POST http://127.0.0.1:8000/api/jobs \
 ```
 
 Every kind of job shares one queue. One job runs at a time, for at most three
-minutes, and reports progress as it goes: a message, and for a family the share
+minutes (fifteen for a trade, which is several solves in a row), and reports
+progress as it goes: a message, and for a family the share
 of its orbits measured so far. Asking again for work that is queued, running or
 done returns the same job, so a repeated request costs nothing. Errors come back as
 `{"error": {"code": "...", "message": "..."}}` with a message fit to show a person.
@@ -427,6 +650,151 @@ is given like a member's. A family reached this way has a `parent` block with th
 parent's `request`, the index of the `bifurcation` it left by and that point's
 `arclength_nd` on the parent; for a family asked for by name `parent` is `null`.
 
+### An orbit's tubes
+
+A finished manifold job carries an `orbitect.manifold/1` document:
+
+```json
+{
+  "schema": "orbitect.manifold/1",
+  "request": {"state_nd": [1.0182, 0.0, -0.1793, 0.0, -0.0947, 0.0], "period_days": 6.472,
+              "kind": "unstable", "days": 120.0, "starts": 24, "name": "L2 halo orbits, southern, orbit 33"},
+  "kind": "unstable",
+  "days": 120.0,
+  "escape_km": 1500000.0,
+  "frame": "rotating",
+  "orbit": {"name": "...", "period_days": 6.472, "jacobi_nd": 3.0505, "growth_per_revolution": 1.892,
+            "frame": "rotating", "t_days": [0.0, 0.11277], "position_km": [[396780, 0, -69871], [396765, -938, -69805]]},
+  "outcomes": [
+    {"id": "reached", "label": "Leaves the Earth-Moon system", "count": 7},
+    {"id": "timeout", "label": "Still nearby after 120 days", "count": 39},
+    {"id": "keepout", "label": "Enters the keep-out zone", "count": 0},
+    {"id": "Moon surface", "label": "Hits the Moon", "count": 2}
+  ],
+  "trajectories": [
+    {"phase_days": 0.0, "side": 1, "outcome": "timeout", "flight_days": 120.0,
+     "moon_closest_km": 2567.5, "t_days": [30.9687, 31.9188], "position_km": [[393377, 10966, -59456], [395429, 4036, -68771]]}
+  ],
+  "push": {
+    "frame": "rotating",
+    "best": {"phase_days": 3.236, "moon_distance_km": 2709.1, "direction": [-0.004, -0.9997, -0.025]},
+    "rows": [{"phase_days": 0.0, "position_km": [396780, 0, -69871], "velocity_kms": [0.0, -0.0963, 0.0],
+              "gain": 0.352, "direction": [0.936, 0.347, -0.057]}]
+  },
+  "scene": {"frame": "rotating", "moon": {"center_km": [384968.1, 0.0, 0.0], "radius_km": 1737.4}}
+}
+```
+
+The numbers are shortened and rounded here. No keep-out zone is applied. A
+trajectory enters a zone exactly when its `moon_closest_km` is not larger than
+the zone's radius, and its ending is then `keepout`, which `outcomes` names with
+a count of zero; that is how the page shows both columns from one document. Each
+trajectory starts beside the orbit at `phase_days` of the lap, on `side` 1 or -1;
+its `t_days` count from that start and run from 0 down for a stable tube. The
+path is for drawing: it is filled in between the integrator's steps with a curve
+that matches the model's position, velocity and acceleration, good to about
+10 km, and it begins where the trajectory is first 1,000 km off the orbit.
+`push.rows` go round the orbit: `gain` is how much of the orbit's growing motion
+a small burn there starts, as a fraction of the best place, and `direction` is
+the unit vector to burn along, or against.
+
+### Free transfers
+
+A `transfers` job's request is an orbit's `state_nd` and `period_days`, its
+`family`, and if wanted `days` (each leg's longest flight, 30; from 5 to 60) and
+`samples` (points round each orbit its tube is cut from, 60; from 12 to 120).
+About half a minute. The result is an `orbitect.transfers/1` document:
+
+| Key | Meaning |
+| --- | --- |
+| `jacobi_nd` | The Jacobi constant both orbits share |
+| `departure`, `arrival` | Each orbit's family, `label`, `period_days`, `state_nd` and `position_km` |
+| `section` | The plane: its `label`, `x_km`, whether the tubes are cut `below` the Moon, and its two `axes` |
+| `cuts` | `leaving` and `arriving`: each crossing as `[y_km, vy_ms]` |
+| `transfers` | Free ones first: `free`, `passed`, `flight_days`, `days_to_section`, `delta_v_ms` and `position_gap_km` at the section, `moon_closest_km`, `miss_km` (flown in one piece, how far it ends from the arrival leg), `section_point`, `checks`, and the path as `t_days` and `position_km` |
+
+### A Hill region
+
+`GET /api/hill` returns an `orbitect.hill/1` document:
+
+| Key | Meaning |
+| --- | --- |
+| `jacobi_nd` | The Jacobi constant |
+| `exact` | False in a demo, where one region stands for each range between two gateways |
+| `gateways_nd` | The value at which each of `L1` to `L5` opens |
+| `open` | Which are open at this constant |
+| `labels` | The same in plain words, from the way between the Earth and the Moon outward |
+| `frame` | `rotating`: the region exists only in the frame that turns with the Moon |
+| `surface` | The zero-velocity surface as a mesh: `vertices_km`, whole km, and `triangles`, triples of indices into them |
+| `curves_km` | Its edge in the plane of the Moon's orbit, as closed lines |
+
+At the default 25 samples the surface has about 9,500 vertices and 19,000
+triangles, about 580 kB of JSON. A family's members now also carry `closure_km`,
+how far each ends from where it began after one period, and the family
+`closure_limit_km`, the limit of the check.
+
+### A trade
+
+A finished trade job carries an `orbitect.trade/1` document:
+
+```json
+{
+  "schema": "orbitect.trade/1",
+  "request": {
+    "start": "halo_l2_southern",
+    "destination": "leave_earth_moon",
+    "vehicle": {"mass_kg": 1000.0, "thrust_n": 1.0, "exhaust_velocity_ms": 3000.0},
+    "options": {"keepout_km": 62112.0, "max_days": 120.0, "free_departure": false},
+    "flight_days": [60.0, 80.0, 100.0, 120.0, 150.0],
+    "kinds": ["direct", "instant", "scanned", "aimed"]
+  },
+  "start": {"id": "halo_l2_southern", "label": "L2 halo orbit", "period_days": 6.4328},
+  "destination": {"id": "leave_earth_moon", "label": "Leave the Earth-Moon system"},
+  "zone": {"label": "Keep-out zone", "radius_km": 62112.0},
+  "series": [
+    {
+      "kind": "direct",
+      "zone": true,
+      "label": "Direct, thrusting",
+      "description": "Leave at once under the spacecraft's own thrust, ...",
+      "note": "",
+      "elapsed_s": 8.1,
+      "points": [
+        {
+          "flight_days": 42.5,
+          "delta_v_ms": 264.6,
+          "propellant_kg": 84.4,
+          "passed": true,
+          "verdict": "The trajectory can be flown and is a local optimum",
+          "detail": "Thrusting at up to 1 N on each axis, then coasting",
+          "limit_days": null
+        }
+      ]
+    },
+    {
+      "kind": "aimed",
+      "zone": true,
+      "label": "A small burn, aimed",
+      "description": "...",
+      "note": "0 of 60 trajectories that leave the orbit arrive, so there is no burn to aim.",
+      "elapsed_s": 1.6,
+      "points": []
+    }
+  ],
+  "cheapest": {
+    "with_zone": {"kind": "instant", "flight_days": 37.5, "delta_v_ms": 163.6, "propellant_kg": 53.1, "passed": true, "verdict": "...", "detail": "...", "limit_days": null},
+    "without_zone": {"kind": "aimed", "flight_days": 149.8, "delta_v_ms": 0.00068, "propellant_kg": 0.00023, "passed": true, "verdict": "...", "detail": "...", "limit_days": 150.0}
+  }
+}
+```
+
+There are two series for each kind asked for, with the zone and without, in that
+order. A series with no answer has an empty `points` and its reason in `note`; a
+series with answers may carry a caution there. `limit_days` is the flight time
+that was allowed when a low-energy point was looked for. `cheapest` is the least
+delta-v among the points that passed, with the zone and without. A trade that
+runs out of time is still a document: the kinds it did not reach say so.
+
 `GET /api/families` returns the menu as an `orbitect.families/1` document: each
 family's `id`, `label`, `description`, `group`, number of `members` and range of
 `period_days`, and the `default` family to open on.
@@ -463,6 +831,28 @@ a half. `--computed KEY` chooses others, where a key is a family id followed by
 the branch points taken, such as `halo-l2-s.2`; `--computed none` leaves them
 out. A family or branch that is not in the demo says so.
 
+The demo also carries the tubes of two southern L2 halos from the catalog, the
+first orbit and the 6.5-day near-rectilinear one (orbits 1 and 33), leaving and
+arriving: four files, 1.3 MB (0.5 MB compressed) and about a minute. `--tubes`
+chooses others by family and member, such as `halo-l2-s.m32`. For any other
+orbit the demo says its tubes are not included.
+
+It carries the free transfers from orbit 9 of the L1 Lyapunov orbits computed
+from the model, one file of 21 kB (8 kB compressed), with the family itself
+(another 322 kB, 119 kB compressed), and about half a minute of the export. `--transfers FAMILY` chooses others, with
+`.computed` for a family computed from the model, and `--transfers none` leaves
+them out.
+
+It carries the forbidden region at five energies, one inside each range between
+two gateways, at 21 samples: five files, 2.0 MB (0.7 MB compressed) and under a
+second of the export. The page shows the one for the range the energy falls in
+and says so.
+
+And it carries the trade for the reference trip, one file of 6 kB that takes
+about five minutes of the export to make. `--trade ORBIT` chooses other start
+orbits, `--trade none` leaves it out, and `--trade-kind` limits the kinds of
+answer looked for.
+
 ## What the viewer covers
 
 Everything the engine can do, the viewer should be able to show. This table has
@@ -484,16 +874,16 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `branch_family` | Shown. Browse orbits: *Show this family* |
 | `family.member` | Planned, F3. Any point of the slider, not only the orbits found by the walk |
 | `family.at` | Planned, F3. Jump to the orbit with a given period |
-| `floquet_frame` | Planned, F3. Where on an orbit a small burn does most, as arrows |
-| `manifold` | Planned, F3. The trajectories that leave an orbit or arrive at it, colored by how they end |
-| `crossings` | Planned, F3. Poincaré sections |
-| `cut_manifold` | Planned, F3. Poincaré sections of a tube |
-| `find_connections` | Planned, F3. Free transfers between two orbits |
-| `gateways` | Planned, F3. Which gateways are open at an orbit's energy |
-| `open_gateways` | Planned, F3. The same, in plain words |
-| `speed` | Planned, F3. With the zero-velocity surfaces |
-| `zero_velocity_curve` | Planned, F3. The forbidden region in the plane of the Moon's orbit |
-| `zero_velocity_surface` | Planned, F3. The forbidden region in 3D, opening and closing with the Jacobi constant |
+| `floquet_frame` | Shown. Browse orbits: arrows round the chosen orbit, and where a small burn does most in a sentence |
+| `manifold` | Shown. Browse orbits: *Show where this orbit leads*, leaving and arriving, counted with the keep-out zone and without |
+| `crossings` | Shown. Browse orbits: *Find free transfers*, the Poincaré section through the Moon |
+| `cut_manifold` | Shown. Browse orbits: *Find free transfers*, each tube's crossings of the section |
+| `find_connections` | Shown. Browse orbits: *Find free transfers*, a ring on the section and a path in the 3D view |
+| `gateways` | Shown. Browse orbits: *Where it can never go*, the marks on the energy slider |
+| `open_gateways` | Shown. Browse orbits: *Where it can never go*, each gateway open or shut in plain words |
+| `speed` | Stays out. The surface and its edge say everything a person needs; a map of speeds adds nothing they act on |
+| `zero_velocity_curve` | Shown. Browse orbits: *Where it can never go*, the edge in the plane of the Moon's orbit |
+| `zero_velocity_surface` | Shown. Browse orbits: *Where it can never go*, the faint shell, opening and closing with the energy slider |
 | `solve` | Shown. Plan a flight: *Find trajectory* |
 | `feasibility_report` | Shown. Plan a flight: *Can it be flown?* |
 | `pontryagin_report` | Shown. Plan a flight: *Is it a local optimum?* and what each limit costs |
@@ -505,11 +895,11 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `optimality.price_rows` | Shown. Plan a flight: *What each limit costs* |
 | `max_seconds` | Shown. Every job has a time limit, and it reaches into the engine's own |
 | `progress` | Shown. The progress line and bar under a running job |
-| `scan_burns` | Planned, F2. The low-energy answers on the trade chart |
-| `scan.refine` | Planned, F2. Shrinking a scanned burn |
-| `scan.trade` | Planned, F2. The curve of delta-v against flight time |
-| `scan.rows` | Planned, F2. The points of that curve |
-| `map_departures` | Planned, F2. Aimed departures and their trade curve |
+| `scan_burns` | Shown. Compare routes: *A small burn, then a long coast* |
+| `scan.refine` | Shown. Compare routes: it is what shrinks each scanned burn |
+| `scan.trade` | Shown. Compare routes: the smallest burn for each limit on flight time |
+| `scan.rows` | Shown. Compare routes: each point's delta-v, flight time and burn |
+| `map_departures` | Shown. Compare routes: *A small burn, aimed* |
 | `solve_indirect` | Planned, F2. An indirect cross-check under advanced settings |
 | `solve_shooting` | Planned, F2. The low-energy answers on the trade chart, optimized and checked like the direct ones |
 | `shooting_mesh` | Planned, F2. Where a long flight is cut into arcs, under advanced settings |
@@ -587,6 +977,12 @@ an exported demo.
   rule out a better trajectory elsewhere. The [guide](guide.md) explains how far
   to trust an answer.
 - Orbit-to-orbit transfers are not offered yet.
+- The trade compares leaving an orbit, for the thruster-per-axis vehicle. Other
+  engines (one steerable engine, a mass carried in the model, constant power), a
+  choice of what to minimize, and the low-energy answers optimized by multiple
+  shooting are in the engine and not yet on the chart. The low-energy kinds need
+  an unstable start orbit, and a start inside the zone cannot be compared at all,
+  since the trip with the zone cannot be posed.
 - From the catalog the orbit browser shows the shipped members, 8 to 41 a family,
   so the slider moves in steps. Their order along the family is worked out from
   the members themselves, which is reliable where they are close together and
@@ -597,5 +993,9 @@ an exported demo.
   fails to find its first orbit. The viewer reports either in plain words.
 - A branch point is followed to one side only: north of the plane from a branch
   point, and the side the butterflies are on from a period doubling.
+- An orbit's tubes are flown from the orbit as given. In the demo they exist for
+  two orbits only; live, for any orbit of any family. With the stars held still
+  they are drawn for the flight as it would be seen from outside. Poincaré
+  sections of a tube and free transfers between two orbits are next.
 - A computed family ends at the first orbit that dips below the lunar surface and
   keeps that orbit, so its last member fails the surface check.

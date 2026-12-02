@@ -7,7 +7,9 @@ import pytest
 
 from orbitect.apps.documents import (
     FAMILY_SCHEMA,
+    HILL_SCHEMA,
     SOLVE_SCHEMA,
+    TRANSFERS_SCHEMA,
     families_document,
     family_document,
     options_document,
@@ -18,11 +20,14 @@ from orbitect.apps.web import STATIC_DIR
 from orbitect.apps.web.demo import (
     DEMO_COMPUTED,
     DEMO_SCHEMA,
+    DEMO_TRADES,
+    DEMO_TUBES,
     MODE_TAG,
     computed_key,
     export_demo,
     main,
     solve_key,
+    tubes_key,
 )
 from orbitect.orbits.catalog import list_orbits
 
@@ -39,15 +44,19 @@ def strict(path: Path) -> dict:
 
 
 @pytest.fixture
-def site(tmp_path: Path, stub: StubSolver, stub_browser: StubBrowser) -> Path:
+def site(tmp_path: Path, stub: StubSolver, stub_browser: StubBrowser, flier, comparer) -> Path:
     lines: list[str] = []
     export_demo(
         tmp_path,
         starts=["halo_l2_southern", "low_prograde_eastern"],
         families=["dro", "short-l5"],
         computed=["halo-l2-s", "halo-l2-s.2"],
+        tubes=["dro.m3", "short-l5.m0"],
+        trade_kinds=["direct", "aimed"],
         solver=stub,
         browser=stub_browser,
+        flier=flier,
+        comparer=comparer,
         log=lines.append,
     )
     (tmp_path / "log.txt").write_text("\n".join(lines))
@@ -141,7 +150,56 @@ def test_site_has_the_computed_families_asked_for(site: Path, stub_browser: Stub
     assert computed_key("halo-l2-s") == "halo-l2-s"
     assert computed_key("halo-l2-s", [2, 0]) == "halo-l2-s.2.0"
     # What a demo carries by default: two families and one branch off each.
-    assert DEMO_COMPUTED == ("halo-l2-s", "halo-l2-s.2", "lyapunov-l2", "lyapunov-l2.0")
+    assert DEMO_COMPUTED == (
+        "halo-l2-s",
+        "halo-l2-s.2",
+        "lyapunov-l2",
+        "lyapunov-l2.0",
+        "lyapunov-l1",
+    )
+
+
+def test_site_has_the_tubes_asked_for(site: Path, ribbon: FamilyRibbon, flier) -> None:
+    manifest = strict(site / "demo/manifest.json")
+    assert list(manifest["tubes"]) == [
+        "dro.m3.unstable",
+        "dro.m3.stable",
+        "short-l5.m0.unstable",
+        "short-l5.m0.stable",
+    ]
+    assert manifest["tubes"]["dro.m3.stable"] == {"file": "tubes/dro.m3.stable.json"}
+    assert strict(site / "demo/tubes/dro.m3.unstable.json")["schema"] == "orbitect.manifold/1"
+    # Tubes of a family that could not be measured carry the family's reason.
+    assert manifest["tubes"]["short-l5.m0.unstable"]["error"]["code"] == "time_limit"
+    # Each is flown from the orbit as the family's document has it, both ways.
+    member = ribbon.members[3]
+    assert [asked["kind"] for asked in flier.asked] == ["unstable", "stable"]
+    assert flier.asked[0]["state"] == list(member.orbit.x0)
+    assert flier.asked[0]["period_days"] == member.orbit.period_days
+    assert flier.asked[0]["name"] == "Distant retrograde orbits, orbit 4"
+    assert tubes_key("halo-l2-s", 32, "stable") == "halo-l2-s.m32.stable"
+    assert DEMO_TUBES == ("halo-l2-s.m0", "halo-l2-s.m32")
+
+
+def test_site_has_the_trade_of_the_reference_trip(site: Path, comparer) -> None:
+    manifest = strict(site / "demo/manifest.json")
+    # By default the trade is made for the reference halo, if it is among the starts.
+    assert DEMO_TRADES == ("halo_l2_southern",)
+    assert manifest["trades"] == {
+        "halo_l2_southern|leave_earth_moon": {
+            "file": "trades/halo_l2_southern--leave_earth_moon.json"
+        }
+    }
+    document = strict(site / "demo/trades/halo_l2_southern--leave_earth_moon.json")
+    assert document["schema"] == "orbitect.trade/1"
+    assert comparer.asked == [
+        {
+            "mission": Mission(),
+            "kinds": ("direct", "aimed"),
+            # Five of the export's 300-second limits.
+            "time_limit_s": 1500.0,
+        }
+    ]
 
 
 NOTHING_FOUND = {
@@ -159,6 +217,7 @@ def test_a_solve_that_finds_nothing_is_recorded_with_its_reason(tmp_path: Path) 
         starts=["halo_l2_southern"],
         families=[],
         computed=[],
+        trades=[],
         solver=finds_nothing,
         log=lambda _: None,
     )
@@ -170,6 +229,7 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
     lines: list[str] = []
     starts = ["distant_retrograde", "low_prograde_eastern", "halo_l2_southern"]
     chosen = {"starts": starts, "families": ["dro", "halo-l2-s"], "computed": ["dro.0"]}
+    chosen["trades"] = []
     stand_ins = {"solver": finds_nothing, "browser": finds_no_family}
     manifest = export_demo(tmp_path, **chosen, **stand_ins, jobs=2, log=lines.append)
     # Same manifest, in the same order, as one at a time.
@@ -188,6 +248,7 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
         "family dro",
         "family halo-l2-s",
         "computed dro.0",
+        "hill regions",
     ]
     with pytest.raises(ValueError, match="jobs must be at least 1"):
         export_demo(tmp_path, solver=finds_nothing, browser=finds_no_family, jobs=0)
@@ -195,7 +256,10 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
 
 def test_export_reports_each_solve_and_can_be_repeated(site: Path, stub: StubSolver) -> None:
     log = (site / "log.txt").read_text().splitlines()
-    assert len(log) == 8
+    assert len(log) == 12
+    assert log[11] == "hill regions: 5"
+    assert log[10].startswith("trade halo_l2_southern -> leave_earth_moon: 1 answers")
+    assert log[8].startswith("tubes dro.m3.unstable: 16 trajectories")
     assert log[6].startswith("computed halo-l2-s: 8 orbits")
     assert log[7].startswith("computed halo-l2-s.2: 8 orbits")
     assert log[0].startswith("halo_l2_southern -> leave_earth_moon: 264.6 m/s, pass")
@@ -210,6 +274,7 @@ def test_export_reports_each_solve_and_can_be_repeated(site: Path, stub: StubSol
         starts=["halo_l2_southern"],
         families=[],
         computed=[],
+        trades=[],
         solver=stub,
         log=lambda _: None,
     )
@@ -231,6 +296,11 @@ def test_unknown_start_is_refused_before_anything_is_written(
     for key in ("atlantis", "halo-l2-s.two", "halo-l2-s/2"):
         with pytest.raises(KeyError, match="unknown computed family"):
             export_demo(target, starts=[], families=[], computed=[key], solver=stub)
+    for key in ("atlantis.m0", "dro", "dro.mx"):
+        with pytest.raises(KeyError, match="for tubes"):
+            export_demo(target, starts=[], families=["dro"], computed=[], tubes=[key], solver=stub)
+    with pytest.raises(KeyError, match="need the family 'dro'"):
+        export_demo(target, starts=[], families=[], computed=[], tubes=["dro.m0"], solver=stub)
     assert not target.exists() and stub.calls == []
 
 
@@ -246,6 +316,8 @@ def test_command_line_exports_the_chosen_starts(
             "solves": {"a|b": {"file": "x"}, "c|d": {"error": {}}},
             "families": {"dro": {"file": "y"}},
             "computed": {"dro": {"error": {}}},
+            "tubes": {"dro.m0.unstable": {"file": "z"}},
+            "trades": {},
         }
 
     monkeypatch.setattr("orbitect.apps.web.demo.export_demo", fake_export)
@@ -256,11 +328,15 @@ def test_command_line_exports_the_chosen_starts(
         "starts": ["halo_l2_southern", "lyapunov_l1"],
         "families": ["dro"],
         "computed": None,
+        "tubes": None,
+        "transfers": None,
+        "trades": None,
+        "trade_kinds": ("direct", "instant", "scanned", "aimed"),
         "time_limit_s": 300.0,
         "jobs": 1,
     }
-    wrote = "Wrote 1 of 2 solves, 1 of 1 orbit families and 0 of 1 computed families to"
-    assert f"{wrote} {tmp_path}" in capsys.readouterr().out
+    wrote = "Wrote 1 of 2 solves, 1 of 1 orbit families, 0 of 1 computed families, 1 of 1"
+    assert f"{wrote} sets of tubes and 0 of 0 trades to {tmp_path}" in capsys.readouterr().out
     # With no --start and no --family, everything is included.
     main([str(tmp_path), "--time-limit", "45", "--jobs", "4"])
     assert asked["starts"] is None and asked["families"] is None
@@ -268,8 +344,24 @@ def test_command_line_exports_the_chosen_starts(
     # Computed families can be chosen, or switched off.
     main([str(tmp_path), "--computed", "halo-l2-s", "--computed", "halo-l2-s.2"])
     assert asked["computed"] == ["halo-l2-s", "halo-l2-s.2"]
-    main([str(tmp_path), "--computed", "none"])
-    assert asked["computed"] == []
+    main([str(tmp_path), "--computed", "none", "--tubes", "none"])
+    assert asked["computed"] == [] and asked["tubes"] == []
+    main([str(tmp_path), "--tubes", "halo-l2-s.m32"])
+    assert asked["tubes"] == ["halo-l2-s.m32"]
+    main([str(tmp_path), "--trade", "none"])
+    assert asked["trades"] == []
+    main(
+        [
+            str(tmp_path),
+            "--trade",
+            "lyapunov_l1",
+            "--trade-kind",
+            "direct",
+            "--trade-kind",
+            "aimed",
+        ]
+    )
+    assert asked["trades"] == ["lyapunov_l1"] and asked["trade_kinds"] == ["direct", "aimed"]
 
 
 def test_demo_module_does_not_need_the_web_extra() -> None:
@@ -286,3 +378,75 @@ def test_demo_module_does_not_need_the_web_extra() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, check=False
     )
     assert done.returncode == 0, done.stderr
+
+
+def test_site_has_one_hill_region_for_each_range_of_energy(site: Path) -> None:
+    manifest = json.loads((site / "demo" / "manifest.json").read_text())
+    hill = manifest["hill"]
+    assert list(hill["regimes"]) == ["closed", "L1", "L2", "L3", "L4"]
+    sizes = []
+    for regime, entry in hill["regimes"].items():
+        path = site / "demo" / entry["file"]
+        document = json.loads(path.read_text())
+        assert document["schema"] == HILL_SCHEMA and document["exact"] is False
+        assert document["jacobi_nd"] == entry["jacobi_nd"]
+        assert sum(document["open"].values()) == {"closed": 0, "L1": 1, "L2": 2, "L3": 3}.get(
+            regime, 5
+        )
+        sizes.append(path.stat().st_size)
+    # The five together stay under 2.5 MB, 2.0 MB as made.
+    assert sum(sizes) < 2.5e6
+    assert hill["gateways_nd"]["L1"] > hill["gateways_nd"]["L2"]
+
+
+def test_site_has_the_transfers_of_the_orbit_nearest_the_chosen_energy(
+    tmp_path: Path, stub: StubSolver, stub_browser: StubBrowser, l1_transfers
+) -> None:
+    asked: list[tuple] = []
+
+    def find_at_once(state, period_days, family, **settings):
+        asked.append((family, period_days))
+        return l1_transfers
+
+    manifest = export_demo(
+        tmp_path,
+        starts=["halo_l2_southern"],
+        families=["lyapunov-l1"],
+        computed=[],
+        tubes=[],
+        trades=[],
+        transfers=["lyapunov-l1"],
+        solver=stub,
+        browser=stub_browser,
+        finder=find_at_once,
+        log=lambda line: None,
+    )
+    ((key, entry),) = manifest["transfers"].items()
+    assert entry["family"] == "lyapunov-l1" and entry["source"] == "catalog"
+    assert key == f"lyapunov-l1.m{entry['member']}"
+    members = json.loads((tmp_path / "demo" / "families" / "lyapunov-l1.json").read_text())
+    jacobis = [member["jacobi_nd"] for member in members["members"]]
+    assert entry["member"] == min(range(len(jacobis)), key=lambda k: abs(jacobis[k] - 3.15))
+    document = json.loads((tmp_path / "demo" / entry["file"]).read_text())
+    assert document["schema"] == TRANSFERS_SCHEMA
+    assert document["request"]["member"] == entry["member"]
+    assert document["request"]["source"] == "catalog"
+    assert asked == [("lyapunov-l1", members["members"][entry["member"]]["period_days"])]
+
+
+def test_transfers_need_a_family_with_a_partner(
+    tmp_path: Path, stub: StubSolver, stub_browser: StubBrowser
+) -> None:
+    with pytest.raises(KeyError, match="no partner across the Moon"):
+        export_demo(
+            tmp_path,
+            starts=["halo_l2_southern"],
+            families=["dro"],
+            computed=[],
+            tubes=[],
+            trades=[],
+            transfers=["dro"],
+            solver=stub,
+            browser=stub_browser,
+            log=lambda line: None,
+        )

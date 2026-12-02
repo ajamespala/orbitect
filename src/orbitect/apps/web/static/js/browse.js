@@ -16,6 +16,22 @@ import {
   staysOutside,
   viewKey,
 } from "./ribbon.js";
+import {
+  describeHill,
+  fromSlider,
+  gatewayMarks,
+  hillKey,
+  sliderSpan,
+  toSlider,
+} from "./hill.js";
+import {
+  PARTNERS,
+  describeTransfers,
+  sectionBounds,
+  sectionScale,
+  transfersKey,
+} from "./transfers.js";
+import { countEndings, cssEndingColor, describePush, tubesKey } from "./tubes.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -60,6 +76,14 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     backdrop: null, // the family it left, if it left one
     chosen: 0, // index of the member on show
     pending: null, // AbortController of the family being waited for
+    tubes: null, // the orbitect.manifold/1 document on show
+    tubesKind: "unstable",
+    tubesPending: null, // AbortController of the tubes being waited for
+    tubesLoaded: new Map(), // tubes key -> orbitect.manifold/1 document
+    // The forbidden region: on show or not, the request in flight, regions seen.
+    hill: { on: false, pending: null, timer: null, gateways: null, loaded: new Map() },
+    // Free transfers across the Moon: the document on show, the transfer chosen.
+    transfers: { doc: null, chosen: 0, pending: null, loaded: new Map() },
     radius: options.defaults.options.keepout_km,
   };
 
@@ -81,6 +105,9 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
 
   /** Show nothing: no family is loaded, or the one asked for is on its way. */
   function clear() {
+    hideTubes();
+    hideHill();
+    hideTransfers();
     state.family = null;
     state.backdrop = null;
     $("member").hidden = true;
@@ -134,6 +161,21 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
           : `Lowest point ${formatNumber(-height, 0)} km below the surface: it would hit the Moon`,
       ),
     );
+    // Its own check: flown in the model for one period, it comes back to where it began.
+    if (member.closure_km !== undefined && state.family.closure_limit_km !== undefined) {
+      const limit = state.family.closure_limit_km;
+      const gap = member.closure_km;
+      let said = `${formatNumber(gap, 1)} km from`;
+      if (gap < 1e-5) said = "within 1 cm of";
+      else if (gap < 1) said = `${formatNumber(gap * 1000, gap < 0.01 ? 2 : 0)} m from`;
+      $("member-checks").append(
+        checkElement(
+          "Comes back to its start after one period",
+          gap <= limit,
+          `Ends ${said} where it began, flown in the model; the limit is ${formatNumber(limit, 0)} km`,
+        ),
+      );
+    }
 
     const count = countMembers(members, state.radius);
     const stable = count.stable === 1 ? "1 is stable" : `${count.stable} are stable`;
@@ -157,11 +199,377 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     );
   }
 
+  // --- Where an orbit leads ---------------------------------------------------------------
+
+  function tubesStatus(message, fraction = null) {
+    $("tubes-status").textContent = message;
+    $("tubes-status").hidden = !message;
+    $("tubes-progress").hidden = !message || fraction === null;
+    $("tubes-progress-bar").style.width = `${Math.round(100 * (fraction ?? 0))}%`;
+  }
+
+  function tubesError(message) {
+    $("tubes-error").textContent = message;
+    $("tubes-error").hidden = !message;
+  }
+
+  /** Put the tubes away: another orbit was chosen, or the person asked. */
+  function hideTubes() {
+    if (state.tubesPending) state.tubesPending.abort();
+    state.tubesPending = null;
+    state.tubes = null;
+    $("tubes-panel").hidden = true;
+    $("tubes-show").hidden = false;
+    document.body.removeAttribute("data-tubes");
+    tubesStatus("");
+    tubesError("");
+    if (viewer) viewer.setTubes(null);
+  }
+
+  function drawTubes() {
+    const tubes = state.tubes;
+    const leaving = tubes.kind === "unstable";
+    const total = tubes.trajectories.length;
+    $("tubes-lead").textContent = leaving
+      ? `${total} trajectories that drift off this orbit on their own, each flown for up to ` +
+        `${formatNumber(tubes.days, 0)} days.`
+      : `${total} trajectories that drift onto this orbit on their own, each followed back ` +
+        `${formatNumber(tubes.days, 0)} days.`;
+    const cell = (count) => element("td", count ? "" : "none", count ? String(count) : "–");
+    $("tubes-endings")
+      .querySelector("tbody")
+      .replaceChildren(
+        ...countEndings(tubes, state.radius).map(({ id, label, withZone, without }) => {
+          const row = element("tr");
+          row.dataset.ending = id;
+          const name = element("td", "", label);
+          name.style.setProperty("--dot", cssEndingColor(id));
+          row.append(name, cell(withZone), cell(without));
+          return row;
+        }),
+      );
+    $("tubes-push").textContent = describePush(tubes);
+    $("tubes-result").hidden = false;
+    document.body.setAttribute("data-tubes", "");
+    if (viewer) viewer.setTubes(tubes, { radiusKm: $("tubes-zone").checked ? state.radius : null });
+  }
+
+  async function showTubes(kind = state.tubesKind) {
+    hideTransfers();
+    if (state.tubesPending) state.tubesPending.abort();
+    const pending = new AbortController();
+    state.tubesPending = pending;
+    state.tubesKind = kind;
+    state.tubes = null;
+    $("tubes-show").hidden = true;
+    $("tubes-panel").hidden = false;
+    $("tubes-result").hidden = true;
+    $("tubes-unstable").setAttribute("aria-pressed", String(kind === "unstable"));
+    $("tubes-stable").setAttribute("aria-pressed", String(kind === "stable"));
+    tubesError("");
+    if (viewer) viewer.setTubes(null);
+    const member = state.family.members[state.chosen];
+    const key = tubesKey(viewKey(state.view), state.chosen, kind);
+    try {
+      let tubes = state.tubesLoaded.get(key);
+      if (!tubes) {
+        tubesStatus(kind === "unstable" ? "Finding the ways off this orbit" : "Finding the ways onto this orbit");
+        const started = performance.now();
+        tubes = await api.tubes(
+          {
+            state_nd: member.state_nd,
+            period_days: member.period_days,
+            kind,
+            name: `${state.family.label}, orbit ${state.chosen + 1}`,
+          },
+          {
+            key,
+            signal: pending.signal,
+            onUpdate: (job) => {
+              if (!job.progress) return;
+              const seconds = formatElapsed((performance.now() - started) / 1000);
+              tubesStatus(`${job.progress.message} · ${seconds}`, job.progress.fraction);
+            },
+          },
+        );
+        state.tubesLoaded.set(key, tubes);
+      }
+      if (state.tubesPending !== pending) return;
+      state.tubesPending = null;
+      state.tubes = tubes;
+      tubesStatus("");
+      drawTubes();
+      if (viewer) viewer.fit("tubes");
+    } catch (error) {
+      if (error.name === "AbortError" || state.tubesPending !== pending) return;
+      state.tubesPending = null;
+      tubesStatus("");
+      tubesError(error.message);
+    }
+  }
+
+  // --- Free transfers across the Moon ---------------------------------------------------
+
+  function transfersStatus(message, fraction = null) {
+    $("transfers-status").textContent = message;
+    $("transfers-status").hidden = !message;
+    $("transfers-progress").hidden = !message || fraction === null;
+    $("transfers-progress-bar").style.width = `${Math.round(100 * (fraction ?? 0))}%`;
+  }
+
+  function transfersError(message) {
+    $("transfers-error").textContent = message;
+    $("transfers-error").hidden = !message;
+  }
+
+  /** Offer the search only on a family with a partner across the Moon. */
+  function offerTransfers() {
+    const view = state.view;
+    const partner = view && view.branch.length === 0 ? PARTNERS[view.id] : undefined;
+    $("transfers").hidden = !partner;
+    if (!partner || !state.menu) return;
+    const entry = state.menu.families.find((item) => item.id === partner);
+    $("transfers-show").textContent = `Find free transfers to the ${entry ? entry.label : "other side"}`;
+  }
+
+  function hideTransfers() {
+    const found = state.transfers;
+    if (found.pending) found.pending.abort();
+    state.transfers = { ...found, doc: null, chosen: 0, pending: null };
+    $("transfers-panel").hidden = true;
+    $("transfers-show").hidden = false;
+    document.body.removeAttribute("data-transfers");
+    transfersStatus("");
+    transfersError("");
+    if (viewer) viewer.setTransfer(null);
+  }
+
+  const SVG = "http://www.w3.org/2000/svg";
+  function svg(tag, attributes = {}, text = "") {
+    const node = document.createElementNS(SVG, tag);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  /** The Poincaré section: both cuts as curves, each transfer as a ring where they meet. */
+  function drawSection(doc) {
+    const plot = { left: 46, top: 10, width: 264, height: 168 };
+    const bounds = sectionBounds(doc);
+    const scale = sectionScale(bounds, plot.width, plot.height);
+    const at = (point) => {
+      const [x, y] = scale(point);
+      return [plot.left + x, plot.top + y];
+    };
+    const parts = [svg("rect", { class: "frame", x: plot.left, y: plot.top, width: plot.width, height: plot.height })];
+    const ticks = (range) => [range[0], 0.5 * (range[0] + range[1]), range[1]];
+    for (const value of ticks(bounds.x)) {
+      const [x] = at([value, bounds.y[0]]);
+      parts.push(svg("text", { class: "tick", x, y: plot.top + plot.height + 13, "text-anchor": "middle" }, formatNumber(value / 1000, 0)));
+    }
+    for (const value of ticks(bounds.y)) {
+      const [, y] = at([bounds.x[0], value]);
+      parts.push(svg("text", { class: "tick", x: plot.left - 5, y: y + 3, "text-anchor": "end" }, formatNumber(value, 0)));
+    }
+    parts.push(
+      svg("text", { class: "axis", x: plot.left + plot.width / 2, y: 216, "text-anchor": "middle" }, "Where it crosses: thousand km from the Moon"),
+      svg("text", { class: "axis", x: 10, y: plot.top + plot.height / 2, "text-anchor": "middle", transform: `rotate(-90 10 ${plot.top + plot.height / 2})` }, "Speed along the Moon's path, m/s"),
+    );
+    // Each crossing as a dot: joined up, points from different laps would draw false lines.
+    for (const [name, points] of [["leaving", doc.cuts.leaving], ["arriving", doc.cuts.arriving]]) {
+      for (const [x, y] of points.map(at)) parts.push(svg("circle", { class: `crossing ${name}`, cx: x, cy: y, r: 2.2 }));
+    }
+    doc.transfers.forEach((transfer, index) => {
+      const [x, y] = at(transfer.section_point);
+      const ring = svg("circle", {
+        class: `meet${index === state.transfers.chosen ? " chosen" : ""}${transfer.free ? "" : " near"}`,
+        cx: x,
+        cy: y,
+        r: 6,
+        tabindex: 0,
+        role: "button",
+        "aria-label": `Transfer ${index + 1}`,
+      });
+      ring.addEventListener("click", () => chooseTransfer(index));
+      parts.push(ring);
+    });
+    $("transfers-section").replaceChildren(...parts);
+    $("transfers-caption").textContent =
+      `${doc.section.label}. Teal: crossings of the trajectories leaving this orbit; ` +
+      `pink: those arriving at the ${doc.arrival.label.replace(/ orbits$/, " orbit")}. ` +
+      "Each ring is a transfer.";
+  }
+
+  function chooseTransfer(index) {
+    state.transfers.chosen = index;
+    drawTransfers();
+  }
+
+  function drawTransfers() {
+    const { doc, chosen } = state.transfers;
+    const said = describeTransfers(doc, state.radius);
+    $("transfers-headline").textContent = said.headline;
+    drawSection(doc);
+    $("transfers-list").replaceChildren(
+      ...said.rows.map((row) => {
+        const item = checkElement(row.title, row.passed, row.detail);
+        item.classList.add("pickable");
+        if (row.index === chosen) item.classList.add("chosen");
+        item.addEventListener("click", () => chooseTransfer(row.index));
+        return item;
+      }),
+    );
+    $("transfers-result").hidden = false;
+    document.body.setAttribute("data-transfers", "");
+    if (viewer) viewer.setTransfer(doc, chosen);
+  }
+
+  async function showTransfers() {
+    const member = state.family.members[state.chosen];
+    const family = state.view.id;
+    const source = state.view.source;
+    const key = transfersKey(family, state.chosen, source);
+    hideTubes();
+    $("transfers-show").hidden = true;
+    $("transfers-panel").hidden = false;
+    $("transfers-result").hidden = true;
+    transfersError("");
+    if (state.transfers.pending) state.transfers.pending.abort();
+    const pending = new AbortController();
+    state.transfers.pending = pending;
+    try {
+      let doc = state.transfers.loaded.get(key);
+      if (!doc) {
+        transfersStatus("Looking for free transfers");
+        const started = performance.now();
+        doc = await api.transfers(
+          { state_nd: member.state_nd, period_days: member.period_days, family, member: state.chosen, source },
+          {
+            key,
+            signal: pending.signal,
+            onUpdate: (job) => {
+              if (!job.progress) return;
+              const seconds = formatElapsed((performance.now() - started) / 1000);
+              transfersStatus(`${job.progress.message} · ${seconds}`, job.progress.fraction);
+            },
+          },
+        );
+      }
+      if (state.transfers.pending !== pending) return;
+      state.transfers.pending = null;
+      state.transfers.loaded.set(key, doc);
+      state.transfers.doc = doc;
+      state.transfers.chosen = 0;
+      transfersStatus("");
+      drawTransfers();
+    } catch (error) {
+      if (error.name === "AbortError" || state.transfers.pending !== pending) return;
+      state.transfers.pending = null;
+      transfersStatus("");
+      let message = error.message;
+      if (error.code === "not_in_demo" && api.transfersOffered) {
+        // Point to an orbit of this family the demo does carry, from either source.
+        const offered = (await api.transfersOffered()).filter((entry) => entry.family === family);
+        const best = offered.find((entry) => entry.source === source) ?? offered[0];
+        if (best) {
+          const from = best.source === "computed" ? "computed from the model" : "from the catalog";
+          message += ` In this demo, try orbit ${best.member + 1} of this family ${from}.`;
+        }
+      }
+      transfersError(message);
+    }
+  }
+
   function choose(index, { moveSlider = true } = {}) {
+    if (index !== state.chosen || !state.family) {
+      hideTubes();
+      hideTransfers();
+    }
+    const moved = index !== state.chosen;
     state.chosen = index;
     if (moveSlider) $("along-slider").value = state.family.members[index].arclength_nd;
     describeMember();
     if (viewer) viewer.styleRibbon(index, state.radius);
+    // The forbidden region follows the chosen orbit's energy.
+    if (state.hill.on && moved) showHill();
+  }
+
+  // --- Where it can never go ------------------------------------------------------------
+
+  function hillError(message) {
+    $("hill-error").textContent = message;
+    $("hill-error").hidden = !message;
+  }
+
+  function hideHill() {
+    if (state.hill.pending) state.hill.pending.abort();
+    clearTimeout(state.hill.timer);
+    state.hill = { ...state.hill, on: false, pending: null, document: null };
+    $("hill-panel").hidden = true;
+    $("hill-show").hidden = false;
+    document.body.removeAttribute("data-hill");
+    hillError("");
+    if (viewer) viewer.setHill(null);
+  }
+
+  function drawHill(hill) {
+    const orbit = state.family.members[state.chosen].jacobi_nd;
+    const said = describeHill(hill, orbit);
+    $("hill-headline").textContent = said.headline;
+    $("hill-lines").replaceChildren(...said.lines.map((line) => element("li", "", line)));
+    $("hill-jacobi").textContent = said.jacobi;
+    $("hill-note").textContent = said.note;
+    $("hill-note").hidden = !said.note;
+    $("hill-result").hidden = false;
+    document.body.setAttribute("data-hill", "");
+    if (viewer) viewer.setHill(hill);
+  }
+
+  /** Trace the region at a Jacobi constant: the chosen orbit's, unless one is given. */
+  async function showHill(jacobi = null) {
+    const member = state.family.members[state.chosen];
+    const at = jacobi ?? member.jacobi_nd;
+    state.hill.on = true;
+    $("hill-show").hidden = true;
+    $("hill-panel").hidden = false;
+    hillError("");
+    // The slider spans every gateway and this orbit's energy.
+    const slider = $("hill-energy");
+    const gateways = state.hill.gateways;
+    if (gateways) {
+      const span = sliderSpan(gateways, member.jacobi_nd);
+      slider.min = toSlider(span.high);
+      slider.max = toSlider(span.low);
+      $("hill-marks").replaceChildren(
+        ...gatewayMarks(gateways, span).map(({ name, at: where }) => {
+          const mark = element("span", "", name);
+          mark.style.left = `${100 * where}%`;
+          return mark;
+        }),
+      );
+    }
+    if (jacobi === null) slider.value = toSlider(at);
+    if (state.hill.pending) state.hill.pending.abort();
+    const pending = new AbortController();
+    state.hill.pending = pending;
+    try {
+      const key = hillKey(at);
+      const hill = state.hill.loaded.get(key) ?? (await api.hill(at, { signal: pending.signal }));
+      if (state.hill.pending !== pending || !state.hill.on) return;
+      state.hill.pending = null;
+      state.hill.loaded.set(key, hill);
+      if (!state.hill.gateways) {
+        // The gateways arrive with the first region; now the slider can be laid out.
+        state.hill.gateways = hill.gateways_nd;
+        showHill(jacobi);
+        return;
+      }
+      drawHill(hill);
+    } catch (error) {
+      if (error.name === "AbortError" || state.hill.pending !== pending) return;
+      state.hill.pending = null;
+      hillError(error.message);
+    }
   }
 
   // --- One family -----------------------------------------------------------------------
@@ -234,6 +642,7 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     const entry = state.menu.families.find((item) => item.id === view.id);
     $("family").value = view.id;
     $("family-hint").textContent = entry ? entry.description : "";
+    offerTransfers();
     const branched = view.branch.length > 0;
     // A family that left another has its own way back; the choice of source is its parent's.
     $("source-field").hidden = branched || !(entry && entry.computable);
@@ -251,6 +660,9 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
   }
 
   function draw(family, backdrop = null) {
+    hideTubes();
+    hideHill();
+    hideTransfers();
     state.family = family;
     state.backdrop = backdrop;
     showStatus("");
@@ -367,7 +779,28 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     if (!state.family) return;
     drawStrip();
     choose(state.chosen);
+    if (state.tubes) drawTubes();
+    if (state.transfers.doc) drawTransfers();
   });
+
+  $("transfers-show").addEventListener("click", () => showTransfers());
+  $("transfers-hide").addEventListener("click", hideTransfers);
+
+  $("hill-show").addEventListener("click", () => showHill());
+  $("hill-hide").addEventListener("click", hideHill);
+  $("hill-reset").addEventListener("click", () => showHill());
+  $("hill-energy").addEventListener("input", () => {
+    // Traced as the handle moves, a few times a second at most.
+    clearTimeout(state.hill.timer);
+    state.hill.timer = setTimeout(() => showHill(fromSlider($("hill-energy").value)), 60);
+  });
+
+  $("tubes-show").addEventListener("click", () => showTubes());
+  $("tubes-unstable").addEventListener("click", () => showTubes("unstable"));
+  $("tubes-stable").addEventListener("click", () => showTubes("stable"));
+  $("tubes-hide").addEventListener("click", hideTubes);
+  $("tubes-zone").addEventListener("change", () => state.tubes && drawTubes());
+  $("fit-tubes").addEventListener("click", () => viewer && viewer.fit("tubes"));
 
   $("fit-family").addEventListener("click", () => viewer && viewer.fit("family"));
 
@@ -394,6 +827,9 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
 
     /** Put the browser away and take its orbits out of the view. */
     leave() {
+      hideTubes();
+      hideHill();
+      hideTransfers();
       state.active = false;
       if (state.pending) state.pending.abort();
       state.pending = null;

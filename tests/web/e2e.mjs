@@ -68,7 +68,11 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const errors = [];
   page.on("pageerror", (error) => errors.push(`page error: ${error.message}`));
-  page.on("requestfailed", (request) => errors.push(`request failed: ${request.url()}`));
+  page.on("requestfailed", (request) => {
+    // A wait the page set aside on purpose, as when leaving a tab, is not a failure.
+    if (request.failure()?.errorText === "net::ERR_ABORTED") return;
+    errors.push(`request failed: ${request.url()}`);
+  });
   const shot = async (name) => {
     if (!SHOTS) return;
     mkdirSync(SHOTS, { recursive: true });
@@ -310,6 +314,117 @@ try {
     await page.click("#orbit-advanced summary");
   });
 
+  await step("an orbit's tubes: where it leads with no thrust, with the zone and without", async () => {
+    await slideTo(2.05);
+    assert.equal(await text("#member-title"), "Orbit 33 of 41");
+    assert.ok(await page.isHidden("#tubes-panel"));
+    await page.click("#tubes-show");
+    await page.waitForFunction(
+      () => /Flying trajectory \d+ of 48/.test(document.getElementById("tubes-status").textContent),
+      null,
+      { timeout: 60_000 },
+    );
+    await page.waitForSelector("#tubes-result:not([hidden])", { timeout: FAMILY_TIMEOUT_MS });
+    assert.match(await text("#tubes-lead"), /48 trajectories that drift off this orbit .* 120 days/);
+    // With the zone every one ends inside it: the orbit itself goes there.
+    const row = (id) => page.locator(`#tubes-endings tr[data-ending="${id}"] td`);
+    assert.deepEqual(await row("keepout").allTextContents(), ["Enters the keep-out zone", "48", "–"]);
+    // Without it some leave the Earth-Moon system for nothing.
+    const leaving = await row("reached").allTextContents();
+    assert.equal(leaving[0], "Leaves the Earth-Moon system");
+    assert.equal(leaving[1], "–");
+    assert.ok(Number(leaving[2]) >= 3, `only ${leaving[2]} trajectories leave`);
+    const counts = await page.locator("#tubes-endings tbody td:nth-child(3)").allTextContents();
+    assert.equal(counts.reduce((sum, count) => sum + (Number(count) || 0), 0), 48);
+    assert.match(await text("#tubes-push"), /A small burn does most [\d,]+ km from the Moon, 3\.2 days into the lap/);
+    assert.match(await text("#tubes-push"), /along the direction of travel/);
+    const labels = await page.locator("#labels .label").allTextContents();
+    assert.ok(labels.includes("Best place to burn"));
+    await shot("9a-tubes");
+    await page.uncheck("#tubes-zone");
+    await page.click("#fit-tubes");
+    await shot("9b-tubes-without-the-zone");
+    // Shrinking the zone to just above the surface recounts at once, with no new
+    // flight: the trajectories that get away now do so with the zone as well.
+    await page.click("#orbit-advanced summary");
+    await page.fill("#browse-keepout", "1800");
+    const freed = await row("reached").allTextContents();
+    assert.equal(freed[1], freed[2]);
+    assert.equal(freed[2], leaving[2]);
+    await page.fill("#browse-keepout", "62112");
+    await page.click("#orbit-advanced summary");
+  });
+
+  await step("the trajectories that arrive, and putting them away", async () => {
+    await page.click("#tubes-stable");
+    await page.waitForFunction(
+      () => /drift onto this orbit/.test(document.getElementById("tubes-lead").textContent)
+        && !document.getElementById("tubes-result").hidden,
+      null,
+      { timeout: FAMILY_TIMEOUT_MS },
+    );
+    assert.equal(await page.getAttribute("#tubes-stable", "aria-pressed"), "true");
+    assert.match(await text("#tubes-endings"), /Arrives from outside the Earth-Moon system|Was already nearby/);
+    await page.click("#tubes-hide");
+    assert.ok(await page.isHidden("#tubes-panel"));
+    assert.ok(await page.isVisible("#tubes-show"));
+    const labels = await page.locator("#labels .label").allTextContents();
+    assert.ok(!labels.includes("Best place to burn"));
+    // Moving to another orbit puts them away too, and a stable orbit has none.
+    await page.click("#tubes-show");
+    await page.waitForSelector("#tubes-result:not([hidden])", { timeout: 10_000 });
+    await page.focus("#along-slider");
+    await page.keyboard.press("End");
+    assert.ok(await page.isHidden("#tubes-panel"));
+    await page.click("#tubes-show");
+    await page.waitForSelector("#tubes-error:not([hidden])", { timeout: 60_000 });
+    assert.match(await text("#tubes-error"), /Nothing leaves this orbit on its own/);
+    await page.click("#tubes-hide");
+    await page.keyboard.press("Home");
+  });
+
+  await step("where an orbit can never go: the forbidden region opens and closes with energy", async () => {
+    // The first halo: L1 and L2 are open at its energy, L3 is not.
+    const headline = () => text("#hill-headline");
+    await page.click("#hill-show");
+    await page.waitForSelector("#hill-result:not([hidden])", { timeout: 10_000 });
+    assert.equal(await headline(), "Open past the Moon, at the orbit's own energy");
+    assert.match(await text("#hill-lines"), /The way out past the Moon is open/);
+    assert.match(await text("#hill-lines"), /The way out on the far side of the Earth is shut/);
+    assert.deepEqual(await page.locator("#hill-marks span").allTextContents(), ["L1", "L2", "L3", "L4, L5"]);
+    assert.ok(await page.isVisible(".legend .hill-only"));
+    assert.ok(await page.isHidden("#hill-note"));
+    await shot("10a-hill-region");
+    const slideEnergy = (end) =>
+      page.$eval(
+        "#hill-energy",
+        (slider, to) => {
+          slider.value = to === "least" ? slider.min : slider.max;
+          slider.dispatchEvent(new Event("input", { bubbles: true }));
+        },
+        end,
+      );
+    await slideEnergy("least");
+    await page.waitForFunction(() => /Every gateway shut/.test(document.getElementById("hill-headline").textContent));
+    assert.equal(await headline(), "Every gateway shut, with less energy than the orbit");
+    await slideEnergy("most");
+    await page.waitForFunction(() => /Nothing in the plane/.test(document.getElementById("hill-headline").textContent));
+    assert.match(await headline(), /with more energy than the orbit/);
+    await page.click("#hill-reset");
+    await page.waitForFunction(() => /own energy/.test(document.getElementById("hill-headline").textContent));
+    // Choosing another orbit keeps the region on show, at that orbit's energy.
+    await page.focus("#along-slider");
+    await page.keyboard.press("End");
+    await page.waitForFunction(() => /own energy/.test(document.getElementById("hill-headline").textContent));
+    assert.ok(await page.isVisible("#hill-result"));
+    // Each orbit's own check: it comes back to its start after one period.
+    assert.match(await text("#member-checks"), /Comes back to its start after one period/);
+    await page.click("#hill-hide");
+    assert.ok(await page.isHidden("#hill-panel"));
+    assert.ok(await page.isHidden(".legend .hill-only"));
+    await page.keyboard.press("Home");
+  });
+
   await step("with the stars held still the chosen orbit follows the Moon around", async () => {
     await page.click("#frame-inertial");
     await page.click("#fit-family");
@@ -420,6 +535,66 @@ try {
     );
   });
 
+  await step("free transfers across the Moon: the section, its crossings and the zone's price", async () => {
+    // Only a family with a partner across the Moon offers the search.
+    assert.equal(await text("#transfers-show"), "Find free transfers to the L1 halo orbits, southern");
+    await page.selectOption("#family", "dro");
+    await page.waitForFunction(() => /^Orbit 1 of 8$/.test(document.getElementById("member-title").textContent));
+    assert.ok(await page.isHidden("#transfers"));
+    await page.selectOption("#family", "lyapunov-l1");
+    await page.waitForFunction(() => /^Orbit 1 of \d+$/.test(document.getElementById("member-title").textContent));
+    assert.equal(await text("#transfers-show"), "Find free transfers to the L2 Lyapunov orbits");
+    await page.click("#source-computed");
+    await page.waitForFunction(
+      () => /^Orbit 1 of 60$/.test(document.getElementById("member-title").textContent),
+      null,
+      { timeout: FAMILY_TIMEOUT_MS },
+    );
+    // The first orbit is too low in energy: the way past L2 is shut.
+    await page.click("#transfers-show");
+    await page.waitForSelector("#transfers-error:not([hidden])", { timeout: FAMILY_TIMEOUT_MS });
+    assert.match(await text("#transfers-error"), /the way past L2 is shut/);
+    await page.click("#transfers-hide");
+    // Orbit 9 has a Jacobi constant of 3.148, with the way across open.
+    await page.focus("#along-slider");
+    for (let k = 0; k < 8; k += 1) await page.keyboard.press("ArrowRight");
+    assert.equal(await text("#member-title"), "Orbit 9 of 60");
+    await page.click("#transfers-show");
+    await page.waitForFunction(
+      () => /Cutting the tube|Refining|Finding the L2/.test(document.getElementById("transfers-status").textContent),
+      null,
+      { timeout: 60_000 },
+    );
+    await page.waitForSelector("#transfers-result:not([hidden])", { timeout: FAMILY_TIMEOUT_MS });
+    assert.match(
+      await text("#transfers-headline"),
+      /^2 free transfers to the L2 Lyapunov orbit with the same energy: 28\.4 and 28\.5 days, for no propellant at all\. With the 62,112 km keep-out zone, none/,
+    );
+    assert.equal(await page.locator("#transfers-section .meet").count(), 2);
+    assert.ok((await page.locator("#transfers-section .crossing.leaving").count()) > 20);
+    assert.ok((await page.locator("#transfers-section .crossing.arriving").count()) > 20);
+    assert.match(await text("#transfers-caption"), /The plane through the Moon, below it/);
+    assert.equal(await page.locator("#transfers-list li").count(), 2);
+    assert.ok(await page.isVisible(".legend .transfers-only"));
+    await shot("11a-free-transfers");
+    // Pressing the second ring chooses it.
+    await page.locator("#transfers-section .meet").nth(1).click();
+    assert.match(await page.locator("#transfers-section .meet").nth(1).getAttribute("class"), /chosen/);
+    assert.match(await page.locator("#transfers-list li").nth(1).getAttribute("class"), /chosen/);
+    // Without the zone, both pass every check.
+    await page.click("#orbit-advanced summary");
+    await page.fill("#browse-keepout", "1800");
+    assert.doesNotMatch(await text("#transfers-headline"), /keep-out/);
+    assert.equal(await page.locator("#transfers-list li.pass").count(), 2);
+    await page.fill("#browse-keepout", "62112");
+    await page.click("#orbit-advanced summary");
+    await page.click("#frame-inertial");
+    await shot("11b-free-transfer-stars-held-still");
+    await page.click("#frame-rotating");
+    await page.click("#transfers-hide");
+    assert.ok(await page.isHidden(".legend .transfers-only"));
+  });
+
   await step("back on the first tab the solved flight is still there", async () => {
     await page.click("#tab-mission");
     assert.ok(await page.isHidden("#orbits-pane"));
@@ -433,6 +608,30 @@ try {
     );
     const labels = await page.locator("#labels .label").allTextContents();
     assert.ok(!labels.some((label) => /^Orbit \d/.test(label)));
+  });
+
+  await step("the trade view names the trip and starts its long search", async () => {
+    await page.click("#tab-routes");
+    assert.equal(await page.getAttribute("#tab-routes", "aria-selected"), "true");
+    assert.ok(await page.isHidden("#mission-pane"));
+    assert.ok(await page.isHidden("#timeline"));
+    assert.ok(await page.isHidden("#viewbar"));
+    assert.match(page.url(), /#routes$/);
+    assert.equal(await text("#routes-trip"), "From the L2 halo orbit. Destination: Leave the Earth-Moon system.");
+    assert.ok(await page.isHidden("#chart-card"));
+    await page.click("#compare");
+    assert.ok(await page.isDisabled("#compare"));
+    // Several solves and searches in a row: the first is the direct exit.
+    await page.waitForFunction(
+      () => /Direct exit with the keep-out zone/.test(document.getElementById("routes-status").textContent),
+      null,
+      { timeout: 30_000 },
+    );
+    // Leaving the tab sets the wait aside; the flight on the first tab is untouched.
+    await page.click("#tab-mission");
+    assert.ok(await page.isHidden("#routes-pane"));
+    assert.ok(await page.isVisible("#viewbar"));
+    assert.equal(await text("#badge-mark"), "PASS");
   });
 
   await step("a link to a family opens the browser on it", async () => {

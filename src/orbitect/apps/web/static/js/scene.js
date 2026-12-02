@@ -15,6 +15,7 @@ import { LineMaterial } from "../vendor/three/LineMaterial.js";
 import { OrbitControls } from "../vendor/three/OrbitControls.js";
 import { frameAngle, pathToInertial } from "./frames.js";
 import { farthestPoint, lapsToDraw, repeatPath, stabilityColor } from "./ribbon.js";
+import { ending, endingColor, pointsToDraw, pushArrows } from "./tubes.js";
 import { bracket, interpolate, levelsAt } from "./track.js";
 
 const KM = 1e-3;
@@ -32,6 +33,8 @@ const COLOR = {
   craft: 0xffffff,
   branch: 0xffffff,
   parent: 0x7d8798,
+  forbidden: 0xc8b07e,
+  target: 0xff9ad5,
 };
 
 // Looking from the -y side and above, so the Moon is to the right of the Earth.
@@ -109,6 +112,9 @@ export class Viewer {
     this.target = null;
     this.track = null;
     this.ribbon = null;
+    this.tubes = null;
+    this.hill = null;
+    this.transfer = null;
     this.flight = null;
     this.onTick = null;
     this.lastFrame = performance.now();
@@ -404,6 +410,85 @@ export class Viewer {
   }
 
   /**
+   * Draw an orbit's tubes from an orbitect.manifold/1 document, or clear them
+   * with null: each trajectory colored by how it ends, and arrows round the
+   * orbit showing where a small burn does most and which way to point it. With
+   * radiusKm the trajectories stop where they enter a zone of that radius
+   * around the Moon; with null they are drawn whole.
+   */
+  setTubes(tubes, { radiusKm = null } = {}) {
+    if (this.tubes) {
+      this.removeLabel(this.tubes.label);
+      dispose(this.tubes.rotating);
+      dispose(this.tubes.inertial);
+      this.tubes = null;
+    }
+    if (this.ribbon) this.dimRibbon(Boolean(tubes));
+    if (!tubes) return;
+    const rotating = new THREE.Group();
+    const inertial = new THREE.Group();
+    const box = new THREE.Box3();
+    const moon = tubes.scene.moon.center_km;
+    for (const trajectory of tubes.trajectories) {
+      const count = pointsToDraw(trajectory, moon, radiusKm);
+      if (count < 2) continue;
+      const path = trajectory.position_km.slice(0, count);
+      // Each trajectory starts beside the orbit at its own phase of the lap.
+      const times = trajectory.t_days.slice(0, count).map((t) => t + trajectory.phase_days);
+      const style = { color: endingColor(ending(trajectory, radiusKm)), width: 1.3, opacity: 0.6 };
+      const smooth = (points) => {
+        const curve = new THREE.CatmullRomCurve3(
+          points.map(([x, y, z]) => new THREE.Vector3(x * KM, y * KM, z * KM)),
+          false,
+          "centripetal",
+        );
+        const drawn = curve.getPoints(4 * points.length);
+        const positions = new Float32Array(drawn.length * 3);
+        drawn.forEach((point, i) => point.toArray(positions, 3 * i));
+        return positions;
+      };
+      const positions = smooth(path);
+      rotating.add(this.makeLine(positions, style));
+      inertial.add(this.makeLine(smooth(pathToInertial(path, times, this.rate)), style));
+      box.union(new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(positions, 3)));
+    }
+    // Arrows: longer where a burn starts more of the orbit's growing motion.
+    const orbit = new THREE.Box3().setFromBufferAttribute(
+      new THREE.BufferAttribute(flat(tubes.orbit.position_km), 3),
+    );
+    const reach = 0.22 * orbit.getSize(new THREE.Vector3()).length();
+    const { arrows, best } = pushArrows(tubes);
+    let anchor = null;
+    arrows.forEach((row, k) => {
+      const from = new THREE.Vector3(...row.position_km.map((v) => v * KM));
+      const along = new THREE.Vector3(...row.direction).normalize();
+      const length = Math.max(0.12, row.gain) * reach;
+      const color = k === best ? COLOR.craft : COLOR.burn;
+      const arrow = new THREE.ArrowHelper(along, from, length, color, 0.28 * length, 0.12 * length);
+      arrow.line.material.transparent = true;
+      arrow.line.material.opacity = k === best ? 1 : 0.75;
+      rotating.add(arrow);
+      if (k === best) {
+        anchor = new THREE.Object3D();
+        anchor.position.copy(from).addScaledVector(along, length);
+        rotating.add(anchor);
+      }
+    });
+    this.rotating.add(rotating);
+    this.scene.add(inertial);
+    this.tubes = { rotating, inertial, box, label: this.addLabel("Best place to burn", anchor, "push") };
+    this.applyFrame();
+  }
+
+  /** With tubes on show, only the chosen orbit of the ribbon stays, so they can be seen. */
+  dimRibbon(dim) {
+    const { lines, chosen } = this.ribbon;
+    lines.forEach((line, i) => {
+      line.visible = !dim || i === chosen;
+    });
+  }
+
+  /**
    * Bring one member of the ribbon forward and fade the members that enter a
    * sphere of radiusKm around the Moon.
    */
@@ -438,6 +523,90 @@ export class Viewer {
     this.applyFrame();
   }
 
+  /**
+   * Draw the region a spacecraft with one Jacobi constant can never enter, from an
+   * orbitect.hill/1 document, or clear it with null: the zero-velocity surface as
+   * a faint shell and its outline in the plane of the Moon's orbit. It belongs to
+   * the rotating frame, so it is hidden while the stars are held still.
+   */
+  setHill(hill) {
+    if (this.hill) {
+      dispose(this.hill.group);
+      this.hill = null;
+    }
+    if (!hill) return;
+    const group = new THREE.Group();
+    const { vertices_km: vertices, triangles } = hill.surface;
+    if (triangles.length > 0) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(flat(vertices), 3));
+      geometry.setIndex(triangles.flat());
+      geometry.computeVertexNormals();
+      const shell = new THREE.Mesh(
+        geometry,
+        new THREE.MeshLambertMaterial({
+          color: COLOR.forbidden,
+          transparent: true,
+          opacity: 0.14,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      shell.renderOrder = 0;
+      group.add(shell);
+    }
+    for (const curve of hill.curves_km) {
+      const closed = [...curve, curve[0]];
+      group.add(this.makeLine(flat(closed), { color: COLOR.forbidden, width: 1.6, opacity: 0.85 }));
+    }
+    this.rotating.add(group);
+    this.hill = { group, document: hill };
+    this.applyFrame();
+  }
+
+  /**
+   * Draw a free transfer from an orbitect.transfers/1 document, or clear it with
+   * null: the orbit it reaches, and the transfer chosen (by index) as a bright
+   * line, with the others faint. With the stars held still only the chosen one is
+   * shown, as it would be seen from outside.
+   */
+  setTransfer(doc, chosen = 0) {
+    if (this.transfer) {
+      dispose(this.transfer.rotating);
+      dispose(this.transfer.inertial);
+      this.removeLabel(this.transfer.label);
+      this.transfer = null;
+    }
+    if (this.ribbon) this.dimRibbon(Boolean(doc));
+    if (!doc) return;
+    const rotating = new THREE.Group();
+    const inertial = new THREE.Group();
+    rotating.add(this.makeLine(flat(doc.departure.position_km), { color: COLOR.orbit, width: 2 }));
+    rotating.add(this.makeLine(flat(doc.arrival.position_km), { color: COLOR.target, width: 2 }));
+    doc.transfers.forEach((transfer, i) => {
+      const style =
+        i === chosen
+          ? { color: COLOR.coast, width: 2.6 }
+          : { color: COLOR.coast, width: 1, opacity: 0.3 };
+      const line = this.makeLine(flat(transfer.position_km), style);
+      line.renderOrder = i === chosen ? 6 : 2;
+      rotating.add(line);
+      if (i === chosen) {
+        const seen = pathToInertial(transfer.position_km, transfer.t_days, this.rate);
+        inertial.add(this.makeLine(flat(seen), { color: COLOR.coast, width: 2.6 }));
+      }
+    });
+    const marker = this.makeDot(COLOR.target, 8);
+    const end = doc.transfers[chosen] ? doc.transfers[chosen].position_km.at(-1) : doc.arrival.position_km[0];
+    marker.position.fromArray(end.map((v) => v * KM));
+    rotating.add(marker);
+    this.rotating.add(rotating);
+    this.scene.add(inertial);
+    const label = this.addLabel(doc.arrival.label.replace(/ orbits$/, " orbit"), marker, "chosen");
+    this.transfer = { rotating, inertial, label };
+    this.applyFrame();
+  }
+
   /** Choose what stays still: "rotating" (the Moon) or "inertial" (the stars). */
   setFrame(mode) {
     this.mode = mode;
@@ -450,6 +619,17 @@ export class Viewer {
     if (this.track) {
       this.track.rotating.visible = !inertial;
       this.track.inertial.visible = inertial;
+    }
+    if (this.hill) this.hill.group.visible = !inertial;
+    if (this.transfer) {
+      this.transfer.rotating.visible = !inertial;
+      this.transfer.inertial.visible = inertial;
+      this.transfer.label.element.hidden = inertial;
+    }
+    if (this.tubes) {
+      this.tubes.rotating.visible = !inertial;
+      this.tubes.inertial.visible = inertial;
+      this.tubes.label.element.hidden = inertial;
     }
     if (this.ribbon) {
       // The ribbon's shapes belong to the rotating frame. With the stars held
@@ -474,7 +654,9 @@ export class Viewer {
    */
   fit(what, { animate = true } = {}) {
     const box = new THREE.Box3();
-    if (what === "family" && this.ribbon) {
+    if (what === "tubes" && this.tubes) {
+      box.copy(this.tubes.box);
+    } else if (what === "family" && this.ribbon) {
       box.copy(this.ribbon.box);
       if (this.bodies.Moon) box.expandByPoint(this.bodies.Moon.position);
     } else {
@@ -492,7 +674,7 @@ export class Viewer {
       box.setFromBufferAttribute(this.ribbon.trace.geometry.attributes.instanceStart);
       box.getBoundingSphere(sphere);
     }
-    if (what === "flight" || circling) {
+    if (what === "flight" || what === "tubes" || circling) {
       sphere.radius += sphere.center.length();
       sphere.center.set(0, 0, 0);
     }

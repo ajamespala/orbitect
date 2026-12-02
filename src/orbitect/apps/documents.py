@@ -18,6 +18,12 @@ Three documents, each tagged with a ``schema`` name and version:
     stability and its closest pass of the Moon, in order along the family. A
     family computed from the model also lists its branch points, each with the
     request that asks for the family leaving there.
+``orbitect.trade/1``
+    Every kind of answer for one trip, each with the keep-out zone and without:
+    delta-v and propellant against flight time, with a pass or fail on each.
+``orbitect.manifold/1``
+    The trajectories that leave one orbit, or arrive at it, without thrust, each
+    with how it ends, and the best place on the orbit for a small burn.
 
 Conventions: every key that holds a physical quantity ends in its unit (``_km``,
 ``_kms``, ``_ms``, ``_ms2``, ``_days``, ``_kg``, ``_n``; ``_nd`` for the engine's
@@ -41,46 +47,66 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import asdict
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.interpolate import BPoly
+from scipy.spatial import cKDTree
 
 from orbitect import __version__
+from orbitect.apps.hill import HillRegion
 from orbitect.apps.missions import (
+    CLOSURE_LIMIT_KM,
     DEFAULT_FAMILY,
     DESTINATIONS,
     MAX_DAYS_RANGE,
     MOON_RADIUS_KM,
+    ROUTE_KINDS,
     FamilyRibbon,
     Mission,
     MissionResult,
+    RouteTrade,
+    Tubes,
     family_infos,
     moon_distance_km,
     orbit_path,
     start_label,
 )
+from orbitect.apps.transfers import FreeTransfers
 from orbitect.core import units
 from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
-from orbitect.orbits.catalog import list_orbits, load_orbit
+from orbitect.orbits.catalog import PeriodicOrbit, list_orbits, load_orbit
 from orbitect.verify.feasibility import Check, FeasibilityReport
 from orbitect.verify.pontryagin import PontryaginReport
 
 __all__ = [
     "FAMILIES_SCHEMA",
     "FAMILY_SCHEMA",
+    "HILL_SCHEMA",
+    "MANIFOLD_SCHEMA",
     "OPTIONS_SCHEMA",
     "ORBIT_SCHEMA",
     "SOLVE_SCHEMA",
+    "TRADE_SCHEMA",
+    "TRANSFERS_SCHEMA",
     "families_document",
     "family_document",
     "family_request_document",
+    "hill_document",
+    "manifold_document",
+    "manifold_request_document",
     "mission_document",
     "options_document",
     "orbit_document",
     "solve_document",
+    "trade_document",
+    "trade_request_document",
+    "transfers_document",
+    "transfers_request_document",
 ]
 
 OPTIONS_SCHEMA = "orbitect.options/1"
@@ -88,6 +114,10 @@ ORBIT_SCHEMA = "orbitect.orbit/1"
 SOLVE_SCHEMA = "orbitect.solve/1"
 FAMILIES_SCHEMA = "orbitect.families/1"
 FAMILY_SCHEMA = "orbitect.family/1"
+MANIFOLD_SCHEMA = "orbitect.manifold/1"
+TRADE_SCHEMA = "orbitect.trade/1"
+HILL_SCHEMA = "orbitect.hill/1"
+TRANSFERS_SCHEMA = "orbitect.transfers/1"
 
 _FRAME = "rotating"
 _DAY_S = 86400.0
@@ -418,8 +448,10 @@ def family_document(ribbon: FamilyRibbon) -> dict[str, Any]:
         center, a state on it, and its path over one period in the rotating
         frame. Positions are rounded to the km and times to about a second. A
         member stays outside a sphere around the Moon exactly when its
-        ``moon_closest_km`` is larger than the sphere's radius. ``scene`` gives
-        the Moon's center and radius.
+        ``moon_closest_km`` is larger than the sphere's radius. Each member's
+        ``closure_km`` is how far it ends from where it began after one period,
+        flown in the model; it passes as periodic within ``closure_limit_km``.
+        ``scene`` gives the Moon's center and radius.
 
         For a computed family, ``bifurcations`` lists the members at which its
         stability changes: the kind, where along the family, the orbit's path,
@@ -440,6 +472,7 @@ def family_document(ribbon: FamilyRibbon) -> dict[str, Any]:
                 "period_days": member.orbit.period_days,
                 "jacobi_nd": member.orbit.jacobi,
                 "moon_closest_km": member.moon_closest_km,
+                "closure_km": member.closure_km,
                 "stability": {
                     "stable": stability.stable,
                     "stability_index": stability.stability_index,
@@ -509,12 +542,519 @@ def family_document(ribbon: FamilyRibbon) -> dict[str, Any]:
             "arclength_nd": members[-1]["arclength_nd"],
         },
         "frame": _FRAME,
+        "closure_limit_km": CLOSURE_LIMIT_KM,
         "members": members,
         "bifurcations": bifurcations,
         "scene": {
             "frame": _FRAME,
             "moon": {
                 "center_km": _position_km(system.x_secondary),
+                "radius_km": MOON.radius_km,
+            },
+        },
+    }
+
+
+# What each ending of a trajectory is called, for the two kinds of tube. The keys
+# are the engine's outcomes; "keepout" is the one a page applies itself.
+_ENDINGS = {
+    "unstable": {
+        "reached": "Leaves the Earth-Moon system",
+        "timeout": "Still nearby after {days:.0f} days",
+        "keepout": "Enters the keep-out zone",
+        "Moon surface": "Hits the Moon",
+        "Earth surface": "Hits the Earth",
+        "failed": "Could not be flown",
+    },
+    "stable": {
+        "reached": "Arrives from outside the Earth-Moon system",
+        "timeout": "Was already nearby {days:.0f} days earlier",
+        "keepout": "Comes through the keep-out zone",
+        "Moon surface": "Would have come up from the Moon",
+        "Earth surface": "Would have come up from the Earth",
+        "failed": "Could not be flown",
+    },
+}
+
+
+def manifold_request_document(
+    state: Sequence[float],
+    period_days: float,
+    kind: str = "unstable",
+    days: float = 120.0,
+    starts: int = 24,
+    name: str = "orbit",
+) -> dict[str, Any]:
+    """Return the request body that asks for an orbit's tubes."""
+    return {
+        "state_nd": [float(value) for value in state],
+        "period_days": float(period_days),
+        "kind": kind,
+        "days": float(days),
+        "starts": int(starts),
+        "name": name,
+    }
+
+
+# A trajectory of a tube is drawn from where it has moved this far off its orbit.
+# Before that it is the orbit, lap after lap, to within the width of a line.
+_OFF_ORBIT_KM = 1000.0
+
+
+def _drawn(
+    model: CR3BP,
+    t: NDArray[np.float64],
+    x: NDArray[np.float64],
+    orbit: cKDTree,
+    center: NDArray[np.float64],
+    points: int,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Return a tube's trajectory as times and positions fit to draw.
+
+    A propagated trajectory holds the integrator's own steps, which are days
+    apart where the motion is slow. Straight lines between them would cut
+    corners, so the path is first filled in between steps with the fifth-order
+    curve that matches the position, the velocity and the model's own
+    acceleration at both ends; that follows the true path to a few km. The laps
+    it spends on its
+    orbit are then dropped: the path starts where it is first
+    ``_OFF_ORBIT_KM`` from the orbit's own path. What is left is sampled evenly
+    in distance travelled divided by distance from ``center``, which keeps the
+    loops near the Moon and thins the long, smooth run outward. The last point
+    is the trajectory's own.
+
+    Parameters
+    ----------
+    model : CR3BP
+        The dynamics the trajectory was flown in, for its acceleration.
+    t, x : numpy.ndarray
+        The trajectory's times, shape (n,), and states, shape (n, 6), in the
+        order flown.
+    orbit : scipy.spatial.cKDTree
+        Positions along the orbit it leaves or arrives at, ready for looking up
+        the nearest.
+    center : numpy.ndarray
+        The Moon's position, shape (3,).
+    points : int
+        Most points to return.
+    """
+    order = np.argsort(t)
+    pull = np.array([model.rhs(0.0, state)[3:6] for state in x[order]])
+    known = np.stack([x[order, :3], x[order, 3:6], pull], axis=1)
+    curve = BPoly.from_derivatives(t[order], known)
+    # Eight points to a step, in the order flown.
+    fine = np.concatenate(
+        [np.linspace(a, b, 8, endpoint=False) for a, b in pairwise(t)] + [t[-1:]]
+    )
+    path = curve(fine)
+    gaps, _ = orbit.query(path)
+    off = np.flatnonzero(gaps > float(units.length_to_nd(_OFF_ORBIT_KM, EARTH_MOON)))
+    first = max(0, int(off[0]) - 1) if off.size else len(fine) - 2
+    fine, path = fine[first:], path[first:]
+    steps = np.linalg.norm(np.diff(path, axis=0), axis=1)
+    away = np.linalg.norm(path - center, axis=1)
+    # A twentieth of the length unit, about 19,000 km for the Earth and Moon,
+    # keeps the weight finite at a close pass.
+    weight = steps / (0.5 * (away[:-1] + away[1:]) + 0.05)
+    covered = np.concatenate([[0.0], np.cumsum(weight)])
+    wanted = np.linspace(0.0, covered[-1], min(points, len(fine)))
+    picked = np.unique(np.clip(np.searchsorted(covered, wanted), 0, len(fine) - 1))
+    picked[0], picked[-1] = 0, len(fine) - 1
+    return fine[picked], path[picked]
+
+
+def manifold_document(tubes: Tubes, *, points: int = 200) -> dict[str, Any]:
+    """Return an orbit's tubes as an ``orbitect.manifold/1`` document.
+
+    Parameters
+    ----------
+    tubes : Tubes
+        The result of :func:`orbitect.apps.missions.fly_tubes`.
+    points : int
+        Most points along each trajectory's drawn path.
+
+    Returns
+    -------
+    dict
+        The orbit and its path; under ``trajectories`` each flight with the
+        phase of the orbit it starts beside, the side it was stepped off, how it
+        ended, how long it flew, its closest pass of the Moon's center and its
+        path in the rotating frame. The path is for drawing: it is smoothed
+        between the integrator's steps, and it begins where the trajectory has
+        moved 1,000 km off the orbit, since until then it is the orbit, lap
+        after lap; under ``outcomes`` what each ending is
+        called and how many flights end that way; and under ``push`` how well a
+        small burn works at each point of the orbit, and which way to point it.
+
+        No keep-out zone is applied. A trajectory enters a zone around the Moon
+        exactly when its ``moon_closest_km`` is not larger than the zone's
+        radius; its ending is then ``"keepout"``, which ``outcomes`` names too.
+        For a stable tube the trajectories were flown backward, so their times
+        run from 0 down.
+    """
+    system = EARTH_MOON
+    orbit, flown = tubes.orbit, tubes.manifold
+    labels = {key: label.format(days=tubes.days) for key, label in _ENDINGS[tubes.kind].items()}
+    rows = flown.rows()
+    model = CR3BP(system.mu)
+    moon = np.array([system.x_secondary, 0.0, 0.0])
+    # The orbit's path, filled in between its samples, to measure how far a
+    # trajectory has moved off it.
+    along = np.arange(len(tubes.x))
+    finer = np.linspace(0.0, along[-1], 12 * len(along))
+    beside = cKDTree(np.column_stack([np.interp(finer, along, tubes.x[:, k]) for k in range(3)]))
+    trajectories = []
+    for row, path, closest in zip(rows, flown.trajectories, tubes.moon_closest_km, strict=True):
+        drawn_t, drawn_x = _drawn(model, path.t, path.x, beside, moon, points)
+        times = np.asarray(units.time_to_days(drawn_t, system))
+        positions = np.asarray(units.length_to_km(drawn_x, system))
+        trajectories.append(
+            {
+                "phase_days": row["phase_days"],
+                "side": row["side"],
+                "outcome": row["outcome"],
+                "flight_days": row["flight_days"],
+                "moon_closest_km": float(closest),
+                "t_days": _rows(np.round(times, 4)),
+                "position_km": [[round(v) for v in point] for point in _rows(positions)],
+            }
+        )
+    ended = [row["outcome"] for row in rows]
+    push = tubes.frame.rows()
+    best = max(push, key=lambda row: float(row["gain"]))
+    return {
+        "schema": MANIFOLD_SCHEMA,
+        "version": __version__,
+        "request": manifold_request_document(
+            list(orbit.x0), orbit.period_days, tubes.kind, tubes.days, len(rows) // 2, orbit.name
+        ),
+        "kind": tubes.kind,
+        "days": tubes.days,
+        "escape_km": tubes.escape_km,
+        "frame": _FRAME,
+        "orbit": {
+            "name": orbit.name,
+            "period_days": orbit.period_days,
+            "jacobi_nd": orbit.jacobi,
+            "growth_per_revolution": tubes.frame.growth,
+            "frame": _FRAME,
+            "t_days": _rows(np.round(np.asarray(units.time_to_days(tubes.t, system)), 5)),
+            "position_km": [
+                [round(v) for v in point]
+                for point in _rows(np.asarray(units.length_to_km(tubes.x[:, :3], system)))
+            ],
+        },
+        "outcomes": [
+            {"id": key, "label": label, "count": ended.count(key)} for key, label in labels.items()
+        ],
+        "trajectories": trajectories,
+        "push": {
+            "frame": _FRAME,
+            "best": {
+                "phase_days": best["phase_days"],
+                "moon_distance_km": float(
+                    units.length_to_km(np.linalg.norm(np.array(best["state"][:3]) - moon), system)
+                ),
+                "direction": best["best_push"],
+            },
+            "rows": [
+                {
+                    "phase_days": row["phase_days"],
+                    "position_km": [
+                        round(float(units.length_to_km(v, system))) for v in row["state"][:3]
+                    ],
+                    "velocity_kms": [
+                        float(units.velocity_to_kms(v, system)) for v in row["state"][3:6]
+                    ],
+                    "gain": row["gain"],
+                    "direction": row["best_push"],
+                }
+                for row in push
+            ],
+        },
+        "scene": {
+            "frame": _FRAME,
+            "moon": {
+                "center_km": _position_km(system.x_secondary),
+                "radius_km": MOON.radius_km,
+            },
+        },
+    }
+
+
+def trade_request_document(
+    mission: Mission, flight_days: Sequence[float], kinds: Sequence[str] = ROUTE_KINDS
+) -> dict[str, Any]:
+    """Return the request body that asks for a trip's trade: the mission, the limits, the kinds."""
+    return {
+        **mission_document(mission),
+        "flight_days": [float(days) for days in flight_days],
+        "kinds": list(kinds),
+    }
+
+
+def trade_document(trade: RouteTrade) -> dict[str, Any]:
+    """Return a trip's trade as an ``orbitect.trade/1`` document.
+
+    Parameters
+    ----------
+    trade : RouteTrade
+        The result of :func:`orbitect.apps.missions.compare_routes`.
+
+    Returns
+    -------
+    dict
+        Under ``series``, each kind of answer with the keep-out zone (``zone``
+        true) and without it: a plain label and description, a ``note`` that
+        says why there are no answers or gives a caution, and its ``points``.
+        A point has its flight time in days, its delta-v in m/s, its propellant
+        in kg for the request's vehicle, a pass or fail with the verdict in
+        words, and how the trip is flown. ``cheapest`` names the least delta-v
+        among the points that passed, with the zone and without.
+    """
+    mission = trade.mission
+
+    def point_document(point: Any) -> dict[str, Any]:
+        return {
+            "flight_days": point.flight_days,
+            "delta_v_ms": point.delta_v_ms,
+            "propellant_kg": point.propellant_kg,
+            "passed": point.passed,
+            "verdict": point.verdict,
+            "detail": point.detail,
+            "limit_days": point.limit_days,
+        }
+
+    def cheapest(zone: bool) -> dict[str, Any] | None:
+        best = trade.cheapest(zone)
+        if best is None:
+            return None
+        kind = next(s.kind for s in trade.series if s.zone == zone and best in s.points)
+        return {"kind": kind, **point_document(best)}
+
+    orbit = load_orbit(mission.start)
+    destination = DESTINATIONS[mission.destination]
+    return {
+        "schema": TRADE_SCHEMA,
+        "version": __version__,
+        "request": trade_request_document(mission, trade.flight_days, trade.kinds),
+        "start": {
+            "id": mission.start,
+            "label": start_label(mission.start),
+            "period_days": orbit.period_days,
+        },
+        "destination": {"id": destination.id, "label": destination.label},
+        "zone": {"label": "Keep-out zone", "radius_km": mission.keepout_km},
+        "series": [
+            {
+                "kind": series.kind,
+                "zone": series.zone,
+                "label": series.label,
+                "description": series.description,
+                "note": series.note,
+                "elapsed_s": series.seconds,
+                "points": [point_document(point) for point in series.points],
+            }
+            for series in trade.series
+        ],
+        "cheapest": {"with_zone": cheapest(True), "without_zone": cheapest(False)},
+    }
+
+
+def _whole_km(positions_nd: NDArray[np.float64]) -> list[list[int]]:
+    """Return positions, nondimensional, in whole km."""
+    km = np.asarray(units.length_to_km(np.asarray(positions_nd)[:, :3], EARTH_MOON))
+    return [[round(v) for v in row] for row in km.tolist()]
+
+
+def hill_document(region: HillRegion, *, exact: bool = True) -> dict[str, Any]:
+    """Return a Hill region as an ``orbitect.hill/1`` document.
+
+    Parameters
+    ----------
+    region : HillRegion
+        From :func:`orbitect.apps.hill.hill_region`.
+    exact : bool
+        False when the region stands in for a nearby Jacobi constant, as in a
+        demo that ships one region for each range between two gateways.
+
+    Returns
+    -------
+    dict
+        The Jacobi constant, the value at which each gateway opens and which
+        are open, the plain labels, and the boundary of the forbidden region in
+        the rotating frame: ``surface`` as a mesh, vertices in whole km and
+        triangles as triples of vertex indices, and ``curves_km``, its outline in
+        the plane of the Moon's orbit as closed lines.
+    """
+    return {
+        "schema": HILL_SCHEMA,
+        "version": __version__,
+        "jacobi_nd": region.jacobi,
+        "exact": exact,
+        "gateways_nd": dict(region.gateways),
+        "open": dict(region.open),
+        "labels": region.labels,
+        "frame": _FRAME,
+        "surface": {
+            "vertices_km": _whole_km(region.surface.vertices),
+            "triangles": region.surface.triangles.tolist(),
+        },
+        "curves_km": [_whole_km(curve) for curve in region.curves],
+    }
+
+
+def transfers_request_document(
+    state_nd: Sequence[float],
+    period_days: float,
+    family: str,
+    *,
+    days: float = 30.0,
+    samples: int = 60,
+    member: int | None = None,
+    source: str = "catalog",
+) -> dict[str, Any]:
+    """Return the request body that asks for an orbit's free transfers across the Moon.
+
+    ``member`` and ``source`` say which orbit of its family it is, and whether
+    the family came from the catalog or the model; a demo finds its
+    precomputed transfers by them.
+    """
+    request: dict[str, Any] = {
+        "state_nd": [float(v) for v in state_nd],
+        "period_days": float(period_days),
+        "family": family,
+        "days": float(days),
+        "samples": int(samples),
+    }
+    if member is not None:
+        request["member"] = int(member)
+        request["source"] = source
+    return request
+
+
+def _section_points(states: NDArray[np.float64]) -> list[list[float]]:
+    """Return section crossings as [y in km, y-velocity in m/s] pairs."""
+    y = np.asarray(units.length_to_km(states[:, 1], EARTH_MOON))
+    vy = 1e3 * np.asarray(units.velocity_to_kms(states[:, 4], EARTH_MOON))
+    return [[round(float(a), 1), round(float(b), 3)] for a, b in zip(y, vy, strict=True)]
+
+
+def _orbit_block(orbit: PeriodicOrbit, family: str) -> dict[str, Any]:
+    """Return one orbit of a transfer: its family, period, energy and path."""
+    _, x = orbit_path(CR3BP(EARTH_MOON.mu), orbit.x0, orbit.period, points=241)
+    return {
+        "family": family,
+        "label": family_infos()[family].label,
+        "period_days": orbit.period_days,
+        "jacobi_nd": orbit.jacobi,
+        "state_nd": _rows(orbit.x0),
+        "position_km": _whole_km(x),
+    }
+
+
+def transfers_document(found: FreeTransfers, request: dict[str, Any]) -> dict[str, Any]:
+    """Return an orbit's free transfers across the Moon as an ``orbitect.transfers/1`` document.
+
+    Parameters
+    ----------
+    found : FreeTransfers
+        From :func:`orbitect.apps.transfers.find_free_transfers`.
+    request : dict
+        The request that asked for it, from :func:`transfers_request_document`.
+
+    Returns
+    -------
+    dict
+        Everything in the rotating frame, positions in whole km:
+
+        - ``departure`` and ``arrival``: the two orbits, at one Jacobi constant.
+        - ``section``: the plane through the Moon the tubes are cut on, the half
+          used (``below`` the Moon, y < 0, or above it), and its two
+          coordinates, the distance from the Moon's center along y in km and
+          the speed along y in m/s.
+        - ``cuts``: where each tube crosses it, as [y_km, vy_ms] pairs, with
+          ``leaving`` from the departure orbit and ``arriving`` at the other.
+        - ``transfers``: each crossing refined, free ones first: its numbers,
+          where it crosses the section, its checks with a plain pass or fail,
+          and the path flown in one piece from its start.
+    """
+    transfers = []
+    for transfer in found.transfers:
+        connection = transfer.connection
+        summary = connection.summary()
+        gap_m = 1e3 * summary["position_gap_km"]
+        miss_m = 1e3 * transfer.miss_km
+        days = np.round(np.asarray(units.time_to_days(transfer.t, EARTH_MOON)), 4)
+        checks = [
+            {
+                "name": "free",
+                "label": "Needs no burn",
+                "passed": transfer.free,
+                "detail": f"The two legs meet at the section to {gap_m:.2g} m, "
+                f"with {summary['delta_v_ms']:.2g} m/s between them",
+            },
+            {
+                "name": "one_piece",
+                "label": "Flown in one piece, it arrives",
+                "passed": transfer.miss_km <= CLOSURE_LIMIT_KM,
+                "detail": f"Flown from its start with no burn, it ends {miss_m:,.0f} m "
+                f"from where the arrival leg ends; the limit is {CLOSURE_LIMIT_KM:g} km",
+            },
+            {
+                "name": "clears_moon",
+                "label": "Clears the Moon's surface",
+                "passed": transfer.moon_closest_km > MOON.radius_km,
+                "detail": f"Lowest point {transfer.moon_closest_km - MOON.radius_km:,.0f} km "
+                "above the surface",
+            },
+        ]
+        transfers.append(
+            {
+                "free": transfer.free,
+                "passed": all(check["passed"] for check in checks),
+                "flight_days": summary["flight_days"],
+                "days_to_section": summary["days_to_section"],
+                "delta_v_ms": summary["delta_v_ms"],
+                "position_gap_km": summary["position_gap_km"],
+                "departure_phase_days": summary["departure_phase_days"],
+                "arrival_phase_days": summary["arrival_phase_days"],
+                "moon_closest_km": transfer.moon_closest_km,
+                "miss_km": transfer.miss_km,
+                "section_point": _section_points(np.array([connection.section_out]))[0],
+                "checks": checks,
+                "t_days": _rows(days),
+                "position_km": _whole_km(transfer.x),
+            }
+        )
+    moon_x_km = float(units.length_to_km(EARTH_MOON.x_secondary, EARTH_MOON))
+    return {
+        "schema": TRANSFERS_SCHEMA,
+        "version": __version__,
+        "request": request,
+        "frame": _FRAME,
+        "jacobi_nd": found.departure.jacobi,
+        "days": found.days,
+        "departure": _orbit_block(found.departure, found.departure_family),
+        "arrival": _orbit_block(found.arrival, found.arrival_family),
+        "section": {
+            "label": "The plane through the Moon, " + ("below it" if found.below else "above it"),
+            "x_km": moon_x_km,
+            "below": found.below,
+            "axes": [
+                {"key": "y_km", "label": "Distance from the Moon along its path", "unit": "km"},
+                {"key": "vy_ms", "label": "Speed along the Moon's path", "unit": "m/s"},
+            ],
+        },
+        "cuts": {
+            "leaving": _section_points(found.leaving.states),
+            "arriving": _section_points(found.arriving.states),
+        },
+        "transfers": transfers,
+        "scene": {
+            "frame": _FRAME,
+            "moon": {
+                "center_km": _position_km(EARTH_MOON.x_secondary),
                 "radius_km": MOON.radius_km,
             },
         },

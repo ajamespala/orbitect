@@ -12,12 +12,18 @@ Endpoints, all JSON:
     The families of orbits that can be browsed (``orbitect.families/1``).
 ``POST /api/jobs``
     Queue a piece of work. The body gives its ``kind`` and a ``request``:
-    ``"solve"`` with a mission, or ``"family"`` with a family's id. Anything left
-    out takes its default. Answers 202 with a job.
+    ``"solve"`` with a mission, ``"family"`` with a family's id, ``"manifold"``
+    with an orbit's state and period, or ``"trade"`` with a mission and limits
+    on flight time. Anything left out takes its
+    default. Answers 202 with a job.
 ``GET /api/jobs/{id}``
     The job: ``queued``, ``running`` with the latest progress, ``done`` with a
-    result (``orbitect.solve/1`` or ``orbitect.family/1``), or ``failed`` with a
+    result (``orbitect.solve/1``, ``orbitect.family/1``,
+    ``orbitect.manifold/1`` or ``orbitect.trade/1``), or ``failed`` with a
     reason in plain words.
+``DELETE /api/jobs/{id}``
+    Set a job aside. One that is waiting never runs; one that is running stops
+    at its next step and ends as ``failed`` with the code ``cancelled``.
 ``POST /api/solves``, ``GET /api/solves/{id}``
     The same queue for solves alone: the body is the mission itself.
 
@@ -27,7 +33,7 @@ Everything else is the viewer's static files. Errors come back as
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -39,16 +45,27 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from orbitect import __version__
-from orbitect.apps.documents import families_document, options_document, orbit_document
+from orbitect.apps.documents import (
+    families_document,
+    hill_document,
+    options_document,
+    orbit_document,
+)
+from orbitect.apps.hill import HILL_SAMPLES, hill_region
 from orbitect.apps.missions import (
     DEFAULT_FAMILY,
     DEFAULT_MEMBERS,
     Mission,
     MissionError,
+    RouteTrade,
+    Tubes,
     Vehicle,
     browse_family,
+    compare_routes,
     fly,
+    fly_tubes,
 )
+from orbitect.apps.transfers import FreeTransfers, find_free_transfers
 from orbitect.apps.web import STATIC_DIR
 from orbitect.apps.web.jobs import (
     Browser,
@@ -57,7 +74,10 @@ from orbitect.apps.web.jobs import (
     Solver,
     Task,
     family_task,
+    manifold_task,
     solve_task,
+    trade_task,
+    transfers_task,
 )
 
 __all__ = ["STATIC_DIR", "FamilyRequest", "SolveRequest", "create_app"]
@@ -155,7 +175,98 @@ class FamilyJob(BaseModel):
     request: FamilyRequest = FamilyRequest()
 
 
-JobRequest = Annotated[SolveJob | FamilyJob, Field(discriminator="kind")]
+class ManifoldRequest(BaseModel):
+    """An orbit whose tubes to fly: the trajectories that leave it or arrive at it."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    state_nd: list[float] = Field(
+        min_length=6,
+        max_length=6,
+        description="A state on the orbit, nondimensional, rotating frame: x, y, z, vx, vy, vz.",
+    )
+    period_days: float = Field(description="The orbit's period, days.")
+    kind: Literal["unstable", "stable"] = Field(
+        default="unstable", description="Trajectories that leave the orbit, or that arrive."
+    )
+    days: float = Field(default=120.0, description="Longest flight of each trajectory, days.")
+    starts: int = Field(default=24, description="Points around the orbit to start from.")
+    name: str = Field(default="orbit", max_length=80, description="A label for the orbit.")
+
+
+class ManifoldJob(BaseModel):
+    """An orbit's tubes, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["manifold"]
+    request: ManifoldRequest
+
+
+class TransfersRequest(BaseModel):
+    """An orbit whose free transfers to the other side of the Moon to look for."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    state_nd: list[float] = Field(
+        min_length=6,
+        max_length=6,
+        description="A state on the orbit, nondimensional, rotating frame: x, y, z, vx, vy, vz.",
+    )
+    period_days: float = Field(description="The orbit's period, days.")
+    family: str = Field(
+        description="Its family: lyapunov-l1, lyapunov-l2, or a northern or southern halo "
+        "family around L1 or L2."
+    )
+    days: float = Field(default=30.0, description="Longest flight of either leg, days.")
+    samples: int = Field(default=60, description="Points round each orbit its tube is cut from.")
+    member: int | None = Field(default=None, ge=0, description="Its place in its family.")
+    source: Literal["catalog", "computed"] = Field(
+        default="catalog", description="Where its family came from."
+    )
+
+
+class TransfersJob(BaseModel):
+    """An orbit's free transfers, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["transfers"]
+    request: TransfersRequest
+
+
+RouteKind = Literal["direct", "instant", "scanned", "aimed"]
+_ALL_KINDS: tuple[RouteKind, ...] = ("direct", "instant", "scanned", "aimed")
+
+
+class TradeRequest(SolveRequest):
+    """A trip whose every kind of answer to compare: a mission, and limits on flight time."""
+
+    flight_days: list[float] = Field(
+        default_factory=lambda: [60.0, 80.0, 100.0, 120.0, 150.0],
+        min_length=1,
+        max_length=8,
+        description="Limits on flight time for the low-energy routes, days.",
+    )
+    kinds: list[RouteKind] = Field(
+        default_factory=lambda: list(_ALL_KINDS),
+        min_length=1,
+        description="Which kinds of answer to look for.",
+    )
+
+
+class TradeJob(BaseModel):
+    """A trip's trade of delta-v against flight time, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["trade"]
+    request: TradeRequest = TradeRequest()
+
+
+JobRequest = Annotated[
+    SolveJob | FamilyJob | ManifoldJob | TradeJob | TransfersJob, Field(discriminator="kind")
+]
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -166,6 +277,9 @@ def create_app(
     *,
     solver: Solver = fly,
     browser: Browser = browse_family,
+    flier: Callable[..., Tubes] = fly_tubes,
+    comparer: Callable[..., RouteTrade] = compare_routes,
+    finder: Callable[..., FreeTransfers] = find_free_transfers,
     time_limit_s: float = 180.0,
     static_dir: Path | None = STATIC_DIR,
 ) -> FastAPI:
@@ -177,6 +291,12 @@ def create_app(
         What solves a mission. Tests pass a stand-in; the default is the real one.
     browser : Browser
         What measures a family of orbits. Tests pass a stand-in.
+    flier : callable
+        What flies an orbit's tubes. Tests pass a stand-in.
+    finder : callable
+        What finds an orbit's free transfers. Tests pass a stand-in.
+    comparer : callable
+        What compares every route for a trip. Tests pass a stand-in.
     time_limit_s : float
         Longest one job may run, in seconds.
     static_dir : Path or None
@@ -247,6 +367,37 @@ def create_app(
 
     @app.post("/api/jobs", status_code=202, response_model=None)
     def start_job(body: JobRequest) -> dict[str, Any] | JSONResponse:
+        if isinstance(body, TradeJob):
+            trip = body.request
+            task = trade_task(trip.mission(), trip.flight_days, comparer, kinds=trip.kinds)
+            return start(task)
+        if isinstance(body, TransfersJob):
+            pair = body.request
+            return start(
+                transfers_task(
+                    pair.state_nd,
+                    pair.period_days,
+                    pair.family,
+                    days=pair.days,
+                    samples=pair.samples,
+                    member=pair.member,
+                    source=pair.source,
+                    finder=finder,
+                )
+            )
+        if isinstance(body, ManifoldJob):
+            wanted = body.request
+            return start(
+                manifold_task(
+                    wanted.state_nd,
+                    wanted.period_days,
+                    kind=wanted.kind,
+                    days=wanted.days,
+                    starts=wanted.starts,
+                    name=wanted.name,
+                    flier=flier,
+                )
+            )
         if isinstance(body, FamilyJob):
             asked = body.request
             return start(
@@ -260,9 +411,21 @@ def create_app(
             )
         return start(solve_task(body.request.mission(), solver))
 
+    @app.get("/api/hill", response_model=None)
+    def hill(jacobi_nd: float, samples: int = HILL_SAMPLES) -> dict[str, Any]:
+        # About 0.05 s at the default samples: quick enough to answer at once.
+        return hill_document(hill_region(jacobi_nd, samples=samples))
+
     @app.get("/api/jobs/{job_id}", response_model=None)
     def get_job(job_id: str) -> dict[str, Any] | JSONResponse:
         return look_up(job_id)
+
+    @app.delete("/api/jobs/{job_id}", response_model=None)
+    def cancel_job(job_id: str) -> dict[str, Any] | JSONResponse:
+        job = queue.cancel(job_id)
+        if job is None:
+            return _error(404, "unknown_job", "There is no job with that id.")
+        return queue.document(job)
 
     @app.post("/api/solves", status_code=202, response_model=None)
     def start_solve(request: SolveRequest) -> dict[str, Any] | JSONResponse:
