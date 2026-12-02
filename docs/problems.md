@@ -231,6 +231,17 @@ about a minute. The burn-then-coast seed has no answer at 4,000 m/s, where the
 thrust is too low for it, so that level starts from the 3,300 m/s answer. The
 curve is flat near its least: 3% either side costs 0.13 and 0.16 kg.
 
+Against the low-energy baseline: with the keepout sphere there is no
+low-energy way off this halo at all (none of 224 small-burn candidates
+arrives, and the whole unstable manifold enters the sphere within a day and a
+half; see the [escape page](escape.md)), so about 102 kg is the price of the
+rule for this engine. Without the sphere a burn of 0.5 m/s and months of
+coasting leave for 0.17 kg. Sizing without the sphere is not done yet: like
+every no-sphere direct exit with the vehicle's mass, the fixed levels do not
+converge (the 2,700 m/s level ran 20 minutes from the keepout answer and
+stopped at the time limit, reported as not converged and the trade as not
+complete).
+
 ## Totals and budgets
 
 **The idea.** A limit on a total over the flight,
@@ -606,6 +617,9 @@ end in their unit.
 - The indirect solver and multiple shooting take a model with extra states,
   but not free start values, a cost at the end or phases.
 - `solve_whole` takes one problem, not phases.
+- `size_constant` chooses one constant. On the escape without the keepout
+  sphere its fixed levels do not converge, as no direct exit with the
+  vehicle's mass has there.
 - A total's rate must be linear in the thrust for the Pontryagin report to
   apply; the feasibility report has no such limit.
 - Phases share one transcription and one tolerance. Refinement is phase by
