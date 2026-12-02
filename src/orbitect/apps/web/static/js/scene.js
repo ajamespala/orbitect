@@ -335,18 +335,18 @@ export class Viewer {
     this.rotating.add(craft);
     const box = new THREE.Box3().setFromBufferAttribute(rotating.geometry.attributes.instanceStart);
     // After the engine is off: the coast in the model it was solved in, dimmer.
-    const after = solve.coasts && solve.coasts[0] ? solve.coasts[0].path : null;
-    let coast = null;
-    if (after && after.t_days.length > 1) {
+    const path = solve.coasts && solve.coasts[0] ? solve.coasts[0].path : null;
+    let after = null;
+    if (path && path.t_days.length > 1) {
       const dim = { color: COLOR.guide, width: 1.4, opacity: 0.7 };
-      coast = {
-        rotating: this.makeLine(flat(after.position_km), dim),
-        inertial: this.makeLine(flat(pathToInertial(after.position_km, after.t_days, this.rate)), dim),
+      after = {
+        rotating: this.makeLine(flat(path.position_km), dim),
+        inertial: this.makeLine(flat(pathToInertial(path.position_km, path.t_days, this.rate)), dim),
       };
-      this.rotating.add(coast.rotating);
-      this.scene.add(coast.inertial);
+      this.rotating.add(after.rotating);
+      this.scene.add(after.inertial);
     }
-    this.track = { times, positions, control, rotating, inertial, craft, box, coast };
+    this.track = { times, positions, control, rotating, inertial, craft, box, coast: after };
     this.applyFrame();
     this.setReveal(times[times.length - 1]);
     this.setTime(0);
