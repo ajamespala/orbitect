@@ -108,7 +108,14 @@ const DEFAULTS = {
   start: "halo_l2_southern",
   destination: "leave_earth_moon",
   vehicle: { mass_kg: 1000, thrust_n: 1, exhaust_velocity_ms: 3000 },
-  options: { keepout_km: 62112, max_days: 120, free_departure: false },
+  options: {
+    keepout_km: 62112,
+    max_days: 120,
+    free_departure: false,
+    engine: "thrusters",
+    track_mass: false,
+    minimize: "propellant",
+  },
 };
 
 /** A fetch stand-in serving a small demo folder, recording what was read. */
@@ -182,6 +189,12 @@ test("the demo says so when a mission was not precomputed", async () => {
   const freed = structuredClone(DEFAULTS);
   freed.options.free_departure = true;
   await assert.rejects(demo.solve(freed), { code: "not_in_demo" });
+  // Nor were other engines, other costs, or the mass tracked.
+  for (const [key, value] of [["engine", "instant"], ["minimize", "time"], ["track_mass", true]]) {
+    const other = structuredClone(DEFAULTS);
+    other.options[key] = value;
+    await assert.rejects(demo.solve(other), { code: "not_in_demo" });
+  }
 });
 
 test("a demo with missing files fails in plain words", async () => {

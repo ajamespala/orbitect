@@ -162,7 +162,9 @@ export function drawTrade(svg, trade, { onChoose = () => {}, chosen = -1 } = {})
   svg.append(
     node("text", { class: "axis", x: (pad.left + right) / 2, y: height - 8, "text-anchor": "middle" }, "Flight time, days"),
     node("text", { class: "axis", x: 8, y: 14 }, "Delta-v, m/s"),
-    node("text", { class: "axis", x: width - 6, y: 14, "text-anchor": "end" }, "Propellant"),
+    // Exact for one engine or instant burns. Thrusters on each axis burn on each
+    // axis they fire, so each of their points carries its own, larger, propellant.
+    node("text", { class: "axis", x: width - 6, y: 14, "text-anchor": "end" }, "Propellant, one engine"),
   );
 
   for (const line of layout.lines) {

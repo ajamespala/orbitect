@@ -52,9 +52,9 @@ def test_direct_exits_reproduce_the_known_answers(
         assert (
             point.passed and point.verdict == "The trajectory can be flown and is a local optimum"
         )
-        assert point.propellant_kg == pytest.approx(
-            propellant_mass(point.delta_v_ms, 1000.0, 3000.0)
-        )
+        # Thrusters on each axis: the propellant follows the per-axis effort,
+        # which is more than the path's delta-v.
+        assert point.propellant_kg > propellant_mass(point.delta_v_ms, 1000.0, 3000.0)
         assert point.detail == "Thrusting at up to 1 N on each axis, then coasting"
         assert point.limit_days is None
     # The zone's price among direct exits, and the cheapest of each column.
