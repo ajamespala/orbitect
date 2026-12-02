@@ -73,6 +73,8 @@ def test_options_defaults_pose_the_default_mission() -> None:
             "propellant_on_board_kg": 200.0,
             "power_w": 3000.0,
             "efficiency": 0.6,
+            "isp_min_s": 1500.0,
+            "isp_max_s": 3000.0,
         },
         "options": {
             "keepout_km": 62112.0,

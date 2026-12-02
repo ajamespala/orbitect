@@ -376,6 +376,10 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "specific_impulse_s": mission.vehicle.specific_impulse_s,
             "enforced": mission.carries_mass,
             "effective_exhaust_velocity_ms": result.effective_exhaust_velocity_ms,
+            # The electric engine's specific impulse while firing, and whether it
+            # stays in the band; null for any other engine.
+            "isp_range_s": None if result.isp_range_s is None else list(result.isp_range_s),
+            "isp_in_band": result.isp_in_band,
         },
         "measures": solution.measures(),
         "cross_check": None
@@ -405,7 +409,9 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "interpolation": "linear",
             "t_days": _rows(node_days),
             "acceleration_ms2": _rows(solution.u * to_ms2),
-            "limit_ms2": mission.vehicle.acceleration_ms2,
+            "limit_ms2": mission.vehicle.electric_max_thrust_n / mission.vehicle.mass_kg
+            if mission.engine == "electric"
+            else mission.vehicle.acceleration_ms2,
             "limit_type": "per_axis" if problem.control_norm_max is None else "magnitude",
         },
         "reports": [

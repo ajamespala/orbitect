@@ -46,6 +46,7 @@ Nothing is loaded from other sites: three.js is bundled with the package.
   | Exhaust velocity | 3,000 m/s | Converts what the engine spends (thruster effort, or delta-v for one engine) to propellant; changes the trajectory only when the spacecraft gets lighter as it burns. Not for the electric engine, which picks its own |
   | Electrical power | 3,000 W | Electric engine only: the power it runs at |
   | Power that reaches the jet | 60 % | Electric engine only: the rest is lost as heat |
+  | Lowest and highest specific impulse | 1,500 s and 3,000 s | Electric engine only: the band a typical Hall thruster fires at. With the power it sets the thrust |
   | Longest flight | 120 days | Upper limit on the flight time |
   | Keep-out zone around the Moon | 62,112 km | The trajectory stays outside this sphere; at least the Moon's radius |
   | Leave the orbit | at the marked start | Or at the best point on the orbit, found by a second solve |
@@ -89,21 +90,38 @@ consequence makes it easy to solve: with the thrust limit out of the way, the
 best path does not depend on the mass at all, so the page first finds the
 gentlest path for one engine, then lets the spacecraft get lighter along it.
 
-The user sets the electrical power and the share of it that reaches the jet
-(Hall thrusters reach about 60 percent); the thrust still stays below the set
-thrust. There is no exhaust velocity to set, because the engine picks its own at
-every moment; the page reports the average, the one fixed exhaust velocity that
-would have burned the same propellant. One pitfall: the electric engine, like
-one engine, has its thrust limited in size, and from the marked start of the
-reference halo 1 N is not enough to clear the keep-out zone. Leaving at the best point
-with 1 N, the solver reaches about 25 kg but stops short of a converged answer
-that passes the optimality check, so the page will usually say it is not shown
-to be a local optimum. With 1.41 N, the same reach as two 1 N thrusters on a
-diagonal, it leaves at once: 70.0 kg against 102.9 kg for the 1 N thrusters at
-3,000 m/s, because where gentle thrust is enough the engine throws its
-propellant faster, on average at 3,502 m/s (357 s). It takes the longest to
-solve of any choice, about six minutes, since it is three solves in a row, so
-the page gives it three times the usual time limit.
+The user sets the electrical power, the share of it that reaches the jet (Hall
+thrusters reach about 60 percent) and the band of specific impulse the engine
+can fire at, 1,500 to 3,000 s by default, a typical Hall thruster. The band is
+what makes the answer an electric one. Thrust and specific impulse are tied by
+the power, $T = 2 \eta P / (g_0 I_{sp})$, so at 3 kW and 60 percent the engine
+pushes 0.245 N at 1,500 s and 0.122 N at 3,000 s; the page shows this range
+under the band as it is typed. The lowest specific impulse is the largest
+thrust, which the solver enforces (the thrust setting can only lower it). The
+highest is a smallest thrust while firing, which the solver cannot yet hold,
+since an engine that is either off or above a floor is not a smooth limit; each
+answer is checked against it instead, and fails plainly if the engine would
+have to throttle lower. Every electric result prints the specific impulse it
+fired at, and its average: the one fixed exhaust velocity that would have
+burned the same propellant.
+
+The honest answer for the reference halo is a fail. At 0.245 N, a quarter of a
+millinewton per kg, the engine cannot clear the keep-out zone from the marked
+start, nor from the best point within 200 days, and the page says so with what
+to try: leave at the best point, allow a longer flight, or add power. That is
+the price of the zone for a low-thrust vehicle, not a flaw of the solver; it
+pairs with the low-energy routes on the trade view, which need the zone gone.
+
+*A high-thrust electric example.* With the band opened down to 250 s and the
+thrust capped at 1.41 N, the same reach as two 1 N thrusters on a diagonal, the
+engine leaves at once: 70.0 kg against 102.9 kg for 1 N thrusters at 3,000 m/s,
+firing on average at 3,502 m/s, 357 s. That is a chemical engine's specific
+impulse, so this is an idealized engine that throttles across a very wide band,
+not a Hall thruster, and the page's Isp beside the result says so. Leaving at
+the best point with 1 N, the solver reaches about 25 kg but stops short of a
+converged answer that passes the optimality check. An electric solve is three
+solves in a row and can take about six minutes, so the page gives it three
+times the usual time limit.
 
 #### A second opinion
 
@@ -152,7 +170,8 @@ integral of the acceleration's size; the propellant follows the thruster effort,
 | Thrusters, flight time | 2,126.1 m/s | 707.0 kg | 14.2 days | pass |
 | Thrusters, getting lighter | 244.0 m/s | 102.9 kg | 42.6 days | pass |
 | Thrusters, flight time, getting lighter, 200 kg in the tanks | 531.1 m/s | 200.0 kg | 23.3 days | pass |
-| Electric engine, 3 kW at 60 percent, up to 1.41 N | 254.1 m/s | 70.0 kg | 64.7 days | pass |
+| Electric engine, 3 kW at 60 percent, 1,500 to 3,000 s | none: 0.245 N cannot clear the zone | | | fail |
+| High-thrust electric, 3 kW, down to 250 s, up to 1.41 N | 254.1 m/s | 70.0 kg | 64.7 days | pass |
 
 Leaving and staying out is harder: with instant burns no trajectory is found, and
 with the mass carried it runs past the time limit. The page says so in plain
@@ -659,7 +678,9 @@ left, with a pass or fail and what the propellant follows (`thruster_effort`,
 `delta_v` or `mass`), whether the solver kept to the tanks (`enforced`, true
 whenever the mass is carried) and, with the mass carried, the
 `effective_exhaust_velocity_ms` that would burn the same propellant at a fixed
-exhaust velocity; `control.limit_type` is `per_axis` for thrusters and
+exhaust velocity; for the electric engine `isp_range_s`, the lowest and highest
+specific impulse it fired at, and `isp_in_band`, whether that stays within the
+vehicle's `isp_min_s` and `isp_max_s`; `control.limit_type` is `per_axis` for thrusters and
 `magnitude` for one engine or the electric engine; `jacobi_nd` gives the flight's energy at its `start` and
 `end`; and a number that is infinite, such as an instant burn's thrust energy, is
 `null`.
@@ -671,7 +692,8 @@ exhaust velocity; `control.limit_type` is `per_axis` for thrusters and
     "start": "halo_l2_southern",
     "destination": "leave_earth_moon",
     "vehicle": {"mass_kg": 1000.0, "thrust_n": 1.0, "exhaust_velocity_ms": 3000.0,
-                "propellant_on_board_kg": 200.0, "power_w": 3000.0, "efficiency": 0.6},
+                "propellant_on_board_kg": 200.0, "power_w": 3000.0, "efficiency": 0.6,
+                "isp_min_s": 1500.0, "isp_max_s": 3000.0},
     "options": {"keepout_km": 62112.0, "max_days": 120.0, "free_departure": false,
                 "engine": "thrusters", "track_mass": false, "minimize": "propellant"}
   },

@@ -85,3 +85,26 @@ export function tankHint(massCarried) {
     ? "A limit the solver keeps to: it finds no flight that needs more."
     : "Checked after the solve. Let the spacecraft get lighter as it burns to make it a limit.";
 }
+
+const G0 = 9.80665;
+
+/**
+ * The electric engine's thrust range from its power and band of specific
+ * impulse: T = 2 eta P / (g0 Isp). Null if a number is missing.
+ */
+export function electricThrust(powerW, efficiency, ispMinS, ispMaxS) {
+  if (!(powerW > 0 && efficiency > 0 && ispMinS > 0 && ispMaxS >= ispMinS)) return null;
+  const thrust = (isp) => (2 * efficiency * powerW) / (G0 * isp);
+  return { low_n: thrust(ispMaxS), high_n: thrust(ispMinS) };
+}
+
+/** The specific impulse an electric engine fired at, in words, from a solve's propellant block. */
+export function ispWords(tanks) {
+  const range = tanks && tanks.isp_range_s;
+  if (!range) return "";
+  const [low, high] = range;
+  const span = Math.round(low) === Math.round(high)
+    ? `${formatNumber(low, 0)} s`
+    : `${formatNumber(low, 0)} to ${formatNumber(high, 0)} s`;
+  return `, firing at ${span}`;
+}

@@ -194,6 +194,17 @@ def test_the_electric_engine_is_posed_at_constant_power_with_its_tanks() -> None
         float(units.specific_power_to_nd(1.8)), rel=1e-14
     )
     assert electric.cost is Cost.CONTROL_ENERGY and electric.control_norm_max is not None
+    # Its largest thrust is at the lowest specific impulse of a typical Hall
+    # thruster: 2 x 1,800 W / (9.80665 m/s^2 x 1,500 s) = 0.245 N, for 1,000 kg.
+    vehicle = mission.vehicle
+    assert vehicle.electric_max_thrust_n == pytest.approx(0.24473, abs=1e-5)
+    assert vehicle.electric_min_thrust_n == pytest.approx(0.12237, abs=1e-5)
+    limit_ms2 = 1e3 * float(units.accel_to_kms2(electric.control_norm_max))
+    assert limit_ms2 == pytest.approx(1e-3 * vehicle.electric_max_thrust_n, rel=1e-12)
+    assert smooth_limit(mission) == pytest.approx(electric.control_norm_max, rel=1e-14)
+    # The thrust can only lower it.
+    capped = Vehicle(thrust_n=0.1).electric_max_thrust_n
+    assert capped == 0.1
     assert mission.carries_mass and mission.varied
     # The 200 kg in the tanks is a lower limit on the final mass.
     tank = electric.terminal[-1]
@@ -207,6 +218,29 @@ def test_the_electric_engine_is_posed_at_constant_power_with_its_tanks() -> None
     assert smooth.control_norm_max is not None
     # The electric engine carries the mass whatever the box says.
     assert Mission(engine="electric", track_mass=True).problem().x0.size == 7
+
+
+def smooth_limit(mission: Mission) -> float:
+    limit = mission.smooth_problem().control_norm_max
+    assert limit is not None
+    return limit
+
+
+def test_the_band_of_specific_impulse_must_make_sense() -> None:
+    with pytest.raises(MissionError, match="at least the lowest"):
+        Vehicle(isp_min_s=3000.0, isp_max_s=2000.0)
+    with pytest.raises(MissionError, match="Lowest specific impulse"):
+        Vehicle(isp_min_s=0.0)
+
+
+def test_a_typical_hall_thruster_cannot_leave_and_says_what_to_try() -> None:
+    # At 3 kW and 1,500 to 3,000 s the engine pushes at most 0.245 N: from the
+    # marked start that cannot clear the keep-out zone, an honest answer.
+    with pytest.raises(NoTrajectoryError) as caught:
+        fly(Mission(engine="electric"))
+    said = str(caught.value)
+    assert "at 3,000 W it pushes at most 0.245 N (at 1,500 s specific impulse)" in said
+    assert "leaving at the best point" in said and "more power" in said
 
 
 def test_the_tanks_are_a_limit_whenever_the_mass_is_carried() -> None:

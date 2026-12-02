@@ -261,6 +261,12 @@ try {
     assert.ok(await page.isHidden("#exhaust-field"));
     assert.equal(await page.inputValue("#power_w"), "3000");
     assert.equal(await page.inputValue("#efficiency_pct"), "60");
+    // A typical Hall thruster's band, and the thrust it gives at this power.
+    assert.equal(await page.inputValue("#isp_min_s"), "1500");
+    assert.equal(await page.inputValue("#isp_max_s"), "3000");
+    assert.match(await text("#electric-hint"), /pushes 0\.122 to 0\.245 N/);
+    await page.fill("#power_w", "6000");
+    assert.match(await text("#electric-hint"), /pushes 0\.245 to 0\.489 N/);
     assert.ok(await page.isChecked("#track_mass"));
     assert.ok(await page.isDisabled("#track_mass"));
     assert.match(await text("#tank-hint"), /limit the solver keeps to/);

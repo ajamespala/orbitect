@@ -11,6 +11,8 @@ import {
   splitUnit,
   propellantBasis,
   tankHint,
+  electricThrust,
+  ispWords,
 } from "../../src/orbitect/apps/web/static/js/format.js";
 
 test("formatNumber groups thousands and fixes the decimals", () => {
@@ -112,4 +114,20 @@ test("the tanks are a limit only when the mass is carried, and the hint says whi
   assert.match(tankHint(true), /limit the solver keeps to/);
   assert.match(tankHint(false), /Checked after the solve/);
   assert.match(tankHint(false), /get lighter as it burns/);
+});
+
+test("the electric engine's thrust follows from its power and band: T = 2 eta P / (g0 Isp)", () => {
+  // 3 kW at 60 percent is 1,800 W of jet power: 0.122 N at 3,000 s, 0.245 N at 1,500 s.
+  const range = electricThrust(3000, 0.6, 1500, 3000);
+  assert.ok(Math.abs(range.low_n - 0.12236) < 1e-4);
+  assert.ok(Math.abs(range.high_n - 0.24473) < 1e-4);
+  assert.equal(electricThrust(3000, 0.6, 3000, 1500), null);
+  assert.equal(electricThrust(0, 0.6, 1500, 3000), null);
+});
+
+test("an electric result says the specific impulse it fired at", () => {
+  assert.equal(ispWords({ isp_range_s: [1500.2, 2999.6] }), ", firing at 1,500 to 3,000 s");
+  assert.equal(ispWords({ isp_range_s: [1800.1, 1799.9] }), ", firing at 1,800 s");
+  assert.equal(ispWords({ isp_range_s: null }), "");
+  assert.equal(ispWords(undefined), "");
 });
