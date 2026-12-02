@@ -11,6 +11,8 @@ PAGES = [
     "orbits.md",
     "families.md",
     "guide.md",
+    "problems.md",
+    "earth.md",
     "escape.md",
     "fidelity.md",
     "viewer.md",
