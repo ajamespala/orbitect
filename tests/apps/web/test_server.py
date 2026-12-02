@@ -503,3 +503,10 @@ def test_bad_transfer_requests_are_422_in_plain_words(
     response = client.post("/api/jobs", json=lyapunov_request(**more))
     assert response.status_code == 422
     assert words in response.json()["error"]["message"]
+
+
+def test_orbits_between_members_come_from_a_computed_family_only(client: TestClient) -> None:
+    body = {"kind": "member", "request": {"family": {"id": "dro"}, "period_days": 7.0}}
+    response = client.post("/api/jobs", json=body)
+    assert response.status_code == 422
+    assert "computed from the model" in response.json()["error"]["message"]
