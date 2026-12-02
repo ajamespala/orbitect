@@ -203,7 +203,7 @@ The tools people actually use, built on Phases 1 to 5.
 
 - [x] Low Earth orbit to geostationary: the designer reproduces the Hohmann and bi-elliptic delta-v with instant burns and Edelbaum's delta-v with low thrust, and shows the three as one trade against time (from 200 km: Hohmann 3,932 m/s in 5.3 hours, bi-elliptic by way of 84,328 km 4,242 m/s in 35.4 hours, Edelbaum 4,710 m/s; the bi-elliptic transfer is flown through the propagator, not solved as an optimum, because for these two orbits it is not one)
 
-- [ ] One transfer between two libration-point orbits found both ways, direct and low-energy, with propellant and flight time for each
+- [x] One transfer between two libration-point orbits found both ways, direct and low-energy, with propellant and flight time for each (L1 to L2 Lyapunov at a Jacobi constant of 3.15: direct 300.0, 144.4 and 78.3 m/s in 4, 6 and 9 days, each a local optimum of the scan it starts from; free along the manifolds in about 28.2 days)
 
 - [ ] A near-rectilinear halo orbit to a low lunar orbit, and a halo to a butterfly, each optimized over the departure and arrival points, both direct and low-energy, with and without the vehicle's mass, and set as one trade of propellant against flight time
 
