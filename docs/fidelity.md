@@ -747,15 +747,153 @@ Pitfalls:
   converts. Mixing them up is wrong by factors of 2 to 10 in the low degrees,
   and nothing fails loudly.
 - **The body's axes.** Terms with $m > 0$ turn with the body. The orientation
-  is an input (`axes`), and an error in it is an error in the force. No lunar
-  orientation model ships yet: `GravityHarmonics.oblate` with the Moon's $J_2$
-  needs only the direction of the pole, and takes the model's z-axis for it,
-  which is off by the 6.7 degrees between the Moon's pole and its orbit's.
+  is an input (`axes`), and an error in it is an error in the force. `GravityHarmonics.oblate`
+  with the Moon's $J_2$ needs only the direction of the pole and takes the
+  model's z-axis for it, which is off by the 6.7 degrees between the Moon's
+  pole and its orbit's. The measured field on the Moon's true axes is in the
+  next section.
 - **A cannonball is not a spacecraft.** Real vehicles have panels that turn.
   The model is right to tens of percent, and the error is systematic.
 
 Reference: Montenbruck and Gill, *Satellite Orbits* (2000), sections 3.2 and
 3.4.
+
+## The Moon's real gravity field
+
+`lunar_field()` returns the Moon's gravity as the GRAIL mission measured it:
+Goddard's GRGM1200A, cut to degree and order 100 and shipped inside the
+package (80 kB), with where it came from. It plugs into `Perturbed` like any
+other term.
+
+```python
+from orbitect.models.gravity_field import lunar_field
+
+field = lunar_field(degree=20)  # up to 100
+print(field.summary()["j2"], field.summary()["c22"])
+lumpy_moon = Perturbed(sun, [field.term(position=moon_at)], compiled=True)
+```
+
+| | |
+| --- | --- |
+| Product | GRGM1200A (`gggrx_1200a_sha.tab`), GRAIL, Goddard Space Flight Center, from NASA's Planetary Data System |
+| Shipped | Degree and order 100 of its 1200, fully normalized, exactly as printed in the product |
+| Reference radius | 1738.0 km. Not the Moon's mean radius of 1737.4 |
+| GM | 4902.8001224453 km³/s² from the file's header line, which is what is used. The product's label quotes 4902.80011526323; both are kept in the provenance |
+| Frame | The Moon's principal axes, as defined by DE430 |
+| $J_2$, $C_{22}$ (unnormalized) | 2.0322e-4 and 2.2381e-5 |
+
+**How far each degree reaches.** Terms of degree $n$ fall off as $(R/r)^n$,
+and the Moon's field is rough, ten times the Earth's in proportion. At an
+altitude $h$ an orbit feels features about $h$ across, which is degree
+$n \approx \pi R/h$.
+
+| Altitude | Degree needed | |
+| --- | --- | --- |
+| 1,000 km and up (a near-rectilinear halo orbit's perilune) | 6 | $J_2$ and $C_{22}$ do most of it |
+| 300 km | 18 | |
+| 100 km | 55 | |
+| 55 km | 100 | The limit of the shipped field |
+| 30 km | 180 | Read the full file |
+
+For a higher degree or another field, `fetch_field("GRGM1200A")` downloads
+the full 88 MB product to a cache and checks it against its SHA-256, and
+`read_shadr(path, degree=...)` reads any file in the Planetary Data System's
+spherical-harmonics table format.
+
+**High degree needs normalized arithmetic.** The plain recursion multiplies
+numbers that grow like factorials and overflows near degree 85. `lunar_field`
+uses the same recursion on normalized quantities, with every factor a ratio
+of normalization constants. The two agree to 1e-9 where both work.
+
+**Speed.** `Perturbed(..., compiled=True)` evaluates the terms on numbers
+through the same compiled expression the optimizer uses. With it the field
+costs 0.04 ms an evaluation at degree 20, 0.2 ms at 50 and 0.6 ms at 100,
+against 30 ms at degree 100 without. The cost grows with the square of the
+degree, so use the lowest degree the altitude allows.
+
+### The Moon's orientation
+
+The field is given in the Moon's own axes, so the model needs those axes at
+every instant. The Moon keeps one face to the Earth only on average: the
+Earth as seen from the Moon swings about 8 degrees east and west and 7 north
+and south each month, the librations.
+
+- `lunar_axes(model, days)` fits the true orientation over a model's span,
+  from the binary kernel that goes with DE440, read through SPICE.
+  `fetch_lunar_kernels()` downloads that kernel (12 MB, too large to ship)
+  and its frame kernel to a cache, with checksums. The nine entries of the
+  rotation are fitted with Chebyshev polynomials as body positions are, to a
+  millionth of an arcsecond, so the model evaluates them on symbols too.
+- `IauLunarAxes(epoch)` is the offline fallback, with no kernel and no
+  download: the IAU's rotation model for the Moon, a closed formula for the
+  pole and the prime meridian with thirteen periodic terms that carry the
+  larger librations, then the fixed rotation to the principal axes. It
+  reproduces SPICE's own evaluation of that model to 0.004 arcseconds.
+  Measured against the DE440 kernel on every day of the year from 1 December
+  2026 it is off by at most 11.8 arcseconds, 100 m at the surface. That is
+  0.2 percent of the finest feature of a degree-100 field and 1 percent at
+  degree 550, so it is offered up to degree 500 and refused above.
+- `lunar_gravity(model, days, degree=...)` puts the field on the best
+  orientation available: the kernel if SPICE and the download can be had, and
+  otherwise the IAU model, with a warning that says so and why.
+  `orientation="kernel"` or `"iau"` chooses one outright.
+- `locked_axes` is a cruder picture kept for illustration: first axis toward
+  the Earth, third along the orbital angular momentum. It is off by up to 10
+  degrees, which makes every longitude-dependent term of a field wrong. Do
+  not fly with it.
+
+Two frame differences, measured here:
+
+- GRGM1200A was solved in DE430's principal axes and the kernel is DE440's.
+  No DE430 orientation kernel is distributed. DE421's and DE440's, which are,
+  differ by 0.2 arcseconds, 1.7 m at the surface, and DE430 lies between them
+  in time: far below the 55 km the shipped field resolves.
+- The principal-axes frame is not the mean-Earth frame that maps use. They
+  differ by a fixed 104 arcseconds, 875 m at the surface.
+
+```python
+# With the ephemeris extra and a connection the first time:
+#   model = EphemerisModel.from_spice(Epoch.from_utc("2026-12-01"), 14, center="MOON",
+#                                     segment_days=1.0)
+#   axes = lunar_axes(model, 14)
+#   real_moon = Perturbed(model, [lunar_field(50).term(axes=axes)], compiled=True)
+```
+
+### What it does, and how it was checked
+
+A circular polar orbit 100 km above the Moon, flown for fourteen days from 1
+December 2026 in the DE440 model about the Moon, with the Earth and the Sun:
+
+| Model | Lowest altitude in 14 days |
+| --- | --- |
+| Point masses only | 99.9 km |
+| With the field to degree 50, on the Moon's true axes | 87.8 km |
+
+Checks:
+
+- $J_2$ and $C_{22}$ from the shipped file are the Moon's published values,
+  and every shipped number is the product's own, to the last digit.
+- The acceleration to degree 100, at 100 km and at 50 km altitude, is the
+  gradient of the potential written the textbook way, with normalized
+  Legendre functions and angles, to 2e-6 of its size.
+- The normalized and the plain recursion agree to degree 60.
+- The Jacobian, by automatic differentiation, matches finite differences.
+
+**Not checked against GMAT.** The plan was to fly a low lunar orbit here and
+in GMAT with the same coefficients. GMAT as packaged by `gmatpy` has no lunar
+gravity configured and refuses the Moon as the body with harmonics, so that
+comparison has not been run. It needs NASA's own GMAT build.
+
+Pitfalls: the field's GM and radius belong to the field, and using the
+Moon's mean radius with these coefficients is a quiet error; cutting a field
+at a degree drops real signal above it, which is not small close to the
+surface; and an orientation in the wrong lunar frame is off by hundreds of
+metres without anything failing.
+
+References: Lemoine et al., "GRGM900C: A degree 900 lunar gravity model from
+GRAIL primary and extended mission data", *Geophysical Research Letters* 41
+(2014), doi:10.1002/2014GL060027; Park et al. (2021), cited above, for the
+orientation.
 
 ## Close approaches: propagation in a stretched time
 
@@ -977,6 +1115,11 @@ Everything on this page is a plain call that returns plain data.
 | `EphemerisModel.from_spice(epoch, days)` | A model, accepted wherever the CR3BP is; `body_state(name, t)`, `from_rotating(state, t)`, `to_rotating(state, t)`, `date(t)` | 0.15 s for 60 days; needs the optional extra |
 | `Perturbed(model, [SolarRadiationPressure(...), GravityHarmonics(...)])` | A model, accepted wherever the CR3BP is | Instant to build |
 | `sunlight.sunlight(t, state)` | The fraction of sunlight at a state, 0 to 1, for shading a trajectory where it is in shadow | Instant |
+| `lunar_field(degree)`, `read_shadr(path)` | A `GravityField`: `summary()`, `truncated(degree)`, `resolved_altitude_km()`, and `term(...)` for `Perturbed` | Instant; a second to read a full file to degree 100 |
+| `fetch_field(name)`, `fetch_lunar_kernels()` | Paths of the downloaded files in a cache. Take `max_seconds` and `progress` | 88 MB and 12 MB once; instant after |
+| `lunar_gravity(model, days, degree=...)` | The Moon's field as a term for `Perturbed`, on the kernel's orientation or, with a warning, the IAU model's | Under a second, plus the 12 MB download the first time |
+| `IauLunarAxes(epoch)` | The Moon's axes from the IAU rotation model, offline; `matrix(t)` for drawing | Instant |
+| `lunar_axes(model, days)`, `locked_axes(model, start, end)` | An `AxesTrack`: the Moon's axes over time, for `term(axes=...)`; `matrix(t)` gives the rotation for drawing a turning Moon | Under a second |
 | `propagate_regularized(model, x0, t_span, centers=...)` | A `Trajectory`, as from `propagate`, at the integrator's own steps | About as `propagate`; faster through close passes |
 | `stack_revolutions(model, x0, period, revolutions)`, `carry_into(model, times, states)` | Node times and states, as arrays | Instant |
 | `refine_trajectory(model, times, states)`, `refine_in_stages(...)`, `continue_through(models, times, states)` | A `RefinedTrajectory` (or a list of them): `passed`, `summary()`, `rows()` and `fly()` for the path to draw | 2 s for 6 revolutions with the Sun; 10 s for 6 in the ephemeris; minutes for years. Takes `max_seconds` and `progress` |
