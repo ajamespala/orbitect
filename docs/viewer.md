@@ -781,6 +781,15 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `clip` | Stays out. A building block for models |
 | `Table1D` | Stays out. A building block for models |
 | `Table2D` | Stays out. A building block for models |
+| `Epoch.from_utc` | Planned, F4. Dates on the time axis |
+| `epoch.utc` | Planned, F4. Dates on the time axis |
+| `epoch.iso` | Planned, F4. Dates on the time axis |
+| `epoch.jd` | Planned, F4. Dates on the time axis |
+| `epoch.seconds` | Planned, F4. Dates on the time axis |
+| `mean_sun_phase_deg` | Planned, F4. A departure date turned into the Sun's angle |
+| `synodic_frame` | Planned, F4. The rotating view of a dated trajectory |
+| `frame.to_inertial` | Planned, F4. The inertial view of a trajectory |
+| `frame.to_rotating` | Planned, F4. The rotating view of a dated trajectory |
 
 ## How it is built
 

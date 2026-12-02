@@ -47,6 +47,8 @@ conditions for a local optimum, with the price of every limit. Details are in
 - `orbitect.core.units`: conversions between km, s and nondimensional units.
 - `orbitect.core.progress`: the progress report and time limit shared by every call that can run long.
 - `orbitect.core.frames`: frame-tagged states and rotating-inertial transforms.
+- `orbitect.core.time`: epochs and the time scales UTC, TAI, TT and TDB, with leap seconds.
+- `orbitect.core.synodic`: the rotating frame of two real bodies at a date, in fixed or pulsating units, and the way between it and an inertial frame.
 - `orbitect.models.cr3bp`: CR3BP equations of motion, analytic Jacobian, Jacobi constant and Lagrange points.
 - `orbitect.propagate`: propagation of any model, with the state transition matrix and events.
 - `orbitect.orbits.catalog`: named starting orbits (Gateway's NRHO, a distant retrograde orbit, halos and more), each validated against JPL's Three-Body Periodic Orbits catalog.
