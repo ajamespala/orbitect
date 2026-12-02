@@ -5,6 +5,7 @@ from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
+from lyapunov import lyapunov
 
 from orbitect import __version__
 from orbitect.apps.documents import (
@@ -14,6 +15,7 @@ from orbitect.apps.documents import (
     OPTIONS_SCHEMA,
     ORBIT_SCHEMA,
     SOLVE_SCHEMA,
+    TRANSFERS_SCHEMA,
     families_document,
     mission_document,
     options_document,
@@ -443,3 +445,42 @@ def test_a_hill_region_out_of_range_is_422_in_plain_words(client: TestClient) ->
     assert response.status_code == 422
     assert "samples a side" in response.json()["error"]["message"]
     assert client.get("/api/hill").status_code == 422
+
+
+def lyapunov_request(**more: object) -> dict:
+    orbit = lyapunov(1, 3.15)
+    asked = {"state_nd": orbit.x0.tolist(), "period_days": orbit.period_days}
+    return {"kind": "transfers", "request": asked | {"family": "lyapunov-l1"} | more}
+
+
+def test_free_transfers_are_a_job_that_ends_in_a_transfers_document(l1_transfers) -> None:
+    asked: list[dict] = []
+
+    def find_at_once(state, period_days, family, **settings):
+        asked.append({"family": family, **settings})
+        return l1_transfers
+
+    with TestClient(create_app(finder=find_at_once)) as client:
+        job = client.post("/api/jobs", json=lyapunov_request(member=4)).json()
+        assert job["kind"] == "transfers" and job["request"]["member"] == 4
+        done = wait_for(client, job["id"], at="jobs")
+    assert done["status"] == "done", done["error"]
+    assert done["result"]["schema"] == TRANSFERS_SCHEMA
+    assert done["result"]["transfers"][0]["free"]
+    assert asked[0]["family"] == "lyapunov-l1" and asked[0]["days"] == 30.0
+
+
+@pytest.mark.parametrize(
+    ("more", "words"),
+    [
+        ({"family": "dro"}, "Free transfers are offered between orbits around L1 and L2"),
+        ({"days": 500.0}, "Each leg is flown for"),
+        ({"colour": "red"}, "colour"),
+    ],
+)
+def test_bad_transfer_requests_are_422_in_plain_words(
+    client: TestClient, more: dict, words: str
+) -> None:
+    response = client.post("/api/jobs", json=lyapunov_request(**more))
+    assert response.status_code == 422
+    assert words in response.json()["error"]["message"]

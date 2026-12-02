@@ -912,11 +912,13 @@ def transfers_request_document(
     days: float = 30.0,
     samples: int = 60,
     member: int | None = None,
+    source: str = "catalog",
 ) -> dict[str, Any]:
     """Return the request body that asks for an orbit's free transfers across the Moon.
 
-    ``member`` says which orbit of its family it is; a demo finds its
-    precomputed transfers by the family and the member.
+    ``member`` and ``source`` say which orbit of its family it is, and whether
+    the family came from the catalog or the model; a demo finds its
+    precomputed transfers by them.
     """
     request: dict[str, Any] = {
         "state_nd": [float(v) for v in state_nd],
@@ -927,6 +929,7 @@ def transfers_request_document(
     }
     if member is not None:
         request["member"] = int(member)
+        request["source"] = source
     return request
 
 

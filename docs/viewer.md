@@ -224,6 +224,55 @@ it is the region of the coast after the last burn. Koon, Lo, Marsden and Ross,
 *Dynamical Systems, the Three-Body Problem and Space Mission Design* (2011),
 chapters 2 and 3, tell the whole story.
 
+### Free transfers across the Moon
+
+An unstable orbit around L1 has trajectories that leave it with no thrust, and
+an orbit around L2 with the same Jacobi constant has trajectories that arrive at
+it. If the two tubes meet, a spacecraft can coast from one orbit to the other for
+nothing. Finding where they meet in six dimensions is hard; finding it on a plane
+is not. Cut both tubes with the plane through the Moon, perpendicular to the
+Earth-Moon line, and note two numbers at each crossing: where it crosses, as a
+distance from the Moon along the Moon's path ($y$), and how fast it moves along
+that path ($\dot y$). That plot is a Poincaré section. Each tube becomes a closed
+curve on it, and each point where the two curves cross is a transfer.
+
+For a planar orbit two numbers are enough: on the plane $x = 1 - \mu$ with
+$z = \dot z = 0$, the Jacobi constant fixes the last one,
+
+$$
+\dot x = \pm\sqrt{2\,\Omega(x, y) - C - \dot y^2},
+$$
+
+and the sign is the direction of crossing. Two trajectories with the same $C$
+that share $y$ and $\dot y$ on the plane share the whole state, so they are one
+trajectory. For a halo orbit the section shows a slice of four numbers, and the
+engine matches all four.
+
+*Find free transfers to the L2 Lyapunov orbits* (or to the L1 ones, or between
+the northern or the southern halos) shows on an orbit of a family that has a
+partner across the Moon. It computes the partner orbit with the same Jacobi
+constant from the model, cuts both tubes, refines every crossing into a transfer
+(`find_connections`) and then flies each one in one piece from its start, with no
+burn, as its own check. The section is drawn as a plot: teal for the trajectories
+leaving this orbit, pink for those arriving at the other, a ring for each
+transfer. Pressing a ring or a row chooses that transfer in the 3D view, in both
+frames.
+
+For orbit 9 of the L1 Lyapunov orbits computed from the model, with a Jacobi
+constant of 3.148: two free transfers to the L2 Lyapunov orbit, of 28.4 and 28.5
+days, both flown in one piece to within 50 m. They pass 16,700 and 32,900 km from
+the Moon's center, so with the 62,112 km keep-out zone there are none: the zone's
+price is the whole of the free route. At 3.157, one orbit back, the two tubes do
+not meet at their first crossing of the plane, and the viewer says no free transfer
+was found and lists the closest approaches as fails.
+
+Pitfalls. The two orbits must share the Jacobi constant exactly, which is why the
+partner is computed and not picked from a list. The plane through the Moon is the
+right section only for orbits on either side of it; the search is offered only
+there. And the transfer leaves its orbit 20 km off it and arrives 20 km off the
+other: an exact connection takes forever, since it leaves and arrives only in the
+limit. Koon, Lo, Marsden and Ross (2011), chapter 4, is the reference.
+
 Each orbit's checks now include its own: flown in the model for one period, it
 comes back to where it began, within 1 km. Every orbit of the catalog and of the
 atlas passes by many orders of magnitude; the check is there so that one that does
@@ -396,7 +445,7 @@ each is a job: post it, then poll.
 | `GET /api/orbits/{name}` | one period of a start orbit, for drawing |
 | `GET /api/families` | the families that can be browsed, with plain names |
 | `GET /api/hill?jacobi_nd=C` | the forbidden region at a Jacobi constant, at once (about 0.05 s); `samples` (9 to 61, default 25) sets the mesh's grid |
-| `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve`, `family`, `manifold` or `trade`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted. A manifold's request is an orbit's `state_nd` and `period_days`, with `kind`, `days` and `starts` if wanted. A trade's request is a mission, as for a solve, with `flight_days` and `kinds` if wanted |
+| `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve`, `family`, `manifold`, `trade` or `transfers`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted. A manifold's request is an orbit's `state_nd` and `period_days`, with `kind`, `days` and `starts` if wanted. A trade's request is a mission, as for a solve, with `flight_days` and `kinds` if wanted. A transfers request is below |
 | `GET /api/jobs/{id}` | the job: `queued`, `running` with progress, `done` with a result, or `failed` with a reason |
 | `POST /api/solves`, `GET /api/solves/{id}` | the same for a solve alone: the body is the mission itself |
 
@@ -649,6 +698,21 @@ that matches the model's position, velocity and acceleration, good to about
 a small burn there starts, as a fraction of the best place, and `direction` is
 the unit vector to burn along, or against.
 
+### Free transfers
+
+A `transfers` job's request is an orbit's `state_nd` and `period_days`, its
+`family`, and if wanted `days` (each leg's longest flight, 30; from 5 to 60) and
+`samples` (points round each orbit its tube is cut from, 60; from 12 to 120).
+About half a minute. The result is an `orbitect.transfers/1` document:
+
+| Key | Meaning |
+| --- | --- |
+| `jacobi_nd` | The Jacobi constant both orbits share |
+| `departure`, `arrival` | Each orbit's family, `label`, `period_days`, `state_nd` and `position_km` |
+| `section` | The plane: its `label`, `x_km`, whether the tubes are cut `below` the Moon, and its two `axes` |
+| `cuts` | `leaving` and `arriving`: each crossing as `[y_km, vy_ms]` |
+| `transfers` | Free ones first: `free`, `passed`, `flight_days`, `days_to_section`, `delta_v_ms` and `position_gap_km` at the section, `moon_closest_km`, `miss_km` (flown in one piece, how far it ends from the arrival leg), `section_point`, `checks`, and the path as `t_days` and `position_km` |
+
 ### A Hill region
 
 `GET /api/hill` returns an `orbitect.hill/1` document:
@@ -665,7 +729,7 @@ the unit vector to burn along, or against.
 | `curves_km` | Its edge in the plane of the Moon's orbit, as closed lines |
 
 At the default 25 samples the surface has about 9,500 vertices and 19,000
-triangles, about 490 kB of JSON. A family's members now also carry `closure_km`,
+triangles, about 580 kB of JSON. A family's members now also carry `closure_km`,
 how far each ends from where it began after one period, and the family
 `closure_limit_km`, the limit of the check.
 
@@ -773,8 +837,14 @@ arriving: four files, 1.3 MB (0.5 MB compressed) and about a minute. `--tubes`
 chooses others by family and member, such as `halo-l2-s.m32`. For any other
 orbit the demo says its tubes are not included.
 
+It carries the free transfers from orbit 9 of the L1 Lyapunov orbits computed
+from the model, one file of 21 kB (8 kB compressed), with the family itself
+(another 322 kB, 119 kB compressed), and about half a minute of the export. `--transfers FAMILY` chooses others, with
+`.computed` for a family computed from the model, and `--transfers none` leaves
+them out.
+
 It carries the forbidden region at five energies, one inside each range between
-two gateways, at 21 samples: five files, 1.6 MB (0.4 MB compressed) and under a
+two gateways, at 21 samples: five files, 2.0 MB (0.7 MB compressed) and under a
 second of the export. The page shows the one for the range the energy falls in
 and says so.
 
@@ -806,9 +876,9 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `family.at` | Planned, F3. Jump to the orbit with a given period |
 | `floquet_frame` | Shown. Browse orbits: arrows round the chosen orbit, and where a small burn does most in a sentence |
 | `manifold` | Shown. Browse orbits: *Show where this orbit leads*, leaving and arriving, counted with the keep-out zone and without |
-| `crossings` | Planned, F3. Poincaré sections |
-| `cut_manifold` | Planned, F3. Poincaré sections of a tube |
-| `find_connections` | Planned, F3. Free transfers between two orbits |
+| `crossings` | Shown. Browse orbits: *Find free transfers*, the Poincaré section through the Moon |
+| `cut_manifold` | Shown. Browse orbits: *Find free transfers*, each tube's crossings of the section |
+| `find_connections` | Shown. Browse orbits: *Find free transfers*, a ring on the section and a path in the 3D view |
 | `gateways` | Shown. Browse orbits: *Where it can never go*, the marks on the energy slider |
 | `open_gateways` | Shown. Browse orbits: *Where it can never go*, each gateway open or shut in plain words |
 | `speed` | Stays out. The surface and its edge say everything a person needs; a map of speeds adds nothing they act on |

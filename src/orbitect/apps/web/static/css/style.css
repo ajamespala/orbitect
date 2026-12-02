@@ -19,6 +19,7 @@
   --coast: #a9c9ff;
   --zone: #ff7a7a;
   --forbidden: #c8b07e;
+  --target: #ff9ad5;
   --pass: #3fd08f;
   --fail: #ff7a7a;
   --radius: 14px;
@@ -203,6 +204,7 @@ body {
 body:not([data-source="computed"]) .computed-only,
 body:not([data-tubes]) .tubes-only,
 body:not([data-hill]) .hill-only,
+body:not([data-transfers]) .transfers-only,
 body:not([data-branched]) .branch-only {
   display: none !important;
 }
@@ -669,12 +671,14 @@ button:disabled {
 /* Where an orbit leads with no thrust: its tubes, counted by how they end. */
 
 .tubes,
-.hill {
+.hill,
+.transfers {
   margin-top: 12px;
 }
 
 .tubes h2,
-.hill h2 {
+.hill h2,
+.transfers h2 {
   margin: 0 0 8px;
   font-size: 12px;
   font-weight: 600;
@@ -1631,4 +1635,86 @@ input[type="range"]::-moz-range-thumb {
 
 .legend .line.forbidden {
   background: var(--forbidden);
+}
+
+/* Free transfers across the Moon: the Poincaré section and the list. */
+
+.transfers .headline {
+  margin: 10px 0 8px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.section-plot {
+  margin: 0 0 10px;
+}
+
+.section-plot svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.section-plot .frame {
+  fill: rgba(255, 255, 255, 0.02);
+  stroke: var(--line-strong);
+}
+
+.section-plot .tick,
+.section-plot .axis {
+  fill: var(--faint);
+  font-size: 9px;
+}
+
+.section-plot .axis {
+  fill: var(--muted);
+}
+
+.section-plot .crossing {
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+.section-plot .crossing.leaving {
+  fill: var(--orbit);
+}
+
+.section-plot .crossing.arriving {
+  fill: var(--target);
+}
+
+.section-plot .meet {
+  fill: transparent;
+  pointer-events: all;
+  stroke: var(--text);
+  stroke-width: 1.4;
+  cursor: pointer;
+}
+
+.section-plot .meet.near {
+  stroke-dasharray: 2 2;
+}
+
+.section-plot .meet.chosen {
+  stroke: var(--accent);
+  stroke-width: 2.4;
+}
+
+.section-plot figcaption {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.check-list .pickable {
+  cursor: pointer;
+}
+
+.check-list .pickable.chosen {
+  box-shadow: inset 3px 0 0 var(--accent);
+  padding-left: 8px;
+}
+
+.legend .line.target {
+  background: var(--target);
 }

@@ -58,9 +58,11 @@ try {
   // Two starts: one that solves, and one the default keep-out zone refuses. Two
   // families: the one the browser opens on, and one with orbits either side of the zone.
   const chosen = ["--start", "halo_l2_southern", "--start", "low_prograde_eastern"];
-  chosen.push("--family", "halo-l2-s", "--family", "dro");
-  // And the halos computed from the model, with the butterflies that leave them.
-  chosen.push("--computed", "halo-l2-s", "--computed", "halo-l2-s.2");
+  chosen.push("--family", "halo-l2-s", "--family", "dro", "--family", "lyapunov-l1");
+  // And the halos computed from the model, with the butterflies that leave them, and
+  // the L1 Lyapunov orbits with the free transfers across the Moon from one of them.
+  chosen.push("--computed", "halo-l2-s", "--computed", "halo-l2-s.2", "--computed", "lyapunov-l1");
+  chosen.push("--transfers", "lyapunov-l1.computed");
   // And the tubes of one near-rectilinear halo orbit, leaving and arriving.
   chosen.push("--tubes", "halo-l2-s.m32");
   // The reference trip's trade, with two of its four kinds of answer to keep this quick:
@@ -241,7 +243,7 @@ try {
   });
 
   await step("a family left out of the demo says so", async () => {
-    await page.selectOption("#family", "lyapunov-l1");
+    await page.selectOption("#family", "lyapunov-l3");
     await page.waitForSelector("#family-error:not([hidden])");
     assert.match(await text("#family-error"), /not part of the demo/);
     assert.ok(await page.isHidden("#member"));
@@ -296,12 +298,39 @@ try {
     assert.match(await text("#routes-error"), /not part of the demo/);
   });
 
+  await step("free transfers are in the demo for one orbit, and others say where to look", async () => {
+    await page.click("#tab-orbits");
+    await page.selectOption("#family", "lyapunov-l1");
+    await page.waitForFunction(() => /^Orbit 1 of \d+$/.test(document.getElementById("member-title").textContent));
+    await page.click("#transfers-show");
+    await page.waitForSelector("#transfers-error:not([hidden])");
+    assert.match(
+      await text("#transfers-error"),
+      /not part of the demo\. .* try orbit 9 of this family computed from the model\./,
+    );
+    await page.click("#transfers-hide");
+    await page.click("#source-computed");
+    await page.waitForFunction(() => /^Orbit 1 of 60$/.test(document.getElementById("member-title").textContent));
+    await page.focus("#along-slider");
+    for (let k = 0; k < 8; k += 1) await page.keyboard.press("ArrowRight");
+    await page.click("#transfers-show");
+    await page.waitForSelector("#transfers-result:not([hidden])");
+    assert.match(await text("#transfers-headline"), /^2 free transfers to the L2 Lyapunov orbit/);
+    assert.equal(await page.locator("#transfers-section .meet").count(), 2);
+    if (SHOTS) {
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: `${SHOTS}/demo-transfers.png` });
+    }
+    await page.click("#transfers-hide");
+  });
+
   await step("the page never asked for the solve API", async () => {
     assert.deepEqual(requests.filter((path) => path.includes("/api/")), []);
     assert.ok(requests.some((path) => path.endsWith("/demo/manifest.json")));
     assert.ok(requests.some((path) => path.endsWith("/demo/families/dro.json")));
     assert.ok(requests.some((path) => path.endsWith("/demo/computed/halo-l2-s.2.json")));
     assert.ok(requests.some((path) => path.includes("/demo/hill/")));
+    assert.ok(requests.some((path) => path.includes("/demo/transfers/")));
     assert.deepEqual(errors, []);
   });
 

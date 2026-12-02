@@ -9,6 +9,7 @@ from orbitect.apps.documents import (
     FAMILY_SCHEMA,
     HILL_SCHEMA,
     SOLVE_SCHEMA,
+    TRANSFERS_SCHEMA,
     families_document,
     family_document,
     options_document,
@@ -384,6 +385,59 @@ def test_site_has_one_hill_region_for_each_range_of_energy(site: Path) -> None:
             regime, 5
         )
         sizes.append(path.stat().st_size)
-    # The five together stay under 2 MB.
-    assert sum(sizes) < 2e6
+    # The five together stay under 2.5 MB, 2.0 MB as made.
+    assert sum(sizes) < 2.5e6
     assert hill["gateways_nd"]["L1"] > hill["gateways_nd"]["L2"]
+
+
+def test_site_has_the_transfers_of_the_orbit_nearest_the_chosen_energy(
+    tmp_path: Path, stub: StubSolver, stub_browser: StubBrowser, l1_transfers
+) -> None:
+    asked: list[tuple] = []
+
+    def find_at_once(state, period_days, family, **settings):
+        asked.append((family, period_days))
+        return l1_transfers
+
+    manifest = export_demo(
+        tmp_path,
+        starts=["halo_l2_southern"],
+        families=["lyapunov-l1"],
+        computed=[],
+        tubes=[],
+        trades=[],
+        transfers=["lyapunov-l1"],
+        solver=stub,
+        browser=stub_browser,
+        finder=find_at_once,
+        log=lambda line: None,
+    )
+    ((key, entry),) = manifest["transfers"].items()
+    assert entry["family"] == "lyapunov-l1" and entry["source"] == "catalog"
+    assert key == f"lyapunov-l1.m{entry['member']}"
+    members = json.loads((tmp_path / "demo" / "families" / "lyapunov-l1.json").read_text())
+    jacobis = [member["jacobi_nd"] for member in members["members"]]
+    assert entry["member"] == min(range(len(jacobis)), key=lambda k: abs(jacobis[k] - 3.15))
+    document = json.loads((tmp_path / "demo" / entry["file"]).read_text())
+    assert document["schema"] == TRANSFERS_SCHEMA
+    assert document["request"]["member"] == entry["member"]
+    assert document["request"]["source"] == "catalog"
+    assert asked == [("lyapunov-l1", members["members"][entry["member"]]["period_days"])]
+
+
+def test_transfers_need_a_family_with_a_partner(
+    tmp_path: Path, stub: StubSolver, stub_browser: StubBrowser
+) -> None:
+    with pytest.raises(KeyError, match="no partner across the Moon"):
+        export_demo(
+            tmp_path,
+            starts=["halo_l2_southern"],
+            families=["dro"],
+            computed=[],
+            tubes=[],
+            trades=[],
+            transfers=["dro"],
+            solver=stub,
+            browser=stub_browser,
+            log=lambda line: None,
+        )

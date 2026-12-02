@@ -24,6 +24,13 @@ import {
   sliderSpan,
   toSlider,
 } from "./hill.js";
+import {
+  PARTNERS,
+  describeTransfers,
+  sectionBounds,
+  sectionScale,
+  transfersKey,
+} from "./transfers.js";
 import { countEndings, cssEndingColor, describePush, tubesKey } from "./tubes.js";
 
 const $ = (id) => document.getElementById(id);
@@ -75,6 +82,8 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     tubesLoaded: new Map(), // tubes key -> orbitect.manifold/1 document
     // The forbidden region: on show or not, the request in flight, regions seen.
     hill: { on: false, pending: null, timer: null, gateways: null, loaded: new Map() },
+    // Free transfers across the Moon: the document on show, the transfer chosen.
+    transfers: { doc: null, chosen: 0, pending: null, loaded: new Map() },
     radius: options.defaults.options.keepout_km,
   };
 
@@ -98,6 +107,7 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
   function clear() {
     hideTubes();
     hideHill();
+    hideTransfers();
     state.family = null;
     state.backdrop = null;
     $("member").hidden = true;
@@ -245,6 +255,7 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
   }
 
   async function showTubes(kind = state.tubesKind) {
+    hideTransfers();
     if (state.tubesPending) state.tubesPending.abort();
     const pending = new AbortController();
     state.tubesPending = pending;
@@ -297,8 +308,181 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     }
   }
 
+  // --- Free transfers across the Moon ---------------------------------------------------
+
+  function transfersStatus(message, fraction = null) {
+    $("transfers-status").textContent = message;
+    $("transfers-status").hidden = !message;
+    $("transfers-progress").hidden = !message || fraction === null;
+    $("transfers-progress-bar").style.width = `${Math.round(100 * (fraction ?? 0))}%`;
+  }
+
+  function transfersError(message) {
+    $("transfers-error").textContent = message;
+    $("transfers-error").hidden = !message;
+  }
+
+  /** Offer the search only on a family with a partner across the Moon. */
+  function offerTransfers() {
+    const view = state.view;
+    const partner = view && view.branch.length === 0 ? PARTNERS[view.id] : undefined;
+    $("transfers").hidden = !partner;
+    if (!partner || !state.menu) return;
+    const entry = state.menu.families.find((item) => item.id === partner);
+    $("transfers-show").textContent = `Find free transfers to the ${entry ? entry.label : "other side"}`;
+  }
+
+  function hideTransfers() {
+    const found = state.transfers;
+    if (found.pending) found.pending.abort();
+    state.transfers = { ...found, doc: null, chosen: 0, pending: null };
+    $("transfers-panel").hidden = true;
+    $("transfers-show").hidden = false;
+    document.body.removeAttribute("data-transfers");
+    transfersStatus("");
+    transfersError("");
+    if (viewer) viewer.setTransfer(null);
+  }
+
+  const SVG = "http://www.w3.org/2000/svg";
+  function svg(tag, attributes = {}, text = "") {
+    const node = document.createElementNS(SVG, tag);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  /** The Poincaré section: both cuts as curves, each transfer as a ring where they meet. */
+  function drawSection(doc) {
+    const plot = { left: 46, top: 10, width: 264, height: 168 };
+    const bounds = sectionBounds(doc);
+    const scale = sectionScale(bounds, plot.width, plot.height);
+    const at = (point) => {
+      const [x, y] = scale(point);
+      return [plot.left + x, plot.top + y];
+    };
+    const parts = [svg("rect", { class: "frame", x: plot.left, y: plot.top, width: plot.width, height: plot.height })];
+    const ticks = (range) => [range[0], 0.5 * (range[0] + range[1]), range[1]];
+    for (const value of ticks(bounds.x)) {
+      const [x] = at([value, bounds.y[0]]);
+      parts.push(svg("text", { class: "tick", x, y: plot.top + plot.height + 13, "text-anchor": "middle" }, formatNumber(value / 1000, 0)));
+    }
+    for (const value of ticks(bounds.y)) {
+      const [, y] = at([bounds.x[0], value]);
+      parts.push(svg("text", { class: "tick", x: plot.left - 5, y: y + 3, "text-anchor": "end" }, formatNumber(value, 0)));
+    }
+    parts.push(
+      svg("text", { class: "axis", x: plot.left + plot.width / 2, y: 216, "text-anchor": "middle" }, "Where it crosses: thousand km from the Moon"),
+      svg("text", { class: "axis", x: 10, y: plot.top + plot.height / 2, "text-anchor": "middle", transform: `rotate(-90 10 ${plot.top + plot.height / 2})` }, "Speed along the Moon's path, m/s"),
+    );
+    // Each crossing as a dot: joined up, points from different laps would draw false lines.
+    for (const [name, points] of [["leaving", doc.cuts.leaving], ["arriving", doc.cuts.arriving]]) {
+      for (const [x, y] of points.map(at)) parts.push(svg("circle", { class: `crossing ${name}`, cx: x, cy: y, r: 2.2 }));
+    }
+    doc.transfers.forEach((transfer, index) => {
+      const [x, y] = at(transfer.section_point);
+      const ring = svg("circle", {
+        class: `meet${index === state.transfers.chosen ? " chosen" : ""}${transfer.free ? "" : " near"}`,
+        cx: x,
+        cy: y,
+        r: 6,
+        tabindex: 0,
+        role: "button",
+        "aria-label": `Transfer ${index + 1}`,
+      });
+      ring.addEventListener("click", () => chooseTransfer(index));
+      parts.push(ring);
+    });
+    $("transfers-section").replaceChildren(...parts);
+    $("transfers-caption").textContent =
+      `${doc.section.label}. Teal: crossings of the trajectories leaving this orbit; ` +
+      `pink: those arriving at the ${doc.arrival.label.replace(/ orbits$/, " orbit")}. ` +
+      "Each ring is a transfer.";
+  }
+
+  function chooseTransfer(index) {
+    state.transfers.chosen = index;
+    drawTransfers();
+  }
+
+  function drawTransfers() {
+    const { doc, chosen } = state.transfers;
+    const said = describeTransfers(doc, state.radius);
+    $("transfers-headline").textContent = said.headline;
+    drawSection(doc);
+    $("transfers-list").replaceChildren(
+      ...said.rows.map((row) => {
+        const item = checkElement(row.title, row.passed, row.detail);
+        item.classList.add("pickable");
+        if (row.index === chosen) item.classList.add("chosen");
+        item.addEventListener("click", () => chooseTransfer(row.index));
+        return item;
+      }),
+    );
+    $("transfers-result").hidden = false;
+    document.body.setAttribute("data-transfers", "");
+    if (viewer) viewer.setTransfer(doc, chosen);
+  }
+
+  async function showTransfers() {
+    const member = state.family.members[state.chosen];
+    const family = state.view.id;
+    const source = state.view.source;
+    const key = transfersKey(family, state.chosen, source);
+    hideTubes();
+    $("transfers-show").hidden = true;
+    $("transfers-panel").hidden = false;
+    $("transfers-result").hidden = true;
+    transfersError("");
+    if (state.transfers.pending) state.transfers.pending.abort();
+    const pending = new AbortController();
+    state.transfers.pending = pending;
+    try {
+      let doc = state.transfers.loaded.get(key);
+      if (!doc) {
+        transfersStatus("Looking for free transfers");
+        const started = performance.now();
+        doc = await api.transfers(
+          { state_nd: member.state_nd, period_days: member.period_days, family, member: state.chosen, source },
+          {
+            key,
+            signal: pending.signal,
+            onUpdate: (job) => {
+              if (!job.progress) return;
+              const seconds = formatElapsed((performance.now() - started) / 1000);
+              transfersStatus(`${job.progress.message} · ${seconds}`, job.progress.fraction);
+            },
+          },
+        );
+      }
+      if (state.transfers.pending !== pending) return;
+      state.transfers.pending = null;
+      state.transfers.loaded.set(key, doc);
+      state.transfers.doc = doc;
+      state.transfers.chosen = 0;
+      transfersStatus("");
+      drawTransfers();
+    } catch (error) {
+      if (error.name === "AbortError" || state.transfers.pending !== pending) return;
+      state.transfers.pending = null;
+      transfersStatus("");
+      let message = error.message;
+      if (error.code === "not_in_demo" && api.transfersOffered) {
+        const offered = (await api.transfersOffered())[`${family}|${source}`];
+        if (offered !== undefined) {
+          const from = source === "computed" ? "computed from the model" : "from the catalog";
+          message += ` In this demo, try orbit ${offered + 1} of this family ${from}.`;
+        }
+      }
+      transfersError(message);
+    }
+  }
+
   function choose(index, { moveSlider = true } = {}) {
-    if (index !== state.chosen || !state.family) hideTubes();
+    if (index !== state.chosen || !state.family) {
+      hideTubes();
+      hideTransfers();
+    }
     const moved = index !== state.chosen;
     state.chosen = index;
     if (moveSlider) $("along-slider").value = state.family.members[index].arclength_nd;
@@ -456,6 +640,7 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     const entry = state.menu.families.find((item) => item.id === view.id);
     $("family").value = view.id;
     $("family-hint").textContent = entry ? entry.description : "";
+    offerTransfers();
     const branched = view.branch.length > 0;
     // A family that left another has its own way back; the choice of source is its parent's.
     $("source-field").hidden = branched || !(entry && entry.computable);
@@ -475,6 +660,7 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
   function draw(family, backdrop = null) {
     hideTubes();
     hideHill();
+    hideTransfers();
     state.family = family;
     state.backdrop = backdrop;
     showStatus("");
@@ -592,7 +778,11 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     drawStrip();
     choose(state.chosen);
     if (state.tubes) drawTubes();
+    if (state.transfers.doc) drawTransfers();
   });
+
+  $("transfers-show").addEventListener("click", () => showTransfers());
+  $("transfers-hide").addEventListener("click", hideTransfers);
 
   $("hill-show").addEventListener("click", () => showHill());
   $("hill-hide").addEventListener("click", hideHill);
@@ -637,6 +827,7 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     leave() {
       hideTubes();
       hideHill();
+      hideTransfers();
       state.active = false;
       if (state.pending) state.pending.abort();
       state.pending = null;

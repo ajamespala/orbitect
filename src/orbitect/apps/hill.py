@@ -41,8 +41,8 @@ __all__ = [
 ]
 
 HILL_SAMPLES = 25
-"""Grid points along each side of the surface's grid: about 0.05 s and 19,000
-triangles."""
+"""Grid points along each side of the surface's grid: about 0.05 s, 19,000
+triangles and 580 kB of JSON."""
 
 SAMPLES_RANGE = (9, 61)
 

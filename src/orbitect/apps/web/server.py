@@ -221,6 +221,9 @@ class TransfersRequest(BaseModel):
     days: float = Field(default=30.0, description="Longest flight of either leg, days.")
     samples: int = Field(default=60, description="Points round each orbit its tube is cut from.")
     member: int | None = Field(default=None, ge=0, description="Its place in its family.")
+    source: Literal["catalog", "computed"] = Field(
+        default="catalog", description="Where its family came from."
+    )
 
 
 class TransfersJob(BaseModel):
@@ -378,6 +381,7 @@ def create_app(
                     days=pair.days,
                     samples=pair.samples,
                     member=pair.member,
+                    source=pair.source,
                     finder=finder,
                 )
             )

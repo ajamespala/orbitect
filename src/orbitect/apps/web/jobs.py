@@ -254,6 +254,7 @@ def transfers_task(
     days: float = 30.0,
     samples: int = 60,
     member: int | None = None,
+    source: str = "catalog",
     finder: Callable[..., FreeTransfers] = find_free_transfers,
 ) -> Task:
     """Return the task that finds free transfers, to an ``orbitect.transfers/1`` document.
@@ -270,7 +271,7 @@ def transfers_task(
     x0 = np.asarray(state, dtype=np.float64)
     check_transfer_request(x0, period_days, family, days, samples)
     request = transfers_request_document(
-        state, period_days, family, days=days, samples=samples, member=member
+        state, period_days, family, days=days, samples=samples, member=member, source=source
     )
 
     def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:

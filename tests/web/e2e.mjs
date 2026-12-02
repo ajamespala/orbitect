@@ -535,6 +535,66 @@ try {
     );
   });
 
+  await step("free transfers across the Moon: the section, its crossings and the zone's price", async () => {
+    // Only a family with a partner across the Moon offers the search.
+    assert.equal(await text("#transfers-show"), "Find free transfers to the L1 halo orbits, southern");
+    await page.selectOption("#family", "dro");
+    await page.waitForFunction(() => /^Orbit 1 of 8$/.test(document.getElementById("member-title").textContent));
+    assert.ok(await page.isHidden("#transfers"));
+    await page.selectOption("#family", "lyapunov-l1");
+    await page.waitForFunction(() => /^Orbit 1 of \d+$/.test(document.getElementById("member-title").textContent));
+    assert.equal(await text("#transfers-show"), "Find free transfers to the L2 Lyapunov orbits");
+    await page.click("#source-computed");
+    await page.waitForFunction(
+      () => /^Orbit 1 of 60$/.test(document.getElementById("member-title").textContent),
+      null,
+      { timeout: FAMILY_TIMEOUT_MS },
+    );
+    // The first orbit is too low in energy: the way past L2 is shut.
+    await page.click("#transfers-show");
+    await page.waitForSelector("#transfers-error:not([hidden])", { timeout: FAMILY_TIMEOUT_MS });
+    assert.match(await text("#transfers-error"), /the way past L2 is shut/);
+    await page.click("#transfers-hide");
+    // Orbit 9 has a Jacobi constant of 3.148, with the way across open.
+    await page.focus("#along-slider");
+    for (let k = 0; k < 8; k += 1) await page.keyboard.press("ArrowRight");
+    assert.equal(await text("#member-title"), "Orbit 9 of 60");
+    await page.click("#transfers-show");
+    await page.waitForFunction(
+      () => /Cutting the tube|Refining|Finding the L2/.test(document.getElementById("transfers-status").textContent),
+      null,
+      { timeout: 60_000 },
+    );
+    await page.waitForSelector("#transfers-result:not([hidden])", { timeout: FAMILY_TIMEOUT_MS });
+    assert.match(
+      await text("#transfers-headline"),
+      /^2 free transfers to the L2 Lyapunov orbit with the same energy: 28\.4 and 28\.5 days, for no propellant at all\. With the 62,112 km keep-out zone, none/,
+    );
+    assert.equal(await page.locator("#transfers-section .meet").count(), 2);
+    assert.ok((await page.locator("#transfers-section .crossing.leaving").count()) > 20);
+    assert.ok((await page.locator("#transfers-section .crossing.arriving").count()) > 20);
+    assert.match(await text("#transfers-caption"), /The plane through the Moon, below it/);
+    assert.equal(await page.locator("#transfers-list li").count(), 2);
+    assert.ok(await page.isVisible(".legend .transfers-only"));
+    await shot("11a-free-transfers");
+    // Pressing the second ring chooses it.
+    await page.locator("#transfers-section .meet").nth(1).click();
+    assert.match(await page.locator("#transfers-section .meet").nth(1).getAttribute("class"), /chosen/);
+    assert.match(await page.locator("#transfers-list li").nth(1).getAttribute("class"), /chosen/);
+    // Without the zone, both pass every check.
+    await page.click("#orbit-advanced summary");
+    await page.fill("#browse-keepout", "1800");
+    assert.doesNotMatch(await text("#transfers-headline"), /keep-out/);
+    assert.equal(await page.locator("#transfers-list li.pass").count(), 2);
+    await page.fill("#browse-keepout", "62112");
+    await page.click("#orbit-advanced summary");
+    await page.click("#frame-inertial");
+    await shot("11b-free-transfer-stars-held-still");
+    await page.click("#frame-rotating");
+    await page.click("#transfers-hide");
+    assert.ok(await page.isHidden(".legend .transfers-only"));
+  });
+
   await step("back on the first tab the solved flight is still there", async () => {
     await page.click("#tab-mission");
     assert.ok(await page.isHidden("#orbits-pane"));
