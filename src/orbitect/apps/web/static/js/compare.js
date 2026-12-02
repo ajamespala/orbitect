@@ -155,7 +155,7 @@ export function createComparer({ api, readMission, describeTrip }) {
       `The keep-out zone reaches ${formatNumber(zone.radius_km, 0)} km from the Moon's center. ` +
       "Filled points obey it; hollow ones ignore it. Press a point for its checks.";
     listSeries();
-    $("chart-title").textContent = `${trade.start.label}: ${trade.destination.label.toLowerCase()}`;
+    $("chart-title").textContent = `From the ${trade.start.label}: ${trade.destination.label}`;
     $("routes-result").hidden = false;
     $("chart-card").hidden = false;
     // Open on the cheapest answer that obeys the zone, or the cheapest of all.

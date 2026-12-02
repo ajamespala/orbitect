@@ -474,7 +474,7 @@ async function start() {
     readMission,
     describeTrip: () => {
       const name = (select) => select.options[select.selectedIndex].textContent;
-      return `From the ${name($("start"))}: ${name($("destination")).toLowerCase()}.`;
+      return `From the ${name($("start"))}. Destination: ${name($("destination"))}.`;
     },
   });
   const opening = modeFromAddress();

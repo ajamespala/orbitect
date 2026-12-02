@@ -238,7 +238,7 @@ try {
     await page.click("#tab-mission");
     await page.selectOption("#start", "halo_l2_southern");
     await page.click("#tab-routes");
-    assert.equal(await text("#routes-trip"), "From the L2 halo orbit: leave the earth-moon system.");
+    assert.equal(await text("#routes-trip"), "From the L2 halo orbit. Destination: Leave the Earth-Moon system.");
     await page.click("#compare");
     await page.waitForSelector("#chart-card:not([hidden])", { timeout: 15_000 });
     // Two direct exits and three aimed burns; the aimed ones need the zone gone.

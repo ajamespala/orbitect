@@ -25,6 +25,11 @@ export function formatDeltaV(ms) {
   return new Intl.NumberFormat("en-US", { maximumSignificantDigits: 2 }).format(ms);
 }
 
+/** A power of ten on the delta-v axis, with no digits it does not need: 1,000, 1, 0.001. */
+export function formatTick(ms) {
+  return new Intl.NumberFormat("en-US", { maximumSignificantDigits: 1 }).format(ms);
+}
+
 /** A propellant mass as a person reads it, with its unit: 84.4 kg, 32 g, 0.2 g. */
 export function formatPropellant(kg) {
   if (kg === null || kg === undefined || !Number.isFinite(kg)) return "–";
@@ -73,7 +78,7 @@ export function dayAxis(days) {
  * Positions are in pixels from the top left. Null if the trade has no points.
  */
 export function layoutTrade(trade, { width = 640, height = 420, margin = {} } = {}) {
-  const pad = { top: 18, right: 78, bottom: 46, left: 62, ...margin };
+  const pad = { top: 36, right: 78, bottom: 46, left: 62, ...margin };
   const all = tradePoints(trade);
   if (all.length === 0) return null;
   const x = dayAxis(all.map(({ point }) => point.flight_days));
@@ -144,7 +149,7 @@ export function drawTrade(svg, trade, { onChoose = () => {}, chosen = -1 } = {})
   for (const tick of layout.y.ticks) {
     svg.append(
       node("line", { class: "grid", x1: pad.left, x2: right, y1: tick.at, y2: tick.at }),
-      node("text", { class: "tick", x: pad.left - 8, y: tick.at + 4, "text-anchor": "end" }, formatDeltaV(tick.value)),
+      node("text", { class: "tick", x: pad.left - 8, y: tick.at + 4, "text-anchor": "end" }, formatTick(tick.value)),
       node("text", { class: "tick", x: right + 8, y: tick.at + 4 }, formatPropellant(tick.propellant_kg)),
     );
   }
@@ -156,8 +161,8 @@ export function drawTrade(svg, trade, { onChoose = () => {}, chosen = -1 } = {})
   }
   svg.append(
     node("text", { class: "axis", x: (pad.left + right) / 2, y: height - 8, "text-anchor": "middle" }, "Flight time, days"),
-    node("text", { class: "axis", x: 14, y: pad.top - 6 }, "Delta-v, m/s"),
-    node("text", { class: "axis", x: width - 6, y: pad.top - 6, "text-anchor": "end" }, "Propellant"),
+    node("text", { class: "axis", x: 8, y: 14 }, "Delta-v, m/s"),
+    node("text", { class: "axis", x: width - 6, y: 14, "text-anchor": "end" }, "Propellant"),
   );
 
   for (const line of layout.lines) {

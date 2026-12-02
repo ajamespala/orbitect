@@ -8,6 +8,7 @@ import {
   describeMark,
   formatDeltaV,
   formatPropellant,
+  formatTick,
   layoutTrade,
   propellantFor,
   tradePoints,
@@ -49,6 +50,8 @@ test("delta-v reads naturally across six orders of magnitude", () => {
   assert.equal(formatDeltaV(0.00068), "0.00068");
   assert.equal(formatDeltaV(1000), "1,000.0");
   assert.equal(formatDeltaV(null), "–");
+  // Axis ticks are powers of ten and carry no spare digits.
+  assert.deepEqual([1000, 100, 1, 0.1, 0.0001].map(formatTick), ["1,000", "100", "1", "0.1", "0.0001"]);
 });
 
 test("propellant comes from the rocket equation and switches to grams when small", () => {

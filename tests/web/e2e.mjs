@@ -511,7 +511,7 @@ try {
     assert.ok(await page.isHidden("#timeline"));
     assert.ok(await page.isHidden("#viewbar"));
     assert.match(page.url(), /#routes$/);
-    assert.equal(await text("#routes-trip"), "From the L2 halo orbit: leave the earth-moon system.");
+    assert.equal(await text("#routes-trip"), "From the L2 halo orbit. Destination: Leave the Earth-Moon system.");
     assert.ok(await page.isHidden("#chart-card"));
     await page.click("#compare");
     assert.ok(await page.isDisabled("#compare"));

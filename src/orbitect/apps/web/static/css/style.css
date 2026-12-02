@@ -1048,7 +1048,8 @@ button:disabled {
 
 .chart-legend {
   display: flex;
-  gap: 18px;
+  flex-wrap: wrap;
+  gap: 6px 18px;
   margin: 6px 0 0;
   padding: 0;
   background: none;
@@ -1059,6 +1060,28 @@ button:disabled {
 
 .chart-legend li + li {
   margin-top: 0;
+}
+
+.legend .dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.legend .dot.direct {
+  background: #ffb347;
+}
+
+.legend .dot.instant {
+  background: #ff8fb8;
+}
+
+.legend .dot.scanned {
+  background: #6fd3ff;
+}
+
+.legend .dot.aimed {
+  background: #3fd08f;
 }
 
 .legend .ring {
