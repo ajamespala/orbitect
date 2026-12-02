@@ -556,6 +556,8 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `fetch_lunar_kernels` | Planned, F4. The Moon's orientation data, downloaded on first use with progress |
 | `lunar_axes` | Planned, F4. The Moon drawn turning as it really does |
 | `locked_axes` | Planned, F4. The same without the orientation data, approximately |
+| `lunar_gravity` | Planned, F4. The Moon's measured gravity as one switch, with a notice when the offline orientation is in use |
+| `IauLunarAxes` | Planned, F4. The Moon drawn turning, without any download |
 
 ## How it is built
 

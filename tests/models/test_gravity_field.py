@@ -366,3 +366,83 @@ def test_a_100_km_polar_orbit_in_the_real_field(dated) -> None:
     real = lowest(propagate(lumpy, x0, span, rtol=1e-10, atol=1e-12))
     assert alone == pytest.approx(99.9, abs=0.2)
     assert real == pytest.approx(87.8, abs=1.5)
+
+
+# --- The offline orientation: the IAU rotation model ----------------------------------------
+
+
+def test_iau_axes_are_a_rotation_and_evaluate_on_symbols() -> None:
+    from orbitect.core.time import Epoch
+    from orbitect.models.lunar_orientation import IAU_AXES_MAX_DEGREE, IauLunarAxes
+
+    axes = IauLunarAxes(Epoch.from_utc("2026-12-01T00:00:00"))
+    assert axes.max_degree == IAU_AXES_MAX_DEGREE == 500
+    for t in (0.0, 3.3, 80.0):
+        rotation = axes.matrix(t)
+        np.testing.assert_allclose(rotation @ rotation.T, np.eye(3), atol=1e-14)
+        assert np.linalg.det(rotation) == pytest.approx(1.0, abs=1e-14)
+    # The Moon turns once a sidereal month, 27.32 days, about its pole.
+    month = 27.321661 * 86400.0 / TU
+    a, b = axes.matrix(0.0), axes.matrix(month)
+    turned = math.degrees(math.acos(min(1.0, (np.trace(a @ b.T) - 1.0) / 2.0)))
+    assert turned < 0.3
+    # Its pole is 1.54 degrees from the pole of the ecliptic.
+    obliquity = math.radians(23.4392911)
+    ecliptic_pole = np.array([0.0, -math.sin(obliquity), math.cos(obliquity)])
+    assert math.degrees(math.acos(a[2] @ ecliptic_pole)) == pytest.approx(1.54, abs=0.05)
+    t = ca.SX.sym("t")
+    flat = ca.vertcat(*[component for row in axes(t) for component in row])
+    value = np.array(ca.Function("a", [t], [flat])(3.3)).reshape(3, 3)
+    np.testing.assert_allclose(value, axes.matrix(3.3), atol=1e-13)
+
+
+def test_lunar_gravity_falls_back_with_a_warning_and_refuses_too_high_a_degree() -> None:
+    from orbitect.core.time import Epoch
+    from orbitect.models.lunar_orientation import IauLunarAxes, lunar_gravity
+
+    mu = EARTH_MOON.mu
+    epoch = Epoch.from_utc("2026-12-01T00:00:00")
+    moon_track = CircularTrack(1.0, 1.0)
+    model = EphemerisModel(
+        center=PointMass("EARTH", 1.0 - mu),
+        others=(PointMass("MOON", mu, moon_track),),
+        epoch=epoch,
+    )
+    term = lunar_gravity(model, 5.0, degree=8, orientation="iau")
+    assert term.max_degree == 8 and isinstance(term.axes, IauLunarAxes)
+    assert term.position == moon_track.position
+    # Asked for the kernel where it cannot be had, it says why and falls back.
+    with pytest.warns(UserWarning, match="falling back to the IAU rotation model"):
+        fallen = lunar_gravity(model, 5.0, degree=8, kernels=["/no/such/kernel.bpc"])
+    assert isinstance(fallen.axes, IauLunarAxes)
+    with pytest.raises((ImportError, OSError)):
+        lunar_gravity(model, 5.0, degree=8, orientation="kernel", kernels=["/no/such/kernel.bpc"])
+    # The IAU model's 100 m is too coarse for the finest fields.
+    big = GravityField("big", 4902.8, 1738.0, np.zeros((602, 602)), np.zeros((602, 602)))
+    with pytest.raises(ValueError, match="up to degree 500"):
+        lunar_gravity(model, 5.0, degree=600, field=big, orientation="iau")
+    with pytest.raises(ValueError, match="orientation must be"):
+        lunar_gravity(model, 5.0, orientation="guess")
+    undated = EphemerisModel(center=PointMass("MOON", mu), others=())
+    with pytest.raises(ValueError, match="tied to a date"):
+        lunar_gravity(undated, 5.0)
+    # With the Moon at the center the field sits at the origin.
+    centered = EphemerisModel(center=PointMass("MOON", mu), others=(), epoch=epoch)
+    assert lunar_gravity(centered, 5.0, orientation="iau").position is None
+
+
+@pytest.mark.network
+def test_iau_model_is_within_twelve_arcseconds_of_the_kernel(dated) -> None:
+    # Every day of a month here; over the year from this date the worst is
+    # 11.8 arcseconds, 100 m at the surface.
+    from orbitect.models.lunar_orientation import IauLunarAxes
+
+    model, axes, _ = dated
+    iau = IauLunarAxes(model.epoch)
+    worst = 0.0
+    for day in np.linspace(0.0, 30.0, 31):
+        t = day * 86400.0 / TU
+        gap = axes.matrix(t) @ iau.matrix(t).T
+        worst = max(worst, math.degrees(math.acos(min(1.0, (np.trace(gap) - 1.0) / 2.0))))
+    assert worst * 3600.0 < 13.0
+    assert worst * 3600.0 > 1.0  # and it is not the kernel itself

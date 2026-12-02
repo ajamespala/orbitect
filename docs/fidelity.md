@@ -824,10 +824,23 @@ and south each month, the librations.
   and its frame kernel to a cache, with checksums. The nine entries of the
   rotation are fitted with Chebyshev polynomials as body positions are, to a
   millionth of an arcsecond, so the model evaluates them on symbols too.
-- `locked_axes(model, start, end)` is the offline stand-in: first axis toward
-  the Earth, third along the orbital angular momentum. Measured against the
-  true orientation it is off by up to 10 degrees. It is right for trying
-  things and wrong for flying them.
+- `IauLunarAxes(epoch)` is the offline fallback, with no kernel and no
+  download: the IAU's rotation model for the Moon, a closed formula for the
+  pole and the prime meridian with thirteen periodic terms that carry the
+  larger librations, then the fixed rotation to the principal axes. It
+  reproduces SPICE's own evaluation of that model to 0.004 arcseconds.
+  Measured against the DE440 kernel on every day of the year from 1 December
+  2026 it is off by at most 11.8 arcseconds, 100 m at the surface. That is
+  0.2 percent of the finest feature of a degree-100 field and 1 percent at
+  degree 550, so it is offered up to degree 500 and refused above.
+- `lunar_gravity(model, days, degree=...)` puts the field on the best
+  orientation available: the kernel if SPICE and the download can be had, and
+  otherwise the IAU model, with a warning that says so and why.
+  `orientation="kernel"` or `"iau"` chooses one outright.
+- `locked_axes` is a cruder picture kept for illustration: first axis toward
+  the Earth, third along the orbital angular momentum. It is off by up to 10
+  degrees, which makes every longitude-dependent term of a field wrong. Do
+  not fly with it.
 
 Two frame differences, measured here:
 
@@ -1104,6 +1117,8 @@ Everything on this page is a plain call that returns plain data.
 | `sunlight.sunlight(t, state)` | The fraction of sunlight at a state, 0 to 1, for shading a trajectory where it is in shadow | Instant |
 | `lunar_field(degree)`, `read_shadr(path)` | A `GravityField`: `summary()`, `truncated(degree)`, `resolved_altitude_km()`, and `term(...)` for `Perturbed` | Instant; a second to read a full file to degree 100 |
 | `fetch_field(name)`, `fetch_lunar_kernels()` | Paths of the downloaded files in a cache. Take `max_seconds` and `progress` | 88 MB and 12 MB once; instant after |
+| `lunar_gravity(model, days, degree=...)` | The Moon's field as a term for `Perturbed`, on the kernel's orientation or, with a warning, the IAU model's | Under a second, plus the 12 MB download the first time |
+| `IauLunarAxes(epoch)` | The Moon's axes from the IAU rotation model, offline; `matrix(t)` for drawing | Instant |
 | `lunar_axes(model, days)`, `locked_axes(model, start, end)` | An `AxesTrack`: the Moon's axes over time, for `term(axes=...)`; `matrix(t)` gives the rotation for drawing a turning Moon | Under a second |
 | `propagate_regularized(model, x0, t_span, centers=...)` | A `Trajectory`, as from `propagate`, at the integrator's own steps | About as `propagate`; faster through close passes |
 | `stack_revolutions(model, x0, period, revolutions)`, `carry_into(model, times, states)` | Node times and states, as arrays | Instant |
