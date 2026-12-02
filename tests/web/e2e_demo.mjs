@@ -237,6 +237,7 @@ try {
   await step("the trade chart puts every answer for the reference trip side by side", async () => {
     await page.click("#tab-mission");
     await page.selectOption("#start", "halo_l2_southern");
+    await page.selectOption("#destination", "leave_earth_moon");
     await page.click("#tab-routes");
     assert.equal(await text("#routes-trip"), "From the L2 halo orbit. Destination: Leave the Earth-Moon system.");
     await page.click("#compare");

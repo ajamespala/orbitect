@@ -86,6 +86,12 @@ export function createApi({
       if (signal && signal.aborted) throw abortError();
     };
     let job = null;
+    // Long work nobody is waiting for should not hold up the queue. The request is
+    // sent the moment the wait is set aside, and outlives the page if it is closing.
+    const setAside = () => {
+      if (job) request(`jobs/${job.id}`, { method: "DELETE", keepalive: true }).catch(() => {});
+    };
+    if (cancel && signal) signal.addEventListener("abort", setAside, { once: true });
     try {
       job = await request(path, {
         method: "POST",
@@ -102,12 +108,8 @@ export function createApi({
         aborted();
         job = await request(`${path}/${job.id}`, { signal });
       }
-    } catch (error) {
-      // Long work nobody is waiting for should not hold up the queue.
-      if (cancel && job && error.name === "AbortError") {
-        request(`jobs/${job.id}`, { method: "DELETE" }).catch(() => {});
-      }
-      throw error;
+    } finally {
+      if (cancel && signal) signal.removeEventListener("abort", setAside);
     }
   }
 
