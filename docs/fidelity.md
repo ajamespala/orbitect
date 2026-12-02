@@ -583,7 +583,7 @@ model = EphemerisModel(
     center=PointMass("EARTH", 1 - mu),
     others=(PointMass("MOON", mu, CircularTrack(radius=1.0, rate=1.0)),),
 )
-start = model.from_rotating(halo_state, t=0.0)  # CR3BP coordinates in
+start = model.from_rotating(halo.x0, t=0.0)  # CR3BP coordinates in
 flown = propagate(model, start, (0.0, halo.period))
 print(model.to_rotating(flown.x[-1], halo.period))  # and out: back at the start
 ```
