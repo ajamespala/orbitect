@@ -326,3 +326,24 @@ def test_atlas_stops_at_its_time_limit() -> None:
         compute_family("halo", libration_point=2, branch="S", max_seconds=0.3)
     # A limit with room to spare changes nothing.
     assert compute_family("dro", max_members=3, max_seconds=60.0).complete
+
+
+@pytest.mark.slow
+def test_a_family_can_end_before_it_goes_below_the_surface() -> None:
+    # The southern L2 halos run down to the Moon. By default the family keeps
+    # the first member that passes below the surface, which marks where it
+    # meets the Moon; asked not to, it ends one member sooner and every member
+    # clears the surface.
+    moon_radius_km = 1737.4
+    kept = compute_family("halo", libration_point=2, branch="S")
+    clear = compute_family("halo", libration_point=2, branch="S", keep_below_surface=False)
+    lowest = kept.closest_approach_km()
+    assert lowest.min() < moon_radius_km
+    assert np.count_nonzero(lowest < moon_radius_km) == 1
+    assert clear.closest_approach_km().min() > moon_radius_km
+    assert len(clear) == len(kept) - 1
+    assert "stopping condition" in clear.reason
+    # The members they share are the same orbits.
+    below = int(np.argmin(lowest))
+    shared = np.delete(np.arange(len(kept)), below)
+    np.testing.assert_allclose(clear.x0, kept.x0[shared], rtol=0, atol=1e-12)

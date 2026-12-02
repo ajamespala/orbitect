@@ -929,7 +929,7 @@ Everything on this page is a plain call that returns plain data.
 | `continue_family(equations, x0, period, ...)` | A `Family`: `x0`, `period`, `jacobi`, `indices`, `stable`, `arclength`, and `rows()`, one dictionary per member | About 0.3 s a member |
 | `family.member(s)`, `family.at(period_days=...)` | A `PeriodicOrbit`, or a list of them | About 0.5 s |
 | `family.closest_approach_km()` | Nearest pass of the Moon for each member, in km | About 0.05 s a member |
-| `compute_family(family, ...)` | A `Family` computed from the model, with the same arguments as `fetch_family` | 1 to 30 s, by family |
+| `compute_family(family, ...)` | A `Family` computed from the model, with the same arguments as `fetch_family`. By default it keeps the first member that passes below a body's surface, to mark where the family meets the body; `keep_below_surface=False` ends it one member sooner, so that every member can be flown | 1 to 30 s, by family |
 | `family.outside(radius_km)` | Which members never enter a sphere around the Moon | About 0.05 s a member |
 | `find_bifurcations(family)` | A list of `Bifurcation`: `kind`, `label`, `orbit`, `arclength`, and `summary()`. The list has `complete`, False if `max_seconds` cut the search short | About 2 s each |
 | `branch_family(family, bifurcation)` | The `Family` that branches off there | As `continue_family` |

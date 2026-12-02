@@ -120,6 +120,7 @@ def trace_curve(
     max_step: float = 0.05,
     max_points: int = 500,
     stop: Callable[[NDArray[np.float64]], bool] | None = None,
+    stop_before: Callable[[NDArray[np.float64]], bool] | None = None,
     max_turn_deg: float = 20.0,
     tol: float = 1e-11,
     max_iterations: int = 8,
@@ -156,6 +157,10 @@ def trace_curve(
     stop : callable, optional
         ``stop(unknowns)`` returns True to end the walk. The solution it is
         called on is kept.
+    stop_before : callable, optional
+        ``stop_before(unknowns)`` returns True to end the walk and leave that
+        solution out, so the curve ends at the last one before it. The starting
+        point is never left out.
     max_turn_deg : float
         Largest angle allowed between the tangents at two consecutive solutions.
         A step that turns further is retried at half the size.
@@ -230,6 +235,12 @@ def trace_curve(
 
     found(first.unknowns)
     while len(points) < max_points:
+        if stop_before is not None and stop_before(points[-1]):
+            reason = "the stopping condition was met"
+            if len(points) > 1:
+                for kept in (points, tangents, lengths, counts):
+                    kept.pop()
+            break
         if stop is not None and stop(points[-1]):
             reason = "the stopping condition was met"
             break

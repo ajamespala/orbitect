@@ -228,6 +228,7 @@ def compute_family(
     branch: str | None = None,
     parent: Family | None = None,
     radii_km: tuple[float, float] | None = None,
+    keep_below_surface: bool = True,
     stop: Stop | None = None,
     max_members: int = 150,
     step: float = 0.01,
@@ -264,6 +265,10 @@ def compute_family(
         Radii of the larger and the smaller body, in km. A walk ends at the
         first member that passes below either surface. Defaults to the Earth's
         and the Moon's for the Earth-Moon system and to no such limit otherwise.
+    keep_below_surface : bool
+        Whether the family keeps that first member below a surface. True marks
+        where the family meets the body. False ends the family at the last
+        member that clears both surfaces, so every member can be flown.
     stop : callable, optional
         ``stop(x0, period)`` returns True to end the walk, in addition to the
         surfaces.
@@ -311,7 +316,9 @@ def compute_family(
     if radii_km is None and system == EARTH_MOON:
         radii_km = (EARTH.radius_km, MOON.radius_km)
     surface = _surface_stop(model, system, radii_km)
-    halt = _either(surface, stop)
+    # The member below a surface either ends the family or is left out of it.
+    halt = stop if not keep_below_surface else _either(surface, stop)
+    clear = surface if not keep_below_surface else None
     watch = Watch(max_seconds, progress)
     walk: dict[str, Any] = {
         "system": system,
@@ -358,6 +365,7 @@ def compute_family(
                 name="lyapunov",
                 toward=("x", 1 if state[0] > center else -1),
                 stop=halt,
+                stop_before=clear,
                 max_members=max_members,
                 max_seconds=watch.remaining,
                 **walk,
@@ -388,6 +396,7 @@ def compute_family(
                 offset=side * 1e-3,
                 name="halo",
                 stop=halt,
+                stop_before=clear,
                 max_members=max_members,
                 max_seconds=watch.remaining,
                 **{key: value for key, value in walk.items() if key != "system"},
@@ -416,6 +425,7 @@ def compute_family(
                 offset=-1e-3,
                 name="butterfly",
                 stop=halt,
+                stop_before=clear,
                 max_members=max_members,
                 max_seconds=watch.remaining,
                 **{key: value for key, value in walk.items() if key != "system"},
@@ -433,6 +443,7 @@ def compute_family(
                 name="dro",
                 toward=("x", -1),
                 stop=halt,
+                stop_before=clear,
                 max_members=max_members,
                 max_seconds=watch.remaining,
                 **walk,
@@ -452,6 +463,7 @@ def compute_family(
             toward=("x", -1),
             both_ways=True,
             stop=halt,
+            stop_before=clear,
             max_members=max_members,
             max_seconds=watch.remaining,
             **walk,
