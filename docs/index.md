@@ -36,6 +36,7 @@ orbits
 families
 guide
 escape
+fidelity
 viewer
 api
 ```
