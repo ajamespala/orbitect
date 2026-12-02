@@ -6,6 +6,9 @@ of transfer, each with its delta-v, its flight time and, for a given vehicle,
 its propellant. The tools behind it work about any body and between any two
 circular orbits.
 
+This page is also a
+[notebook](https://github.com/ajamespala/orbitect/blob/main/docs/notebooks/circular_transfers.ipynb).
+
 ```python
 from orbitect.apps.circular import circular_transfer_trade
 from orbitect.core.bodies import EARTH
@@ -124,7 +127,7 @@ propagator flies, and checked by the same two reports as any other answer.
 
 The solved spiral ends on an exactly circular orbit, and that last correction
 is what the formula's averaging leaves out. The gap shrinks in proportion to
-the thrust, 12% at 55 mm/s^2, 8% at 37, 5.5% at 28 and 1.2% at 9, which is the
+the thrust, 12% at 55 mm/s^2, 7.7% at 37, 5.5% at 28 and 1.2% at 9, which is the
 evidence for using the formula at the far weaker thrust of a real electric
 engine.
 
@@ -228,9 +231,7 @@ from orbitect.optimize.qlaw import qlaw
 model = EquinoctialThrust(1.0, "time")  # canonical units of the first orbit
 lean = math.tan(0.5 * turn)  # start 28.5 degrees from the target plane
 _, start = model.start([1.0, 0.0, 0.0, lean, 0.0, 0.0])
-flight = qlaw(
-    model, start, thrust=3e-3, semi_major_axis=ratio, eccentricity=0.0, inclination=0.0
-)
+flight = qlaw(model, start, thrust=3e-3, semi_major_axis=ratio, eccentricity=0.0, inclination=0.0)
 to_ms, to_days = 1e3 * units.VU_kms, units.TU_s / 86400.0
 print(flight.summary(velocity_ms=to_ms, time_days=to_days))
 guess = flight.guess()  # for a problem clocked by the angle

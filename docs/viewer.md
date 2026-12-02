@@ -857,7 +857,7 @@ answer looked for.
 
 Everything the engine can do, the viewer should be able to show. This table has
 one row for each call in the engine's "For the front end" sections
-([families](families.md), [guide](guide.md), [problems](problems.md)). A row says where the viewer shows
+([families](families.md), [guide](guide.md), [problems](problems.md), [earth](earth.md)). A row says where the viewer shows
 the call, which stage will, or why it stays out. A test fails when a call has no
 row. Engine sessions add a row with the stage; the front end fills in the view.
 
@@ -954,6 +954,22 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `whole.summary` | Planned, F5. The whole number chosen and what rounding cost |
 | `whole.rows` | Planned, F5. The branches tried, as a short table |
 | `scaling.summary` | Stays out. The sizes a solver setting worked out for itself |
+| `circular_transfer_trade(r1_km, r2_km)` | Planned, F5. The Earth-centered trade page: Hohmann, bi-elliptic and spirals as one table and one chart of delta-v and propellant against time |
+| `hohmann(r1, r2, mu)` | Planned, F5. The two burns and the transfer ellipse drawn in the Earth-centered view |
+| `bi_elliptic(r1, r2, rb, mu)` | Planned, F5. The three burns and both ellipses, with the far point as a slider |
+| `edelbaum(r1, r2, mu, acceleration)` | Planned, F5. The spiral's delta-v and time for a thrust level |
+| `edelbaum_profile(r1, r2, mu, acceleration)` | Planned, F5. The spiral drawn from its radius history |
+| `solve_hohmann(ratio, units)` | Planned, F5. The solved transfer beside the formula, with its two reports |
+| `solve_spiral(ratio, thrust, units)` | Planned, F5. The solved spiral drawn revolution by revolution, with its reports |
+| `fly_burns(transfer, units)` | Planned, F5. The flown path of a closed-form transfer and its pass or fail |
+| `qlaw(model, x0, thrust)` | Planned, F5. A quick low-thrust path to any target orbit, as a preview before a solve |
+| `porkchop(start, target, mu, departures, flight_times)` | Planned, F5. The porkchop plot as a heat map, with the best cell marked |
+| `trade.rows` | Planned, F5. The trade table |
+| `trade.summary` | Planned, F5. The headline: least delta-v, fastest, least propellant |
+| `transfer.summary` | Planned, F5. One closed-form transfer's numbers |
+| `flight.summary` | Planned, F5. The Q-law flight's numbers |
+| `chart.rows` | Planned, F5. The cells of the porkchop plot |
+| `chart.summary` | Planned, F5. The best cell of the porkchop plot |
 
 ## How it is built
 
