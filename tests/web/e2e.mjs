@@ -159,7 +159,7 @@ try {
       assert.match(await dated.textContent(), /PASS.*Full ephemeris: Stays away for 10\.0 years/);
       assert.match(note, /a flight of the answer, not a new answer/);
       // The reference halo passes 2,600 km from the Moon: its lumps are checked.
-      assert.match(await page.locator("#moon-field").textContent(), /PASS.*measured gravity, to degree 20/);
+      assert.match(await page.locator("#moon-field").textContent(), /PASS.*measured gravity \(GRGM1200A to degree 20, turned by the IAU rotation model/);
     }
     // Any coast can be drawn on its own.
     await page.locator('#coast-rows li[data-model="sun"] .draw').click();

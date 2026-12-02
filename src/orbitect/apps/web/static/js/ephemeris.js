@@ -16,7 +16,9 @@ export function ephemerisView(ephemeris) {
     ? {
         model: "moon-field",
         passed: Boolean(moon.passed),
-        text: `The start orbit with the Moon's measured gravity, to degree ${moon.degree}: ${moon.verdict}.`,
+        text:
+          `The start orbit with the Moon's measured gravity (${moon.field ?? "measured field"} to degree ${moon.degree}, ` +
+          `turned by ${moon.orientation}): ${moon.verdict}.`,
       }
     : null;
   return { note: ephemeris.note ?? "", coast, field };

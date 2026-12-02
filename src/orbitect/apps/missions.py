@@ -75,6 +75,7 @@ from orbitect.models.base import Model, SymbolicModel
 from orbitect.models.bcr4bp import BCR4BP
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.ephemeris import EphemerisModel
+from orbitect.models.gravity_field import lunar_field
 from orbitect.models.lunar_orientation import lunar_gravity
 from orbitect.models.perturbations import Perturbed
 from orbitect.models.thrust import propellant_mass
@@ -949,7 +950,9 @@ class MoonFieldCheck:
         Largest distance between the flight with the field and the same flight
         with the Moon as a point, in km: what the field adds.
     orientation : str
-        Which model of the Moon's turning placed the field, in words.
+        Which model of the Moon's turning placed the field, in words, with its error.
+    field : str
+        The field's name, such as GRGM1200A.
     """
 
     passed: bool
@@ -959,6 +962,7 @@ class MoonFieldCheck:
     lowest_altitude_km: float
     drift_km: float
     orientation: str
+    field: str = "GRGM1200A"
 
 
 @dataclass(frozen=True)
@@ -1081,7 +1085,9 @@ def moon_field_check(mission: Mission) -> MoonFieldCheck | None:
         degree=MOON_FIELD_DEGREE,
         lowest_altitude_km=lowest,
         drift_km=drift,
-        orientation="the IAU rotation model, offline",
+        orientation="the IAU rotation model, offline, within about 100 m at the surface "
+        "of the Moon's true orientation",
+        field=str(lunar_field(MOON_FIELD_DEGREE).summary()["name"]),
     )
 
 
