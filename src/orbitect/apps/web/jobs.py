@@ -34,6 +34,8 @@ from orbitect.apps.documents import (
     family_request_document,
     manifold_document,
     manifold_request_document,
+    member_document,
+    member_request_document,
     mission_document,
     solve_document,
     trade_document,
@@ -45,6 +47,7 @@ from orbitect.apps.missions import (
     DEFAULT_MEMBERS,
     MAX_MEMBERS_RANGE,
     ROUTE_KINDS,
+    FamilyMember,
     FamilyRibbon,
     Mission,
     MissionError,
@@ -57,6 +60,7 @@ from orbitect.apps.missions import (
     check_tubes,
     compare_routes,
     family_infos,
+    family_orbits,
     fly,
     fly_tubes,
 )
@@ -71,6 +75,7 @@ __all__ = [
     "Task",
     "family_task",
     "manifold_task",
+    "member_task",
     "solve_task",
     "trade_task",
     "transfers_task",
@@ -244,6 +249,39 @@ def manifold_task(
 
     request = manifold_request_document(state, period_days, kind, days, starts, name)
     return Task("manifold", request, run)
+
+
+def member_task(
+    family_id: str,
+    *,
+    branch: Sequence[int] = (),
+    max_members: int = DEFAULT_MEMBERS,
+    arclength_nd: float | None = None,
+    period_days: float | None = None,
+    finder: Callable[..., list[FamilyMember]] = family_orbits,
+) -> Task:
+    """Return the task that finds orbits of a computed family between its members.
+
+    The settings are those of :func:`orbitect.apps.missions.family_orbits`.
+    ``finder`` stands in for it in tests.
+    """
+    request = member_request_document(
+        family_id, branch, max_members, arclength_nd=arclength_nd, period_days=period_days
+    )
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        orbits = finder(
+            family_id,
+            branch=branch,
+            max_members=max_members,
+            arclength_nd=arclength_nd,
+            period_days=period_days,
+            progress=progress,
+            time_limit_s=time_limit_s,
+        )
+        return member_document(orbits, request)
+
+    return Task("member", request, run)
 
 
 def transfers_task(

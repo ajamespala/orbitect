@@ -75,6 +75,7 @@ from orbitect.apps.web.jobs import (
     Task,
     family_task,
     manifold_task,
+    member_task,
     solve_task,
     trade_task,
     transfers_task,
@@ -241,6 +242,29 @@ class TransfersRequest(BaseModel):
     )
 
 
+class MemberRequest(BaseModel):
+    """Orbits of a computed family between the members its walk found."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    family: FamilyRequest = Field(description="The computed family, as a family job asks for it.")
+    arclength_nd: float | None = Field(
+        default=None, description="A place along the family, as the slider holds it."
+    )
+    period_days: float | None = Field(
+        default=None, description="Or a period: every orbit of the family that has it, days."
+    )
+
+
+class MemberJob(BaseModel):
+    """Orbits between a family's members, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["member"]
+    request: MemberRequest
+
+
 class TransfersJob(BaseModel):
     """An orbit's free transfers, as a job."""
 
@@ -280,7 +304,8 @@ class TradeJob(BaseModel):
 
 
 JobRequest = Annotated[
-    SolveJob | FamilyJob | ManifoldJob | TradeJob | TransfersJob, Field(discriminator="kind")
+    SolveJob | FamilyJob | ManifoldJob | TradeJob | TransfersJob | MemberJob,
+    Field(discriminator="kind"),
 ]
 
 
@@ -386,6 +411,22 @@ def create_app(
             trip = body.request
             task = trade_task(trip.mission(), trip.flight_days, comparer, kinds=trip.kinds)
             return start(task)
+        if isinstance(body, MemberJob):
+            wanted_member = body.request
+            if wanted_member.family.source != "computed":
+                raise MissionError(
+                    "invalid_value",
+                    "Orbits between the members come from a family computed from the model.",
+                )
+            return start(
+                member_task(
+                    wanted_member.family.id,
+                    branch=wanted_member.family.branch,
+                    max_members=wanted_member.family.max_members or DEFAULT_MEMBERS,
+                    arclength_nd=wanted_member.arclength_nd,
+                    period_days=wanted_member.period_days,
+                )
+            )
         if isinstance(body, TransfersJob):
             pair = body.request
             return start(
