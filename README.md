@@ -85,7 +85,8 @@ print(round(budget.summary()["propellant_kg"], 1), "kg")
 ```
 
 On the Gateway's 9:2 orbit, with 1 km and 1 cm/s navigation errors, holding
-station costs SKREADME. The worked example is the
+station costs about 1 m/s a year (17 mm/s a revolution on average, 25 at the 95th
+percentile); without control the orbit is lost in about ten revolutions. The worked example is the
 [station-keeping page](https://ajamespala.github.io/orbitect/stationkeeping.html),
 and the same example is a [notebook](docs/notebooks/station_keeping.ipynb).
 

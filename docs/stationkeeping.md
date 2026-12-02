@@ -59,7 +59,18 @@ monte_carlo = station_keeping("nrho_9_2_l2_southern", trials=2, revolutions=2)
 print(monte_carlo.summary()["mean_per_revolution_ms"], monte_carlo.summary()["check"])
 ```
 
-SKRESULTS
+**Results.** Twelve revolutions each, in the CR3BP, with the default errors
+and a 1,000 kg vehicle at 3,000 m/s:
+
+| Orbit | Trials held | Per revolution, mean and 95th percentile | Per year, mean and 95th percentile | Propellant a year | Largest burn | Uncontrolled: revolutions until lost |
+| --- | --- | --- | --- | --- | --- | --- |
+| 9:2 near-rectilinear halo (6.56 days) | 20 of 20 | 17.4 and 24.6 mm/s | 0.97 and 1.37 m/s | 0.32 kg | 65 mm/s | 9 to 14, median 10 |
+| The reference L2 halo (6.43 days) | 10 of 10 | 15.2 and 20.9 mm/s | 0.86 and 1.19 m/s | 0.29 kg | 60 mm/s | 10 to 21, median 11 |
+
+The 20 trials of the first row take about eight and a half minutes. Control
+holds the orbit for as long as it is flown; without it the same first
+navigation error loses the orbit within about two months. Ten times better
+navigation costs less (tested), as the floor argument says it should.
 
 ## The trade calculator
 
