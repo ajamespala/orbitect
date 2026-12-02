@@ -140,7 +140,7 @@ try {
 
   await step("after the engine is off: ten years on, back without the Sun, away with it", async () => {
     assert.ok(await page.isVisible("#coasts"));
-    assert.equal(await page.locator("#coast-rows li").count(), 2);
+    assert.equal(await page.locator('#coast-rows li:not([data-model="ephemeris"])').count(), 2);
     const solved = page.locator('#coast-rows li[data-model="cr3bp"]');
     assert.match(await solved.textContent(), /FAIL.*as solved: Returns after 491 days/);
     const sun = page.locator('#coast-rows li[data-model="sun"]');

@@ -114,7 +114,7 @@ try {
     assert.ok(await page.isVisible("#prices"));
     assert.ok(await page.isVisible("#timeline"));
     // After the engine is off, and if it stopped early: precomputed like the rest.
-    assert.equal(await page.locator("#coast-rows li").count(), 2);
+    assert.equal(await page.locator('#coast-rows li:not([data-model="ephemeris"])').count(), 2);
     assert.equal(await page.locator("#stop-choices button").count(), 4);
     await page.locator("#stop-choices button").last().click();
     assert.equal(await page.locator("#stop-rows li").count(), 2);
