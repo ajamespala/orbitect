@@ -1,6 +1,13 @@
 """Numerical propagation of any :class:`orbitect.models.base.Model`."""
 
-from orbitect.propagate.controlled import propagate_control, propagate_pieces
+from orbitect.propagate.controlled import propagate_control, propagate_held, propagate_pieces
 from orbitect.propagate.propagator import PropagationError, Trajectory, propagate
 
-__all__ = ["PropagationError", "Trajectory", "propagate", "propagate_control", "propagate_pieces"]
+__all__ = [
+    "PropagationError",
+    "Trajectory",
+    "propagate",
+    "propagate_control",
+    "propagate_held",
+    "propagate_pieces",
+]

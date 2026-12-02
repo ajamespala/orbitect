@@ -27,9 +27,10 @@ jobs:
 
   test:
     runs-on: ${{ matrix.os }}
-    # The suite takes about fifteen minutes on Linux and twenty-five on macOS. A
-    # solve that wanders should fail the job, not hold a runner for hours.
-    timeout-minutes: 45
+    # The suite takes thirty to forty-five minutes, most of it in the long
+    # low-energy solves. A solve that wanders should fail the job, not hold a
+    # runner for hours.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
