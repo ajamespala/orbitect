@@ -69,6 +69,7 @@ from numpy.typing import NDArray
 
 from orbitect.core import units
 from orbitect.models.base import ControlledModel
+from orbitect.models.extended import mass_index, position_dim
 from orbitect.optimize.collocation import Duals, Solution, minimize_over_controls
 from orbitect.optimize.problem import Constraint, Cost, Problem
 from orbitect.optimize.symbolic import dynamics_function, split
@@ -272,6 +273,8 @@ def _running_cost(cost: Cost, u: NDArray[np.float64]) -> NDArray[np.float64]:
         return np.asarray(np.linalg.norm(u, axis=-1))
     if cost is Cost.CONTROL_ENERGY:
         return np.asarray(0.5 * np.sum(u * u, axis=-1))
+    if cost is Cost.END:
+        return np.zeros(u.shape[:-1])
     return np.ones(u.shape[:-1])
 
 
@@ -506,6 +509,8 @@ def _fly_costates(
 def _cost_unit(problem: Problem) -> tuple[float, str]:
     """Factor from the nondimensional cost to engineering units, and the unit's name."""
     scales = problem.scales
+    if problem.cost is Cost.END and problem.end_cost is not None:
+        return problem.end_cost.factor, problem.end_cost.unit or "unit"
     if problem.cost is Cost.TIME:
         return float(units.time_to_days(1.0, scales)), "days"
     if problem.cost is Cost.CONTROL_ENERGY:
@@ -630,7 +635,8 @@ def _prices(
     scales = problem.scales
     t, x, u = solution.t, solution.x, solution.u
     n, m = x.shape[1], u.shape[1]
-    half = n // 2
+    half = position_dim(problem.model)
+    mass = mass_index(problem.model)
     factor, cost_unit = _cost_unit(problem)
     per_km = factor / float(units.length_to_km(1.0, scales))
     per_ms = factor / (1e3 * float(units.velocity_to_kms(1.0, scales)))
@@ -656,16 +662,38 @@ def _prices(
                 f"{cost_unit} per m/s",
             ),
         ]
-        if n > 2 * half:
+        if mass is not None and not problem.start_free[mass]:
             # The mass is carried as a fraction of the initial mass.
             prices.append(
                 Price(
                     "Start mass (fixed)",
                     "at the start",
-                    float(np.linalg.norm(start[2 * half :])) * factor / 100.0,
+                    abs(float(start[mass])) * factor / 100.0,
                     f"{cost_unit} per percent",
                 )
             )
+    if problem.start_lower is not None and problem.start_upper is not None:
+        # Values the solver chose at the start: a price only where one sits on
+        # a bound.
+        names = getattr(problem.model, "state_names", ())
+        multipliers = np.zeros(n) if duals.start is None else duals.start
+        for index in np.flatnonzero(problem.start_free):
+            name = names[index] if index < len(names) else f"Start value {index}"
+            multiplier, value = float(multipliers[index]), float(x[0, index])
+            low, high = float(problem.start_lower[index]), float(problem.start_upper[index])
+            distance = high - value if multiplier > 0.0 else value - low
+            products.append(abs(multiplier) * distance)
+            on_limit = abs(multiplier) > distance
+            for label, side in (("lowest", multiplier < 0.0), ("highest", multiplier > 0.0)):
+                on = bool(on_limit and side)
+                prices.append(
+                    Price(
+                        f"{name}: {label} allowed",
+                        "yes" if on else "no",
+                        abs(multiplier) * factor if on else 0.0,
+                        f"{cost_unit} per unit",
+                    )
+                )
 
     # --- Path constraints -------------------------------------------------------
     # Every point where the solver imposed the path constraints, in time order:
@@ -865,7 +893,7 @@ def pontryagin_report(
     problem = solution.problem
     model = problem.model
     n, m = model.state_dim, model.control_dim
-    half = n // 2
+    half = position_dim(model)
     t, x, u = solution.t, solution.x, solution.u
     N = t.size - 1
 
@@ -902,8 +930,11 @@ def pontryagin_report(
     # that does not care where it ends, is compared with a thousandth of the
     # largest costate instead of with its own rounding error.
     floor = _SMALL_COSTATE * float(both.max()) if both.max() > 0.0 else 1.0
+    # Anything after the velocities (a mass, a constant, a total, a clock) is a
+    # kind of its own.
     kind = np.ones(n)
-    for group in (slice(0, half), slice(half, 2 * half), slice(2 * half, n)):
+    groups = [slice(0, half), slice(half, 2 * half)]
+    for group in (*groups, *(slice(j, j + 1) for j in range(2 * half, n))):
         if both[group].size:
             kind[group] = max(float(both[group].max()), floor)
     costate_error = float((np.abs(mismatch) / kind).max())
@@ -918,7 +949,8 @@ def pontryagin_report(
     # that out before asking whether it is constant.
     steady = hamiltonian - accumulated
     fuel_cost = problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V)
-    expected = -duals.flight_time - (problem.time_tiebreak if fuel_cost else 0.0)
+    expected = -duals.flight_time - duals.linked_time
+    expected -= problem.time_tiebreak if fuel_cost else 0.0
     jumps = solution.jumps
     if jumps is None:
         hamiltonian_drift = float(steady.max() - steady.min()) / size
@@ -995,6 +1027,12 @@ def pontryagin_report(
         end_condition += multiplier * _evaluate(gradient, solution.end_state)
     for gradient, multipliers in zip(path_gradients, duals.path, strict=True):
         end_condition += multipliers[-1] * _evaluate(gradient, x[-1])
+    if problem.cost is Cost.END and problem.end_cost is not None:
+        # The cost itself pulls on the final state.
+        slope = _gradient(Constraint("end cost", problem.end_cost.function), n)
+        end_condition += _evaluate(slope, solution.end_state)
+    if duals.linked_end is not None:
+        end_condition += duals.linked_end
     transversality = float((np.abs(duals.costate_before[-1] - end_condition) / kind).max())
 
     def row(name: str, value: float, limit: float) -> Check:
@@ -1011,6 +1049,17 @@ def pontryagin_report(
         row("Thrust law: largest gap to the best allowed control", gap, control_tol),
         row("Transversality: costate at the end", transversality, transversality_tol),
     ]
+    if problem.start_free.any() and duals.start is not None:
+        # A value the solver chose at the start is worth nothing more or less
+        # at the margin, unless it sits on a bound or a path constraint.
+        start_condition = -duals.start
+        for gradient, multipliers in zip(path_gradients, duals.path, strict=True):
+            start_condition -= multipliers[0] * _evaluate(gradient, x[0])
+        gap_at_start = np.abs(duals.costate_after[0] - start_condition) / kind
+        chosen = float(gap_at_start[problem.start_free].max())
+        checks.append(
+            row("Transversality: values chosen at the start", chosen, transversality_tol)
+        )
     if problem.departure_window is not None:
         # Sliding the start along the unpowered path changes the cost at the rate
         # costate . (unpowered state rate), plus what a time-dependent model adds

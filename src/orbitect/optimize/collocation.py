@@ -126,8 +126,10 @@ __all__ = [
     "TIMED_OUT",
     "Duals",
     "Guess",
+    "Scaling",
     "Solution",
     "SolverError",
+    "auto_scaling",
     "bernstein_matrix",
     "birkhoff_matrix",
     "lobatto_points",
@@ -280,6 +282,10 @@ class Duals:
         For a phase followed by another: what the later phases would save per
         unit of time if this one ended later. It adds to ``flight_time`` in
         the balance the Hamiltonian must meet. Zero for a single phase.
+    linked_end : numpy.ndarray, optional
+        For a phase followed by another: the pull of the linkage on this
+        phase's final state, shape (n,), which the costate at the end must
+        balance together with the end conditions.
     """
 
     costate_before: NDArray[np.float64]
@@ -299,6 +305,7 @@ class Duals:
     impulse: NDArray[np.float64] | None = None
     start: NDArray[np.float64] | None = None
     linked_time: float = 0.0
+    linked_end: NDArray[np.float64] | None = None
 
     @property
     def costate(self) -> NDArray[np.float64]:
@@ -387,6 +394,17 @@ class Solution:
     def tf(self) -> float:
         """Final time, nondimensional."""
         return float(self.t[-1])
+
+    @property
+    def thrust_factor(self) -> float:
+        """What turns the control into thrust: one, unless the model scales its control.
+
+        A model that carries a thrust level as a constant takes a throttle as its
+        control (see :class:`orbitect.models.extended.Extended`); the measures
+        below are of the thrust, so they are multiplied by this.
+        """
+        factor = getattr(self.problem.model, "factor", None)
+        return 1.0 if factor is None else float(factor(self.x[0]))
 
     @property
     def jumps(self) -> NDArray[np.float64] | None:
@@ -664,7 +682,8 @@ class Solution:
     def control_energy_m2s3(self) -> float:
         """Thrust energy, in m^2/s^3. Not a propellant measure for a chemical engine."""
         scales = self.problem.scales
-        return self.control_energy * (1e3 * scales.AU_kms2) ** 2 * scales.TU_s
+        energy = self.control_energy * self.thrust_factor**2
+        return energy * (1e3 * scales.AU_kms2) ** 2 * scales.TU_s
 
     @property
     def propellant_fraction(self) -> float | None:
@@ -687,8 +706,9 @@ class Solution:
             ``per_axis_effort_ms``, ``thrust_energy_m2s3`` and ``flight_days``,
             and for a model that carries mass ``propellant_fraction``.
         """
+        end_cost = self.problem.end_cost
         measures: dict[str, float | str] = {
-            "minimized": self.problem.cost.label,
+            "minimized": self.problem.cost.label if end_cost is None else end_cost.name,
             "delta_v_ms": self.delta_v_ms,
             "per_axis_effort_ms": self.control_l1_ms,
             "thrust_energy_m2s3": self.control_energy_m2s3,
@@ -699,6 +719,14 @@ class Solution:
             # With a mass the control is thrust per unit of initial mass, so the
             # two figures above are total impulse per unit of initial mass.
             measures["propellant_fraction"] = spent
+        model = self.problem.model
+        names = getattr(model, "state_names", ())
+        for name in getattr(model, "constants", None) or ():
+            # A constant the solver may have chosen, nondimensional.
+            measures[f"constant: {name}"] = float(self.x[0, names.index(name)])
+        for total in getattr(model, "totals", ()):
+            label = f"total: {total.name}" + (f" [{total.unit}]" if total.unit else "")
+            measures[label] = float(self.end_state[names.index(total.name)]) * total.factor
         return measures
 
     def summary(self) -> dict[str, Any]:
@@ -757,7 +785,7 @@ class Solution:
         """
         scales = self.problem.scales
         days = np.asarray(units.time_to_days(self.t - self.t[0], scales))
-        to_ms2 = 1e3 * float(units.accel_to_kms2(1.0, scales))
+        to_ms2 = 1e3 * float(units.accel_to_kms2(1.0, scales)) * self.thrust_factor
         mass = getattr(self.problem.model, "mass_index", None)
         rows = []
         for k in range(self.t.size):
@@ -782,12 +810,14 @@ class Solution:
     @property
     def delta_v_ms(self) -> float:
         """Delta-v (Euclidean norm of the control acceleration, integrated), in m/s."""
-        return 1e3 * float(units.velocity_to_kms(self.delta_v, self.problem.scales))
+        dv = self.delta_v * self.thrust_factor
+        return 1e3 * float(units.velocity_to_kms(dv, self.problem.scales))
 
     @property
     def control_l1_ms(self) -> float:
         """Per-axis control effort, in m/s."""
-        return 1e3 * float(units.velocity_to_kms(self.control_l1, self.problem.scales))
+        effort = self.control_l1 * self.thrust_factor
+        return 1e3 * float(units.velocity_to_kms(effort, self.problem.scales))
 
     @property
     def departure_phase_days(self) -> float:
@@ -2078,6 +2108,10 @@ def _transcribe(
         # A fixed start or end adds its own multipliers on that side.
         costate_before[0] -= lam_w[:n]
         costate_after[N] += lam_w[n * P : n * (P + 1)]
+        if problem.cost is Cost.END:
+            # A cost on the final state is part of what lies beyond the last node.
+            slope = np.array(objective_slope(values)).ravel()
+            costate_after[N] += slope[n * P : n * (P + 1)]
         # So does a linkage to the phase before or after.
         if start_pull is not None:
             costate_before[0] -= start_pull
@@ -2158,6 +2192,7 @@ def _transcribe(
             departure=0.0 if window is None else float(lam_w[first_tail + 1]),
             start=lam_w[:n].copy(),
             linked_time=float(time_pull),
+            linked_end=None if end_pull is None else np.array(end_pull),
             impulse=impulse_multipliers,
         )
 
@@ -2183,6 +2218,7 @@ def _transcribe(
         )
 
     objective_value = ca.Function("objective", [w], [objective])
+    objective_slope = ca.Function("slope", [w], [ca.gradient(objective, w)])
     return _Transcription(
         w=w,
         lower=lbw,

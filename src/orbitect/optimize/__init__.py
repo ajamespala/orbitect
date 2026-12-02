@@ -11,8 +11,10 @@ from orbitect.optimize.collocation import (
     TIMED_OUT,
     Duals,
     Guess,
+    Scaling,
     Solution,
     SolverError,
+    auto_scaling,
     solve_on_mesh,
 )
 from orbitect.optimize.departure import Aim, DepartureMap, map_departures
@@ -22,8 +24,10 @@ from orbitect.optimize.multishoot import ShootingSolution, shooting_mesh, solve_
 from orbitect.optimize.problem import (
     Constraint,
     Cost,
+    EndCost,
     Problem,
     outside_sphere,
+    state_limit,
     surface_floors,
 )
 from orbitect.optimize.refine import solve
@@ -38,14 +42,17 @@ __all__ = [
     "Cost",
     "DepartureMap",
     "Duals",
+    "EndCost",
     "Guess",
     "GuessError",
     "IndirectError",
     "Problem",
+    "Scaling",
     "ScanError",
     "ShootingSolution",
     "Solution",
     "SolverError",
+    "auto_scaling",
     "burn_coast_guess",
     "coast_guess",
     "map_departures",
@@ -56,5 +63,6 @@ __all__ = [
     "solve_indirect",
     "solve_on_mesh",
     "solve_shooting",
+    "state_limit",
     "surface_floors",
 ]

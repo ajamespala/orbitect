@@ -43,7 +43,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from orbitect.models.base import ControlledModel
 
-__all__ = ["Extended", "Total", "position_dim"]
+__all__ = ["Extended", "Total", "mass_index", "position_dim"]
 
 
 def position_dim(model: Any) -> int:
@@ -55,6 +55,19 @@ def position_dim(model: Any) -> int:
     return int(getattr(model, "position_dim", model.state_dim // 2))
 
 
+def mass_index(model: Any) -> int | None:
+    """Return the index of the mass in a model's state, or None if it carries none.
+
+    A model that names its states says where the mass is; for any other, a
+    state beyond positions and velocities is the mass.
+    """
+    if hasattr(model, "mass_index"):
+        index = model.mass_index
+        return None if index is None else int(index)
+    half = position_dim(model)
+    return 2 * half if model.state_dim > 2 * half else None
+
+
 @dataclass(frozen=True)
 class Total:
     """A quantity added up over the flight, carried as a state that starts at zero.
@@ -64,11 +77,12 @@ class Total:
     name : str
         Plain-language label, for example ``"Engine-on time"``.
     rate : callable
-        ``rate(t, x, u, paid)``: what is added per unit of nondimensional time,
-        written with arithmetic on scalar components like a model's equations.
-        ``x`` is the inner model's state and ``u`` its control, in its own units;
-        ``paid`` is the thrust the vehicle pays for, or None for a model that
-        carries no mass.
+        ``rate(t, x, u, paid, constants)``: what is added per unit of
+        nondimensional time, written with arithmetic on scalar components like a
+        model's equations. ``x`` is the inner model's state and ``u`` its
+        control, in its own units; ``paid`` is the thrust the vehicle pays for,
+        or None for a model that carries no mass; ``constants`` maps each
+        constant's name to its value.
     unit : str
         Unit the total is reported in.
     factor : float
@@ -76,7 +90,7 @@ class Total:
     """
 
     name: str
-    rate: Callable[[Any, Sequence[Any], Sequence[Any], Any], Any]
+    rate: Callable[[Any, Sequence[Any], Sequence[Any], Any, Mapping[str, Any]], Any]
     unit: str = ""
     factor: float = 1.0
 
@@ -234,7 +248,7 @@ class Extended:
         else:
             rates = inner.equations(time, state, thrust)
         zero = 0.0 * x[0]
-        added = [total.rate(time, state, thrust, paid) + zero for total in self.totals]
+        added = [total.rate(time, state, thrust, paid, chosen) + zero for total in self.totals]
         return (*rates, *([zero] * len(names)), *added, *([1.0 + zero] if self.clock else []))
 
     def spent(self, u: ArrayLike) -> float:

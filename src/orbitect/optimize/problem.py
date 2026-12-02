@@ -42,7 +42,15 @@ from orbitect.models.thrust import OpenLoop
 from orbitect.propagate.controlled import propagate_control
 from orbitect.propagate.propagator import propagate
 
-__all__ = ["Constraint", "Cost", "EndCost", "Problem", "outside_sphere", "surface_floors"]
+__all__ = [
+    "Constraint",
+    "Cost",
+    "EndCost",
+    "Problem",
+    "outside_sphere",
+    "state_limit",
+    "surface_floors",
+]
 
 
 class Cost(Enum):
@@ -227,6 +235,59 @@ def outside_sphere(
         lower=0.0,
         margin_function=clearance,
         margin_unit="LU" if scales is None else "km",
+        tolerance=tolerance * factor,
+    )
+
+
+def state_limit(
+    model: Any,
+    name: str,
+    *,
+    lower: float = -math.inf,
+    upper: float = math.inf,
+    tolerance: float = 1e-6,
+) -> Constraint:
+    """Build a limit on one named state of a model, such as a total or a constant.
+
+    Used at the end of a flight it is a budget: a limit on engine-on time, on
+    time spent inside a region, or on any other total the model adds up (see
+    :class:`orbitect.models.extended.Extended`). Used along the path it holds
+    at every instant.
+
+    Parameters
+    ----------
+    model : Extended
+        A model that names its states.
+    name : str
+        The state to limit.
+    lower, upper : float
+        Bounds on the state, nondimensional.
+    tolerance : float
+        Largest violation that still counts as satisfied when a flown trajectory
+        is checked, nondimensional.
+
+    Returns
+    -------
+    Constraint
+        Named after the state. Its margin is the distance to the nearer bound,
+        in the total's own unit if it has one.
+    """
+    index = model.index(name)
+    total = next((t for t in getattr(model, "totals", ()) if t.name == name), None)
+    factor = 1.0 if total is None else float(total.factor)
+    unit = "" if total is None else str(total.unit)
+
+    def margin(x: NDArray[np.float64]) -> NDArray[np.float64]:
+        value = x[..., index]
+        return np.asarray(np.minimum(value - lower, upper - value) * factor)
+
+    return Constraint(
+        name=name,
+        function=lambda x: x[index],
+        lower=lower,
+        upper=upper,
+        margin_function=margin,
+        margin_unit=unit,
         tolerance=tolerance * factor,
     )
 
