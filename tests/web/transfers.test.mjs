@@ -66,6 +66,9 @@ test("the headline counts free transfers, and the zone's price", () => {
   );
   assert.ok(wide.rows.every((row) => !row.passed));
   assert.match(wide.rows[0].detail, /inside the keep-out zone/);
+  // Listed shortest first, whatever order the search found them in.
+  const swapped = doc([transfer(28.28, 19146), transfer(28.22, 30418)]);
+  assert.match(describeTransfers(swapped, 1800).headline, /: 28\.2 and 28\.3 days,/);
   const narrow = describeTransfers(found, 20000);
   assert.match(narrow.headline, /With the 20,000 km keep-out zone, 1 of them\./);
   const none = describeTransfers(found, 1800);
