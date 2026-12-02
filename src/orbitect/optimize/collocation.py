@@ -1988,7 +1988,10 @@ def _transcribe(
 
     # --- Free point of departure ------------------------------------------------
     if window is not None:
-        rows.add("departure", X[:, 0] - _departure_table(problem)(phase), 0.0, 0.0)
+        # The start lies on the unpowered path through x0. A component the
+        # solver may choose, such as a constant, is bounded below instead.
+        slide = X[:, 0] - _departure_table(problem)(phase)
+        rows.add("departure", slide[np.flatnonzero(~free).tolist()], 0.0, 0.0)
 
     # --- Path and terminal constraints ------------------------------------------
     # Path constraints are imposed at every node after the first and, with
@@ -2018,8 +2021,8 @@ def _transcribe(
     ubx = np.full((P + 1, n), np.inf)
     if window is None and not linked:
         lbx[0] = ubx[0] = problem.x0
-        if problem.start_lower is not None and problem.start_upper is not None:
-            lbx[0, free], ubx[0, free] = problem.start_lower[free], problem.start_upper[free]
+    if not linked and problem.start_lower is not None and problem.start_upper is not None:
+        lbx[0, free], ubx[0, free] = problem.start_lower[free], problem.start_upper[free]
     if problem.xf is not None and not impulsive:
         fixed = ~np.isnan(problem.xf)
         lbx[P, fixed] = ubx[P, fixed] = problem.xf[fixed]
@@ -2047,6 +2050,7 @@ def _transcribe(
         x_init[0] = np.where(free, chosen, problem.x0)
         tail_init = [T_init]
     else:
+        x_init[0, free] = np.clip(x_init[0, free], lbx[0, free], ubx[0, free])
         tail_init = [T_init, float(np.clip(guess.phase, *window))]
     rate_init = np.zeros(0)
     if method == "birkhoff":
