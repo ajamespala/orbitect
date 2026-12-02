@@ -150,7 +150,13 @@ def test_site_has_the_computed_families_asked_for(site: Path, stub_browser: Stub
     assert computed_key("halo-l2-s") == "halo-l2-s"
     assert computed_key("halo-l2-s", [2, 0]) == "halo-l2-s.2.0"
     # What a demo carries by default: two families and one branch off each.
-    assert DEMO_COMPUTED == ("halo-l2-s", "halo-l2-s.2", "lyapunov-l2", "lyapunov-l2.0")
+    assert DEMO_COMPUTED == (
+        "halo-l2-s",
+        "halo-l2-s.2",
+        "lyapunov-l2",
+        "lyapunov-l2.0",
+        "lyapunov-l1",
+    )
 
 
 def test_site_has_the_tubes_asked_for(site: Path, ribbon: FamilyRibbon, flier) -> None:
@@ -242,6 +248,7 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
         "family dro",
         "family halo-l2-s",
         "computed dro.0",
+        "hill regions",
     ]
     with pytest.raises(ValueError, match="jobs must be at least 1"):
         export_demo(tmp_path, solver=finds_nothing, browser=finds_no_family, jobs=0)
@@ -249,7 +256,8 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
 
 def test_export_reports_each_solve_and_can_be_repeated(site: Path, stub: StubSolver) -> None:
     log = (site / "log.txt").read_text().splitlines()
-    assert len(log) == 11
+    assert len(log) == 12
+    assert log[11] == "hill regions: 5"
     assert log[10].startswith("trade halo_l2_southern -> leave_earth_moon: 1 answers")
     assert log[8].startswith("tubes dro.m3.unstable: 16 trajectories")
     assert log[6].startswith("computed halo-l2-s: 8 orbits")
@@ -321,6 +329,7 @@ def test_command_line_exports_the_chosen_starts(
         "families": ["dro"],
         "computed": None,
         "tubes": None,
+        "transfers": None,
         "trades": None,
         "trade_kinds": ("direct", "instant", "scanned", "aimed"),
         "time_limit_s": 300.0,
