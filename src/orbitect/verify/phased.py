@@ -222,7 +222,14 @@ def phased_pontryagin_report(
             if problem.cost is Cost.END and problem.end_cost is not None:
                 price = problem.end_cost.time_price
             sides.append(level + price)
-        size = max(reports[k].hamiltonian_size, reports[k + 1].hamiltonian_size)
+        # Each phase's Hamiltonian is of its own cost; the junction balances
+        # them as the weighted sum counts them.
+        weights = solution.phases.weights
+        sides = [sides[0] * weights[k], sides[1] * weights[k + 1]]
+        size = max(
+            weights[k] * reports[k].hamiltonian_size,
+            weights[k + 1] * reports[k + 1].hamiltonian_size,
+        )
         step = abs(sides[0] - sides[1]) / size
         junctions.append(
             Check(

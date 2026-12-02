@@ -354,6 +354,22 @@ get, and the chemical burn only makes up what it cannot do. The feasibility
 report flies the three phases as one flight, each from where the flown one
 before it ended, so an error cannot hide at a junction.
 
+**On the reference escape.** The departure from the L2 halo with the keepout
+sphere, for the reference vehicle carrying its mass (1,000 kg, 1 mm/s^2 on
+each axis at 3,000 m/s), as one problem and as three phases:
+
+| Posed as | Propellant | Flight | Checks |
+| --- | --- | --- | --- |
+| One problem | 102.89 kg | 42.7 days | Both reports pass |
+| A burn, a coast, a burn, one engine | 102.90 kg | 42.6 days | Both reports pass, in every phase and at both junctions |
+| A chemical burn, a coast, an electric engine (20,000 m/s, a fifth of the thrust), one 150 kg tank | 99.48 kg: 96.1 chemical, 3.7 electric | 2.0, 0.5 and 38.7 days | Both reports pass; the tank has room and costs nothing |
+
+The strong engine does what has to be done at once, before the halo carries
+the vehicle into the keepout sphere, and the weak one trims the long way out
+for 3.4 kg less in all. The phases' fuel costs are weighted by one over their
+exhaust velocities (`Phases(weights=...)`), so that their sum is the
+propellant of the whole flight whatever the engines.
+
 ## Scaling
 
 **The idea.** A solver takes steps in all its unknowns at once and judges
@@ -426,6 +442,7 @@ Every choice on this page is a named setting with a default.
 | `Phases` | `links` | continuity | A `Link` per junction; its `function` maps an end state to the next start |
 | | `names` | "Phase 1", ... | A label per phase |
 | | `total_time` | no limit | Lowest and highest time for the whole flight |
+| | `weights` | 1 each | What each phase's cost counts for in the sum minimized; one over each exhaust velocity makes fuel costs add up to propellant |
 | `solve`, `solve_on_mesh`, `solve_phases` | `scaling` | `"auto"` | `"auto"`, a `Scaling` (a list of them for phases) or `None` |
 | `Scaling` | `state`, `control`, `time` | 1 | Typical sizes |
 | | `rows` | `True` | Also scale constraints and cost from derivatives at the guess |
