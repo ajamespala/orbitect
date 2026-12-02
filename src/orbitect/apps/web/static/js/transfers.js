@@ -69,7 +69,8 @@ export function describeTransfers(doc, radiusKm) {
   if (free.length === 0) {
     headline = `No free transfer to the ${to} at this energy within ${formatNumber(doc.days, 0)} days a leg.`;
   } else {
-    const days = free.map((t) => formatNumber(t.flight_days, 1));
+    // Shortest first, whatever order the search refined them in.
+    const days = free.map((t) => t.flight_days).sort((a, b) => a - b).map((d) => formatNumber(d, 1));
     const list = days.length === 1 ? days[0] : `${days.slice(0, -1).join(", ")} and ${days.at(-1)}`;
     const count = free.length === 1 ? "One free transfer" : `${free.length} free transfers`;
     headline = `${count} to the ${to} with the same energy: ${list} days, for no propellant at all.`;
