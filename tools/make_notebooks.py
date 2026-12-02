@@ -22,6 +22,7 @@ NOTEBOOKS = {
     "earth.md": "circular_transfers.ipynb",
     "disposal.md": "disposal.ipynb",
     "problems.md": "bigger_problems.ipynb",
+    "transfers.md": "orbit_transfers.ipynb",
 }
 # A `{code-block} python` block is an example too slow for the docs test: the
 # page shows it unrun, and the notebook carries it like any other.

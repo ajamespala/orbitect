@@ -73,6 +73,27 @@ shared dynamics and checked. The worked example is the
 the same example is a
 [notebook](docs/notebooks/circular_transfers.ipynb).
 
+**Transfers between orbits.** From one periodic orbit of the Earth-Moon system
+to another, with where to leave and where to arrive part of the search, direct
+and along the manifolds.
+
+```python
+from orbitect.apps.orbit_transfers import CircularOrbit, design_transfer
+from orbitect.orbits.catalog import load_orbit
+
+gateway = load_orbit("nrho_9_2_l2_southern")
+low_lunar = CircularOrbit(1737.4 + 100.0, "Low lunar orbit")
+trade = design_transfer(gateway, low_lunar, points=4, mass_kg=1000.0, refine=False)
+for row in trade.rows():
+    print(row["name"], round(row["delta_v_ms"]), "m/s,", round(row["propellant_kg"]), "kg")
+```
+
+From the Gateway's orbit to a 100 km lunar orbit it finds 681 m/s in 3.2 days.
+Between the L1 and L2 Lyapunov orbits at one energy it finds 300 m/s in 4 days,
+64 m/s in 9, and nothing at all in 28 along the manifolds. The worked example
+is the [transfers page](https://ajamespala.github.io/orbitect/transfers.html),
+and the same example is a [notebook](docs/notebooks/orbit_transfers.ipynb).
+
 **Departures and disposals.** Leaving the Earth-Moon system from any orbit,
 direct and low-energy, each ending judged by ten-year coasts with the Sun at
 eight angles and by the Sun-Earth gateway. This one takes about two minutes.
@@ -129,6 +150,7 @@ same example is a [notebook](docs/notebooks/disposal.ipynb).
 - `orbitect.models.extended`: constants the solver chooses, totals added up over a flight and a clock, carried as extra states of any model.
 - `orbitect.optimize.phases` and `orbitect.verify.phased`: several phases solved as one problem, joined by linkage conditions, with both reports for the whole flight.
 - `orbitect.optimize.whole`: constants that must be whole numbers, by branch and bound.
+- `orbitect.apps.orbit_transfers`: transfers from one periodic orbit to another or to a circular orbit about the Moon: a scan of two-burn coasts, refinement over where to leave and where to arrive, and routes along the manifolds.
 - `orbitect.apps.circular`: every way between two circular orbits as one trade against time, each solved or flown and checked.
 - `orbitect.models.smooth` and `orbitect.models.tables`: smooth steps, signs and absolute values, and interpolation tables in one and two variables, each evaluated on numbers and on the optimizer's symbols alike.
 - `orbitect.models.thrust`: thrust added to any model, as an acceleration, as a force on a vehicle that carries its mass, as an electric engine at constant power or as burns that act in an instant, and open-loop flight of a control history.

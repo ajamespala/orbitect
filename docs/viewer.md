@@ -186,6 +186,17 @@ On the southern L2 halos this shows the family-level result of the
 [families page](families.md) at a glance: all 41 orbits are faded, because every
 one of them enters the 62,112 km zone.
 
+### Between the orbits found
+
+A family computed from the model is a continuous curve of orbits; the walk only
+stops at some of them. Let go of the slider between two of those orbits and the
+viewer asks the engine for the orbit exactly there (`family.member`); type a
+period under *Go to the orbit with a period of* and it finds every orbit of the
+family with that period (`family.at`). Either takes about half a second once the
+family has been followed, and the new orbit takes its place in the family, marked
+"found between the walk's orbits", with all its numbers and checks. The demo has
+only the orbits it was built with, and says so.
+
 ### Where a family branches
 
 ![The butterfly orbits, in red, leaving the southern L2 halos, in grey, at the white orbit where the two families meet](images/viewer_branch.png)
@@ -515,7 +526,7 @@ each is a job: post it, then poll.
 | `GET /api/orbits/{name}` | one period of a start orbit, for drawing |
 | `GET /api/families` | the families that can be browsed, with plain names |
 | `GET /api/hill?jacobi_nd=C` | the forbidden region at a Jacobi constant, at once (about 0.05 s); `samples` (9 to 61, default 25) sets the mesh's grid |
-| `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve`, `family`, `manifold`, `trade` or `transfers`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted. A manifold's request is an orbit's `state_nd` and `period_days`, with `kind`, `days` and `starts` if wanted. A trade's request is a mission, as for a solve, with `flight_days` and `kinds` if wanted. A transfers request is below |
+| `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve`, `family`, `manifold`, `trade`, `transfers` or `member`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted. A manifold's request is an orbit's `state_nd` and `period_days`, with `kind`, `days` and `starts` if wanted. A trade's request is a mission, as for a solve, with `flight_days` and `kinds` if wanted. A transfers request is below. A member request names a computed `family` as a family job does, with `arclength_nd` (a place along it) or `period_days`, and returns an `orbitect.member/1` document whose `orbits` have the form of a family's members |
 | `GET /api/jobs/{id}` | the job: `queued`, `running` with progress, `done` with a result, or `failed` with a reason |
 | `POST /api/solves`, `GET /api/solves/{id}` | the same for a solve alone: the body is the mission itself |
 
@@ -934,7 +945,7 @@ answer looked for.
 
 Everything the engine can do, the viewer should be able to show. This table has
 one row for each call in the engine's "For the front end" sections
-([families](families.md), [guide](guide.md), [problems](problems.md), [earth](earth.md)). A row says where the viewer shows
+([families](families.md), [guide](guide.md), [problems](problems.md), [earth](earth.md), [transfers](transfers.md)). A row says where the viewer shows
 the call, which stage will, or why it stays out. A test fails when a call has no
 row. Engine sessions add a row with the stage; the front end fills in the view.
 
@@ -949,8 +960,8 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `family.outside` | Shown. Browse orbits: the keep-out check on every orbit, and the count for the family |
 | `find_bifurcations` | Shown. Browse orbits: branch points on the bar and in the panel |
 | `branch_family` | Shown. Browse orbits: *Show this family* |
-| `family.member` | Planned, F3. Any point of the slider, not only the orbits found by the walk |
-| `family.at` | Planned, F3. Jump to the orbit with a given period |
+| `family.member` | Shown. Browse orbits: letting go of the slider between two orbits of a computed family finds the orbit there |
+| `family.at` | Shown. Browse orbits: *Go to the orbit with a period of*, for a computed family |
 | `floquet_frame` | Shown. Browse orbits: arrows round the chosen orbit, and where a small burn does most in a sentence |
 | `manifold` | Shown. Browse orbits: *Show where this orbit leads*, leaving and arriving, counted with the keep-out zone and without |
 | `crossings` | Shown. Browse orbits: *Find free transfers*, the Poincaré section through the Moon |
@@ -1063,6 +1074,18 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `flight.summary` | Planned, F5. The Q-law flight's numbers |
 | `chart.rows` | Planned, F5. The cells of the porkchop plot |
 | `chart.summary` | Planned, F5. The best cell of the porkchop plot |
+| `design_transfer(departure, arrival)` | Planned, F5. The transfer designer: pick any two orbits and see the cheapest path found for each flight time, direct and along the manifolds |
+| `scan_two_burn(model, departure, arrival, flight_times)` | Planned, F5. The three-body porkchop: delta-v over where to leave and where to arrive, as a heat map for each flight time |
+| `two_burn_arc(model, start, end_position, flight_time, velocity)` | Stays out. One cell of the scan; the scan is what is shown |
+| `refine_two_burn(model, departure, arrival, seed)` | Planned, F5. A chosen cell refined and checked, with its two reports |
+| `manifold_seeds(model, departure, arrival)` | Planned, F5. Where the first orbit's manifold passes the second, drawn on the tube |
+| `descent_seeds(model, departure, target)` | Planned, F5. Descents to a low orbit from each place on the first orbit, as a row of options |
+| `optimize_descent(model, departure, target, seed)` | Planned, F5. The cheapest descent near a chosen one |
+| `orbit_tables(model, orbit)` | Stays out. An orbit in the form a solve reads it; nothing to show |
+| `CircularOrbit(radius_km)` | Planned, F5. A low orbit about the Moon as a destination, with its altitude as a setting |
+| `orbit_trade.rows` | Planned, F5. The transfer designer's table |
+| `orbit_trade.summary` | Planned, F5. Its headline: the cheapest direct and the cheapest low-energy route |
+| `two_burn_scan.rows` | Planned, F5. The cells behind the heat map |
 
 ## How it is built
 

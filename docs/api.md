@@ -146,6 +146,12 @@
 .. automodule:: orbitect.apps.circular
 ```
 
+## Orbit-to-orbit transfer designer
+
+```{eval-rst}
+.. automodule:: orbitect.apps.orbit_transfers
+```
+
 ## Model interface
 
 ```{eval-rst}

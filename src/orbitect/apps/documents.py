@@ -66,6 +66,7 @@ from orbitect.apps.missions import (
     MINIMIZE,
     MOON_RADIUS_KM,
     ROUTE_KINDS,
+    FamilyMember,
     FamilyRibbon,
     Mission,
     MissionResult,
@@ -90,6 +91,7 @@ __all__ = [
     "FAMILY_SCHEMA",
     "HILL_SCHEMA",
     "MANIFOLD_SCHEMA",
+    "MEMBER_SCHEMA",
     "OPTIONS_SCHEMA",
     "ORBIT_SCHEMA",
     "SOLVE_SCHEMA",
@@ -101,6 +103,8 @@ __all__ = [
     "hill_document",
     "manifold_document",
     "manifold_request_document",
+    "member_document",
+    "member_request_document",
     "mission_document",
     "options_document",
     "orbit_document",
@@ -119,6 +123,7 @@ FAMILY_SCHEMA = "orbitect.family/1"
 MANIFOLD_SCHEMA = "orbitect.manifold/1"
 TRADE_SCHEMA = "orbitect.trade/1"
 HILL_SCHEMA = "orbitect.hill/1"
+MEMBER_SCHEMA = "orbitect.member/1"
 TRANSFERS_SCHEMA = "orbitect.transfers/1"
 
 _FRAME = "rotating"
@@ -477,6 +482,79 @@ def family_request_document(
     }
 
 
+def _member_document(member: FamilyMember, index: int | None) -> dict[str, Any]:
+    """Return one measured orbit of a family: where it is, its numbers and its path."""
+    system = EARTH_MOON
+    stability = member.stability
+    positions = np.asarray(units.length_to_km(member.x[:, :3], system))
+    return {
+        "index": index,
+        "arclength_nd": member.arclength,
+        "period_days": member.orbit.period_days,
+        "jacobi_nd": member.orbit.jacobi,
+        "moon_closest_km": member.moon_closest_km,
+        "closure_km": member.closure_km,
+        "stability": {
+            "stable": stability.stable,
+            "stability_index": stability.stability_index,
+            "growth_per_revolution": stability.growth,
+            "tenfold_days": _number(stability.tenfold_days),
+            "modes": [{"kind": mode.kind, "label": mode.label} for mode in stability.modes],
+        },
+        "state_nd": _rows(member.orbit.x0),
+        "t_days": _rows(np.round(np.asarray(units.time_to_days(member.t, system)), 5)),
+        "position_km": [[round(v) for v in row] for row in _rows(positions)],
+    }
+
+
+def member_request_document(
+    family_id: str,
+    branch: Sequence[int],
+    max_members: int,
+    *,
+    arclength_nd: float | None = None,
+    period_days: float | None = None,
+) -> dict[str, Any]:
+    """Return the request body that asks for orbits of a computed family between its members.
+
+    Exactly one of ``arclength_nd`` (a point of the slider) and ``period_days`` is set.
+    """
+    request: dict[str, Any] = {
+        "family": family_request_document(family_id, "computed", branch, max_members)
+    }
+    if arclength_nd is not None:
+        request["arclength_nd"] = float(arclength_nd)
+    if period_days is not None:
+        request["period_days"] = float(period_days)
+    return request
+
+
+def member_document(orbits: Sequence[FamilyMember], request: dict[str, Any]) -> dict[str, Any]:
+    """Return orbits of a family between its members as an ``orbitect.member/1`` document.
+
+    Parameters
+    ----------
+    orbits : sequence of FamilyMember
+        From :func:`orbitect.apps.missions.family_orbits`: one orbit at a point
+        of the slider, or every orbit of the family with a given period.
+    request : dict
+        The request, from :func:`member_request_document`.
+
+    Returns
+    -------
+    dict
+        ``orbits``, each in the same form as a family document's members (with
+        ``index`` null, since it lies between them), rotating frame.
+    """
+    return {
+        "schema": MEMBER_SCHEMA,
+        "version": __version__,
+        "request": request,
+        "frame": _FRAME,
+        "orbits": [_member_document(orbit, None) for orbit in orbits],
+    }
+
+
 def family_document(ribbon: FamilyRibbon) -> dict[str, Any]:
     """Return a family of orbits as an ``orbitect.family/1`` document.
 
@@ -509,30 +587,7 @@ def family_document(ribbon: FamilyRibbon) -> dict[str, Any]:
     system = EARTH_MOON
     members: list[dict[str, Any]] = []
     for index, member in enumerate(ribbon.members):
-        stability = member.stability
-        positions = np.asarray(units.length_to_km(member.x[:, :3], system))
-        members.append(
-            {
-                "index": index,
-                "arclength_nd": member.arclength,
-                "period_days": member.orbit.period_days,
-                "jacobi_nd": member.orbit.jacobi,
-                "moon_closest_km": member.moon_closest_km,
-                "closure_km": member.closure_km,
-                "stability": {
-                    "stable": stability.stable,
-                    "stability_index": stability.stability_index,
-                    "growth_per_revolution": stability.growth,
-                    "tenfold_days": _number(stability.tenfold_days),
-                    "modes": [
-                        {"kind": mode.kind, "label": mode.label} for mode in stability.modes
-                    ],
-                },
-                "state_nd": _rows(member.orbit.x0),
-                "t_days": _rows(np.round(np.asarray(units.time_to_days(member.t, system)), 5)),
-                "position_km": [[round(v) for v in row] for row in _rows(positions)],
-            }
-        )
+        members.append(_member_document(member, index))
     periods = [member.orbit.period_days for member in ribbon.members]
 
     def request(branch: Sequence[int]) -> dict[str, Any]:
