@@ -249,7 +249,12 @@ def trace_curve(
             break
         here, along = points[-1], tangents[-1]
         accepted = None
+        out_of_time = False
         while accepted is None:
+            # A step that keeps being halved must not outlast the time limit.
+            if watch.expired:
+                out_of_time = True
+                break
             if method == "natural":
                 slope = along[index]
                 if abs(slope) < 1e-12:
@@ -285,6 +290,9 @@ def trace_curve(
                 size *= 0.5
                 if size < min_step:
                     break
+        if out_of_time:
+            reason, complete = watch.reason, False
+            break
         if accepted is None:
             if method == "natural":
                 reason = (
