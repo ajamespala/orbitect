@@ -340,6 +340,9 @@ def _minimum_over_controls(
     curved = square > 0.0
     bend = np.where(curved, square, 1.0)
     constant = 1.0 if cost is Cost.TIME else 0.0
+    if not np.any(lower) and not np.any(upper):
+        # A coast: no thrust is allowed, so there is nothing to choose.
+        return np.full(count, constant)
 
     def best(values: list[NDArray[np.float64]]) -> NDArray[np.float64]:
         return np.asarray(np.min(np.stack(values), axis=0))
@@ -941,6 +944,23 @@ def pontryagin_report(
     for group in (*groups, *(slice(j, j + 1) for j in range(2 * half, n))):
         if both[group].size:
             kind[group] = max(float(both[group].max()), floor)
+    names = getattr(model, "state_names", ())
+    if len(names) > 2 * half:
+        # A constant or a total: its costate is the running sum of the other
+        # costates times how much the dynamics lean on it, and for a constant
+        # the solver chose that sum comes back to zero. Its error is compared
+        # with the size of what is summed, not with the near-zero result.
+        own = mass_index(model)
+        leaning = np.array(
+            [
+                np.abs(lam[k][:, None] * model.jacobians(float(t[k]), x[k], u[k])[0]).sum(axis=0)
+                for k in range(N + 1)
+            ]
+        )
+        summed = 0.5 * np.diff(t) @ (leaning[:-1] + leaning[1:])
+        for j in range(2 * half, n):
+            if j != own:
+                kind[j] = max(kind[j], float(summed[j]))
     costate_error = float((np.abs(mismatch) / kind).max())
 
     # --- Hamiltonian ------------------------------------------------------------

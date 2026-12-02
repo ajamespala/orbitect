@@ -857,7 +857,7 @@ answer looked for.
 
 Everything the engine can do, the viewer should be able to show. This table has
 one row for each call in the engine's "For the front end" sections
-([families](families.md), [guide](guide.md)). A row says where the viewer shows
+([families](families.md), [guide](guide.md), [problems](problems.md)). A row says where the viewer shows
 the call, which stage will, or why it stays out. A test fails when a call has no
 row. Engine sessions add a row with the stage; the front end fills in the view.
 
@@ -940,6 +940,20 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `refine_in_stages` | Planned, F4. The same over years, with progress |
 | `continue_through` | Planned, F4. The same through a sequence of models |
 | `cross_check_gmat` | Planned, F4. The GMAT cross-check as a table |
+| `Extended(model, constants, totals, clock)` | Planned, F5. A vehicle whose thrust level, exhaust velocity or departure date the solver chooses, with the chosen values in the results panel |
+| `state_limit(model, name)` | Planned, F5. A budget as a setting of a mission: engine-on time, time inside a region |
+| `auto_scaling(problem, guess)` | Stays out. A solver setting with a safe default; its sizes are shown under advanced settings only if asked for |
+| `solve_phases(phases, guesses)` | Planned, F5. A flight in several phases drawn end to end, each phase in its own color with its engine named |
+| `solve_phases_on_mesh(phases, guesses)` | Stays out. The fixed-mesh form of `solve_phases`, for tests and warm starts |
+| `phased_feasibility_report(solution)` | Planned, F5. The flown flight and one table of checks per phase |
+| `phased_pontryagin_report(solution)` | Planned, F5. Each phase's optimality checks, the junction rows and the price of every limit |
+| `solve_whole(problem, guess)` | Planned, F5. A whole number of engines or stages as a choice, with the branches tried and what rounding cost |
+| `phased.summary` | Planned, F5. The whole flight's headline numbers above each phase's own |
+| `phased.rows` | Planned, F5. The nodes of every phase on one time axis |
+| `phased_report.summary` | Planned, F5. The pass or fail badge for the whole flight and for each phase |
+| `whole.summary` | Planned, F5. The whole number chosen and what rounding cost |
+| `whole.rows` | Planned, F5. The branches tried, as a short table |
+| `scaling.summary` | Stays out. The sizes a solver setting worked out for itself |
 
 ## How it is built
 

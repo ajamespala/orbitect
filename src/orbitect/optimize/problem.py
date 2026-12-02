@@ -127,6 +127,16 @@ class EndCost:
         arr = np.asarray(x, dtype=np.float64)
         return float(self.function([arr[i] for i in range(arr.shape[0])]))
 
+    def later(self) -> EndCost:
+        """Return the same cost as counted at the end of a later phase.
+
+        For a phase of a longer flight whose cost is a function of the state at
+        the very end, such as the propellant of the whole flight: the earlier
+        phases minimize this, which adds nothing but keeps the name, the unit
+        and the factor, so that every phase's prices read in the same unit.
+        """
+        return replace(self, function=lambda x: 0.0 * x[0])
+
 
 @dataclass(frozen=True)
 class Constraint:

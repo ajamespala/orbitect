@@ -59,7 +59,8 @@ class WholeSolution:
         One row per problem solved, in order: ``bounds`` (lowest and highest
         allowed value of each whole constant), ``cost`` (nondimensional, None
         if the solve failed), ``values`` (what the solver chose) and ``kept``
-        (``"whole"``, ``"split"``, ``"dearer"`` or ``"failed"``).
+        (``"whole"``, ``"split"``, ``"dearer"`` or ``"failed"``). The first is
+        the relaxed problem itself when its bounds are whole numbers.
     complete : bool
         False if the time limit or the limit on problems ended the search with
         branches still open.
@@ -114,6 +115,7 @@ def solve_whole(
     mesh: Any = 60,
     *,
     whole_tol: float = 1e-6,
+    snap_tol: float = 1e-3,
     max_problems: int = 50,
     max_seconds: float | None = None,
     progress: ProgressCallback | None = None,
@@ -134,6 +136,11 @@ def solve_whole(
         Starting mesh, as for :func:`orbitect.optimize.refine.solve`.
     whole_tol : float
         How far from a whole number a value may be and still count as one.
+    snap_tol : float
+        A value this near a whole number is taken to be on it: the branch is
+        solved once more with the value held there, instead of being split. An
+        interior-point solver stops a hair inside an active bound, and this
+        keeps that hair from costing a branch.
     max_problems : int
         Most problems to solve before giving up on the open branches.
     max_seconds : float, optional
@@ -186,10 +193,37 @@ def solve_whole(
         low, high, parent = open_branches.pop()
         if np.any(low > high):
             continue
-        answer = solver(
-            bounded(low, high), parent.as_guess(), mesh, max_seconds=watch.remaining, **settings
-        )
+        if (
+            not branches
+            and np.all(low == problem.start_lower[marked])
+            and np.all(high == problem.start_upper[marked])
+        ):
+            # The first branch is the relaxed problem itself.
+            answer = relaxed
+        else:
+            answer = solver(
+                bounded(low, high),
+                parent.as_guess(),
+                mesh,
+                max_seconds=watch.remaining,
+                **settings,
+            )
         values = answer.x[0, marked]
+        near = np.round(values)
+        if (
+            answer.success
+            and np.all(np.abs(values - near) <= snap_tol)
+            and np.any(np.abs(values - near) > whole_tol)
+        ):
+            # A hair off whole numbers: hold the values on them and solve once more.
+            answer = solver(
+                bounded(near, near),
+                answer.as_guess(),
+                mesh,
+                max_seconds=watch.remaining,
+                **settings,
+            )
+            values = answer.x[0, marked]
         row: dict[str, Any] = {
             "bounds": [[float(a), float(b)] for a, b in zip(low, high, strict=True)],
             "cost": float(answer.cost) if answer.success else None,

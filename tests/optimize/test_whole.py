@@ -57,7 +57,8 @@ def test_the_search_is_reported_as_plain_data(search: tuple) -> None:
     assert summary["rounding_cost"] == pytest.approx(found.solution.cost - found.relaxed.cost)
     assert summary["problems_solved"] == len(found.rows())
     kinds = [row["kept"] for row in found.rows()]
-    # The first problem is the relaxed one again, which is split.
+    # The first problem is the relaxed one, which is split.
+    assert found.rows()[0]["cost"] == pytest.approx(found.relaxed.cost)
     assert kinds[0] == "split" and "whole" in kinds
     assert set(kinds) <= {"whole", "split", "dearer", "failed"}
     for row in found.rows():

@@ -105,7 +105,7 @@ def test_every_transcription_reaches_the_same_propellant(chosen: object, method:
     assert spent(answer) == pytest.approx(spent(chosen), rel=PROPELLANT_RTOL)
     assert answer.x[0, 3] == pytest.approx(chosen.x[0, 3], rel=CHOICE_RTOL)  # type: ignore[attr-defined]
     assert feasibility_report(answer).passed
-    report = pontryagin_report(answer, costate_tol=1e-5)
+    report = pontryagin_report(answer)
     assert report.passed, str(report)
 
 

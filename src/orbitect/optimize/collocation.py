@@ -711,7 +711,7 @@ class Solution:
             "minimized": self.problem.cost.label if end_cost is None else end_cost.name,
             "delta_v_ms": self.delta_v_ms,
             "per_axis_effort_ms": self.control_l1_ms,
-            "thrust_energy_m2s3": self.control_energy_m2s3,
+            "thrust_energy_m2s3": float(self.control_energy_m2s3),
             "flight_days": self.duration_days,
         }
         spent = self.propellant_fraction
@@ -1420,6 +1420,9 @@ def minimize_over_controls(
         cost = controls.effort
     elif problem.cost is Cost.CONTROL_ENERGY:
         cost = 0.5 * ca.sumsqr(U)
+    elif problem.cost is Cost.END:
+        # A cost on the final state has no integrand.
+        cost = ca.MX(0.0)
     else:
         cost = ca.MX(1.0)
     weight = ca.MX.sym("q", m)
