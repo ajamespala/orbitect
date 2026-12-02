@@ -30,7 +30,12 @@ from orbitect.core import units
 from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
-from orbitect.models.thrust import AccelerationControl, ImpulsiveControl, ThrustWithMass
+from orbitect.models.thrust import (
+    AccelerationControl,
+    ImpulsiveControl,
+    PowerLimitedThrust,
+    ThrustWithMass,
+)
 from orbitect.optimize.problem import Constraint, Cost, Problem, outside_sphere, surface_floors
 from orbitect.orbits.catalog import PeriodicOrbit, load_orbit
 from orbitect.propagate.propagator import propagate
@@ -103,6 +108,9 @@ def escape_problem(
     exhaust_velocity_ms: float | None = None,
     impulsive: bool = False,
     max_burn_ms: float = 1000.0,
+    power_w: float | None = None,
+    efficiency: float = 1.0,
+    initial_mass_kg: float = 1000.0,
 ) -> Problem:
     """Build the escape problem, or the sealed escape with ``close_corridor``.
 
@@ -156,6 +164,19 @@ def escape_problem(
     max_burn_ms : float
         With ``impulsive``: the largest velocity change of one burn on each axis,
         in m/s. It only needs to be comfortably more than any burn expected.
+    power_w : float, optional
+        Fly an electric engine at constant power that trades thrust against
+        exhaust velocity: this much electrical power, in W. The state gains
+        the mass as a fraction of the initial mass, ``a_max_ms2`` bounds the
+        thrust per unit of initial mass in magnitude, and the cost is the
+        thrust energy, which for this engine is the propellant; no other cost
+        is accepted.
+    efficiency : float
+        With ``power_w``: the share of the electrical power that reaches the
+        jet, between 0 and 1.
+    initial_mass_kg : float
+        With ``power_w``: the vehicle's mass at the start, in kg. Only the
+        power per kg matters.
 
     Returns
     -------
@@ -166,8 +187,9 @@ def escape_problem(
     ------
     ValueError
         If the orbit's starting state is inside the keepout sphere, the orbit
-        belongs to another system, or ``impulsive`` is combined with
-        ``exhaust_velocity_ms``.
+        belongs to another system, ``impulsive`` is combined with
+        ``exhaust_velocity_ms``, or ``power_w`` is combined with either of
+        those or with a cost other than the thrust energy.
     """
     system = EARTH_MOON
     if isinstance(orbit, str):
@@ -229,7 +251,8 @@ def escape_problem(
                 propagate(cr3bp, orbit.x0, (0.0, end), events=[clearance]).t[-1] for end in window
             ]
             window = (float(crossings[0]), float(crossings[1]))
-    model: AccelerationControl | ThrustWithMass | ImpulsiveControl = AccelerationControl(cr3bp)
+    model: AccelerationControl | ThrustWithMass | ImpulsiveControl | PowerLimitedThrust
+    model = AccelerationControl(cr3bp)
     x0 = np.array(orbit.x0)
     if impulsive:
         if exhaust_velocity_ms is not None:
@@ -246,13 +269,33 @@ def escape_problem(
             thrusters="single" if single_thruster else "per_axis",
         )
         x0 = np.append(x0, 1.0)
+    electric = power_w is not None
+    if power_w is not None:
+        if impulsive or exhaust_velocity_ms is not None:
+            raise ValueError(
+                "an engine at constant power chooses its own exhaust velocity: "
+                "leave out impulsive and exhaust_velocity_ms"
+            )
+        if cost not in (None, Cost.CONTROL_ENERGY):
+            raise ValueError(
+                "an engine at constant power spends propellant as thrust energy: "
+                "the cost must be Cost.CONTROL_ENERGY"
+            )
+        if not (power_w > 0.0 and 0.0 < efficiency <= 1.0 and initial_mass_kg > 0.0):
+            raise ValueError(
+                "power_w and initial_mass_kg must be positive and efficiency between 0 and 1"
+            )
+        jet_wkg = power_w * efficiency / initial_mass_kg
+        model = PowerLimitedThrust(cr3bp, float(units.specific_power_to_nd(jet_wkg, system)))
+        x0 = np.append(x0, 1.0)
+        cost = Cost.CONTROL_ENERGY
     return Problem(
         model=model,
         x0=x0,
         cost=cost or (Cost.DELTA_V if single_thruster else Cost.L1_CONTROL),
         control_lower=-a_max * np.ones(3),
         control_upper=a_max * np.ones(3),
-        control_norm_max=a_max if single_thruster and not impulsive else None,
+        control_norm_max=a_max if (single_thruster or electric) and not impulsive else None,
         departure_window=window,
         tf_bounds=(
             float(units.days_to_nd(min_days, system)),

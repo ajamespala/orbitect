@@ -69,6 +69,9 @@ system from a periodic orbit.
 | `exhaust_velocity_ms` | none | Carry the vehicle's mass, with this exhaust velocity. `a_max_ms2` is then thrust per unit of initial mass; see below |
 | `impulsive` | off | Treat every burn as an instant change of velocity; see below. `a_max_ms2` then plays no part |
 | `max_burn_ms` | 1,000 | With `impulsive`: the largest velocity change of one burn on each axis, m/s |
+| `power_w` | none | Fly an electric engine at constant power, with this much electrical power in W. The state gains the mass, `a_max_ms2` bounds the thrust per unit of initial mass in magnitude, and the cost is the thrust energy, which for this engine is the propellant; see below |
+| `efficiency` | 1 | With `power_w`: the share of the electrical power that reaches the jet |
+| `initial_mass_kg` | 1,000 | With `power_w`: the vehicle's starting mass. Only the power per kg matters |
 
 ### Any problem: `Problem`
 
