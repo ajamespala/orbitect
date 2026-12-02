@@ -81,6 +81,7 @@ __all__ = [
     "locked_axes",
     "lunar_axes",
     "lunar_gravity",
+    "rotating_lunar_gravity",
 ]
 
 _NAIF = "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/"
@@ -522,3 +523,50 @@ def lunar_gravity(
     moon = model.body("MOON")
     position = None if moon.track is None else moon.track.position
     return chosen.term(position=position, axes=axes, system=model.system)
+
+
+def rotating_lunar_gravity(
+    degree: int = 4,
+    *,
+    system: System = EARTH_MOON,
+    field: GravityField | None = None,
+) -> FieldHarmonics:
+    r"""Build the Moon's gravity-field term for the Earth-Moon rotating frame.
+
+    In the CR3BP's rotating frame a tidally locked Moon does not turn: it sits
+    at :math:`(1 - \mu, 0, 0)` with its first principal axis toward the Earth
+    (the frame's -x), its third along the orbit's normal (+z) and its second
+    completing them (-y). With those fixed axes the term is a plain function of
+    position, on numbers and on symbols, light enough for every solver at a low
+    degree. It leaves out the librations (about 8 degrees each way) and the 1.5
+    degree tilt of the Moon's equator to its orbit, so it is for design, not
+    for precise work: use :func:`lunar_gravity` in a dated model for that.
+
+    Parameters
+    ----------
+    degree : int
+        Degree and order of the field, 2 to 100. The default, 4, has the
+        Moon's oblateness, its elongation toward the Earth and the largest
+        asymmetries; the cost grows with the square of the degree.
+    system : System
+        The Earth-Moon system and its units.
+    field : GravityField, optional
+        The field. Defaults to the shipped GRAIL field
+        (:func:`~orbitect.models.gravity_field.lunar_field`).
+
+    Returns
+    -------
+    FieldHarmonics
+        For :class:`~orbitect.models.perturbations.Perturbed` around a
+        :class:`~orbitect.models.cr3bp.CR3BP` of the same system.
+    """
+    used = (field or lunar_field(degree)).truncated(degree)
+    moon = 1.0 - system.mu
+
+    def position(t: Any) -> tuple[Any, Any, Any]:
+        return (moon, 0.0, 0.0)
+
+    def axes(t: Any) -> tuple[tuple[float, float, float], ...]:
+        return ((-1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, 1.0))
+
+    return used.term(position=position, axes=axes, system=system)

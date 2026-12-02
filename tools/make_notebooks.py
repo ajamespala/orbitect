@@ -21,6 +21,7 @@ DOCS = Path(__file__).resolve().parents[1] / "docs"
 NOTEBOOKS = {
     "earth.md": "circular_transfers.ipynb",
     "problems.md": "bigger_problems.ipynb",
+    "transfers.md": "orbit_transfers.ipynb",
 }
 BLOCK = re.compile(r"```python\n(.*?)```\n?", re.DOTALL)
 SETUP = (
