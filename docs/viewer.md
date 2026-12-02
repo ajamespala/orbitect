@@ -934,7 +934,7 @@ answer looked for.
 
 Everything the engine can do, the viewer should be able to show. This table has
 one row for each call in the engine's "For the front end" sections
-([families](families.md), [guide](guide.md), [problems](problems.md), [earth](earth.md)). A row says where the viewer shows
+([families](families.md), [guide](guide.md), [problems](problems.md), [earth](earth.md), [transfers](transfers.md)). A row says where the viewer shows
 the call, which stage will, or why it stays out. A test fails when a call has no
 row. Engine sessions add a row with the stage; the front end fills in the view.
 
@@ -1055,6 +1055,18 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `flight.summary` | Planned, F5. The Q-law flight's numbers |
 | `chart.rows` | Planned, F5. The cells of the porkchop plot |
 | `chart.summary` | Planned, F5. The best cell of the porkchop plot |
+| `design_transfer(departure, arrival)` | Planned, F5. The transfer designer: pick any two orbits and see the cheapest path found for each flight time, direct and along the manifolds |
+| `scan_two_burn(model, departure, arrival, flight_times)` | Planned, F5. The three-body porkchop: delta-v over where to leave and where to arrive, as a heat map for each flight time |
+| `two_burn_arc(model, start, end_position, flight_time, velocity)` | Stays out. One cell of the scan; the scan is what is shown |
+| `refine_two_burn(model, departure, arrival, seed)` | Planned, F5. A chosen cell refined and checked, with its two reports |
+| `manifold_seeds(model, departure, arrival)` | Planned, F5. Where the first orbit's manifold passes the second, drawn on the tube |
+| `descent_seeds(model, departure, target)` | Planned, F5. Descents to a low orbit from each place on the first orbit, as a row of options |
+| `optimize_descent(model, departure, target, seed)` | Planned, F5. The cheapest descent near a chosen one |
+| `orbit_tables(model, orbit)` | Stays out. An orbit in the form a solve reads it; nothing to show |
+| `CircularOrbit(radius_km)` | Planned, F5. A low orbit about the Moon as a destination, with its altitude as a setting |
+| `orbit_trade.rows` | Planned, F5. The transfer designer's table |
+| `orbit_trade.summary` | Planned, F5. Its headline: the cheapest direct and the cheapest low-energy route |
+| `two_burn_scan.rows` | Planned, F5. The cells behind the heat map |
 
 ## How it is built
 
