@@ -504,6 +504,30 @@ try {
     assert.ok(!labels.some((label) => /^Orbit \d/.test(label)));
   });
 
+  await step("the trade view names the trip and starts its long search", async () => {
+    await page.click("#tab-routes");
+    assert.equal(await page.getAttribute("#tab-routes", "aria-selected"), "true");
+    assert.ok(await page.isHidden("#mission-pane"));
+    assert.ok(await page.isHidden("#timeline"));
+    assert.ok(await page.isHidden("#viewbar"));
+    assert.match(page.url(), /#routes$/);
+    assert.equal(await text("#routes-trip"), "From the L2 halo orbit: leave the earth-moon system.");
+    assert.ok(await page.isHidden("#chart-card"));
+    await page.click("#compare");
+    assert.ok(await page.isDisabled("#compare"));
+    // Several solves and searches in a row: the first is the direct exit.
+    await page.waitForFunction(
+      () => /Direct exit with the keep-out zone/.test(document.getElementById("routes-status").textContent),
+      null,
+      { timeout: 30_000 },
+    );
+    // Leaving the tab sets the wait aside; the flight on the first tab is untouched.
+    await page.click("#tab-mission");
+    assert.ok(await page.isHidden("#routes-pane"));
+    assert.ok(await page.isVisible("#viewbar"));
+    assert.equal(await text("#badge-mark"), "PASS");
+  });
+
   await step("a link to a family opens the browser on it", async () => {
     await page.goto(`${base}#orbits/lyapunov-l3`);
     await page.reload();
