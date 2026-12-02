@@ -160,3 +160,41 @@ def test_the_nrho_is_carried_into_the_ephemeris(de440: EphemerisModel) -> None:
     crude = refine_trajectory(de440, times, fixed, max_iterations=0)
     start = refine_trajectory(de440, when, carried, max_iterations=0)
     assert crude.history[0] > 3.0 * start.history[0]
+
+
+# --- Long chains: grown in stages, and held near the orbit ----------------------------------
+
+
+@pytest.mark.slow
+def test_a_long_chain_is_grown_in_stages_and_stays_near_the_orbit() -> None:
+    # Twelve revolutions of the 9:2 NRHO into the four-body model, six nodes
+    # at a time, anchored to the CR3BP's orbit.
+    from orbitect.orbits.transition import refine_in_stages
+
+    times, states = stack_revolutions(CR, NRHO.x0, NRHO.period, 12)
+    sun = BCR4BP.from_system(sun_phase_deg=30.0)
+    updates: list[ProgressUpdate] = []
+    grown = refine_in_stages(sun, times, states, nodes_per_stage=12, progress=updates.append)
+    assert grown.converged, grown.reason
+    assert grown.t.size == times.size
+    assert [u.done for u in updates] == [12, 24, 37]
+    assert updates[-1].total == 37
+    # Anchored, it is the continuous trajectory nearest the orbit; unanchored,
+    # merely one reached by small steps, and it ends farther away.
+    loose = refine_in_stages(sun, times, states, nodes_per_stage=12, stay_close=False)
+    assert loose.converged
+    assert grown.moved <= loose.moved * (1.0 + 1e-6)
+    # Perilune stays where a near-rectilinear orbit's should be, well above the
+    # surface, on every revolution.
+    path = grown.fly(samples=80)
+    radius_km = np.linalg.norm(path.x[:, :3] - MOON, axis=1) * LU
+    assert radius_km.min() > 2500.0
+    assert radius_km.max() < 80_000.0
+    # Out of time, it reports how far it got.
+    cut = refine_in_stages(sun, times, states, nodes_per_stage=12, max_seconds=1e-6)
+    assert not cut.converged and cut.t.size < times.size
+    assert cut.reason.startswith("stopped at")
+    with pytest.raises(ValueError, match="nodes_per_stage"):
+        refine_in_stages(sun, times, states, nodes_per_stage=0)
+    with pytest.raises(ValueError, match="reference must have shape"):
+        refine_trajectory(sun, times, states, reference=states[:-1])

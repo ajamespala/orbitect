@@ -64,7 +64,7 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-      - run: pip install -e ".[dev,web,ephemeris]"
+      - run: pip install -e ".[dev,web,ephemeris,gmat]"
       - run: pytest -m network
 
   viewer:

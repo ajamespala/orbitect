@@ -82,6 +82,7 @@ __all__ = [
     "carry_into",
     "continue_through",
     "pulsating_times",
+    "refine_in_stages",
     "refine_trajectory",
     "stack_revolutions",
 ]
@@ -374,6 +375,7 @@ def refine_trajectory(
     tol: float = 1e-10,
     step_limit: float = 0.02,
     max_iterations: int = 100,
+    reference: ArrayLike | None = None,
     rtol: float = 1e-11,
     atol: float = 1e-13,
     scales: UnitScales = EARTH_MOON,
@@ -398,6 +400,13 @@ def refine_trajectory(
         nondimensional. The default is 7,800 km in the Earth-Moon system.
     max_iterations : int
         Most corrections to apply.
+    reference : array_like, shape (N, n), optional
+        A chain to stay close to. With it, each correction is the one that
+        closes the gaps and leaves the nodes nearest the reference, so the
+        answer is the continuous trajectory closest to it. Without it, each
+        correction is merely the smallest, and over many corrections the
+        trajectory can wander: a near-rectilinear orbit's perilune can sink
+        below the surface.
     rtol, atol : float
         Integrator tolerances for the arcs.
     scales : UnitScales
@@ -423,6 +432,9 @@ def refine_trajectory(
     if not (tol > 0.0 and step_limit > 0.0):
         raise ValueError("tol and step_limit must be positive")
     start = x.copy()
+    anchor = None if reference is None else np.asarray(reference, dtype=np.float64)
+    if anchor is not None and anchor.shape != x.shape:
+        raise ValueError(f"reference must have shape {x.shape}, got {anchor.shape}")
     arcs = t.size - 1
     watch = Watch(max_seconds, progress)
     history: list[float] = []
@@ -462,8 +474,13 @@ def refine_trajectory(
             (np.concatenate(values), (np.concatenate(rows), np.concatenate(cols))),
             shape=(n * arcs, n * t.size),
         )
-        multipliers = sparse_linalg.spsolve((jacobian @ jacobian.T).tocsc(), -defects.ravel())
-        change = (jacobian.T @ multipliers).reshape(t.size, n)
+        # Smallest change that closes the gaps; with a reference, the change
+        # that closes them and ends nearest the reference.
+        pull = np.zeros(x.size) if anchor is None else (anchor - x).ravel()
+        multipliers = sparse_linalg.spsolve(
+            (jacobian @ jacobian.T).tocsc(), -defects.ravel() - jacobian @ pull
+        )
+        change = (pull + jacobian.T @ multipliers).reshape(t.size, n)
         largest = float(np.linalg.norm(change[:, :3], axis=1).max())
         x = x + change * min(1.0, step_limit / largest) if largest > 0.0 else x
         watch.tell(iteration + 1, None, f"correction {iteration + 1}: largest defect {worst:.2e}")
@@ -472,6 +489,96 @@ def refine_trajectory(
     moved = float(np.linalg.norm(x[:, :3] - start[:, :3], axis=1).max())
     return RefinedTrajectory(
         model, t, x, defects.copy(), tuple(history), moved, converged, reason, scales
+    )
+
+
+def refine_in_stages(
+    model: Model,
+    times: ArrayLike,
+    states: ArrayLike,
+    *,
+    nodes_per_stage: int = 30,
+    stay_close: bool = True,
+    max_seconds: float | None = None,
+    progress: ProgressCallback | None = None,
+    **settings: Any,
+) -> RefinedTrajectory:
+    """Make a long chain continuous by growing it: a stretch first, then more, then more.
+
+    A chain of a hundred revolutions corrected all at once starts with every
+    arc wrong, and the corrections fight each other for many iterations. Grown
+    a stretch at a time, all but the newest nodes are already continuous, and
+    each stage converges in a few steps.
+
+    Parameters
+    ----------
+    model : Model
+        The model to be continuous in.
+    times, states : array_like
+        The whole starting chain, as for :func:`refine_trajectory`.
+    nodes_per_stage : int
+        Nodes added at each stage. Thirty is ten revolutions at three nodes
+        each.
+    stay_close : bool
+        Keep the answer as near the starting chain as continuity allows; see
+        ``reference`` in :func:`refine_trajectory`.
+    max_seconds : float, optional
+        Wall-clock limit in seconds for all stages together.
+    progress : callable, optional
+        Called after each stage with the number of nodes done and in all.
+    **settings
+        Passed to :func:`refine_trajectory` at every stage.
+
+    Returns
+    -------
+    RefinedTrajectory
+        For the longest chain reached. If a stage fails or time runs out it
+        covers the nodes up to there, with ``converged`` False.
+    """
+    t = np.asarray(times, dtype=np.float64)
+    chain = np.array(states, dtype=np.float64)
+    original = chain.copy()
+    if nodes_per_stage < 1:
+        raise ValueError("nodes_per_stage must be at least 1")
+    watch = Watch(max_seconds, progress)
+    history: list[float] = []
+    reach = 0
+    result: RefinedTrajectory | None = None
+    while reach < t.size:
+        reach = min(t.size, reach + nodes_per_stage)
+        if t.size - reach < 2:
+            reach = t.size
+        result = refine_trajectory(
+            model,
+            t[:reach],
+            chain[:reach],
+            reference=original[:reach] if stay_close else None,
+            max_seconds=watch.remaining,
+            **settings,
+        )
+        history.extend(result.history)
+        watch.tell(reach, t.size, f"{reach} of {t.size} nodes: {result.reason}")
+        if not result.converged:
+            break
+        chain[:reach] = result.x
+    assert result is not None
+    moved = float(
+        np.linalg.norm(
+            result.x[:, :3] - np.asarray(states, dtype=np.float64)[: result.t.size, :3], axis=1
+        ).max()
+    )
+    return RefinedTrajectory(
+        result.model,
+        result.t,
+        result.x,
+        result.defects,
+        tuple(history),
+        moved,
+        result.converged and result.t.size == t.size,
+        result.reason
+        if result.t.size == t.size
+        else f"stopped at {result.t.size} nodes: {result.reason}",
+        result.scales,
     )
 
 
