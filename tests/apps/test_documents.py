@@ -66,8 +66,20 @@ def test_options_defaults_pose_the_default_mission() -> None:
     assert defaults == {
         "start": "halo_l2_southern",
         "destination": "leave_earth_moon",
-        "vehicle": {"mass_kg": 1000.0, "thrust_n": 1.0, "exhaust_velocity_ms": 3000.0},
-        "options": {"keepout_km": 62112.0, "max_days": 120.0, "free_departure": False},
+        "vehicle": {
+            "mass_kg": 1000.0,
+            "thrust_n": 1.0,
+            "exhaust_velocity_ms": 3000.0,
+            "propellant_on_board_kg": 200.0,
+        },
+        "options": {
+            "keepout_km": 62112.0,
+            "max_days": 120.0,
+            "free_departure": False,
+            "engine": "thrusters",
+            "track_mass": False,
+            "minimize": "propellant",
+        },
     }
     custom = Mission(
         start="distant_retrograde",

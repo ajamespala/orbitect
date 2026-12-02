@@ -240,7 +240,9 @@ try {
   });
 
   await step("instant burns are the floor for leaving at once, and say what they spend", async () => {
-    await page.click("#advanced summary");
+    await page.evaluate(() => {
+      document.getElementById("advanced").open = true;
+    });
     await page.selectOption("#engine", "instant");
     // Only thrusters minimize anything but propellant, and instant burns carry no mass.
     assert.ok(await page.isDisabled("#minimize"));
@@ -255,7 +257,6 @@ try {
     await page.click("#reset");
     assert.equal(await page.inputValue("#engine"), "thrusters");
     assert.ok(await page.isEnabled("#minimize"));
-    await page.click("#advanced summary");
     // The default again, answered from memory, for the steps that follow.
     await page.click("#solve");
     await page.waitForSelector("#result:not([hidden])", { timeout: 10_000 });
