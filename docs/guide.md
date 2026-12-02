@@ -70,6 +70,7 @@ system from a periodic orbit.
 | `impulsive` | off | Treat every burn as an instant change of velocity; see below. `a_max_ms2` then plays no part |
 | `max_burn_ms` | 1,000 | With `impulsive`: the largest velocity change of one burn on each axis, m/s |
 | `power_w` | none | Fly an electric engine at constant power, with this much electrical power in W. The state gains the mass, `a_max_ms2` bounds the thrust per unit of initial mass in magnitude, and the cost is the thrust energy, which for this engine is the propellant; see below |
+| `exhaust_velocity_range_ms` | none | With `power_w`: the lowest and highest exhaust velocity in m/s. The lowest caps the thrust; the highest is a smallest thrust while firing, pulsed below. The cost becomes the propellant itself (`Cost.END`) |
 | `efficiency` | 1 | With `power_w`: the share of the electrical power that reaches the jet |
 | `initial_mass_kg` | 1,000 | The vehicle's starting mass, for `power_w` and `propellant_kg` |
 | `propellant_kg` | none | Propellant on board. The flight may not spend more: a lower limit on the final mass, named "Propellant on board" in both reports, with its price like any other limit. Needs `exhaust_velocity_ms` or `power_w`. `propellant_on_board(fraction)` builds the same limit for any problem that carries its mass |
@@ -344,6 +345,46 @@ print(feasibility_report(gentle).passed, pontryagin_report(gentle).passed)
 
 The instant version is two burns, one at each end, and costs less delta-v than
 the thrusters did.
+
+### A ceiling on exhaust velocity
+
+**The idea.** An engine at constant power $P$ trades thrust $F$ against
+exhaust velocity $c$: $F = 2P/c$. A real engine cannot run at any exhaust
+velocity. A ceiling $c_{max}$ is a smallest thrust while firing,
+$F_{min} = 2P / c_{max}$: the engine is off or at $F_{min}$ or above. That is a
+choice between two disjoint sets, which a smooth solver cannot make. Over a
+stretch of time it does not have to: pulsing at $F_{min}$ for a share $\sigma$
+of the time gives an average thrust $a = \sigma F_{min}$ for a flow of
+$\sigma F_{min}^2 / (2P) = a F_{min} / (2P)$. So the least flow for an average
+thrust $a$ is
+
+$$
+\dot m = \frac{a \max(a, F_{min})}{2P},
+$$
+
+a fixed exhaust velocity $c_{max}$ below $F_{min}$ and the usual energy law
+above. It is convex in $a$, and exact on average. The solver carries the paid
+energy $E$ as an unknown above both pieces, $E \ge a^2/2$ and
+$E \ge F_{min} a / 2$, and the Pontryagin report minimizes the Hamiltonian
+over the same piecewise law: zero, $F_{min}$, the largest thrust, or where the
+parabola is flat.
+
+**Pitfalls.** The flow is no longer the thrust energy, so the cost must be the
+propellant itself: `Cost.END` with minus the final mass (or the time). Where
+the answer pulses, the flight is an average: a real engine pulses on a
+timescale short next to the dynamics. The kink at $F_{min}$ is real; expect
+the thrust to sit on it.
+
+Reference: Kechichian, "Optimal low-thrust transfer using variable
+exhaust-velocity", *Journal of Guidance, Control, and Dynamics* (1997), for
+engines at constant power with a bounded exhaust velocity.
+
+`PowerLimitedThrust(model, specific_power, min_thrust)` takes the floor in
+nondimensional thrust per unit of initial mass, and
+`escape_problem(power_w=..., exhaust_velocity_range_ms=(lowest, highest))`
+poses it from the two exhaust velocities in m/s.
+
+POWERRESULTS
 
 ### The check: `feasibility_report`
 
