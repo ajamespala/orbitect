@@ -201,7 +201,7 @@ The tools people actually use, built on Phases 1 to 5.
 
 - [ ] Trade calculator reproduces a published NRHO transfer and maintenance cost
 
-- [ ] Low Earth orbit to geostationary: the designer reproduces the Hohmann and bi-elliptic delta-v with instant burns and Edelbaum's delta-v with low thrust, and shows the three as one trade against time
+- [x] Low Earth orbit to geostationary: the designer reproduces the Hohmann and bi-elliptic delta-v with instant burns and Edelbaum's delta-v with low thrust, and shows the three as one trade against time (from 200 km: Hohmann 3,932 m/s in 5.3 hours, bi-elliptic by way of 84,328 km 4,242 m/s in 35.4 hours, Edelbaum 4,710 m/s; the bi-elliptic transfer is flown through the propagator, not solved as an optimum, because for these two orbits it is not one)
 
 - [ ] One transfer between two libration-point orbits found both ways, direct and low-energy, with propellant and flight time for each
 
