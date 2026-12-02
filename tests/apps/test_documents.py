@@ -32,6 +32,7 @@ from orbitect.apps.missions import (
 from orbitect.core import units
 from orbitect.core.bodies import MOON
 from orbitect.core.systems import EARTH_MOON
+from orbitect.models.thrust import propellant_mass
 from orbitect.orbits.catalog import list_orbits, load_orbit
 
 from tolerances import ROUNDTRIP_RTOL
@@ -173,9 +174,14 @@ def test_solve_summary_has_the_headline_numbers(document: dict, result: MissionR
         "passed": True,
         "verdict": "The trajectory can be flown and is a local optimum",
     }
-    # The reference escape: 264.6 m/s, 84.4 kg of propellant, 42.5 days (escape page).
+    # The reference escape: 264.6 m/s and 42.5 days (escape page). A thruster on
+    # each axis burns on each axis it fires, so the propellant follows the per-axis
+    # effort, 337 m/s: 106.2 kg by the rocket equation (the brief), not the 84.4 kg
+    # the path's delta-v alone would give.
     assert summary["delta_v_ms"] == pytest.approx(264.6, abs=0.3)
-    assert summary["propellant_kg"] == pytest.approx(84.4, abs=0.1)
+    effort = result.solution.summary()["per_axis_effort_ms"]
+    assert summary["propellant_kg"] == pytest.approx(propellant_mass(effort, 1000.0, 3000.0))
+    assert summary["propellant_kg"] == pytest.approx(106.2, abs=0.3)
     assert summary["duration_days"] == pytest.approx(42.5, abs=0.3)
 
 

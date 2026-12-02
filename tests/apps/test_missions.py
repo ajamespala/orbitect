@@ -134,15 +134,71 @@ def test_default_mission_reproduces_the_reference_escape(result: MissionResult) 
     assert result.verdict == "The trajectory can be flown and is a local optimum"
     assert result.feasible and result.locally_optimal is True
     assert result.delta_v_ms == pytest.approx(ESCAPE_REFERENCE.delta_v_ms, rel=0.01)
-    assert result.propellant_kg == pytest.approx(ESCAPE_REFERENCE.propellant_kg, rel=0.01)
+    # The reference's 84.4 kg is the rocket equation on the Euclidean delta-v, a
+    # convention; the viewer reports what the vehicle burns (see the next test).
+    on_delta_v = 1000.0 * (1.0 - math.exp(-result.delta_v_ms / 3000.0))
+    assert on_delta_v == pytest.approx(ESCAPE_REFERENCE.propellant_kg, rel=0.01)
     assert 40.0 < result.duration_days < 46.0
     assert result.report.passed and result.solution.success
 
 
 def test_propellant_follows_the_vehicle(result: MissionResult) -> None:
-    # Rocket equation: m0 (1 - exp(-dv / ve)).
-    expected = 1000.0 * (1.0 - math.exp(-result.delta_v_ms / 3000.0))
+    # A thruster on each axis burns on each axis it fires: the rocket equation,
+    # m0 (1 - exp(-effort / ve)), on the per-axis effort, not the delta-v.
+    effort = result.solution.summary()["per_axis_effort_ms"]
+    assert result.spent_ms == effort > result.delta_v_ms
+    expected = 1000.0 * (1.0 - math.exp(-effort / 3000.0))
     assert result.propellant_kg == pytest.approx(expected, rel=1e-12)
+    assert result.propellant_kg == pytest.approx(106.2, abs=0.3)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"engine": "warp"},
+        {"minimize": "noise"},
+        {"engine": "instant", "minimize": "time"},
+        {"engine": "single", "minimize": "energy"},
+        {"engine": "instant", "track_mass": True},
+        {"track_mass": True, "minimize": "time"},
+    ],
+)
+def test_choices_that_do_not_go_together_are_refused(changes: dict) -> None:
+    with pytest.raises(MissionError) as caught:
+        Mission(**changes)
+    assert caught.value.code == "invalid_value"
+
+
+def test_the_choices_reach_the_problem() -> None:
+    instant = Mission(engine="instant").problem()
+    assert instant.cost is Cost.DELTA_V and type(instant.model).__name__ == "ImpulsiveControl"
+    single = Mission(engine="single").problem()
+    assert single.control_norm_max is not None and single.cost is Cost.DELTA_V
+    assert Mission(minimize="energy").problem().cost is Cost.CONTROL_ENERGY
+    assert Mission(minimize="time").problem().cost is Cost.TIME
+    assert Mission(track_mass=True).problem().model.mass_index is not None
+    # The stages that lead to the chosen problem are thrusters minimizing propellant.
+    lead = Mission(engine="instant", minimize="propellant").problem(variant=False)
+    assert lead.cost is Cost.L1_CONTROL and lead.control_norm_max is None
+
+
+def test_instant_burns_are_the_floor_for_leaving_at_once() -> None:
+    instant = fly(Mission(engine="instant"))
+    assert instant.passed
+    assert instant.delta_v_ms == pytest.approx(163.6, abs=0.3)
+    # One engine's propellant follows the delta-v.
+    assert instant.spent_ms == instant.delta_v_ms
+    assert instant.propellant_kg == pytest.approx(53.1, abs=0.2)
+    assert instant.solution.summary()["burns"]
+
+
+def test_carrying_the_mass_burns_what_the_dynamics_say() -> None:
+    lighter = fly(Mission(track_mass=True))
+    assert lighter.passed
+    fraction = lighter.solution.summary()["propellant_fraction"]
+    assert lighter.propellant_kg == pytest.approx(1000.0 * fraction)
+    assert lighter.propellant_kg == pytest.approx(102.9, abs=0.3)
+    assert lighter.delta_v_ms == pytest.approx(244.0, abs=0.5)
 
 
 def test_result_carries_the_pontryagin_report_and_prices(result: MissionResult) -> None:

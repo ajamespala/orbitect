@@ -115,7 +115,9 @@ try {
     const deltaV = Number(await text("#delta-v"));
     assert.ok(Math.abs(deltaV - 264.7) / 264.7 < 0.01, `delta-v ${deltaV} m/s`);
     const propellant = Number(await text("#propellant"));
-    assert.ok(Math.abs(propellant - 84.4) / 84.4 < 0.01, `propellant ${propellant} kg`);
+    // A thruster on each axis burns on each axis: 106.2 kg from the per-axis effort.
+    assert.ok(Math.abs(propellant - 106.2) / 106.2 < 0.01, `propellant ${propellant} kg`);
+    assert.match(await text("#burn-summary"), /follows the thruster effort, 33\d\.\d m\/s/);
     const days = Number(await text("#duration"));
     assert.ok(days > 40 && days < 46, `flight time ${days} days`);
     assert.equal(await text("#badge-mark"), "PASS");
@@ -233,6 +235,28 @@ try {
     await page.waitForSelector("#result:not([hidden])", { timeout: 10_000 });
     assert.ok(Date.now() - asked < 5_000, "a repeated solve should not run again");
     assert.equal(await text("#badge-mark"), "PASS");
+  });
+
+  await step("instant burns are the floor for leaving at once, and say what they spend", async () => {
+    await page.click("#advanced summary");
+    await page.selectOption("#engine", "instant");
+    // Only thrusters minimize anything but propellant, and instant burns carry no mass.
+    assert.ok(await page.isDisabled("#minimize"));
+    assert.ok(await page.isDisabled("#track_mass"));
+    assert.match(await text("#engine-hint"), /burns in an instant/);
+    await page.click("#solve");
+    await page.waitForSelector("#result:not([hidden])", { timeout: SOLVE_TIMEOUT_MS });
+    const deltaV = Number(await text("#delta-v"));
+    assert.ok(Math.abs(deltaV - 163.6) < 0.5, `instant delta-v ${deltaV} m/s`);
+    assert.match(await text("#burn-summary"), /One engine spends propellant on the delta-v itself/);
+    assert.equal(await text("#badge-mark"), "PASS");
+    await page.click("#reset");
+    assert.equal(await page.inputValue("#engine"), "thrusters");
+    assert.ok(await page.isEnabled("#minimize"));
+    await page.click("#advanced summary");
+    // The default again, answered from memory, for the steps that follow.
+    await page.click("#solve");
+    await page.waitForSelector("#result:not([hidden])", { timeout: 10_000 });
   });
 
   // --- The orbit browser -------------------------------------------------------------------

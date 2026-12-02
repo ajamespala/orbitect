@@ -10,6 +10,7 @@ import {
   formatMeasured,
   formatNumber,
   formatUnit,
+  propellantBasis,
   splitUnit,
 } from "./format.js";
 import { parseView, viewKey } from "./ribbon.js";
@@ -70,6 +71,12 @@ function applyDefaults() {
   for (const name of VEHICLE_FIELDS) $(name).value = defaults.vehicle[name];
   for (const name of OPTION_FIELDS) $(name).value = defaults.options[name];
   $("free_departure").value = String(defaults.options.free_departure);
+  if (state.options.engines) {
+    $("engine").value = defaults.options.engine;
+    $("minimize").value = defaults.options.minimize;
+    $("track_mass").checked = Boolean(defaults.options.track_mass);
+    settleEngine();
+  }
 }
 
 function describeChoices() {
@@ -90,8 +97,32 @@ function readMission() {
     options: {
       ...Object.fromEntries(OPTION_FIELDS.map((name) => [name, number(name)])),
       free_departure: $("free_departure").value === "true",
+      engine: $("engine").value,
+      track_mass: $("track_mass").checked,
+      minimize: $("minimize").value,
     },
   };
+}
+
+/**
+ * Keep the engine choices consistent: only thrusters minimize something other than
+ * propellant, and the mass is carried for any engine but instant burns, minimizing
+ * propellant. Says what is chosen.
+ */
+function settleEngine() {
+  const thrusters = $("engine").value === "thrusters";
+  const instant = $("engine").value === "instant";
+  if (!thrusters) $("minimize").value = "propellant";
+  $("minimize").disabled = !thrusters;
+  const massAllowed = !instant && $("minimize").value === "propellant";
+  if (!massAllowed) $("track_mass").checked = false;
+  $("track_mass").disabled = !massAllowed;
+  const find = (list, id) => list.find((entry) => entry.id === id);
+  const engine = find(state.options.engines ?? [], $("engine").value);
+  const goal = find(state.options.minimize ?? [], $("minimize").value);
+  $("engine-hint").textContent = [engine && engine.description, thrusters && goal && goal.description]
+    .filter(Boolean)
+    .join(" ");
 }
 
 function showError(message) {
@@ -215,7 +246,8 @@ function showResult(solve, { reveal = true } = {}) {
   $("burn-summary").textContent =
     `Thrusting for ${formatNumber(burnTime(burns), 1)} of ${formatNumber(summary.duration_days, 1)} days, ` +
     `in ${count}.${leaves} Propellant is for a ${formatNumber(request.vehicle.mass_kg, 0)} kg spacecraft ` +
-    `with ${formatNumber(request.vehicle.exhaust_velocity_ms, 0)} m/s exhaust velocity.`;
+    `with ${formatNumber(request.vehicle.exhaust_velocity_ms, 0)} m/s exhaust velocity. ` +
+    propellantBasis(request.options, measures);
 
   $("reports").replaceChildren(...reports.map(reportElement));
   $("prices").hidden = prices.length === 0;
@@ -446,6 +478,9 @@ async function start() {
   const { options } = state;
   fillSelect($("start"), options.starts, options.defaults.start);
   fillSelect($("destination"), options.destinations, options.defaults.destination);
+  // Older documents have no engine choices: those fields stay at thrusters.
+  fillSelect($("engine"), options.engines ?? [{ id: "thrusters", label: "Thrusters on each axis" }], "thrusters");
+  fillSelect($("minimize"), options.minimize ?? [{ id: "propellant", label: "Propellant" }], "propellant");
   $("keepout_km").min = options.limits.keepout_km.min;
   $("max_days").min = options.limits.max_days.min;
   $("max_days").max = options.limits.max_days.max;
@@ -503,6 +538,7 @@ async function start() {
     describeChoices();
     if (event.target.id === "start") drawStartOrbit({ refit: "animate" });
     if (event.target.id === "keepout_km") drawKeepout();
+    if (["engine", "minimize", "track_mass"].includes(event.target.id)) settleEngine();
   });
   $("reset").addEventListener("click", () => {
     const startBefore = $("start").value;

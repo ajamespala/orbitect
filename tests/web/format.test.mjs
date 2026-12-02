@@ -9,6 +9,7 @@ import {
   formatSpan,
   formatUnit,
   splitUnit,
+  propellantBasis,
 } from "../../src/orbitect/apps/web/static/js/format.js";
 
 test("formatNumber groups thousands and fixes the decimals", () => {
@@ -88,4 +89,13 @@ test("formatSpan says a length of time the way a person would", () => {
   assert.equal(formatSpan(2957), "8 years");
   assert.equal(formatSpan(null), "\u2013");
   assert.equal(formatSpan(Infinity), "\u2013");
+});
+
+test("the propellant line says what the chosen engine spends it on", () => {
+  const measures = { per_axis_effort_ms: 337.04 };
+  assert.match(propellantBasis({}, measures), /thruster effort, 337\.0 m\/s, not the path's delta-v/);
+  assert.match(propellantBasis({ engine: "thrusters" }, measures), /burns on each axis it fires/);
+  assert.equal(propellantBasis({ engine: "single" }, measures), "One engine spends propellant on the delta-v itself.");
+  assert.equal(propellantBasis({ engine: "instant" }, measures), "One engine spends propellant on the delta-v itself.");
+  assert.match(propellantBasis({ engine: "thrusters", track_mass: true }, measures), /getting lighter/);
 });

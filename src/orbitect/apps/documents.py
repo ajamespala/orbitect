@@ -61,7 +61,9 @@ from orbitect.apps.missions import (
     CLOSURE_LIMIT_KM,
     DEFAULT_FAMILY,
     DESTINATIONS,
+    ENGINES,
     MAX_DAYS_RANGE,
+    MINIMIZE,
     MOON_RADIUS_KM,
     ROUTE_KINDS,
     FamilyRibbon,
@@ -152,6 +154,9 @@ def mission_document(mission: Mission) -> dict[str, Any]:
             "keepout_km": mission.keepout_km,
             "max_days": mission.max_days,
             "free_departure": mission.free_departure,
+            "engine": mission.engine,
+            "track_mass": mission.track_mass,
+            "minimize": mission.minimize,
         },
     }
 
@@ -208,6 +213,14 @@ def options_document() -> dict[str, Any]:
         "destinations": [
             {"id": d.id, "label": d.label, "description": d.description}
             for d in DESTINATIONS.values()
+        ],
+        "engines": [
+            {"id": key, "label": label, "description": text}
+            for key, (label, text) in ENGINES.items()
+        ],
+        "minimize": [
+            {"id": key, "label": label, "description": text}
+            for key, (label, text) in MINIMIZE.items()
         ],
         "defaults": mission_document(Mission()),
         "limits": {

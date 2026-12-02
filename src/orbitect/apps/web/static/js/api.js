@@ -184,7 +184,9 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
   let options = null;
   let manifest = null;
   // Numbers and switches alike: a setting matches if it is the default's value.
-  const same = (a, b) => Object.keys(b).every((key) => Number(a[key]) === Number(b[key]));
+  // A choice of words (an engine, what to minimize) matches as text.
+  const same = (a, b) =>
+    Object.keys(b).every((key) => String(a[key]) === String(b[key]) || Number(a[key]) === Number(b[key]));
 
   return {
     mode: "demo",

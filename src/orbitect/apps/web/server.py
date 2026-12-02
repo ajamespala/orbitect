@@ -111,6 +111,17 @@ class OptionsRequest(BaseModel):
         default=_DEFAULT.free_departure,
         description="Let the solver choose where on the start orbit to leave from.",
     )
+    engine: Literal["thrusters", "single", "instant"] = Field(
+        default="thrusters",
+        description="Thrusters on each axis, one engine that points anywhere, or instant burns.",
+    )
+    track_mass: bool = Field(
+        default=False,
+        description="Carry the mass in the dynamics as propellant burns. Not for instant burns.",
+    )
+    minimize: Literal["propellant", "energy", "time"] = Field(
+        default="propellant", description="What to minimize. Thrusters only."
+    )
 
 
 class SolveRequest(BaseModel):
