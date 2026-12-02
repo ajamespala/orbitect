@@ -1108,14 +1108,14 @@ def design_transfer(
     options: list[TransferOption] = []
     if isinstance(arrival, CircularOrbit):
         seeds = descent_seeds(model, departure, arrival, points=points, system=system)
-        for index, seed in enumerate(seeds):
+        for index, descent in enumerate(seeds):
             if watch.expired:
                 complete = False
                 break
             best = (
-                optimize_descent(model, departure, arrival, seed, system=system)
+                optimize_descent(model, departure, arrival, descent, system=system)
                 if refine
-                else seed
+                else descent
             )
             delta_v_ms, days = (
                 best.delta_v * to_ms,
@@ -1134,7 +1134,7 @@ def design_transfer(
                     2,
                     propellant(delta_v_ms),
                     flyable=abs(reached - arrival.radius_km) < 1.0,
-                    seed_delta_v_ms=seed.delta_v * to_ms,
+                    seed_delta_v_ms=descent.delta_v * to_ms,
                     note=(
                         "Two burns, optimized by shooting over where to leave and how to burn"
                         if refine
