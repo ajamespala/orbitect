@@ -415,7 +415,7 @@ optimized, and each is a burn that works, not the least that could. With no zone
 the direct solves need a gentle start: the zone is shrunk in steps and then
 removed, and for the instant burn the answer shown is the one with the zone
 shrunk to 40,373 km, which the flight stays 10,000 km clear of, so the zone does
-not shape it. And a trade is several solves and searches in a row: about five
+not shape it. And a trade is several solves and searches in a row: about eight
 minutes for this trip, with progress on the way and up to fifteen allowed.
 
 ## From Python
