@@ -77,7 +77,7 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-      - run: pip install -e ".[web]"
+      - run: pip install -e ".[web,ephemeris]"
       # The page's logic, then the whole viewer in a real browser against real solves.
       - run: npm test
       - run: npm install --no-save playwright@1
