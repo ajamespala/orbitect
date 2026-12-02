@@ -7,6 +7,7 @@ import {
   earthScale,
   formatDuration,
   heatColor,
+  nearest,
   optionVerdict,
   pathData,
   porkchopCells,
@@ -91,4 +92,9 @@ test("earthDemoKey names the preset trips, and nothing else", () => {
   assert.equal(earthDemoKey({ from_altitude_km: "20200", to_altitude_km: "35786" }), "meo--geo");
   assert.equal(earthDemoKey({ from_altitude_km: 500, to_altitude_km: 35786 }), null);
   assert.equal(earthDemoKey({ from_altitude_km: 400, to_altitude_km: 35786, mass_kg: 500 }), null);
+});
+
+test("nearest finds the grid value closest to a time that was rounded differently", () => {
+  assert.equal(nearest([0, 0.0123457, 0.0246914], 0.012345679), 1);
+  assert.equal(nearest([5], 100), 0);
 });

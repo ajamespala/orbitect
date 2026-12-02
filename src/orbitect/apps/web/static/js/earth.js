@@ -125,3 +125,12 @@ export function earthDemoKey(trip) {
   const to = named(settings.to_altitude_km);
   return from && to ? `${from.id}--${to.id}` : null;
 }
+
+/** The index of the value in `values` nearest `target`. */
+export function nearest(values, target) {
+  let best = 0;
+  values.forEach((value, i) => {
+    if (Math.abs(value - target) < Math.abs(values[best] - target)) best = i;
+  });
+  return best;
+}

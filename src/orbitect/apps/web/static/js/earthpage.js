@@ -8,6 +8,7 @@ import {
   earthScale,
   formatDuration,
   heatColor,
+  nearest,
   optionVerdict,
   pathData,
   porkchopCells,
@@ -132,9 +133,9 @@ export function createEarthPage({ api }) {
       parts.push(rect);
     }
     const best = chart.best;
-    const i = chart.departure_days.indexOf(best.departure_days);
-    const j = chart.flight_days.indexOf(best.flight_days);
-    if (i >= 0 && j >= 0) {
+    const i = nearest(chart.departure_days, best.departure_days);
+    const j = nearest(chart.flight_days, best.flight_days);
+    {
       parts.push(
         shape("circle", {
           class: "best",
