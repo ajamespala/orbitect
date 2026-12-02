@@ -119,6 +119,7 @@ def test_full_request_reaches_the_solver(client: TestClient, stub: StubSolver) -
             "engine": "single",
             "track_mass": True,
             "minimize": "propellant",
+            "cross_check": True,
         },
     }
     job = client.post("/api/solves", json=body).json()
