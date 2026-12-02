@@ -489,7 +489,7 @@ instead the chart shows the solver's own first-order measure, 7.4e-5 here, which
 is zero at a local optimum (the [guide](guide.md) explains both of its parts).
 It adds about two and a half minutes to the trade.
 
-#### Where the flight is cut into arcs
+### Where the flight is cut into arcs
 
 Multiple shooting flies the trajectory as a chain of arcs and asks the solver to
 join their ends. Each arc is integrated from its own starting state, so a change
