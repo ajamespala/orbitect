@@ -161,7 +161,7 @@ Carry designs from the CR3BP into the real Sun–Earth–Moon system.
 
 - Cross-validation against NASA's GMAT.
 
-- [ ] A 9:2 NRHO converged in the ephemeris model over a multi-year span
+- [x] A 9:2 NRHO converged in the ephemeris model over a multi-year span: 719 days (112 revolutions) on DE440, continuous to 9.5 mm, every perilune at least 1,040 km above the surface
 
 - [x] Reference escape re-checked with the Sun: does the closed L2 corridor stay closed? No. The Sun changes the Jacobi constant by far more than the seal's margin; the CR3BP's sealed escape returns within three months for 4 of 24 Sun angles, and a sealed escape solved with the Sun returns after 56 days. See [higher-fidelity models](fidelity.md)
 
