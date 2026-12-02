@@ -366,8 +366,8 @@ def fly_burns(
 ) -> FlownBurns:
     """Fly a Hohmann or bi-elliptic transfer's burns through the two-body propagator.
 
-    Each burn is applied in an instant across the radius: it sets the speed
-    the closed form asks for and turns the plane by the burn's share. Between
+    Each burn is applied in an instant across the radius, with the size the
+    closed form gives it and its share of the plane change. Between
     burns the vehicle coasts half an ellipse in the shared two-body model. The
     flight must end on the second orbit, which checks the closed form's burns
     and timing against the dynamics instead of against its own algebra.
@@ -395,17 +395,28 @@ def fly_burns(
     velocity = np.array([0.0, math.sqrt(1.0 / radii[0]), 0.0])
     times, states = [np.array([0.0])], [np.concatenate([position, velocity])[None, :]]
     now = 0.0
-    for index, turn in enumerate(transfer.plane_changes):
+    for index, (burn, turn) in enumerate(zip(transfer.burns, transfer.plane_changes, strict=True)):
         here = radii[index]
         last = index == len(radii) - 1
-        # Speed after the burn: on the next half ellipse, or circular at the end.
-        axis = here if last else 0.5 * (here + radii[index + 1])
-        speed = math.sqrt(2.0 / here - 1.0 / axis)
         radial = position / np.linalg.norm(position)
         normal = np.cross(position, velocity)
         normal /= np.linalg.norm(normal)
         across = np.cross(normal, radial)
-        velocity = speed * (math.cos(turn) * across + math.sin(turn) * normal)
+        before = float(velocity @ across)
+        # The burn's size and its turn fix the speed after it, up to whether
+        # the burn speeds the vehicle up or slows it: the one nearer the speed
+        # the next arc needs.
+        axis = here if last else 0.5 * (here + radii[index + 1])
+        wanted = math.sqrt(2.0 / here - 1.0 / axis)
+        reach = math.sqrt(max(burn**2 - (before * math.sin(turn)) ** 2, 0.0))
+        speed = min(
+            (before * math.cos(turn) + reach, before * math.cos(turn) - reach),
+            key=lambda value: abs(value - wanted),
+        )
+        # Successive burns are half a turn apart, on opposite sides of the line
+        # the two planes share, so the same tilt is a turn the other way round.
+        tilt = turn if index % 2 == 0 else -turn
+        velocity = speed * (math.cos(tilt) * across + math.sin(tilt) * normal)
         times.append(np.array([now]))
         states.append(np.concatenate([position, velocity])[None, :])
         if last:
@@ -443,7 +454,7 @@ def solve_spiral(
     scales: CanonicalUnits,
     *,
     exhaust_velocity: float | None = None,
-    intervals_per_revolution: int = 20,
+    intervals_per_revolution: int = 30,
     max_seconds: float | None = None,
 ) -> Solution:
     """Find the fastest low-thrust transfer between two circular orbits.
@@ -466,7 +477,7 @@ def solve_spiral(
     exhaust_velocity : float, optional
         Carry the vehicle's mass, with this exhaust velocity in canonical units.
     intervals_per_revolution : int
-        Mesh intervals per revolution. Twenty is enough for the trajectory to
+        Mesh intervals per revolution. Thirty is enough for the trajectory to
         fly within the feasibility report's default tolerances over a dozen
         revolutions; the Pontryagin report's costates need about sixty.
     max_seconds : float, optional
@@ -598,7 +609,7 @@ def circular_transfer_trade(
     def propellant(delta_v_ms: float, isp_s: float) -> float | None:
         if mass_kg is None:
             return None
-        return float(propellant_mass(delta_v_ms, mass_kg, 1e3 * exhaust_velocity(isp_s)))
+        return float(propellant_mass(delta_v_ms, mass_kg, exhaust_velocity(isp_s)))
 
     def option(
         name: str,
@@ -610,6 +621,10 @@ def circular_transfer_trade(
         note: str = "",
     ) -> TradeOption:
         dv_ms, days = closed.delta_v * to_ms, closed.duration * to_days
+        if solutions and not all(solution.success for solution in solutions):
+            # A solve that stopped short is not an answer to report.
+            stopped = next(solution.status for solution in solutions if not solution.success)
+            solutions, note = (), f"Not solved: the solver stopped with {stopped}"
         if not solutions:
             return TradeOption(name, engine, dv_ms, days, propellant(dv_ms, isp_s), note=note)
         solved_ms = float(sum(solution.delta_v_ms for solution in solutions))
@@ -679,7 +694,7 @@ def circular_transfer_trade(
     options.append(detour)
     watch.tell(2, count, "Bi-elliptic")
 
-    electric = 1e3 * exhaust_velocity(electric_isp_s) / to_ms
+    electric = exhaust_velocity(electric_isp_s) / to_ms
     for index, acceleration in enumerate(accelerations_ms2):
         thrust = acceleration / to_ms2
         closed = edelbaum(1.0, ratio, 1.0, thrust)
@@ -691,7 +706,7 @@ def circular_transfer_trade(
                 (f"Edelbaum's formula: about {revolutions:,.0f} revolutions, too many to solve"),
             )
         else:
-            per_revolution = 60 if check_optimality else 20
+            per_revolution = 60 if check_optimality else 30
             solved, note = attempt(
                 name,
                 lambda thrust=thrust, per_revolution=per_revolution: solve_spiral(
