@@ -435,6 +435,7 @@ def continue_family(
     stability: bool = True,
     trivial: int = 1,
     stop: Callable[[NDArray[np.float64], float], bool] | None = None,
+    stop_before: Callable[[NDArray[np.float64], float], bool] | None = None,
     method: Method = "pseudo_arclength",
     parameter: str | None = None,
     step: float = 0.01,
@@ -479,6 +480,9 @@ def continue_family(
     stop : callable, optional
         ``stop(x0, period)`` returns True to end the walk at that member, which
         is kept. With ``both_ways`` it applies in each direction.
+    stop_before : callable, optional
+        As ``stop``, but the member that meets it is left out: the family ends
+        at the last member before it.
     method, parameter, step, min_step, max_step, max_turn_deg, tol
         Passed to :func:`~orbitect.orbits.continuation.trace_curve`.
     max_members : int
@@ -539,6 +543,11 @@ def continue_family(
         "max_step": max_step,
         "max_points": max_members,
         "stop": halt if stop is not None else None,
+        "stop_before": (
+            (lambda unknowns: stop_before(*equations.orbit(unknowns)))
+            if stop_before is not None
+            else None
+        ),
         "max_turn_deg": max_turn_deg,
         "tol": tol,
     }

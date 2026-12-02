@@ -31,12 +31,23 @@ from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.base import SymbolicModel
 from orbitect.models.cr3bp import CR3BP
-from orbitect.models.thrust import AccelerationControl, ImpulsiveControl, ThrustWithMass
+from orbitect.models.thrust import (
+    AccelerationControl,
+    ImpulsiveControl,
+    PowerLimitedThrust,
+    ThrustWithMass,
+)
 from orbitect.optimize.problem import Constraint, Cost, Problem, outside_sphere, surface_floors
 from orbitect.orbits.catalog import PeriodicOrbit, load_orbit
 from orbitect.propagate.propagator import propagate
 
-__all__ = ["ESCAPE_REFERENCE", "SEALED_REFERENCE", "EscapeReference", "escape_problem"]
+__all__ = [
+    "ESCAPE_REFERENCE",
+    "SEALED_REFERENCE",
+    "EscapeReference",
+    "escape_problem",
+    "propellant_on_board",
+]
 
 
 @dataclass(frozen=True)
@@ -54,8 +65,15 @@ class EscapeReference:
     average_position_error_km, endpoint_position_error_km : float
         Re-propagation errors of the reference solution.
     propellant_kg : float
-        Propellant for 1,000 kg at 3,000 m/s exhaust velocity, from the rocket
-        equation on the Euclidean delta-v.
+        Propellant for 1,000 kg at 3,000 m/s exhaust velocity, by the delta-v
+        convention of the reference values: the rocket equation applied to the
+        Euclidean delta-v. No vehicle here burns this amount. The reference
+        vehicle has a thruster on each axis and pays for the per-axis effort:
+        106.2 kg by the rocket equation on its 337 m/s, and 102.9 kg when the
+        mass is carried in the model and the trajectory optimized with it. A
+        single engine of the same peak thrust flies a different trajectory and
+        burns a different amount again. The figure is kept as a reference
+        value, for comparison with other sources that quote it.
     """
 
     delta_v_ms: float
@@ -88,6 +106,43 @@ SEALED_REFERENCE = EscapeReference(
 that closes the L2 corridor."""
 
 
+def propellant_on_board(fraction: float, initial_mass_kg: float = 1.0) -> Constraint:
+    """Build the terminal constraint that a flight spends no more than its tank holds.
+
+    For any problem whose last state component is the mass as a fraction of
+    the initial mass, which is how every mass-carrying model here keeps it.
+
+    Parameters
+    ----------
+    fraction : float
+        Propellant on board as a fraction of the initial mass, between 0 and 1.
+    initial_mass_kg : float
+        The initial mass, so that the margin is reported in kg. With the
+        default of 1 the margin is a fraction of the initial mass.
+
+    Returns
+    -------
+    Constraint
+        Named "Propellant on board": the final mass fraction must be at least
+        ``1 - fraction``. Its margin is the propellant left.
+    """
+    if not 0.0 < fraction < 1.0:
+        raise ValueError(f"fraction must be between 0 and 1, got {fraction!r}")
+    floor = 1.0 - fraction
+
+    def left(x: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.asarray((x[..., -1] - floor) * initial_mass_kg)
+
+    return Constraint(
+        "Propellant on board",
+        lambda x: x[-1],
+        lower=floor,
+        margin_function=left,
+        margin_unit="kg" if initial_mass_kg != 1.0 else "of initial mass",
+        tolerance=1e-6 * initial_mass_kg,
+    )
+
+
 def escape_problem(
     *,
     orbit: str | PeriodicOrbit = "halo_l2_southern",
@@ -104,6 +159,10 @@ def escape_problem(
     exhaust_velocity_ms: float | None = None,
     impulsive: bool = False,
     max_burn_ms: float = 1000.0,
+    power_w: float | None = None,
+    efficiency: float = 1.0,
+    initial_mass_kg: float = 1000.0,
+    propellant_kg: float | None = None,
     model: SymbolicModel | None = None,
 ) -> Problem:
     """Build the escape problem, or the sealed escape with ``close_corridor``.
@@ -158,6 +217,25 @@ def escape_problem(
     max_burn_ms : float
         With ``impulsive``: the largest velocity change of one burn on each axis,
         in m/s. It only needs to be comfortably more than any burn expected.
+    power_w : float, optional
+        Fly an electric engine at constant power that trades thrust against
+        exhaust velocity: this much electrical power, in W. The state gains
+        the mass as a fraction of the initial mass, ``a_max_ms2`` bounds the
+        thrust per unit of initial mass in magnitude, and the cost is the
+        thrust energy, which for this engine is the propellant; no other cost
+        is accepted.
+    efficiency : float
+        With ``power_w``: the share of the electrical power that reaches the
+        jet, between 0 and 1.
+    initial_mass_kg : float
+        The vehicle's mass at the start, in kg, for ``power_w`` and
+        ``propellant_kg``.
+    propellant_kg : float, optional
+        Propellant on board, in kg. The flight may not spend more: the final
+        mass must be at least ``initial_mass_kg - propellant_kg``. It needs a
+        vehicle that carries its mass (``exhaust_velocity_ms`` or
+        ``power_w``). Like any limit it has a price in the Pontryagin report,
+        under the name "Propellant on board".
     model : SymbolicModel, optional
         The ballistic model the vehicle flies in, in the Earth-Moon rotating
         frame and its units. The default is the CR3BP. Pass
@@ -176,8 +254,9 @@ def escape_problem(
     ------
     ValueError
         If the orbit's starting state is inside the keepout sphere, the orbit
-        belongs to another system, or ``impulsive`` is combined with
-        ``exhaust_velocity_ms``.
+        belongs to another system, ``impulsive`` is combined with
+        ``exhaust_velocity_ms``, or ``power_w`` is combined with either of
+        those or with a cost other than the thrust energy.
     """
     system = EARTH_MOON
     if isinstance(orbit, str):
@@ -242,7 +321,7 @@ def escape_problem(
     ballistic: SymbolicModel = cr3bp if model is None else model
     if getattr(ballistic, "mu", system.mu) != system.mu:
         raise ValueError(f"model must be of the {system.name} system")
-    controlled: AccelerationControl | ThrustWithMass | ImpulsiveControl
+    controlled: AccelerationControl | ThrustWithMass | ImpulsiveControl | PowerLimitedThrust
     controlled = AccelerationControl(ballistic)
     x0 = np.array(orbit.x0)
     if impulsive:
@@ -260,19 +339,51 @@ def escape_problem(
             thrusters="single" if single_thruster else "per_axis",
         )
         x0 = np.append(x0, 1.0)
+    electric = power_w is not None
+    tank: list[Constraint] = []
+    if propellant_kg is not None:
+        if exhaust_velocity_ms is None and power_w is None:
+            raise ValueError(
+                "a propellant limit needs a vehicle that carries its mass: "
+                "give exhaust_velocity_ms or power_w"
+            )
+        if not 0.0 < propellant_kg < initial_mass_kg:
+            raise ValueError("propellant_kg must be positive and less than initial_mass_kg")
+        tank.append(propellant_on_board(propellant_kg / initial_mass_kg, initial_mass_kg))
+    if power_w is not None:
+        if impulsive or exhaust_velocity_ms is not None:
+            raise ValueError(
+                "an engine at constant power chooses its own exhaust velocity: "
+                "leave out impulsive and exhaust_velocity_ms"
+            )
+        if cost not in (None, Cost.CONTROL_ENERGY):
+            raise ValueError(
+                "an engine at constant power spends propellant as thrust energy: "
+                "the cost must be Cost.CONTROL_ENERGY"
+            )
+        if not (power_w > 0.0 and 0.0 < efficiency <= 1.0 and initial_mass_kg > 0.0):
+            raise ValueError(
+                "power_w and initial_mass_kg must be positive and efficiency between 0 and 1"
+            )
+        jet_wkg = power_w * efficiency / initial_mass_kg
+        controlled = PowerLimitedThrust(
+            ballistic, float(units.specific_power_to_nd(jet_wkg, system))
+        )
+        x0 = np.append(x0, 1.0)
+        cost = Cost.CONTROL_ENERGY
     return Problem(
         model=controlled,
         x0=x0,
         cost=cost or (Cost.DELTA_V if single_thruster else Cost.L1_CONTROL),
         control_lower=-a_max * np.ones(3),
         control_upper=a_max * np.ones(3),
-        control_norm_max=a_max if single_thruster and not impulsive else None,
+        control_norm_max=a_max if (single_thruster or electric) and not impulsive else None,
         departure_window=window,
         tf_bounds=(
             float(units.days_to_nd(min_days, system)),
             float(units.days_to_nd(max_days, system)),
         ),
         path=tuple(path),
-        terminal=tuple(terminal),
+        terminal=(*terminal, *tank),
         scales=system,
     )
