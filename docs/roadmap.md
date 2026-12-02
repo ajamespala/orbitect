@@ -191,6 +191,8 @@ The tools people actually use, built on Phases 1 to 5.
 
 - Orbit-to-orbit transfer designer: from any orbit to any other, as a trade of delta-v and propellant against flight time and kind of engine. Low Earth orbit to geostationary; a transfer orbit to a lunar orbit; one libration-point orbit to another; a lunar orbit out of the Earth-Moon system. Each with a direct route and, where the dynamics offer one, a low-energy route.
 
+- Transfers between cislunar orbit families: from any member of one family in the atlas to any member of another, such as a near-rectilinear halo orbit to a low lunar orbit, a halo to a butterfly, a distant retrograde orbit to a halo, or a cycler to a butterfly once Phase 8 finds cyclers. The search is over where to leave the first orbit, where to arrive on the second, and, where the mission allows, which members of the two families to use. It is seeded by the invariant manifolds of both orbits and their crossings on Poincaré sections, and by direct burns. It is refined by multiple shooting and collocation into local optima that pass both reports. It reports the most efficient path found for each flight time and each kind of engine, with the free or nearly free connections the dynamics offer beside the direct ones. Phase 7's global search widens it beyond local optima.
+
 - Traditional: porkchop plots, Hohmann and bi-elliptic transfers, low-thrust spirals (Edelbaum, Q-law).
 
 - Many-revolution low-thrust transfers: modified equinoctial elements with an angle as the independent variable, seeded by Edelbaum or Q-law guesses, so months-long continuous burns stay tractable.
@@ -202,6 +204,8 @@ The tools people actually use, built on Phases 1 to 5.
 - [ ] Low Earth orbit to geostationary: the designer reproduces the Hohmann and bi-elliptic delta-v with instant burns and Edelbaum's delta-v with low thrust, and shows the three as one trade against time
 
 - [ ] One transfer between two libration-point orbits found both ways, direct and low-energy, with propellant and flight time for each
+
+- [ ] A near-rectilinear halo orbit to a low lunar orbit, and a halo to a butterfly, each optimized over the departure and arrival points, both direct and low-energy, with and without the vehicle's mass, and set as one trade of propellant against flight time
 
 - [ ] One transfer solved as several phases, with a coast, two kinds of engine and a propellant budget shared between them, agreeing with the one-phase answer where the two overlap
 
@@ -353,7 +357,7 @@ phase's objects exist.
 | F2 | Phases 2, 3 | The trade view: delta-v and propellant against flight time for every kind of answer (direct, instant burns, low-energy), with and without each constraint, side by side. More destinations, single-engine and mass-carrying vehicles, an electric engine at constant power, instant burns, and a choice of what to minimize. The burn scan and the aimed departures with their trade curves. Under advanced settings, the transcription used and an indirect cross-check |
 | F3 | Phase 4 | An orbit browser: every family as a ribbon of orbits to slide along, colored by stability, with the keepout sphere shown and branch points marked. Manifold tubes, Poincaré sections with their intersections, free transfers between orbits, zero-velocity surfaces in 3D that open and close with the Jacobi constant, with the libration points and gateways named. For each orbit, its stability in plain words, where a push works best, and its own checks. Any family from JPL's catalog, and families computed from the model |
 | F4 | Phase 5 | A model switch (CR3BP, with the Sun, full ephemeris) and dates on the time axis |
-| F5 | Phase 6 | The mission design apps as pages: trade calculator, transfer designer, disposal planner, station-keeping budgets. An Earth-centered view for low Earth and geostationary orbits, with the two-body tools the engine has had since Phase 1: orbital elements, Kepler propagation and Lambert transfers |
+| F5 | Phase 6 | The mission design apps as pages: trade calculator, transfer designer (pick any two orbits from the atlas and see the cheapest path for each flight time), disposal planner, station-keeping budgets. An Earth-centered view for low Earth and geostationary orbits, with the two-body tools the engine has had since Phase 1: orbital elements, Kepler propagation and Lambert transfers |
 | F6 | Phase 8 | Orbit discovery: describe a mission in plain words, review the spec the tool drew from it, and browse a ranked gallery of candidate orbits in the rotating and inertial frames, with every meeting marked, the whole-mission trade table and a pass or fail on each check |
 | F7 | Phase 9 | Tracking coverage and navigation uncertainty drawn on the trajectory. Access maps: reachable regions, gateways and the orbits that hold them, in 3D |
 | F8 | Phase 10 | A hosted solver, so the public viewer runs live solves with any settings instead of showing precomputed answers; the polished web app for v1.0 |
