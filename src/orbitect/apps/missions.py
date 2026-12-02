@@ -1530,9 +1530,9 @@ _SCAN_MS = (0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0)
 _SCAN_WAITS = 16
 # Trials for each step of shrinking a scanned burn.
 _SHRINK_TRIALS = 24
-# With the zone gone a direct solve needs a gentler start: the zone is first
-# shrunk to this fraction of its radius, then removed.
-_ZONE_STEP = 0.65
+# With the zone gone a direct solve needs a gentler start than the answer with
+# it: the zone is shrunk to these fractions of its radius in turn, then removed.
+_ZONE_STEPS = (0.65, 0.13)
 # Longest any one solve of a trade may run, in seconds.
 _SOLVE_SECONDS = 150.0
 # The instant-burn solves run from several starts each, and may take longer.
@@ -1652,6 +1652,14 @@ def _solved_point(mission: Mission, solution: Solution, detail: str) -> RoutePoi
         verdict=checked.verdict,
         detail=detail,
     )
+
+
+def _zone_margin_km(solution: Solution) -> float | None:
+    """Return how far outside the keep-out zone a flown answer stays, in km; None with no zone."""
+    for row in feasibility_report(solution).rows():
+        if str(row["name"]).startswith("Lunar keepout"):
+            return float(row["value"])
+    return None
 
 
 def _burn_points(
@@ -1818,6 +1826,49 @@ def compare_routes(
         remaining = left()
         return remaining is not None and remaining <= 0.0
 
+    def unzoned(
+        seed: Solution,
+        settings: dict[str, Any],
+        how: dict[str, Any],
+        steps: Sequence[float],
+        seconds: float,
+        finish: bool,
+    ) -> tuple[Solution, str]:
+        """Solve without the zone, starting from an answer with it.
+
+        The zone is shrunk step by step, each solve starting from the one
+        before, and then removed. If the solve without it does not settle, or
+        ``finish`` is False, a stepped answer that stays clear of its smaller
+        zone stands in: the zone does not shape that flight, so it obeys every
+        rule of the trip without one. The note says when that is the case.
+        """
+        last, radius = seed, mission.keepout_km
+        for fraction in steps:
+            smaller = max(MOON_RADIUS_KM, fraction * mission.keepout_km)
+            shrunk = escape_problem(
+                orbit=mission.start,
+                a_max_ms2=mission.vehicle.acceleration_ms2,
+                keepout_km=smaller,
+                close_corridor=DESTINATIONS[mission.destination].close_corridor,
+                **settings,
+            )
+            step = solve(shrunk, last.as_guess(), max_seconds=capped(seconds), **how)
+            if step.success:
+                last, radius = step, smaller
+        margin = None if last is seed else _zone_margin_km(last)
+        clear = margin is not None and margin > 1.0
+        if finish or not clear:
+            answer = solve(
+                posed(False, **settings), last.as_guess(), max_seconds=capped(seconds), **how
+            )
+            if answer.success or not clear:
+                return answer, ""
+        return last, (
+            f"Found with the zone shrunk to {radius:,.0f} km. The flight stays "
+            f"{margin:,.0f} km outside that, so the zone does not shape it: the same "
+            "flight obeys every rule of the trip with no zone at all."
+        )
+
     late = "Not looked for: the time allowed ran out first."
     where = {True: "with the keep-out zone", False: "without the keep-out zone"}
 
@@ -1835,25 +1886,17 @@ def compare_routes(
             problem = posed(zone, max_days=mission.max_days)
             before = direct[True]
             if zone or before is None:
-                answer = solve(
-                    problem, burn_coast_guess(problem), max_seconds=capped(_SOLVE_SECONDS)
-                )
-            else:
-                smaller = escape_problem(
-                    orbit=mission.start,
-                    a_max_ms2=mission.vehicle.acceleration_ms2,
-                    keepout_km=max(MOON_RADIUS_KM, _ZONE_STEP * mission.keepout_km),
-                    max_days=mission.max_days,
-                    close_corridor=DESTINATIONS[mission.destination].close_corridor,
-                )
-                step = solve(smaller, before.as_guess(), max_seconds=capped(_SOLVE_SECONDS))
-                guess = (step if step.success else before).as_guess()
+                guess = burn_coast_guess(problem)
                 answer = solve(problem, guess, max_seconds=capped(_SOLVE_SECONDS))
+            else:
+                answer, note = unzoned(
+                    before, {"max_days": mission.max_days}, {}, _ZONE_STEPS, _SOLVE_SECONDS, True
+                )
             if answer.success:
                 direct[zone] = answer
                 thrust = mission.vehicle.thrust_n
                 detail = f"Thrusting at up to {thrust:g} N on each axis, then coasting"
-                add("direct", zone, started, [_solved_point(mission, answer, detail)], "")
+                add("direct", zone, started, [_solved_point(mission, answer, detail)], note)
                 continue
             note = f"The optimizer did not settle on an answer ({answer.status})."
         except (GuessError, SolverError, ValueError) as failure:
@@ -1880,27 +1923,18 @@ def compare_routes(
                 "impulsive": True,
                 "single_thruster": True,
             }
-            guess = seed.as_guess()
-            if not zone:
-                smaller = escape_problem(
-                    orbit=mission.start,
-                    a_max_ms2=mission.vehicle.acceleration_ms2,
-                    keepout_km=max(MOON_RADIUS_KM, _ZONE_STEP * mission.keepout_km),
-                    close_corridor=DESTINATIONS[mission.destination].close_corridor,
-                    **settings,
+            how: dict[str, Any] = {"mesh": 30, "method": "radau"}
+            if zone:
+                answer = solve(
+                    posed(zone, **settings),
+                    seed.as_guess(),
+                    max_seconds=capped(_INSTANT_SECONDS),
+                    **how,
                 )
-                step = solve(
-                    smaller, guess, mesh=30, method="radau", max_seconds=capped(_INSTANT_SECONDS)
+            else:
+                answer, note = unzoned(
+                    seed, settings, how, _ZONE_STEPS[:1], _INSTANT_SECONDS, False
                 )
-                if step.success:
-                    guess = step.as_guess()
-            answer = solve(
-                posed(zone, **settings),
-                guess,
-                mesh=30,
-                method="radau",
-                max_seconds=capped(_INSTANT_SECONDS),
-            )
             if answer.success:
                 if zone:
                     instant = answer
@@ -1910,7 +1944,7 @@ def compare_routes(
                 )
                 count = "One burn" if len(burns) == 1 else f"{len(burns)} burns"
                 point = _solved_point(mission, answer, f"{count}: {sizes}")
-                add("instant", zone, started, [point], "")
+                add("instant", zone, started, [point], note)
                 continue
             note = f"The optimizer did not settle on an answer ({answer.status})."
         except (SolverError, ValueError) as failure:
