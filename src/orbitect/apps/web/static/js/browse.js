@@ -155,12 +155,14 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     if (member.closure_km !== undefined && state.family.closure_limit_km !== undefined) {
       const limit = state.family.closure_limit_km;
       const gap = member.closure_km;
-      const said = gap < 1 ? `${formatNumber(gap * 1000, gap < 0.01 ? 2 : 0)} m` : `${formatNumber(gap, 1)} km`;
+      let said = `${formatNumber(gap, 1)} km from`;
+      if (gap < 1e-5) said = "within 1 cm of";
+      else if (gap < 1) said = `${formatNumber(gap * 1000, gap < 0.01 ? 2 : 0)} m from`;
       $("member-checks").append(
         checkElement(
           "Comes back to its start after one period",
           gap <= limit,
-          `Ends ${said} from where it began, flown in the model; the limit is ${formatNumber(limit, 0)} km`,
+          `Ends ${said} where it began, flown in the model; the limit is ${formatNumber(limit, 0)} km`,
         ),
       );
     }
