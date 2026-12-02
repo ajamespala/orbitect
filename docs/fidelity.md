@@ -264,7 +264,9 @@ constant by itself, and costs up to 171 m/s where the Sun lowers it. Every one
 of those sealed escapes stays away for ten years. So does every unsealed one.
 
 What this means for a design: a final Jacobi constant is not a disposal
-criterion once the Sun is in the model. The date of departure matters more
+criterion once the Sun is in the model. It stays in the package as what it
+is, a three-body result: `close_corridor` remains an optional constraint, a
+check and a reference value, and the Sun can undo it. The date of departure matters more
 than the seal, and the check that settles it is a long coast in the best
 model at hand. These coasts are chaotic, so one coast is one sample: the
 verdict wants several Sun angles and nearby states before it is relied on. A
@@ -884,22 +886,22 @@ print(with_sun)
 
 ### The 9:2 near-rectilinear halo orbit in the ephemeris
 
-The CR3BP's 9:2 NRHO, 112 revolutions of it, laid into the DE440 model from 1
+The CR3BP's 9:2 NRHO, 118 revolutions of it, laid into the DE440 model from 1
 December 2026 and grown thirty nodes at a time, anchored to the CR3BP's orbit:
 
 | | |
 | --- | --- |
-| Span | 719 days, 112 revolutions, 337 nodes |
-| Largest gap between arcs | 9.5 mm and 9e-8 m/s |
+| Span | 759 days (2.08 years), 118 revolutions, 355 nodes |
+| Largest gap between arcs | 4.3 mm and 6e-8 m/s |
 | Farthest any node moved from the CR3BP's orbit | 10,000 km |
 | Apolune distance from the Moon, over all revolutions | 67,800 to 75,600 km (71,000 in the CR3BP) |
-| Closest pass of the Moon's center | 2,780 km: 1,040 km above the surface |
-| Corrections, and time on one core | 274; 65 minutes |
+| Closest pass of the Moon's center | 2,830 km: 1,090 km above the surface |
+| Corrections, and time on one core | 276; 66 minutes |
 
 It is the same orbit, breathing with the Moon's distance and the Sun's angle.
 The first 193 days alone take under three minutes. The run is too long for
 the test suite, which carries six revolutions the same way; to repeat it, call
-`stack_revolutions` with 112 revolutions, `carry_into` a model built for 740
+`stack_revolutions` with 118 revolutions, `carry_into` a model built for 780
 days, and `refine_in_stages`.
 
 Pitfalls: convergence is not existence. The corrector returns a continuous
