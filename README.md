@@ -40,6 +40,39 @@ a pass or fail badge backed by an independent re-propagation and by Pontryagin's
 conditions for a local optimum, with the price of every limit. Details are in
 [docs/viewer.md](docs/viewer.md).
 
+## Mission design apps
+
+Tools that answer a design question as a trade: delta-v and propellant against
+flight time and kind of engine.
+
+**Transfers between circular orbits.** Low Earth orbit to geostationary, or any
+two circular orbits about any body: Hohmann, bi-elliptic and a low-thrust
+spiral side by side.
+
+```python
+from orbitect.apps.circular import circular_transfer_trade
+
+trade = circular_transfer_trade(6578.137, 42164.0, mass_kg=1000.0, solve_options=False)
+for row in trade.rows():
+    print(
+        row["name"],
+        round(row["delta_v_ms"]),
+        "m/s,",
+        round(row["flight_days"], 2),
+        "days,",
+        round(row["propellant_kg"]),
+        "kg",
+    )
+```
+
+Hohmann spends 3,932 m/s in 5.3 hours and 714 kg of a 1,000 kg vehicle; a
+spiral at 1 mm/s^2 spends 4,710 m/s over 55 days and 234 kg. Left at its
+default, `solve_options=True`, each row is also solved or flown with the
+shared dynamics and checked. The worked example is the
+[circular transfers page](https://ajamespala.github.io/orbitect/earth.html), and
+the same example is a
+[notebook](docs/notebooks/circular_transfers.ipynb).
+
 ## What's here
 
 - `orbitect.core.systems`: the CR3BP mass ratio and characteristic units, with
@@ -70,6 +103,14 @@ conditions for a local optimum, with the price of every limit. Details are in
 - `orbitect.propagate.regularized`: propagation in a stretched time, for accuracy through close approaches.
 - `orbitect.orbits.transition`: an orbit carried from the CR3BP into the four-body model and the ephemeris by multiple shooting, held as near the original as continuity allows.
 - `orbitect.verify.gmat`: the same flight propagated here and in NASA's GMAT, as an optional cross-check.
+- `orbitect.orbits.maneuvers`: closed-form transfers between circular orbits: Hohmann, bi-elliptic and Edelbaum's low-thrust spiral, each with a plane change shared among its burns.
+- `orbitect.orbits.porkchop`: porkchop plots, the delta-v of a two-burn transfer over a grid of departure and flight times.
+- `orbitect.models.equinoctial`: two-body motion under thrust in modified equinoctial elements, clocked by time or by an angle, for transfers of many revolutions.
+- `orbitect.optimize.qlaw`: the Q-law, a feedback law that flies a low-thrust transfer to a target size, shape and tilt of orbit, for starting guesses.
+- `orbitect.models.extended`: constants the solver chooses, totals added up over a flight and a clock, carried as extra states of any model.
+- `orbitect.optimize.phases` and `orbitect.verify.phased`: several phases solved as one problem, joined by linkage conditions, with both reports for the whole flight.
+- `orbitect.optimize.whole`: constants that must be whole numbers, by branch and bound.
+- `orbitect.apps.circular`: every way between two circular orbits as one trade against time, each solved or flown and checked.
 - `orbitect.models.smooth` and `orbitect.models.tables`: smooth steps, signs and absolute values, and interpolation tables in one and two variables, each evaluated on numbers and on the optimizer's symbols alike.
 - `orbitect.models.thrust`: thrust added to any model, as an acceleration, as a force on a vehicle that carries its mass, as an electric engine at constant power or as burns that act in an instant, and open-loop flight of a control history.
 - `orbitect.optimize.symbolic`: the same model equations as CasADi functions, so the optimizer and the propagator share one set of dynamics.
