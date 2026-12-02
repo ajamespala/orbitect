@@ -264,7 +264,7 @@ try {
     assert.ok(await page.isChecked("#track_mass"));
     assert.ok(await page.isDisabled("#track_mass"));
     assert.match(await text("#tank-hint"), /limit the solver keeps to/);
-    assert.match(await text("#engine-hint"), /constant power/);
+    assert.match(await text("#engine-hint"), /Runs at the set power/);
     // The fastest flight can carry the mass and keep to the tanks; thrust energy cannot.
     await page.selectOption("#engine", "thrusters");
     await page.selectOption("#minimize", "time");
