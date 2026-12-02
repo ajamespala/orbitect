@@ -235,6 +235,14 @@
           </p>
           <div class="callout" id="member-branch" hidden></div>
           <ul class="check-list" id="member-checks"></ul>
+          <div class="field computed-only" id="period-jump">
+            <label for="jump-period">Go to the orbit with a period of</label>
+            <div class="jump">
+              <div class="unit"><input id="jump-period" type="number" inputmode="decimal" step="any" min="0" /><span>days</span></div>
+              <button type="button" class="secondary" id="jump-go">Go</button>
+            </div>
+            <p class="status" id="between-status" role="status" aria-live="polite" hidden></p>
+          </div>
           <p class="hint" id="family-count"></p>
           <section class="tubes" id="tubes">
             <button type="button" class="secondary" id="tubes-show">Show where this orbit leads</button>

@@ -9,6 +9,7 @@ import {
   describeBranchPoint,
   describeStability,
   groupFamilies,
+  insertMembers,
   nearestMember,
   parentView,
   sliderCells,
@@ -123,7 +124,8 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     const { members } = state.family;
     const member = members[state.chosen];
     const total = members.length;
-    $("member-title").textContent = `Orbit ${state.chosen + 1} of ${total}`;
+    $("member-title").textContent =
+      `Orbit ${state.chosen + 1} of ${total}` + (member.between ? ", found between the walk's orbits" : "");
     $("member-period").textContent = formatNumber(member.period_days, member.period_days < 10 ? 2 : 1);
     $("member-closest").textContent = formatNumber(member.moon_closest_km, 0);
 
@@ -480,6 +482,34 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     }
   }
 
+  function betweenStatus(message) {
+    $("between-status").textContent = message;
+    $("between-status").hidden = !message;
+  }
+
+  /** Ask the engine for orbits between the walk's own, and put them in the family. */
+  async function findBetween(where, waiting) {
+    const family = state.family;
+    const view = state.view;
+    betweenStatus(waiting);
+    try {
+      const found = await api.member({ family: family.request, ...where });
+      if (state.family !== family || state.view !== view) return;
+      betweenStatus("");
+      const { members, at } = insertMembers(family.members, found.orbits);
+      if (at < 0) return;
+      family.members = members;
+      family.summary = { ...family.summary, members: members.length };
+      if (viewer) viewer.setRibbon(family, { backdrop: state.backdrop });
+      drawStrip();
+      drawBranchPoints();
+      choose(at);
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      betweenStatus(error.message);
+    }
+  }
+
   function choose(index, { moveSlider = true } = {}) {
     if (index !== state.chosen || !state.family) {
       hideTubes();
@@ -758,7 +788,21 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     choose(nearestMember(state.family.members, Number(slider.value)), { moveSlider: false });
   });
   slider.addEventListener("change", () => {
-    if (state.family) choose(state.chosen);
+    if (!state.family) return;
+    choose(state.chosen);
+    // A computed family has an orbit at every place along it: find the one under
+    // the handle when it is let go well away from the orbits already found.
+    const at = Number(slider.value);
+    const gap = Math.abs(state.family.members[state.chosen].arclength_nd - at);
+    if (state.view.source === "computed" && gap > 0.005 * state.family.summary.arclength_nd) {
+      findBetween({ arclength_nd: at }, "Finding the orbit at this place along the family");
+    }
+  });
+  $("jump-go").addEventListener("click", () => {
+    const days = Number($("jump-period").value);
+    if (state.family && days > 0) {
+      findBetween({ period_days: days }, `Finding the orbits with a period of ${formatNumber(days, 2)} days`);
+    }
   });
   slider.addEventListener("keydown", (event) => {
     if (!state.family) return;

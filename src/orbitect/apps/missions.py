@@ -1345,6 +1345,74 @@ def _computed_ribbon(
     )
 
 
+def family_orbits(
+    family_id: str,
+    *,
+    branch: Sequence[int] = (),
+    max_members: int = DEFAULT_MEMBERS,
+    arclength_nd: float | None = None,
+    period_days: float | None = None,
+    points: int = 181,
+    progress: Callable[[Progress], None] | None = None,
+    time_limit_s: float | None = None,
+) -> list[FamilyMember]:
+    """Return orbits of a computed family between the members the walk found.
+
+    The family is followed from the model as for :func:`browse_family` (and
+    remembered, so a second call is quick). Then either the orbit at a point of
+    the slider, ``arclength_nd`` (``family.member``), or every orbit of the
+    family with a period of ``period_days`` (``family.at``), each measured for
+    drawing.
+
+    Raises
+    ------
+    MissionError
+        If the family cannot be computed, both or neither of ``arclength_nd`` and
+        ``period_days`` is given, a value is out of the family's range, or the
+        time limit runs out.
+    """
+    infos = family_infos()
+    if family_id not in infos or not infos[family_id].computable:
+        raise MissionError("not_computable", f"There is no computed family named {family_id!r}.")
+    if (arclength_nd is None) == (period_days is None):
+        raise MissionError(
+            "invalid_value", "Ask for one orbit by its place along the family, or by its period."
+        )
+    watch = _Watch(progress, time_limit_s)
+    watch.tell("follow", "Following the family", 0.0)
+    family, _ = _follow(infos[family_id], tuple(branch), max_members, watch)
+    total = float(family.arclength[-1])
+    if arclength_nd is not None:
+        if not (math.isfinite(arclength_nd) and 0.0 <= arclength_nd <= total):
+            raise MissionError(
+                "invalid_value", f"A place along this family is between 0 and {total:.4g}."
+            )
+        watch.tell("measure", "Finding the orbit at this place along the family", 0.5)
+        places = [float(arclength_nd)]
+        orbits = [family.member(arclength_nd)]
+    else:
+        assert period_days is not None
+        if not (math.isfinite(period_days) and period_days > 0.0):
+            raise MissionError("invalid_value", "A period must be a positive number of days.")
+        watch.tell("measure", f"Finding the orbits with a period of {period_days:g} days", 0.5)
+        orbits = family.at(period_days=period_days)
+        if not orbits:
+            raise MissionError(
+                "no_orbit", f"No orbit of this family has a period of {period_days:g} days."
+            )
+        places = [_place_along(family, orbit) for orbit in orbits]
+    model = family.model
+    return [
+        _measure(model, orbit, place, points) for orbit, place in zip(orbits, places, strict=True)
+    ]
+
+
+def _place_along(family: Family, orbit: PeriodicOrbit) -> float:
+    """Return where along a family an orbit of it lies: the arclength of its nearest member."""
+    gaps = np.linalg.norm(np.asarray(family.x0) - orbit.x0, axis=1)
+    return float(family.arclength[int(np.argmin(gaps))])
+
+
 def browse_family(
     family_id: str = DEFAULT_FAMILY,
     *,

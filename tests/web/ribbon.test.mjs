@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  insertMembers,
   STABLE_COLOR,
   UNSTABLE_RAMP,
   branchMarks,
@@ -238,4 +239,15 @@ test("a branch point belongs to the member nearest to it", () => {
   assert.deepEqual(branchPointsAt(computed, 4).map((point) => point.index), [2]);
   assert.deepEqual(branchPointsAt(computed, 0), []);
   assert.deepEqual(branchPointsAt(computed, 3), []);
+});
+
+test("orbits found between the members take their place along the family", () => {
+  const members = [0, 1, 2].map((s) => ({ index: s, arclength_nd: s }));
+  const { members: merged, at } = insertMembers(members, [{ arclength_nd: 1.5, index: null }]);
+  assert.deepEqual(merged.map((m) => m.arclength_nd), [0, 1, 1.5, 2]);
+  assert.deepEqual(merged.map((m) => m.index), [0, 1, 2, 3]);
+  assert.equal(at, 2);
+  assert.equal(merged[2].between, true);
+  assert.equal(merged[1].between, undefined);
+  assert.equal(insertMembers(members, []).at, -1);
 });
