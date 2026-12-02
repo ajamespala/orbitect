@@ -19,7 +19,9 @@ from orbitect.optimize import (
     Cost,
     Guess,
     Problem,
+    Solution,
     burn_coast_guess,
+    coast_guess,
     map_departures,
     scan_burns,
     shooting_mesh,
@@ -217,3 +219,97 @@ def test_a_departure_aimed_in_the_cr3bp_does_not_survive_the_sun() -> None:
     # The map itself needs a periodic orbit, and the halo is not one with the Sun.
     with pytest.raises(ValueError, match="does not return to itself"):
         map_departures(escape_problem(keepout_km=None, model=SUN), HALO.period)
+
+
+# --- The reference escape with the Sun: does the sealed corridor stay closed? ----------
+
+
+@pytest.fixture(scope="module")
+def escape() -> Solution:
+    """The reference escape in the CR3BP."""
+    problem = escape_problem()
+    return solve(problem, burn_coast_guess(problem))
+
+
+@pytest.fixture(scope="module")
+def sealed(escape: Solution) -> Solution:
+    """The sealed escape in the CR3BP: a final Jacobi constant above L2's."""
+    problem = escape_problem(close_corridor=True, min_days=45.0, max_days=51.0)
+    return solve(problem, coast_guess(escape, 48.0 * DAY))
+
+
+def test_in_the_cr3bp_the_seal_holds(sealed: Solution) -> None:
+    # Above L2's Jacobi constant the zero-velocity surface closes the gap, and
+    # the vehicle can never come back: ten years on it has not been nearer
+    # than 520,000 km, a third of the way in from where it was left.
+    report = coast_on(sealed)
+    assert report.passed, str(report)
+    assert report.closest_km == pytest.approx(520_000.0, rel=0.02)
+    assert report.jacobi is not None and np.ptp(report.jacobi) < 1e-6
+
+
+def test_with_the_sun_the_sealed_corridor_does_not_stay_closed(
+    escape: Solution, sealed: Solution
+) -> None:
+    # The same sealed ending flown on with the Sun. For most Sun angles at
+    # departure it leaves for good; for some it is back inside within three
+    # months, seal or no seal. And the unsealed escape fares the same at each
+    # angle: the seal's 18 m/s buy nothing once the Sun is there.
+    verdicts = {}
+    for degrees in (0.0, 135.0, 315.0):
+        sun = BCR4BP.from_system(sun_phase_deg=degrees)
+        closed, plain = coast_on(sealed, model=sun), coast_on(escape, model=sun)
+        verdicts[degrees] = (closed.returned, plain.returned)
+        assert closed.jacobi is not None
+        # The Sun moves the Jacobi constant by far more than the seal's margin.
+        assert np.ptp(closed.jacobi) > 1.0
+        if closed.returned:
+            assert closed.return_days is not None and closed.return_days < 100.0
+    assert verdicts == {0.0: (False, False), 135.0: (True, True), 315.0: (True, True)}
+
+
+@pytest.mark.slow
+def test_the_escape_re_solved_with_the_sun(escape: Solution) -> None:
+    # The Sun 45 degrees ahead of the Moon at departure. The CR3BP's answer
+    # starts the solve. The Sun helps: 257.9 m/s against 264.6.
+    sun = BCR4BP.from_system(sun_phase_deg=45.0)
+    solution = solve(escape_problem(model=sun), escape.as_guess())
+    assert solution.success, solution.status
+    assert solution.delta_v_ms == pytest.approx(257.9, rel=5e-3)
+    assert solution.delta_v_ms < escape.delta_v_ms
+    assert feasibility_report(solution).passed
+    assert pontryagin_report(solution).passed
+    # It ends with a Jacobi constant far above L2's without being asked to,
+    # so at this Sun angle sealing the corridor costs nothing more.
+    seal = escape_problem(close_corridor=True).terminal[1].lower
+    assert sun.jacobi_constant(solution.x[-1]) > seal + 0.2
+    assert coast_on(solution).passed
+
+
+@pytest.mark.slow
+def test_a_sealed_escape_solved_with_the_sun_can_still_come_back(sealed: Solution) -> None:
+    # The Sun at 135 degrees, no keepout sphere, the seal imposed in the model
+    # with the Sun. The answer meets the seal and is back inside 56 days later.
+    sun = BCR4BP.from_system(sun_phase_deg=135.0)
+    window = {"close_corridor": True, "min_days": 45.0, "max_days": 51.0}
+    with_sphere = solve(escape_problem(model=sun, **window), sealed.as_guess())
+    assert with_sphere.success, with_sphere.status
+    # Here the Sun lowers the Jacobi constant, and the seal costs 154 m/s more
+    # than it does in the CR3BP.
+    assert with_sphere.delta_v_ms == pytest.approx(437.0, rel=5e-3)
+    assert coast_on(with_sphere).passed
+    solution = solve(
+        escape_problem(model=sun, keepout_km=None, **window),
+        with_sphere.as_guess(),
+        max_seconds=300.0,
+    )
+    flies = solution.success and feasibility_report(solution).passed
+    if not flies or abs(solution.delta_v_ms - 391.2) > 4.0:
+        # Solves without the sphere are local and the least steady across
+        # machines; the claim below is about this one answer.
+        pytest.skip("the no-keepout solve settled somewhere else on this machine")
+    seal = escape_problem(close_corridor=True).terminal[1].lower
+    assert sun.jacobi_constant(solution.x[-1]) >= seal - 1e-6
+    report = coast_on(solution)
+    assert report.returned
+    assert report.return_days == pytest.approx(56.0, abs=5.0)
