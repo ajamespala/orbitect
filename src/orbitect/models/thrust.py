@@ -398,7 +398,7 @@ class ThrustWithMass:
 
 @dataclass(frozen=True, slots=True)
 class PowerLimitedThrust:
-    """A ballistic model plus an electric engine that runs at constant power.
+    r"""A ballistic model plus an electric engine that runs at constant power.
 
     The engine may trade thrust against exhaust velocity, so its propellant flow
     is the thrust squared over twice the jet power. The state is the ballistic
@@ -418,10 +418,20 @@ class PowerLimitedThrust:
         initial mass, in the model's nondimensional units of acceleration times
         velocity. :func:`orbitect.core.units.specific_power_to_nd` converts from
         W/kg.
+    min_thrust : float
+        The smallest thrust per unit of initial mass the engine gives while it
+        fires, nondimensional; zero, the default, for none. At constant power
+        it is a ceiling on the exhaust velocity, :math:`c_{max} = 2P / F_{min}`.
+        Below it the engine pulses at that thrust, on for a share of the time,
+        so over a stretch the thrust :math:`a` costs a flow of
+        :math:`a \max(a, F_{min}) / (2P)`: a fixed exhaust velocity
+        :math:`c_{max}` below :math:`F_{min}` and the usual energy law above.
+        That relaxation is exact on average, and the effort is ``"pulsed"``.
     """
 
     model: SymbolicModel
     specific_power: float
+    min_thrust: float = 0.0
 
     def __post_init__(self) -> None:
         if self.model.state_dim % 2:
@@ -434,6 +444,10 @@ class PowerLimitedThrust:
         ):
             raise ValueError(
                 f"specific_power must be finite and positive, got {self.specific_power!r}"
+            )
+        if not (math.isfinite(self.min_thrust) and self.min_thrust >= 0.0):
+            raise ValueError(
+                f"min_thrust must be finite and not negative, got {self.min_thrust!r}"
             )
 
     @property
@@ -453,13 +467,25 @@ class PowerLimitedThrust:
 
     @property
     def effort(self) -> str:
-        """What the propellant flow is proportional to: ``"energy"``."""
-        return "energy"
+        """What the propellant flow follows: ``"energy"``, or ``"pulsed"`` with a floor."""
+        return "pulsed" if self.min_thrust > 0.0 else "energy"
+
+    @property
+    def max_exhaust_velocity(self) -> float:
+        """The ceiling on the exhaust velocity, ``2 P / min_thrust``; infinite without a floor."""
+        if self.min_thrust == 0.0:
+            return math.inf
+        return 2.0 * self.specific_power / self.min_thrust
 
     def spent(self, u: ArrayLike) -> float:
-        """Thrust energy under control ``u``: half the thrust squared, per unit of initial mass."""
+        """Thrust energy paid for under control ``u``, per unit of initial mass.
+
+        Half the thrust squared; with a floor, half the thrust times the larger
+        of the thrust and the floor.
+        """
         thrust = np.asarray(u, dtype=np.float64)
-        return float(0.5 * thrust @ thrust)
+        size = float(np.sqrt(thrust @ thrust))
+        return 0.5 * size * max(size, self.min_thrust)
 
     def rhs(
         self, t: float, x: ArrayLike, u: ArrayLike, paid: float | None = None
@@ -502,7 +528,14 @@ class PowerLimitedThrust:
         A[:n, :n] = self.model.jacobian(t, x_arr[:n])
         A[d:n, n] = -u_arr / x_arr[n] ** 2
         B, rate = self.effort_jacobians(t, x_arr)
-        return A, B + np.outer(rate, u_arr)
+        # The gradient of the energy paid: u, or below a floor F, F u / (2 |u|);
+        # at zero thrust with a floor it has a kink, and zero is taken.
+        size = float(np.linalg.norm(u_arr))
+        if size >= self.min_thrust or size == 0.0:
+            gradient = u_arr if size >= self.min_thrust else np.zeros_like(u_arr)
+        else:
+            gradient = 0.5 * self.min_thrust * u_arr / size
+        return A, B + np.outer(rate, gradient)
 
     def effort_jacobians(
         self, t: float, x: ArrayLike
@@ -529,14 +562,23 @@ class PowerLimitedThrust:
     def equations(
         self, t: Any, x: Sequence[Any], u: Sequence[Any], effort: Any = None
     ) -> tuple[Any, ...]:
-        """Right-hand side on scalar components.
+        r"""Right-hand side on scalar components.
 
-        ``effort`` is the thrust energy, :math:`E(u) = |u|^2 / 2`. Left out, it
-        is computed from ``u``.
+        ``effort`` is the thrust energy, :math:`E(u) = |u|^2 / 2`, or with a
+        floor :math:`|u| \max(|u|, F_{min}) / 2`. Left out, it is computed from
+        ``u``; with a floor only on numbers, since the solvers carry it as an
+        unknown of their own.
         """
         n, d = self.model.state_dim, self.control_dim
         if effort is None:
-            effort = 0.5 * sum(component * component for component in u)
+            if self.min_thrust > 0.0:
+                if any(is_symbolic(component) for component in u):
+                    raise ValueError(
+                        "with min_thrust the thrust energy paid for must be given on symbols"
+                    )
+                effort = self.spent(np.array([float(c) for c in u]))
+            else:
+                effort = 0.5 * sum(component * component for component in u)
         f = self.model.equations(t, x[:n])
         mass = x[n]
         rates = [f[i] if i < d else f[i] + u[i - d] / mass for i in range(n)]
