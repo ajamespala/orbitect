@@ -1603,6 +1603,8 @@ class _Transcription:
     end: ca.MX  # the state it ends in, after any last burn
     start_time: ca.MX
     duration: ca.MX
+    nodes: int  # state nodes, each a column of n unknowns at the front of w
+    time_index: int  # where the duration sits in w
     expand: bool
     finish: Callable[..., Solution]
 
@@ -1614,8 +1616,9 @@ def _solve_program(
     bounds: tuple[NDArray[np.float64], ...],
     initial: NDArray[np.float64],
     sizes: NDArray[np.float64],
-    scaling: Scaling | None,
     *,
+    scale_rows: bool = True,
+    band: tuple[float, float] = (1e-2, 1e2),
     expand: bool,
     tol: float,
     max_iter: int,
@@ -1663,7 +1666,7 @@ def _solve_program(
             raise ValueError(f"max_seconds must be positive, got {max_seconds!r}")
         options["ipopt.max_wall_time"] = float(max_seconds)
     try:
-        if scaling is None or scaling.trivial:
+        if np.all(sizes == 1.0):
             nlp = {"x": w, "f": objective, "g": constraints}
             solver = ca.nlpsol("collocation", "ipopt", nlp, options)
             result = solver(x0=initial, lbx=lbw, ubx=ubw, lbg=lbg, ubg=ubg)
@@ -1678,10 +1681,10 @@ def _solve_program(
             f, g = program(scaled * ca.DM(sizes))
             row_sizes = np.ones(g.numel())
             cost_size = 1.0
-            if scaling.rows:
+            if scale_rows:
                 # Each row, and the cost, divided by its largest derivative at
                 # the guess when that is outside the band.
-                low, high = scaling.band
+                low, high = band
                 slopes = ca.Function(
                     "slopes", [scaled], [ca.jacobian(g, scaled), ca.gradient(f, scaled)]
                 )
@@ -2232,6 +2235,8 @@ def _transcribe(
         end=X_end,
         start_time=t_start + phase,
         duration=T,
+        nodes=P + 1,
+        time_index=first_tail,
         expand=window is None,
         finish=finish,
     )
@@ -2316,7 +2321,8 @@ def solve_on_mesh(
         (part.lower, part.upper, np.concatenate(part.rows.lower), np.concatenate(part.rows.upper)),
         part.initial,
         part.sizes,
-        scaling,
+        scale_rows=scaling is None or scaling.rows,
+        band=(1e-2, 1e2) if scaling is None else scaling.band,
         expand=part.expand,
         tol=tol,
         max_iter=max_iter,

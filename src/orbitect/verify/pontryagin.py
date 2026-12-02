@@ -143,6 +143,9 @@ class PontryaginReport:
         How far the Hamiltonian at the solver's control is above its minimum over
         the allowed controls, at each node, shape (N + 1,). Zero where the thrust
         law holds exactly.
+    hamiltonian_size : float
+        Size of the largest terms that make up the Hamiltonian, which its drift
+        and its distance from the expected value are measured against.
     """
 
     checks: tuple[Check, ...]
@@ -153,6 +156,7 @@ class PontryaginReport:
     hamiltonian_expected: float
     switching: NDArray[np.float64]
     control_gap: NDArray[np.float64]
+    hamiltonian_size: float = 1.0
 
     @property
     def passed(self) -> bool:
@@ -1086,6 +1090,7 @@ def pontryagin_report(
         costate=lam,
         hamiltonian=hamiltonian,
         hamiltonian_expected=expected,
+        hamiltonian_size=size,
         switching=switching,
         control_gap=control_gap,
     )

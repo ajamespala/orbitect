@@ -254,7 +254,10 @@ def feasibility_report(
     checks: list[Check] = []
 
     off = float(np.abs(solution.x[0] - origin).max())
-    checks.append(Check("Initial state error", f"<= {_START_TOL:.0e}", off, off <= _START_TOL))
+    # A phase flown on from the one before it starts with that phase's flight
+    # error, so its start is held to the tolerance of a flown state.
+    start_tol = _START_TOL if start is None else max(position_tol, velocity_tol)
+    checks.append(Check("Initial state error", f"<= {start_tol:.0e}", off, off <= start_tol))
     if problem.start_lower is not None and problem.start_upper is not None:
         chosen = solution.x[0, free]
         room = float(

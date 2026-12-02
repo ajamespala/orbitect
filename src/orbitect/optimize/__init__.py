@@ -21,6 +21,13 @@ from orbitect.optimize.departure import Aim, DepartureMap, map_departures
 from orbitect.optimize.guess import GuessError, burn_coast_guess, coast_guess
 from orbitect.optimize.indirect import IndirectError, solve_indirect
 from orbitect.optimize.multishoot import ShootingSolution, shooting_mesh, solve_shooting
+from orbitect.optimize.phases import (
+    Link,
+    PhasedSolution,
+    Phases,
+    solve_phases,
+    solve_phases_on_mesh,
+)
 from orbitect.optimize.problem import (
     Constraint,
     Cost,
@@ -46,6 +53,9 @@ __all__ = [
     "Guess",
     "GuessError",
     "IndirectError",
+    "Link",
+    "PhasedSolution",
+    "Phases",
     "Problem",
     "Scaling",
     "ScanError",
@@ -62,6 +72,8 @@ __all__ = [
     "solve",
     "solve_indirect",
     "solve_on_mesh",
+    "solve_phases",
+    "solve_phases_on_mesh",
     "solve_shooting",
     "state_limit",
     "surface_floors",
