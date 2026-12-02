@@ -1038,6 +1038,14 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `phased_report.summary` | Planned, F5. The pass or fail badge for the whole flight and for each phase |
 | `whole.summary` | Planned, F5. The whole number chosen and what rounding cost |
 | `whole.rows` | Planned, F5. The branches tried, as a short table |
+| `sun_earth_jacobi(model, t, x)` | Planned, F5. The Sun-Earth Jacobi constant along a flight, against the gateway line |
+| `sun_earth_gateway(model)` | Planned, F5. The gateway line and the Sun-Earth L1 and L2 points on the disposal page |
+| `judge_disposal(t, x)` | Planned, F5. The disposal check: one coast per Sun angle drawn, a pass or fail badge, and the gateway open or closed |
+| `plan_departure()` | Planned, F5. The departure and disposal planner page: pick an orbit and engines, see each way out with its cost, flight time and verdict, the low-energy way beside them |
+| `verdict.summary` | Planned, F5. The disposal badge and the gateway margin |
+| `verdict.rows` | Planned, F5. One row per Sun angle |
+| `departure.summary` | Planned, F5. The cheapest way out that passes |
+| `departure.rows` | Planned, F5. The trade table: delta-v, kg, days and verdict per way out |
 | `scaling.summary` | Stays out. The sizes a solver setting worked out for itself |
 | `circular_transfer_trade(r1_km, r2_km)` | Planned, F5. The Earth-centered trade page: Hohmann, bi-elliptic and spirals as one table and one chart of delta-v and propellant against time |
 | `hohmann(r1, r2, mu)` | Planned, F5. The two burns and the transfer ellipse drawn in the Earth-centered view |

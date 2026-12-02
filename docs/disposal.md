@@ -109,7 +109,15 @@ This takes about two minutes, so the docs show it without running it;
 | With the sphere: one engine of 2 mm/s^2, carrying its mass | 192.8 m/s | 64.3 kg | 38.6 days | all stay away | open, by 1.4e-4 to 4.3e-4 |
 | With the sphere: the same engine, mass not carried | 200.4 m/s | 64.6 kg | 38.7 days | not judged | |
 | With the sphere: low-energy | none: the halo enters the sphere within a day and a half of every departure | | | | |
-NOSPHERE
+| Without the sphere: low-energy, one burn and a coast | 0.5 m/s | 0.17 kg | 94 days | **comes back** within 62 days with the Sun at 135 and 315 degrees | open, by 0.8e-4 to 3.8e-4 |
+| Without the sphere: direct exits | not settled: the instant-burn solve took 12 minutes and the low-thrust one did not finish in 16, as on the [escape page](escape.md) | | | | |
+
+Without the sphere the low-energy way out is 300 times cheaper than the
+cheapest direct exit, and it fails as a disposal: at two Sun angles in eight
+the vehicle is back inside the distance of L2 two months after arriving. The
+two are 180 degrees apart, as the Sun's tide repeats every half turn. A
+direct exit pays for leaving fast; the low-energy one leaves slowly enough
+for the Sun to turn it around. Judging that is what the coasts are for.
 
 **What the gateway says.** Every ending is outside the Earth's region and
 stays away for ten years at all eight Sun angles, and the gateway is open
