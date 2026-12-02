@@ -60,6 +60,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orbitect.core import units
+from orbitect.core.bodies import MOON
 from orbitect.core.progress import ProgressCallback, Watch
 from orbitect.core.systems import EARTH_MOON, System
 from orbitect.models.cr3bp import CR3BP
@@ -72,17 +73,22 @@ from orbitect.optimize.refine import solve
 from orbitect.orbits.catalog import PeriodicOrbit
 from orbitect.orbits.connections import Connection, find_connections
 from orbitect.orbits.kepler import KeplerError, lambert
+from orbitect.orbits.manifolds import SphereRegion, manifold
 from orbitect.orbits.poincare import Section
 from orbitect.propagate.propagator import PropagationError, propagate
 from orbitect.verify.feasibility import feasibility_report
 from orbitect.verify.pontryagin import pontryagin_report
 
 __all__ = [
+    "CircularOrbit",
     "OrbitTransferTrade",
     "TransferOption",
     "TwoBurn",
     "TwoBurnScan",
+    "descent_seeds",
     "design_transfer",
+    "manifold_seeds",
+    "optimize_descent",
     "orbit_tables",
     "refine_two_burn",
     "scan_two_burn",
@@ -388,6 +394,381 @@ def scan_two_burn(
     return TwoBurnScan(flights, leave, reach, cost, arcs, complete)
 
 
+def manifold_seeds(
+    model: CR3BP,
+    departure: PeriodicOrbit,
+    arrival: PeriodicOrbit,
+    *,
+    duration: float,
+    starts: int = 24,
+    offset_km: float = 200.0,
+    near_km: float = 5000.0,
+    keep: int = 4,
+    floor_km: float | None = None,
+    system: System = EARTH_MOON,
+    max_seconds: float | None = None,
+    progress: ProgressCallback | None = None,
+) -> list[TwoBurn]:
+    """Find coasts that leave the first orbit along its unstable manifold and pass the second.
+
+    The first orbit's unstable manifold is a surface of trajectories that
+    leave it for almost nothing. The second orbit is a closed curve. A surface
+    and a curve in space generally meet at isolated points, and each is a
+    transfer with one real burn, on arrival. This samples the manifold, notes
+    where its trajectories pass within ``near_km`` of the second orbit, and
+    returns the passes with the smallest velocity mismatch, as seeds for
+    :func:`refine_two_burn`, which closes the remaining gap.
+
+    Parameters
+    ----------
+    model : CR3BP
+        The dynamics.
+    departure, arrival : PeriodicOrbit
+        The orbit to leave, which must be unstable, and the orbit to reach.
+    duration : float
+        Longest flight along the manifold, nondimensional.
+    starts : int
+        Points around the first orbit to leave from; both sides are flown.
+    offset_km : float
+        Size of the step off the orbit that starts each trajectory. A larger
+        step leaves sooner and stands for a larger first burn.
+    near_km : float
+        How close a pass must come to the second orbit to count.
+    keep : int
+        Most seeds to return.
+    floor_km : float, optional
+        Passes whose coast comes closer than this to the smaller body's center
+        are dropped.
+    system : System
+        Units, for distances in km.
+    max_seconds, progress
+        Time limit and progress reports, passed to the manifold's flights.
+
+    Returns
+    -------
+    list of TwoBurn
+        Cheapest first. Each starts beside the first orbit, not on it, and
+        ends near the second, not on it; refinement makes both exact.
+
+    Raises
+    ------
+    ValueError
+        If the first orbit has no growing direction to leave along.
+    """
+    body = np.array([1.0 - model.mu, 0.0, 0.0])
+    # A trajectory that would strike the smaller body ends there: past that
+    # point it is no route, and the integrator would grind toward the center.
+    floor = (MOON.radius_km if floor_km is None else floor_km) / system.LU_km
+    tube = manifold(
+        model,
+        departure.x0,
+        departure.period,
+        kind="unstable",
+        duration=duration,
+        starts=starts,
+        offset_km=offset_km,
+        stay_in=[SphereRegion("Above the surface", body, floor)],
+        system=system,
+        max_seconds=max_seconds,
+        progress=progress,
+    )
+    along = np.linspace(0.0, arrival.period, 1500, endpoint=False)
+    target = _along(model, arrival, along)
+    seeds: list[TwoBurn] = []
+    for phase, start, flight in zip(tube.phases, tube.starts, tube.trajectories, strict=True):
+        # As far as the manifold's own flight went, sampled evenly.
+        span = float(abs(flight.t[-1] - flight.t[0]))
+        grid = np.linspace(0.0, span, max(50, round(1200 * span / duration)))
+        try:
+            flown = propagate(model, start, (0.0, span), t_eval=grid, rtol=1e-10, atol=1e-12)
+        except PropagationError:
+            continue
+        gaps = np.linalg.norm(flown.x[:, None, :3] - target[None, :, :3], axis=2)
+        nearest = gaps.argmin(axis=1)
+        closest = gaps[np.arange(grid.size), nearest]
+        radius = np.linalg.norm(flown.x[:, :3] - body, axis=1) * system.LU_km
+        (on_orbit,) = _along(model, departure, np.array([float(phase)]))
+        # Each dip of the distance below the limit is one pass.
+        for k in range(1, grid.size - 1):
+            if not (closest[k] <= closest[k - 1] and closest[k] < closest[k + 1]):
+                continue
+            if closest[k] * system.LU_km > near_km:
+                continue
+            lowest = float(radius[: k + 1].min())
+            if floor_km is not None and lowest < floor_km:
+                continue
+            burns = np.array([start[3:6] - on_orbit[3:], target[nearest[k], 3:] - flown.x[k, 3:6]])
+            seeds.append(
+                TwoBurn(
+                    float(phase),
+                    float(along[nearest[k]]),
+                    float(grid[k]),
+                    np.array(start[:6]),
+                    flown.x[k, :6].copy(),
+                    burns,
+                    lowest,
+                )
+            )
+    seeds.sort(key=lambda seed: seed.delta_v)
+    return seeds[:keep]
+
+
+@dataclass(frozen=True)
+class CircularOrbit:
+    """A circular orbit about the smaller body, as a place to arrive.
+
+    Any plane and any point of the orbit will do: arriving means being at the
+    radius, moving across it, at circular speed about the body.
+
+    Parameters
+    ----------
+    radius_km : float
+        Radius from the body's center, in km.
+    name : str
+        Plain-language label.
+    """
+
+    radius_km: float
+    name: str = "Circular orbit"
+
+    def conditions(self, model: CR3BP, system: System) -> tuple[Constraint, ...]:
+        """Return the three end conditions that put a state on the orbit.
+
+        Written in the rotating frame: the distance from the body, no speed
+        along the radius, and circular speed in a frame that does not turn,
+        where the velocity is the rotating one plus the frame's turning.
+        """
+        center = 1.0 - model.mu
+        radius = self.radius_km / system.LU_km
+        speed2 = model.mu / radius
+        to_km = float(units.length_to_km(1.0, system))
+        to_ms = 1e3 * float(units.velocity_to_kms(1.0, system))
+
+        def offset(x: Any) -> tuple[Any, Any, Any]:
+            return x[0] - center, x[1], x[2]
+
+        def still(x: Any) -> tuple[Any, Any, Any]:
+            dx, dy, _ = offset(x)
+            return x[3] - dy, x[4] + dx, x[5]
+
+        def distance(x: Any) -> Any:
+            dx, dy, dz = offset(x)
+            return dx * dx + dy * dy + dz * dz - radius * radius
+
+        def climb(x: Any) -> Any:
+            dx, dy, dz = offset(x)
+            return dx * x[3] + dy * x[4] + dz * x[5]
+
+        def pace(x: Any) -> Any:
+            vx, vy, vz = still(x)
+            return vx * vx + vy * vy + vz * vz - speed2
+
+        def altitude_gap(x: NDArray[np.float64]) -> NDArray[np.float64]:
+            gap = np.sqrt(np.asarray(distance(np.moveaxis(x, -1, 0))) + radius**2) - radius
+            return np.asarray(-np.abs(gap) * to_km)
+
+        def climb_rate(x: NDArray[np.float64]) -> NDArray[np.float64]:
+            return np.asarray(-np.abs(np.asarray(climb(np.moveaxis(x, -1, 0)))) / radius * to_ms)
+
+        def pace_gap(x: NDArray[np.float64]) -> NDArray[np.float64]:
+            fast = np.sqrt(np.asarray(pace(np.moveaxis(x, -1, 0))) + speed2)
+            return np.asarray(-np.abs(fast - math.sqrt(speed2)) * to_ms)
+
+        return (
+            Constraint(f"{self.name}: radius", distance, 0.0, 0.0, altitude_gap, "km", 1e-3),
+            Constraint(f"{self.name}: no climb", climb, 0.0, 0.0, climb_rate, "m/s", 1e-3),
+            Constraint(f"{self.name}: circular speed", pace, 0.0, 0.0, pace_gap, "m/s", 1e-3),
+        )
+
+
+def descent_seeds(
+    model: CR3BP,
+    departure: PeriodicOrbit,
+    target: CircularOrbit,
+    *,
+    points: int = 12,
+    max_burn_ms: float = 300.0,
+    system: System = EARTH_MOON,
+) -> list[TwoBurn]:
+    """Find two-burn descents from an orbit to a circular orbit about the smaller body.
+
+    From each of ``points`` places on the orbit, a burn along or against the
+    velocity is sized so that the next closest pass of the body is at the
+    target radius; a second burn there circularizes. The first burn is found
+    by bisection on its size, the coast flown by the propagator.
+
+    Parameters
+    ----------
+    model : CR3BP
+        The dynamics.
+    departure : PeriodicOrbit
+        The orbit to leave.
+    target : CircularOrbit
+        The orbit to reach.
+    points : int
+        Places on the orbit to try leaving from.
+    max_burn_ms : float
+        Largest first burn to consider, in m/s.
+    system : System
+        Units.
+
+    Returns
+    -------
+    list of TwoBurn
+        One per place that has such a burn, in order round the orbit. Each
+        one's ``arrival`` is zero: a circular orbit has no marked point.
+    """
+    from scipy.optimize import brentq
+
+    body = np.array([1.0 - model.mu, 0.0, 0.0])
+    radius = target.radius_km / system.LU_km
+    reach = max_burn_ms / (1e3 * float(units.velocity_to_kms(1.0, system)))
+    leave = np.linspace(0.0, departure.period, points, endpoint=False)
+    states = _along(model, departure, leave)
+
+    def closest(t: float, x: NDArray[np.float64]) -> float:
+        return float((x[:3] - body) @ x[3:6])
+
+    closest.terminal = True  # type: ignore[attr-defined]
+    closest.direction = 1  # type: ignore[attr-defined]
+
+    def pass_of(
+        state: NDArray[np.float64], push: float
+    ) -> tuple[float, NDArray[np.float64]] | None:
+        along = state[3:] / np.linalg.norm(state[3:])
+        start = np.concatenate([state[:3], state[3:] + push * along])
+        try:
+            flown = propagate(model, start, (0.0, 1.5 * departure.period), events=[closest])
+        except PropagationError:
+            return None
+        if not flown.t_events or not len(flown.t_events[0]):
+            return None
+        return float(flown.t[-1]), flown.x[-1]
+
+    seeds = []
+    for when, state in zip(leave, states, strict=True):
+
+        def miss(push: float, state: NDArray[np.float64] = state) -> float:
+            found = pass_of(state, push)
+            if found is None:
+                return -radius
+            return float(np.linalg.norm(found[1][:3] - body)) - radius
+
+        grid = np.linspace(-reach, reach, 25)
+        values = [miss(push) for push in grid]
+        # The smallest burn whose pass crosses the target radius.
+        brackets = [
+            (grid[i], grid[i + 1])
+            for i in range(grid.size - 1)
+            if values[i] * values[i + 1] < 0.0 and min(values[i], values[i + 1]) > -0.9 * radius
+        ]
+        if not brackets:
+            continue
+        low, high = min(brackets, key=lambda pair: min(abs(pair[0]), abs(pair[1])))
+        push = float(brentq(miss, low, high, xtol=1e-12))
+        found = pass_of(state, push)
+        if found is None:
+            continue
+        span, end = found
+        along = state[3:] / np.linalg.norm(state[3:])
+        offset = end[:3] - body
+        still = end[3:] + np.cross([0.0, 0.0, 1.0], offset)
+        circular = math.sqrt(model.mu / radius) * still / np.linalg.norm(still)
+        burns = np.array([push * along, circular - still])
+        start = np.concatenate([state[:3], state[3:] + push * along])
+        seeds.append(TwoBurn(float(when), 0.0, span, start, end, burns, radius * system.LU_km))
+    return seeds
+
+
+def optimize_descent(
+    model: CR3BP,
+    departure: PeriodicOrbit,
+    target: CircularOrbit,
+    seed: TwoBurn,
+    *,
+    system: System = EARTH_MOON,
+    max_iterations: int = 60,
+) -> TwoBurn:
+    """Make a two-burn descent a local optimum over where to leave and how to burn.
+
+    The unknowns are the departure point and the three components of the
+    first burn. The coast is flown by the propagator to its next closest pass
+    of the body, which must be at the target radius; the second burn there
+    makes the orbit circular, in whatever plane the pass lies. The sum of the
+    two burns is minimized (sequential quadratic programming, with derivatives
+    by finite differences of the flown coast).
+
+    This is shooting with a fixed number of burns, not collocation: a coast
+    that ends in a fast pass close to the body is exactly what collocation
+    with instant burns handles worst. The result is a flown trajectory by
+    construction. It has no costates, so the Pontryagin report does not apply.
+
+    Parameters
+    ----------
+    model, departure, target
+        The dynamics and the two orbits.
+    seed : TwoBurn
+        A descent from :func:`descent_seeds`.
+    system : System
+        Units.
+    max_iterations : int
+        Iterations allowed.
+
+    Returns
+    -------
+    TwoBurn
+        The optimized descent, or the seed itself if nothing cheaper was found.
+    """
+    from scipy.optimize import minimize
+
+    body = np.array([1.0 - model.mu, 0.0, 0.0])
+    radius = target.radius_km / system.LU_km
+    circular = math.sqrt(model.mu / radius)
+
+    def closest(t: float, x: NDArray[np.float64]) -> float:
+        return float((x[:3] - body) @ x[3:6])
+
+    closest.terminal = True  # type: ignore[attr-defined]
+    closest.direction = 1  # type: ignore[attr-defined]
+
+    def fly(z: NDArray[np.float64]) -> TwoBurn | None:
+        (state,) = _along(model, departure, np.array([float(z[0])]))
+        start = np.concatenate([state[:3], state[3:] + z[1:4]])
+        try:
+            flown = propagate(model, start, (0.0, 1.5 * departure.period), events=[closest])
+        except PropagationError:
+            return None
+        if not flown.t_events or not len(flown.t_events[0]):
+            return None
+        end = flown.x[-1]
+        still = end[3:] + np.cross([0.0, 0.0, 1.0], end[:3] - body)
+        burns = np.array([z[1:4], circular * still / np.linalg.norm(still) - still])
+        reach = float(np.linalg.norm(end[:3] - body)) * system.LU_km
+        return TwoBurn(float(z[0]), 0.0, float(flown.t[-1]), start, end, burns, reach)
+
+    def cost(z: NDArray[np.float64]) -> float:
+        arc = fly(z)
+        return 10.0 if arc is None else arc.delta_v
+
+    def miss(z: NDArray[np.float64]) -> float:
+        arc = fly(z)
+        return 1.0 if arc is None else (arc.closest_km - target.radius_km) / target.radius_km
+
+    first = np.concatenate([[seed.departure], seed.burns[0]])
+    result = minimize(
+        cost,
+        first,
+        method="SLSQP",
+        constraints=[{"type": "eq", "fun": miss}],
+        options={"maxiter": max_iterations, "ftol": 1e-12, "eps": 1e-7},
+    )
+    best = fly(np.asarray(result.x))
+    on_target = best is not None and abs(best.closest_km - target.radius_km) < 1e-3
+    if best is None or not on_target or best.delta_v >= seed.delta_v:
+        return seed
+    return best
+
+
 def orbit_tables(model: CR3BP, orbit: PeriodicOrbit, *, refine: int = 4) -> list[Table1D]:
     """Tabulate an orbit's state against time along it, for use inside a solve.
 
@@ -656,7 +1037,7 @@ class OrbitTransferTrade:
 
 def design_transfer(
     departure: PeriodicOrbit,
-    arrival: PeriodicOrbit,
+    arrival: PeriodicOrbit | CircularOrbit,
     *,
     flight_days: tuple[float, ...] = (3.0, 6.0, 10.0),
     system: System = EARTH_MOON,
@@ -674,8 +1055,14 @@ def design_transfer(
 
     Parameters
     ----------
-    departure, arrival : PeriodicOrbit
-        The orbit to leave and the orbit to reach, in the system's CR3BP.
+    departure : PeriodicOrbit
+        The orbit to leave, in the system's CR3BP.
+    arrival : PeriodicOrbit or CircularOrbit
+        The orbit to reach: another periodic orbit, or a circular orbit about
+        the smaller body, such as a low lunar orbit. For a circular orbit the
+        routes are two-burn descents, one from each of ``points`` places on the
+        first orbit, each optimized by shooting; their flight times are what
+        the dynamics give, and ``flight_days`` is not used.
     flight_days : tuple of float
         Flight times of the direct routes, in days: one option for each.
     system : System
@@ -719,6 +1106,54 @@ def design_transfer(
         return float(propellant_mass(delta_v_ms, mass_kg, exhaust_velocity(isp_s)))
 
     options: list[TransferOption] = []
+    if isinstance(arrival, CircularOrbit):
+        seeds = descent_seeds(model, departure, arrival, points=points, system=system)
+        for index, seed in enumerate(seeds):
+            if watch.expired:
+                complete = False
+                break
+            best = (
+                optimize_descent(model, departure, arrival, seed, system=system)
+                if refine
+                else seed
+            )
+            delta_v_ms, days = (
+                best.delta_v * to_ms,
+                float(units.time_to_days(best.flight_time, system)),
+            )
+            # Flown again at tight tolerance: the pass must be at the target radius.
+            flown = propagate(model, best.start, (0.0, best.flight_time), rtol=1e-12, atol=1e-13)
+            body = np.array([1.0 - model.mu, 0.0, 0.0])
+            reached = float(np.linalg.norm(flown.x[-1, :3] - body)) * system.LU_km
+            options.append(
+                TransferOption(
+                    "direct",
+                    f"Descent, {days:.1f} days",
+                    delta_v_ms,
+                    days,
+                    2,
+                    propellant(delta_v_ms),
+                    flyable=abs(reached - arrival.radius_km) < 1.0,
+                    seed_delta_v_ms=seed.delta_v * to_ms,
+                    note=(
+                        "Two burns, optimized by shooting over where to leave and how to burn"
+                        if refine
+                        else "Two burns, the first along the velocity"
+                    ),
+                )
+            )
+            watch.tell(index + 1, len(seeds), options[-1].name)
+        # Several places can lead to one and the same optimum: keep it once.
+        unique: list[TransferOption] = []
+        for option in sorted(options, key=lambda option: option.flight_days):
+            same = any(
+                abs(option.delta_v_ms - other.delta_v_ms) < 0.05
+                and abs(option.flight_days - other.flight_days) < 0.01
+                for other in unique
+            )
+            if not same:
+                unique.append(option)
+        return OrbitTransferTrade(tuple(unique), None, complete)
     flights = np.array([float(units.days_to_nd(days, system)) for days in flight_days])
     scan = scan_two_burn(
         model,
