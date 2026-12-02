@@ -155,17 +155,17 @@ Carry designs from the CR3BP into the real Sun–Earth–Moon system.
 
 - Smooth building blocks for models: interpolation tables in one and two dimensions, and smooth versions of steps, signs and absolute values, each evaluated on numbers and on symbols alike. They carry the Earth's and the Moon's shadow for radiation pressure and solar-electric power here, and engine performance tables in Phase 6.
 
-- Time scales: UTC, TT, TDB, and lunar time once NASA's Coordinated Lunar Time strategy (due by Dec 31, 2026) is public.
+- Time scales: UTC, TT, TDB (done), and lunar time once NASA's Coordinated Lunar Time strategy (due by Dec 31, 2026) is public. It was not yet when the time scales were built.
 
 - Model continuation from CR3BP to four-body to ephemeris by multiple shooting.
 
 - Cross-validation against NASA's GMAT.
 
-- [ ] A 9:2 NRHO converged in the ephemeris model over a multi-year span
+- [x] A 9:2 NRHO converged in the ephemeris model over a multi-year span: 759 days (118 revolutions, 2.08 years) on DE440, continuous to 4.3 mm, every perilune at least 1,090 km above the surface
 
-- [ ] Reference escape re-checked with the Sun: does the closed L2 corridor stay closed?
+- [x] Reference escape re-checked with the Sun: does the closed L2 corridor stay closed? No. The Sun changes the Jacobi constant by far more than the seal's margin; the CR3BP's sealed escape returns within three months for 4 of 24 Sun angles, and a sealed escape solved with the Sun returns after 56 days. See [higher-fidelity models](fidelity.md)
 
-- [ ] One propagation matches GMAT to within 1 km after 30 days
+- [x] One propagation matches GMAT to within 1 km after 30 days: 2.1 m against GMAT R2026a as packaged by the third-party gmatpy, from the 9:2 NRHO's apolune through four lunar passes, with the ephemeris, constants and forces matched
 
 ### Phase 6 · Mission design applications (~105 h)
 
@@ -185,11 +185,13 @@ The tools people actually use, built on Phases 1 to 5.
 
 - Automatic scaling of variables, constraints and cost, from their bounds and from derivatives at the starting guess, so a problem far from unit size, such as a low Earth orbit in Earth-Moon units, needs no hand tuning. Every scale factor stays a named setting.
 
-- Departure and disposal planner: leaving the Earth-Moon system from any starting orbit at any thrust level.
+- Departure and disposal planner: leaving the Earth-Moon system from any starting orbit at any thrust level. A disposal is judged by a long coast in the best model available and by the Sun-Earth Jacobi constant of the orbit it is left on: above the Sun-Earth gateway value the way back to the Earth is closed, as the Earth-Moon seal was meant to do and, with the Sun, does not. The Earth-Moon seal remains a check and an optional constraint.
 
 - Station-keeping Monte Carlo using x-axis crossing control.
 
 - Orbit-to-orbit transfer designer: from any orbit to any other, as a trade of delta-v and propellant against flight time and kind of engine. Low Earth orbit to geostationary; a transfer orbit to a lunar orbit; one libration-point orbit to another; a lunar orbit out of the Earth-Moon system. Each with a direct route and, where the dynamics offer one, a low-energy route.
+
+- Transfers between cislunar orbit families: from any member of one family in the atlas to any member of another, such as a near-rectilinear halo orbit to a low lunar orbit, a halo to a butterfly, a distant retrograde orbit to a halo, or a cycler to a butterfly once Phase 8 finds cyclers. The search is over where to leave the first orbit, where to arrive on the second, and, where the mission allows, which members of the two families to use. It is seeded by the invariant manifolds of both orbits and their crossings on Poincaré sections, and by direct burns. It is refined by multiple shooting and collocation into local optima that pass both reports. It reports the most efficient path found for each flight time and each kind of engine, with the free or nearly free connections the dynamics offer beside the direct ones. Phase 7's global search widens it beyond local optima.
 
 - Traditional: porkchop plots, Hohmann and bi-elliptic transfers, low-thrust spirals (Edelbaum, Q-law).
 
@@ -202,6 +204,8 @@ The tools people actually use, built on Phases 1 to 5.
 - [ ] Low Earth orbit to geostationary: the designer reproduces the Hohmann and bi-elliptic delta-v with instant burns and Edelbaum's delta-v with low thrust, and shows the three as one trade against time
 
 - [ ] One transfer between two libration-point orbits found both ways, direct and low-energy, with propellant and flight time for each
+
+- [ ] A near-rectilinear halo orbit to a low lunar orbit, and a halo to a butterfly, each optimized over the departure and arrival points, both direct and low-energy, with and without the vehicle's mass, and set as one trade of propellant against flight time
 
 - [ ] One transfer solved as several phases, with a coast, two kinds of engine and a propellant budget shared between them, agreeing with the one-phase answer where the two overlap
 
@@ -285,6 +289,8 @@ Know where things are, and how well.
 
 - Tracking coverage and custody tool: sensors, visibility, uncertainty growth between sightings.
 
+- Access and choke-point maps: for a given energy, the regions of cislunar space that can be reached without adding any, the gateways at the libration points that connect them, the orbits that sit at or watch each gateway, and the cost and time to move between regions. Built on the zero-velocity surfaces, the family atlas and the manifolds; the basis for studies of which places in cislunar space matter most.
+
 - Lunar navigation coverage and DOP; horizon-based optical navigation.
 
 
@@ -349,15 +355,15 @@ phase's objects exist.
 | --- | --- | --- |
 | F1 (done) | Phases 2, 3 | A 3D Earth-Moon view: pick a start orbit and a destination, watch the trajectory appear, and read delta-v in m/s, propellant in kg, time in days and a pass or fail badge, with the feasibility and Pontryagin reports and the price of each limit. Live solves locally, and a static demo with precomputed answers |
 | F2 | Phases 2, 3 | The trade view: delta-v and propellant against flight time for every kind of answer (direct, instant burns, low-energy), with and without each constraint, side by side. More destinations, single-engine and mass-carrying vehicles, an electric engine at constant power, instant burns, and a choice of what to minimize. The burn scan and the aimed departures with their trade curves. Under advanced settings, the transcription used and an indirect cross-check |
-| F3 | Phase 4 | An orbit browser: every family as a ribbon of orbits to slide along, colored by stability, with the keepout sphere shown and branch points marked. Manifold tubes, Poincaré sections with their intersections, free transfers between orbits, zero-velocity surfaces that open and close with the Jacobi constant. For each orbit, its stability in plain words, where a push works best, and its own checks. Any family from JPL's catalog, and families computed from the model |
+| F3 | Phase 4 | An orbit browser: every family as a ribbon of orbits to slide along, colored by stability, with the keepout sphere shown and branch points marked. Manifold tubes, Poincaré sections with their intersections, free transfers between orbits, zero-velocity surfaces in 3D that open and close with the Jacobi constant, with the libration points and gateways named. For each orbit, its stability in plain words, where a push works best, and its own checks. Any family from JPL's catalog, and families computed from the model |
 | F4 | Phase 5 | A model switch (CR3BP, with the Sun, full ephemeris) and dates on the time axis |
-| F5 | Phase 6 | The mission design apps as pages: trade calculator, transfer designer, disposal planner, station-keeping budgets. An Earth-centered view for low Earth and geostationary orbits, with the two-body tools the engine has had since Phase 1: orbital elements, Kepler propagation and Lambert transfers |
+| F5 | Phase 6 | The mission design apps as pages: trade calculator, transfer designer (pick any two orbits from the atlas and see the cheapest path for each flight time), disposal planner, station-keeping budgets. An Earth-centered view for low Earth and geostationary orbits, with the two-body tools the engine has had since Phase 1: orbital elements, Kepler propagation and Lambert transfers |
 | F6 | Phase 8 | Orbit discovery: describe a mission in plain words, review the spec the tool drew from it, and browse a ranked gallery of candidate orbits in the rotating and inertial frames, with every meeting marked, the whole-mission trade table and a pass or fail on each check |
-| F7 | Phase 9 | Tracking coverage and navigation uncertainty drawn on the trajectory |
+| F7 | Phase 9 | Tracking coverage and navigation uncertainty drawn on the trajectory. Access maps: reachable regions, gateways and the orbits that hold them, in 3D |
 | F8 | Phase 10 | A hosted solver, so the public viewer runs live solves with any settings instead of showing precomputed answers; the polished web app for v1.0 |
 
 - [x] F1: the reference escape solved and checked in the browser
-- [ ] F2: the escape from the reference halo as one chart of delta-v and propellant against flight time, with the direct, instant-burn and low-energy answers side by side, each with and without the keepout sphere and each with a pass or fail
+- [x] F2: the escape from the reference halo as one chart of delta-v and propellant against flight time, with the direct, instant-burn and low-energy answers side by side, each with and without the keepout sphere and each with a pass or fail
 - [x] F3: slide along the halo family into the NRHOs and see the butterfly branch leave it
 - [ ] Coverage: every call in the engine's "For the front end" sections has a row in the viewer's coverage table, checked by a test, and no row for a finished stage says "planned"
 - [ ] F6: a mission typed into the viewer returns ranked, verified candidates
@@ -371,7 +377,7 @@ Finding the least-thrust trajectories the dynamics allow runs through every phas
 | 2 (done) | The burn scan: flies small burns through the propagator and finds routes of a different kind, such as a 0.5 m/s disposal that takes 94 days. It gives the baseline every optimized answer is compared with. |
 | 3 (done) | The price of every constraint, which says what a keepout zone or a time limit costs; instant burns, the floor for a direct exit; and the vehicle's mass, so a low-energy route can be stated in kilograms: 0.5 m/s is 0.17 kg of a 1,000 kg vehicle. The scan's burns can also be shrunk one at a time through the propagator, which turns its single number into a curve of delta-v against flight time. Optimizing the long, sensitive flights it finds is not solved here; see the open problem below. |
 | 4 (done) | Invariant manifolds of the departure orbit: the directions along which a small push grows, computed instead of scanned and searched (done: the best burn on the reference halo is at perilune along the velocity, and aimed burns are four to seven times smaller than scanned ones). Which starting orbits a keepout sphere allows (done: small L2 Lyapunov orbits can be left for millimetres per second with the sphere in force). Multiple shooting with nodes placed by how much each arc grows a change (done: both long seeds refined to local optima with instant burns, 5 m/s to 3.23 and 50 m/s to 13.3). Heteroclinic connections: transfers that cost nothing (done). Zero-velocity surfaces: which ways out are open at a given energy (done). |
-| 5 | The Sun. Low-energy routes of the weak-stability kind exist only with a fourth body, and a low-energy answer found in the CR3BP has to survive in the real system. |
+| 5 | The Sun. Low-energy routes of the weak-stability kind exist only with a fourth body, and a low-energy answer found in the CR3BP has to survive in the real system. So far: it does not survive as aimed. The Sun moves a vehicle on the halo thousands of times farther than a millimetre-per-second burn does, and the Sun's angle at departure decides whether an unpowered vehicle leaves in 58 days or not in 400. The route has to be designed from the halo's counterpart with the Sun. |
 | 6 | The trade tools: delta-v against flight time and kind of engine, for any start and destination. |
 | 7 | Global search for the best of all local optima; methods with step limits (sequential convex programming, differential dynamic programming) for very sensitive flights; and robustness, because a trajectory that relies on sensitivity needs navigation to match. |
 | 8 | The orbit itself becomes an unknown. Instead of the cheapest route between two given orbits, the search looks for a repeating or connecting orbit that carries the mission on the dynamics alone, so propellant goes only to the small visiting vehicles and the orbit's upkeep. |
