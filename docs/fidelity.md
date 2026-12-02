@@ -540,6 +540,268 @@ $\dot R\,\rho$ term is 1 km/s at the Moon's distance.
 Reference: Dei Tos and Topputo, "Trajectory refinement of three-body orbits in
 the real solar system model", *Advances in Space Research* 59 (2017).
 
+## The real system: an ephemeris n-body model
+
+The last step puts the bodies where they are. JPL's DE440 ephemeris gives the
+positions of the Sun, the Earth, the Moon and the planets at any date, and
+SPICE reads it.
+
+### The model
+
+The state is the spacecraft's position and velocity relative to a central
+body, along axes that do not turn (ICRF, which SPICE calls J2000). Every body
+is a point mass. The origin falls with the central body, so that acceleration
+is subtracted from every pull:
+
+$$
+\ddot r = -\frac{\mu_c\,r}{|r|^3}
+  + \sum_j \mu_j \left( \frac{r_j - r}{|r_j - r|^3} - \frac{r_j}{|r_j|^3} \right),
+$$
+
+with $r_j(t)$ the position of body $j$ relative to the center. Compared with
+the four-body model, the Moon is now on its real orbit: eccentric (its
+distance varies by 12 percent), tilted 5 degrees to the Sun's path, and pulled
+about by the Sun.
+
+**Tracks.** A model's equations have to evaluate on the optimizer's symbols as
+well as on numbers, and SPICE does neither symbols nor derivatives. So when a
+model is built, each body's position over the span of the flight is sampled
+from the ephemeris once and fitted with Chebyshev polynomials on four-day
+segments, which is how the ephemeris stores it too. From then on the model
+evaluates those polynomials, on numbers and symbols alike, and the fit's
+error against SPICE is measured and kept: 0.1 mm for the Moon and 2 mm for
+the Sun at the defaults.
+
+```python
+from orbitect.models.ephemeris import CircularTrack, EphemerisModel, PointMass
+
+# With SPICE (the optional extra): the Earth, the Moon and the Sun from DE440.
+#   model = EphemerisModel.from_spice(Epoch.from_utc("2026-12-01"), days=60)
+# Without it, any tracks will do. Two bodies on circles are the CR3BP again:
+mu = 1.215058560962404e-2
+model = EphemerisModel(
+    center=PointMass("EARTH", 1 - mu),
+    others=(PointMass("MOON", mu, CircularTrack(radius=1.0, rate=1.0)),),
+)
+start = model.from_rotating(halo.x0, t=0.0)  # CR3BP coordinates in
+flown = propagate(model, start, (0.0, halo.period))
+print(model.to_rotating(flown.x[-1], halo.period))  # and out: back at the start
+```
+
+| Setting of `from_spice` | Default | Meaning |
+| --- | --- | --- |
+| `epoch` | required | The date of $t = 0$, an `Epoch` |
+| `days` | required | Span the model must cover after the epoch |
+| `center` | `"EARTH"` | The body states are measured from |
+| `bodies` | Earth, Moon, Sun | Every body that pulls on the spacecraft, by SPICE name |
+| `gm_km3s2` | DE440's values | Gravitational parameter of each body |
+| `segment_days`, `degree` | 4, 16 | Length of each fitted segment and the degree of its polynomials |
+| `margin_days` | 1 | Extra coverage before the epoch and after the span |
+| `kernels` | DE440 and leap seconds, from the `naif-de440` and `naif-leapseconds` packages | SPICE kernel files to load |
+
+SPICE and the kernels are an optional extra, never needed by the rest of the
+package: `pip install "orbitect[ephemeris]"`.
+
+`from_rotating` and `to_rotating` take a state between CR3BP coordinates and
+the model's own, through the [rotating frame at that date](#the-rotating-frame-at-a-date),
+in pulsating units by default. `model.date(t)` is the calendar date of a model
+time.
+
+### Checks
+
+- Two bodies on circles reproduce the CR3BP over a halo period to 2e-10, with
+  analytic tracks and with fitted ones.
+- With a Sun on a circle it agrees with the four-body model to within a
+  twentieth of what the Sun does, the rest being a term that model leaves out.
+- The Jacobian matches complex-step and finite differences, and the symbolic
+  equations match the numeric ones.
+- With DE440: the tracks match SPICE to a centimetre, and a ten-day flight
+  matches an independent integration that asks SPICE for the bodies at every
+  step, written the plain way in km and s, to under a metre.
+- Collocation with thrust locked off converges on the propagator's answer at
+  fourth order, with DE440's tracks.
+
+### Pitfalls
+
+- **A model covers a span.** Outside it the tracks are not valid and the
+  model refuses. Build it for the whole flight.
+- **Which GM.** The gravitational parameters must be the ones the ephemeris
+  was built with, or the Moon's orbit and the pull that holds it there
+  disagree. A comparison with another tool is only as good as the agreement of
+  these constants.
+- **The center is a small modeling choice.** The origin is taken to fall as
+  the modeled point masses pull it. The real Moon is also pulled by the
+  Earth's oblateness and the planets, about 1e-9 m/s² in all, and the
+  ephemeris has it moving accordingly. So the same flight computed about the
+  Earth and about the Moon differs by some 30 m after three days, growing with
+  the square of the time. The Earth is the better center and the default.
+- **No light time.** Positions are geometric, which is right for dynamics and
+  wrong for pointing an antenna.
+
+Reference: Park, Folkner, Williams and Boggs, "The JPL Planetary and Lunar
+Ephemerides DE440 and DE441", *The Astronomical Journal* 161 (2021).
+
+## Sunlight, shadows and uneven gravity
+
+`Perturbed(model, terms)` adds accelerations to any ballistic model. Each term
+writes its acceleration once, on scalar components, so the result is still one
+model for the propagator and the optimizer; the terms' Jacobian comes from
+CasADi's automatic differentiation of those expressions and is tested against
+finite differences.
+
+### Solar radiation pressure
+
+Sunlight carries momentum. At one astronomical unit it presses on a surface
+with $P_\odot = S/c$ = 4.54e-6 N/m², where $S$ = 1361 W/m² is the solar
+constant. For a spacecraft treated as a sphere (the cannonball model),
+
+$$
+a = \nu\,P_\odot \left(\frac{1\ \mathrm{AU}}{d}\right)^2 C_R\,\frac{A}{m}\,\hat d ,
+$$
+
+with $d$ the vector from the Sun to the spacecraft, $A/m$ its area-to-mass
+ratio, $C_R$ between 1 (absorbs everything) and 2 (a perfect mirror), and
+$\nu$ the fraction of the Sun's disk in view. For 0.01 m²/kg and $C_R$ = 1.3
+that is 6e-8 m/s². It is five hundred times smaller than the Sun's tide near
+the Moon, and unlike the tide it does not depend on where the vehicle is, so
+it never averages out.
+
+### Shadow
+
+A body's shadow is a cone. At a distance $\ell$ behind the body along the
+Sun's line, the umbra has radius $r_u = R_b - \ell\,(R_s - R_b)/D$ and the
+penumbra $r_p = R_b + \ell\,(R_s + R_b)/D$. A spacecraft is in full shadow
+inside $r_u$, in full sunlight outside $r_p$, and between them the Sun's disk
+is partly covered. `shadow_factor` joins the two with the compact smooth step
+across the penumbra's true width, so $\nu$ is exactly 0 and exactly 1 where
+it should be and has two continuous derivatives between. An optimizer can
+then move an eclipse in time instead of tripping over its edge.
+
+Checked against the standard model, the area two overlapping disks share: the
+smooth edge is within an eighth of full sunlight of it at any point and
+within a fiftieth on average across the edge, which is what a trajectory
+feels. A geostationary satellite at an equinox comes out dark for 69.4
+minutes and partly shadowed for 71 to 72, as it should.
+
+```python
+from orbitect.core.bodies import EARTH, MOON
+from orbitect.models.perturbations import (
+    GravityHarmonics,
+    Perturbed,
+    Shadow,
+    SolarRadiationPressure,
+)
+
+lu = 389703.264829278  # the Earth-Moon length unit, km
+moon_at = lambda t: (1.0 - sun.mu, 0.0, 0.0)  # the Moon in the rotating frame
+sunlight = SolarRadiationPressure(
+    sun.sun_components,
+    area_to_mass_m2kg=0.01,
+    reflectivity=1.3,
+    shadows=[
+        Shadow(MOON.radius_km / lu, moon_at),
+        Shadow(EARTH.radius_km / lu, lambda t: (-sun.mu, 0.0, 0.0)),
+    ],
+)
+oblate_moon = GravityHarmonics.oblate(sun.mu, MOON.radius_km / lu, MOON.j2, position=moon_at)
+real = Perturbed(sun, [sunlight, oblate_moon])
+print(propagate(real, halo.x0, (0.0, halo.period)).x[-1])
+```
+
+| Setting of `SolarRadiationPressure` | Default | Meaning |
+| --- | --- | --- |
+| `sun` | required | The Sun's position at a time: a model's `sun_components` or a track's `position` |
+| `area_to_mass_m2kg` | required | Area facing the Sun over the vehicle's mass, m²/kg |
+| `reflectivity` | 1.3 | $C_R$: 1 absorbs, 2 is a mirror |
+| `shadows` | none | Bodies that can block the Sun, each a `Shadow(radius, position, min_width)` |
+| `pressure_1au_nm2` | 4.54e-6 | Radiation pressure at 1 AU, N/m² |
+
+`Shadow.min_width`, 10 km by default, is the least half-width the shadow's
+edge may have. Close behind a body the true penumbra is thinner than that, and
+an edge that thin is a wall to a gradient-based solver.
+
+### Gravity harmonics
+
+A body that is not a sphere pulls unevenly. Outside it the potential is
+
+$$
+U = \frac{GM}{r} \sum_{n=0}^{N} \sum_{m=0}^{n} \left(\frac{R}{r}\right)^n
+    P_{nm}(\sin\phi)\,\bigl(C_{nm}\cos m\lambda + S_{nm}\sin m\lambda\bigr)
+$$
+
+in the body's own rotating axes. $C_{00}$ = 1 is the point mass, which the
+base model already has. $C_{20} = -J_2$ is the oblateness. The terms fall off
+as $(R/r)^n$, so they matter close in: for the Moon, at a near-rectilinear
+halo orbit's perilune. `GravityHarmonics` evaluates the acceleration to any
+degree and order by Cunningham's recursion, which uses no angles, has no
+trouble at the poles and runs on symbols. It is checked against the package's
+own J2 model and, for random fields to degree 8, against the gradient of the
+potential written the textbook way with Legendre functions.
+
+Pitfalls:
+
+- **Normalization.** Published coefficient sets are almost always fully
+  normalized; the recursion takes unnormalized ones, and `unnormalized`
+  converts. Mixing them up is wrong by factors of 2 to 10 in the low degrees,
+  and nothing fails loudly.
+- **The body's axes.** Terms with $m > 0$ turn with the body. The orientation
+  is an input (`axes`), and an error in it is an error in the force. No lunar
+  orientation model ships yet: `GravityHarmonics.oblate` with the Moon's $J_2$
+  needs only the direction of the pole, and takes the model's z-axis for it,
+  which is off by the 6.7 degrees between the Moon's pole and its orbit's.
+- **A cannonball is not a spacecraft.** Real vehicles have panels that turn.
+  The model is right to tens of percent, and the error is systematic.
+
+Reference: Montenbruck and Gill, *Satellite Orbits* (2000), sections 3.2 and
+3.4.
+
+## Close approaches: propagation in a stretched time
+
+Near a body the motion is fast: the acceleration grows as $1/d^2$ and the
+time scale shrinks as $d^{3/2}$. An integrator that controls its step in time
+takes a great many small steps through a close pass and loses accuracy there
+however small they are. Sundman's remedy is to integrate in another variable,
+$s$, with
+
+$$
+\frac{dt}{ds} = g, \qquad g = \Bigl(\sum_i d_i^{-p}\Bigr)^{-1},
+$$
+
+so that equal steps in $s$ are short steps in time near a body and long ones
+far away. Time becomes one more state, $dx/ds = g\,f$, and the state
+transition matrix follows the same way. With $p = 3/2$ a step is a fixed
+fraction of the local orbital period wherever it is taken.
+
+```python
+from orbitect.propagate.regularized import propagate_regularized
+
+earth_at, moon_place = [-sun.mu, 0.0, 0.0], [1.0 - sun.mu, 0.0, 0.0]
+flown = propagate_regularized(sun, halo.x0, (0.0, halo.period), centers=[earth_at, moon_place])
+print(flown.t[-1] == halo.period, len(flown.t))
+```
+
+On an orbit of eccentricity 0.999 about a point mass, one period closes to
+2e-9 with 1,650 evaluations in stretched time; ordinary time gets to 1e-5
+with 1,800. The answer does not depend on the stretching: a lunar flyby 1,000
+km over the surface comes out the same to 2e-9 for $p$ = 0, 1, 1.5 and 2.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `centers` | required | The bodies to slow down near: fixed positions or callables of time |
+| `power` | 1.5 | The exponent $p$. 1 is the classical choice, 0 is ordinary time |
+| `stm` | off | Also carry the state transition matrix, for a fixed final time |
+| `rtol`, `atol`, `method` | as `propagate` | Integrator settings |
+
+Pitfalls: this is not a regularization in the strict sense, because the
+singularity at $d = 0$ is still there and only approached gracefully; passing
+through a collision takes a change of coordinates too. The output is at the
+integrator's own steps, even in $s$ and not in time, with the last one exactly
+at the final time. And a body left out of `centers` gets no help.
+
+Reference: Berry and Healy, "The generalized Sundman transformation for
+propagation of high-eccentricity elliptical orbits", *Advances in the
+Astronautical Sciences* 112 (2002).
+
 ## For the front end
 
 Everything on this page is a plain call that returns plain data.
@@ -555,6 +817,10 @@ Everything on this page is a plain call that returns plain data.
 | `Epoch.from_utc(text)`, `epoch.utc()`, `epoch.iso(scale)`, `epoch.jd(scale)`, `epoch.seconds(scale)`, `epoch + seconds` | An `Epoch`, or its date as text or a number in UTC, TAI, TT or TDB | Instant |
 | `mean_sun_phase_deg(epoch)` | The four-body model's `sun_phase_deg` for a departure at that date, degrees | Instant |
 | `synodic_frame(...)`, `frame.to_inertial(state, units)`, `frame.to_rotating(state, units)` | A `SynodicFrame`; states in km and km/s on the inertial side, nondimensional on the rotating side | Instant |
+| `EphemerisModel.from_spice(epoch, days)` | A model, accepted wherever the CR3BP is; `body_state(name, t)`, `from_rotating(state, t)`, `to_rotating(state, t)`, `date(t)` | 0.15 s for 60 days; needs the optional extra |
+| `Perturbed(model, [SolarRadiationPressure(...), GravityHarmonics(...)])` | A model, accepted wherever the CR3BP is | Instant to build |
+| `sunlight.sunlight(t, state)` | The fraction of sunlight at a state, 0 to 1, for shading a trajectory where it is in shadow | Instant |
+| `propagate_regularized(model, x0, t_span, centers=...)` | A `Trajectory`, as from `propagate`, at the integrator's own steps | About as `propagate`; faster through close passes |
 | `smooth_step`, `smooth_sign`, `smooth_abs`, `smooth_max`, `smooth_min`, `clip` | The same kind of value they are given: a number, an array or a symbol | Instant |
 | `Table1D(x, values)`, `Table2D(x, y, values)` | A function of one or two variables: call it, or ask for `derivative(x)` or `gradient(x, y)` | Instant to build; a microsecond or so a lookup |
 
@@ -586,6 +852,10 @@ says so. A coast far from the Earth has few stored states, so draw it from
   CR3BP's halo with the Sun. Aims from the CR3BP can be flown with the Sun
   through `fly(aim, problem=...)`.
 - A coast's verdict is one sample of a chaotic flight.
+- The ephemeris model's bodies are points. Its states are inertial and
+  centered on a body, so problems posed in rotating coordinates (a keepout
+  sphere at a fixed place, the escape problem) do not yet carry over to it
+  unchanged.
 - A table costs every one of its intervals when it is evaluated on symbols, so
   tables inside an optimizer should stay at tens of points an axis.
 - The sealed escape's flight-time window, 45 to 51 days, was chosen for the

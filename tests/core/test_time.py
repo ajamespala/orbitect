@@ -160,6 +160,7 @@ def test_other_bad_input_is_refused() -> None:
     assert Epoch.from_utc(" 2026-12-01 06:30Z ").utc(0) == "2026-12-01T06:30:00"
 
 
+@pytest.mark.network
 @pytest.mark.parametrize("text", UTC_SAMPLES)
 def test_matches_spice(text: str) -> None:
     # SPICE's ET is TDB seconds past J2000, from the same formula and the

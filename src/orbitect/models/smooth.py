@@ -60,8 +60,9 @@ __all__ = [
 ]
 
 
-def _check(width: float) -> None:
-    if not width > 0.0:
+def _check(width: Any) -> None:
+    # A width that is itself a symbol or an array cannot be judged here.
+    if isinstance(width, (int, float)) and not width > 0.0:
         raise ValueError(f"width must be positive, got {width!r}")
 
 
@@ -94,7 +95,8 @@ def smooth_step(x: Any, width: float, *, compact: bool = False) -> Any:
     x : scalar or array
         Numeric or symbolic. The step is at zero; shift the argument to move it.
     width : float
-        Half-width of the rise, in the units of ``x``. The tanh form covers 76
+        Half-width of the rise, in the units of ``x``; it may itself be an
+        expression, for an edge whose width varies. The tanh form covers 76
         percent of the rise between ``-width`` and ``width``; the compact form
         covers all of it.
     compact : bool

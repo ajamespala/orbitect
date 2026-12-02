@@ -50,6 +50,24 @@
 .. automodule:: orbitect.models.functions
 ```
 
+## Ephemeris n-body model
+
+```{eval-rst}
+.. automodule:: orbitect.models.ephemeris
+```
+
+## Sunlight, shadows and gravity harmonics
+
+```{eval-rst}
+.. automodule:: orbitect.models.perturbations
+```
+
+## Propagation in a stretched time
+
+```{eval-rst}
+.. automodule:: orbitect.propagate.regularized
+```
+
 ## Smooth building blocks and tables
 
 ```{eval-rst}
