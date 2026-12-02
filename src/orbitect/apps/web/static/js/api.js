@@ -25,6 +25,8 @@ const TUBES_NOT_IN_DEMO =
   "This orbit's tubes are not part of the demo. Install Orbitect and run orbitect-web to fly them.";
 const TRANSFERS_NOT_IN_DEMO =
   "The transfers from this orbit are not part of the demo. Install Orbitect and run orbitect-web to look for them.";
+const MEMBER_NOT_IN_DEMO =
+  "Orbits between the ones shown are found live. Install Orbitect and run orbitect-web to look for them.";
 const HILL_NOT_IN_DEMO = "This demo was made without the forbidden regions.";
 const DEMO_BROKEN = "The demo's files could not be loaded. Try reloading the page.";
 
@@ -156,6 +158,13 @@ export function createApi({
     transfers: (request, { key, ...watch } = {}) => run("jobs", { kind: "transfers", request }, watch),
 
     /**
+     * Orbits of a computed family between the members its walk found, as an
+     * orbitect.member/1 document: at a place along the family (arclength_nd), or
+     * every orbit with a period (period_days).
+     */
+    member: (request, watch = {}) => run("jobs", { kind: "member", request }, watch),
+
+    /**
      * The forbidden region at a Jacobi constant, as an orbitect.hill/1 document.
      * Traced at once (about 0.05 s), so it is a plain request, not a job.
      */
@@ -237,6 +246,10 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
       return Object.values(manifest.transfers ?? {})
         .filter((entry) => entry.file)
         .map(({ family, source, member }) => ({ family, source, member }));
+    },
+
+    async member() {
+      throw new ApiError("not_in_demo", MEMBER_NOT_IN_DEMO);
     },
 
     async transfers(request, { key, onUpdate = () => {}, signal } = {}) {

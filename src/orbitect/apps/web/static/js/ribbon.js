@@ -194,3 +194,17 @@ export function branchPointsAt(family, index) {
     (point) => nearestMember(family.members, point.arclength_nd) === index,
   );
 }
+
+/**
+ * Put orbits found between a family's members into it, in order along the family,
+ * and number them all again. Each new orbit is marked `between`. Returns the new
+ * members and the index of the first orbit added.
+ */
+export function insertMembers(members, orbits) {
+  const added = orbits.map((orbit) => ({ ...orbit, between: true }));
+  const merged = [...members, ...added].sort((a, b) => a.arclength_nd - b.arclength_nd);
+  merged.forEach((member, index) => {
+    member.index = index;
+  });
+  return { members: merged, at: added.length ? merged.indexOf(added[0]) : -1 };
+}
