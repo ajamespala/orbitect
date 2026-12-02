@@ -101,7 +101,9 @@ that passes the optimality check, so the page will usually say it is not shown
 to be a local optimum. With 1.41 N, the same reach as two 1 N thrusters on a
 diagonal, it leaves at once: 70.0 kg against 102.9 kg for the 1 N thrusters at
 3,000 m/s, because where gentle thrust is enough the engine throws its
-propellant faster, on average at 3,502 m/s (357 s). It takes the longest to
+propellant faster, on average at 3,502 m/s (357 s). Its cost barely changes
+with the flight time near the optimum, so the same 70.0 kg comes out anywhere
+from 65 to 78 days on different machines. It takes the longest to
 solve of any choice, about six minutes, since it is three solves in a row, so
 the page gives it three times the usual time limit.
 
@@ -152,7 +154,7 @@ integral of the acceleration's size; the propellant follows the thruster effort,
 | Thrusters, flight time | 2,126.1 m/s | 707.0 kg | 14.2 days | pass |
 | Thrusters, getting lighter | 244.0 m/s | 102.9 kg | 42.6 days | pass |
 | Thrusters, flight time, getting lighter, 200 kg in the tanks | 531.1 m/s | 200.0 kg | 23.3 days | pass |
-| Electric engine, 3 kW at 60 percent, up to 1.41 N | 254.1 m/s | 70.0 kg | 64.7 days | pass |
+| Electric engine, 3 kW at 60 percent, up to 1.41 N | 254.1 m/s | 70.0 kg | 65 to 78 days | pass |
 
 Leaving and staying out is harder: with instant burns no trajectory is found, and
 with the mass carried it runs past the time limit. The page says so in plain
