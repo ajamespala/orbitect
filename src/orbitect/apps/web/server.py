@@ -54,9 +54,11 @@ from orbitect.apps.documents import (
 )
 from orbitect.apps.hill import HILL_SAMPLES, hill_region
 from orbitect.apps.missions import (
+    CLIMB_POWERS,
     DEFAULT_FAMILY,
     DEFAULT_MEMBERS,
     SHOOTING_GROWTH,
+    Climb,
     EarthTrip,
     Mission,
     MissionError,
@@ -81,6 +83,7 @@ from orbitect.apps.web.jobs import (
     family_task,
     manifold_task,
     member_task,
+    problem_task,
     solve_task,
     trade_task,
     transfers_task,
@@ -378,8 +381,47 @@ class EarthJob(BaseModel):
     request: EarthRequest = EarthRequest()
 
 
+class ProblemRequest(BaseModel):
+    """One question about the problems page's climb; anything left out takes its default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question: Literal["choose", "budget", "whole", "phases"] = "choose"
+    power: Literal["lower", "standard", "higher"] = Field(
+        default="standard", description="The engine's power, in words."
+    )
+    budget_share: float = Field(
+        default=0.8, description="Engine-on time allowed, as a share of the free answer's."
+    )
+    mass_kg: float = Field(default=1000.0, description="The vehicle's mass at the start, kg.")
+
+    def climb(self) -> Climb:
+        return Climb(
+            question=self.question,
+            power=CLIMB_POWERS[self.power][1],
+            budget_share=self.budget_share,
+            mass_kg=self.mass_kg,
+        )
+
+
+class ProblemJob(BaseModel):
+    """A question about a climb, answered and checked, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["problem"]
+    request: ProblemRequest = ProblemRequest()
+
+
 JobRequest = Annotated[
-    SolveJob | FamilyJob | ManifoldJob | TradeJob | TransfersJob | MemberJob | EarthJob,
+    SolveJob
+    | FamilyJob
+    | ManifoldJob
+    | TradeJob
+    | TransfersJob
+    | MemberJob
+    | EarthJob
+    | ProblemJob,
     Field(discriminator="kind"),
 ]
 
@@ -492,6 +534,8 @@ def create_app(
                 shooting_growth=trip.shooting_growth,
             )
             return start(task)
+        if isinstance(body, ProblemJob):
+            return start(problem_task(body.request.climb()))
         if isinstance(body, EarthJob):
             return start(earth_task(body.request.trip()))
         if isinstance(body, MemberJob):

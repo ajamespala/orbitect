@@ -838,6 +838,33 @@ try {
     assert.ok(await page.isHidden("#earth-card"));
   });
 
+  await step("Size the engine: the solver chooses the exhaust velocity, checked", async () => {
+    await page.click("#tab-problems");
+    await page.waitForSelector("#problem-result:not([hidden])", { timeout: 60_000 });
+    assert.ok(await page.isVisible("#problem-card"));
+    const free = page.locator('#problem-answers .problem-answer[data-label="Free choice"]');
+    assert.match(await free.textContent(), /PASS.*Exhaust velocity15\.8km\/s.*Propellant135kg/s);
+    assert.ok((await page.locator("#problem-view path.route.on").count()) >= 1);
+  });
+
+  await step("Size the engine: a limit on engine-on time, its cost and its price", async () => {
+    await page.selectOption("#problem-question", "budget");
+    assert.ok(await page.isVisible("#problem-budget-field"));
+    await page.click("#problem-go");
+    await page.waitForSelector('#problem-answers .problem-answer[data-label="With the limit"]', { timeout: 60_000 });
+    assert.match(await text("#problem-lines"), /The limit costs 3\.\d kg of propellant/);
+    assert.match(await text("#problem-lines"), /Each extra hour of engine time would save/);
+  });
+
+  await step("Size the engine: three phases on one tank, drawn in turn", async () => {
+    await page.selectOption("#problem-question", "phases");
+    await page.click("#problem-go");
+    await page.waitForFunction(() => /Electric burn: 2\d\.\d minutes/.test(document.querySelector("#problem-lines").textContent), null, { timeout: 60_000 });
+    assert.equal(await page.locator('#problem-view path[data-piece="Coast"]').count() > 0, true);
+    await page.click("#tab-mission");
+    assert.ok(await page.isHidden("#problem-card"));
+  });
+
   await step("a link to a family opens the browser on it", async () => {
     await page.goto(`${base}#orbits/lyapunov-l3`);
     await page.reload();

@@ -52,6 +52,7 @@ from orbitect.apps.documents import (
     manifold_document,
     options_document,
     orbit_document,
+    problem_document,
     solve_document,
     trade_document,
     transfers_document,
@@ -59,10 +60,13 @@ from orbitect.apps.documents import (
 )
 from orbitect.apps.hill import hill_region, regime_jacobis
 from orbitect.apps.missions import (
+    CLIMB_POWERS,
     DESTINATIONS,
     EARTH_ORBITS,
+    QUESTIONS,
     ROUTE_KINDS,
     TUBE_KINDS,
+    Climb,
     EarthTrip,
     Mission,
     MissionError,
@@ -74,6 +78,7 @@ from orbitect.apps.missions import (
     family_infos,
     fly,
     fly_tubes,
+    solve_climb,
 )
 from orbitect.apps.transfers import PARTNERS, FreeTransfers, find_free_transfers
 from orbitect.apps.web import STATIC_DIR
@@ -304,6 +309,7 @@ def export_demo(
     time_limit_s: float = 300.0,
     jobs: int = 1,
     earth_solved: Sequence[str] = (),
+    climbs: bool = False,
     log: Callable[[str], None] = print,
 ) -> dict[str, Any]:
     """Write the viewer and precomputed results for every start and destination.
@@ -583,6 +589,24 @@ def export_demo(
             log(f"earth {key}: solved ({time.monotonic() - began:.0f} s)")
     log(f"earth trips: {len(earth)}")
 
+    # The problems page: every question at every engine power, the defaults otherwise.
+    problems: dict[str, Any] = {}
+    if climbs:
+        for question in QUESTIONS:
+            for power, (_, value) in CLIMB_POWERS.items():
+                key = f"{question}--{power}"
+                began = time.monotonic()
+                try:
+                    answered = problem_document(solve_climb(Climb(question, value)))
+                except MissionError as error:
+                    problems[key] = {"error": {"code": error.code, "message": str(error)}}
+                    continue
+                file = f"problems/{key}.json"
+                _write(demo / file, answered)
+                problems[key] = {"file": file}
+                log(f"problem {key} ({time.monotonic() - began:.0f} s)")
+    log(f"problems: {len(problems)}")
+
     manifest = {
         "schema": DEMO_SCHEMA,
         "version": __version__,
@@ -593,6 +617,7 @@ def export_demo(
         "trades": compared,
         "transfers": crossed,
         "earth": earth,
+        "problems": problems,
         "hill": {"gateways_nd": hill_region(3.0, samples=9).gateways, "regimes": regions},
     }
     _write(demo / "manifest.json", manifest)
@@ -672,6 +697,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"for more, or give 'none' (default: {' '.join(DEMO_EARTH_SOLVED)})",
     )
     parser.add_argument(
+        "--no-problems",
+        action="store_true",
+        help="leave out the problems page's precomputed answers (twelve solves, about a minute)",
+    )
+    parser.add_argument(
         "--time-limit",
         type=float,
         default=300.0,
@@ -700,6 +730,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         earth_solved=DEMO_EARTH_SOLVED
         if args.earth_solved is None
         else [k for k in args.earth_solved if k != "none"],
+        climbs=not args.no_problems,
     )
     solved = sum("file" in entry for entry in manifest["solves"].values())
     drawn = sum("file" in entry for entry in manifest["families"].values())

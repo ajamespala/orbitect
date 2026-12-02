@@ -711,6 +711,33 @@ again, 3,856 m/s, met when the target has come round to the right lead; flying
 faster or slower than half an ellipse, or leaving at the wrong moment, costs
 more, shown darker. A 48 by 48 plot takes a quarter of a second.
 
+## Size the engine
+
+The fifth tab asks bigger questions than the cheapest way to fly: which engine,
+within what limit, in how many stages. They are asked of one short climb, the
+[problems page](problems.md)'s worked example: from a circular orbit 638 km up
+to one 2,040 km up in 28 minutes, by an electric engine whose jet power is
+fixed. Fixed power is the key: thrust is twice the power over the exhaust
+velocity, so a fast exhaust saves propellant but pushes gently, and a slow one
+pushes hard but burns more. Somewhere between is the least propellant that
+still arrives in time.
+
+| Question | What the solver does | At the standard power |
+| --- | --- | --- |
+| Let the solver choose the exhaust velocity | Carries the exhaust velocity as one more state that never changes, free between two bounds, and minimizes the propellant at the end | 15.8 km/s, 135 kg of 1,000 (13.50%) |
+| With a limit on engine-on time | Adds up the time the engine runs as a state, and limits its final value | Within 80% of the free answer's time: 14.0 km/s and 138.4 kg. The limit costs 3.4 kg |
+| Only whole exhaust velocities | Branch and bound: solves with the value free, and if it falls between two allowed values, solves each side | 15.8 km/s is already whole. At the lower power the free answer is 8.4 km/s; 7.9 is kept and 15.8 cannot make the climb |
+| A chemical burn, a coast, then an electric burn | Three phases joined end to end on one tank, solved together | 23.4% of the mass; the coast shrinks to its shortest and the electric engine runs for 26 of the 28 minutes |
+
+Every answer is checked by flying it and against the conditions for a local
+optimum, and gets a pass or fail. A limit that binds has a price: what one more
+unit of it would save, from the Pontryagin report. Running the same question
+with and without the limit, side by side, shows the price of the rule as
+propellant. The pitfall is the powers: a climb of under half an hour needs about
+15 kW per kilogram, far beyond any electric engine flown, because the example is
+built to solve in seconds. The trades it shows are the real ones; the numbers
+are a toy's. Each question takes 3 to 9 seconds.
+
 ## From Python
 
 The viewer is a thin layer over `orbitect.apps.missions`, which works on its own:
@@ -1369,19 +1396,19 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `locked_axes` | Planned, F4. The same without the orientation data, approximately |
 | `lunar_gravity` | Shown. Plan a flight: *The Moon's lumps*, the start orbit flown 30 days with the field and as a point, for starts within 10,000 km of the Moon |
 | `IauLunarAxes` | Shown. Plan a flight: *The Moon's lumps* turn the field with the Moon by this model, offline |
-| `Extended(model, constants, totals, clock)` | Planned, F5. A vehicle whose thrust level, exhaust velocity or departure date the solver chooses, with the chosen values in the results panel |
-| `state_limit(model, name)` | Planned, F5. A budget as a setting of a mission: engine-on time, time inside a region |
+| `Extended(model, constants, totals, clock)` | Shown. Size the engine: the exhaust velocity as a constant the solver chooses, and engine-on time as a total |
+| `state_limit(model, name)` | Shown. Size the engine: *With a limit on engine-on time*, beside the free answer |
 | `auto_scaling(problem, guess)` | Stays out. A solver setting with a safe default; its sizes are shown under advanced settings only if asked for |
-| `solve_phases(phases, guesses)` | Planned, F5. A flight in several phases drawn end to end, each phase in its own color with its engine named |
+| `solve_phases(phases, guesses)` | Shown. Size the engine: *A chemical burn, a coast, then an electric burn*, each phase drawn in turn with its length |
 | `solve_phases_on_mesh(phases, guesses)` | Stays out. The fixed-mesh form of `solve_phases`, for tests and warm starts |
-| `phased_feasibility_report(solution)` | Planned, F5. The flown flight and one table of checks per phase |
-| `phased_pontryagin_report(solution)` | Planned, F5. Each phase's optimality checks, the junction rows and the price of every limit |
-| `solve_whole(problem, guess)` | Planned, F5. A whole number of engines or stages as a choice, with the branches tried and what rounding cost |
+| `phased_feasibility_report(solution)` | Shown. Size the engine: the phased flight's pass or fail, flown as one flight |
+| `phased_pontryagin_report(solution)` | Shown. Size the engine: the phased flight's local-optimum pass or fail |
+| `solve_whole(problem, guess)` | Shown. Size the engine: *Only whole exhaust velocities* |
 | `phased.summary` | Planned, F5. The whole flight's headline numbers above each phase's own |
 | `phased.rows` | Planned, F5. The nodes of every phase on one time axis |
 | `phased_report.summary` | Planned, F5. The pass or fail badge for the whole flight and for each phase |
 | `whole.summary` | Planned, F5. The whole number chosen and what rounding cost |
-| `whole.rows` | Planned, F5. The branches tried, as a short table |
+| `whole.rows` | Shown. Size the engine: the branches tried, in sentences |
 | `rotating_lunar_gravity(degree)` | Planned, F5. The Moon's uneven gravity as a switch on a CR3BP design, with its degree as a setting |
 | `scaling.summary` | Stays out. The sizes a solver setting worked out for itself |
 | `circular_transfer_trade(r1_km, r2_km)` | Shown. Earth orbits: the options table, its headline, and *Solve and check each option* as a job |

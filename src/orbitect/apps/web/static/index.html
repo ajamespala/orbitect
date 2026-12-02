@@ -32,6 +32,7 @@
         <button type="button" role="tab" id="tab-orbits" aria-controls="orbits-pane" aria-selected="false">Browse orbits</button>
         <button type="button" role="tab" id="tab-routes" aria-controls="routes-pane" aria-selected="false">Compare routes</button>
         <button type="button" role="tab" id="tab-earth" aria-controls="earth-pane" aria-selected="false">Earth orbits</button>
+        <button type="button" role="tab" id="tab-problems" aria-controls="problems-pane" aria-selected="false">Size the engine</button>
       </div>
 
       <div id="mission-pane" role="tabpanel" aria-labelledby="tab-mission">
@@ -303,6 +304,40 @@
         </section>
       </div>
 
+      <div id="problems-pane" role="tabpanel" aria-labelledby="tab-problems" hidden>
+        <p class="hint">
+          Bigger questions than the cheapest way to fly: which engine, within what
+          limit, in how many stages. Each is asked of one short climb between two
+          orbits around the Earth, from 638 km up to 2,040 km in 28 minutes, by an
+          electric engine whose power is fixed: a faster exhaust gives less thrust.
+        </p>
+        <div class="field">
+          <label for="problem-question">The question</label>
+          <select id="problem-question"></select>
+          <p class="hint" id="problem-said"></p>
+        </div>
+        <div class="field">
+          <label for="problem-power">Engine power</label>
+          <select id="problem-power"></select>
+        </div>
+        <div class="field" id="problem-budget-field" hidden>
+          <label for="problem-budget">Engine-on time allowed, as a share of the free answer's</label>
+          <div class="unit"><input type="number" id="problem-budget" min="50" max="100" step="5" value="80" /><span>%</span></div>
+        </div>
+        <div class="field">
+          <label for="problem-mass">Spacecraft mass</label>
+          <div class="unit"><input type="number" id="problem-mass" min="1" step="1" value="1000" /><span>kg</span></div>
+        </div>
+        <button type="button" class="primary" id="problem-go">Answer it</button>
+        <p class="status" id="problem-status" role="status" aria-live="polite" hidden></p>
+        <p class="error" id="problem-error" role="alert" hidden></p>
+        <section class="result" id="problem-result" aria-labelledby="problem-title" hidden>
+          <h2 id="problem-title"></h2>
+          <div id="problem-answers"></div>
+          <ul class="problem-lines" id="problem-lines"></ul>
+        </section>
+      </div>
+
       <div id="orbits-pane" role="tabpanel" aria-labelledby="tab-orbits" hidden>
         <div class="field">
           <label for="family">Family of orbits</label>
@@ -440,6 +475,11 @@
       </div>
     </main>
 
+    <section class="chart-card problem-card" id="problem-card" aria-labelledby="problem-card-title" hidden>
+      <h2 id="problem-card-title">The climb, seen from above the orbits</h2>
+      <p class="hint">Amber where the engine pushes, blue where it coasts; each answer and each phase drawn in turn.</p>
+      <svg id="problem-view" role="img" aria-label="The climb between the two orbits, Earth-centered"></svg>
+    </section>
     <section class="chart-card earth-card" id="earth-card" aria-labelledby="earth-card-title" hidden>
       <h2 id="earth-card-title">Around the Earth, seen from above the orbits</h2>
       <svg id="earth-view" role="img" aria-label="The two orbits and the chosen option, Earth-centered"></svg>

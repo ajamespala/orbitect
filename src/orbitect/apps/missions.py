@@ -76,10 +76,12 @@ from orbitect.models.base import Model, SymbolicModel
 from orbitect.models.bcr4bp import BCR4BP
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.ephemeris import EphemerisModel
+from orbitect.models.extended import Extended, Total
 from orbitect.models.gravity_field import lunar_field
 from orbitect.models.lunar_orientation import lunar_gravity
 from orbitect.models.perturbations import Perturbed
-from orbitect.models.thrust import propellant_mass
+from orbitect.models.thrust import ThrustWithMass, propellant_mass
+from orbitect.models.two_body import TwoBody
 from orbitect.optimize import (
     TIMED_OUT,
     Aim,
@@ -97,9 +99,12 @@ from orbitect.optimize import (
     scan_burns,
     solve,
     solve_indirect,
+    state_limit,
 )
 from orbitect.optimize.multishoot import shooting_mesh, solve_shooting
-from orbitect.optimize.problem import Cost, Problem
+from orbitect.optimize.phases import PhasedSolution, Phases, solve_phases
+from orbitect.optimize.problem import Cost, EndCost, Problem
+from orbitect.optimize.whole import solve_whole
 from orbitect.orbits.atlas import ATLAS_FAMILIES, compute_family
 from orbitect.orbits.bifurcation import Bifurcation, branch_family, find_bifurcations
 from orbitect.orbits.catalog import PeriodicOrbit, list_orbits, load_orbit
@@ -114,6 +119,7 @@ from orbitect.propagate.propagator import propagate
 from orbitect.verify.benchmarks import escape_problem
 from orbitect.verify.coast import CoastReport, coast_from, coast_on
 from orbitect.verify.feasibility import FeasibilityReport, feasibility_report
+from orbitect.verify.phased import phased_feasibility_report, phased_pontryagin_report
 from orbitect.verify.pontryagin import PontryaginReport, pontryagin_report
 
 __all__ = [
@@ -3456,3 +3462,364 @@ def earth_trade(
         directions="prograde",
     )
     return EarthTrade(trip, trade, tuple(paths), chart)
+
+
+# --- Bigger problems: one climb, four questions ----------------------------------
+
+QUESTIONS: dict[str, tuple[str, str]] = {
+    "choose": (
+        "Let the solver choose the exhaust velocity",
+        "An electric engine at fixed power trades thrust against exhaust velocity. The "
+        "solver picks the one that spends least propellant on the climb.",
+    ),
+    "budget": (
+        "With a limit on engine-on time",
+        "The same, with the engine allowed to run for only part of the time the free "
+        "answer runs it. Shown beside the free answer, so the price of the limit is visible.",
+    ),
+    "whole": (
+        "Only whole exhaust velocities",
+        "The same choice from a few fixed engines only, 7.9 or 15.8 km/s, found by "
+        "branch and bound: what whole numbers cost.",
+    ),
+    "phases": (
+        "A chemical burn, a coast, then an electric burn",
+        "Two engines on one tank, flown as three phases joined end to end. The solver "
+        "chooses when each phase ends.",
+    ),
+}
+"""The questions the problems page asks of one climb: a label and a sentence each."""
+
+CLIMB_POWER_RANGE = (0.05, 1.0)
+"""Smallest and largest jet power per unit of initial mass, canonical units."""
+
+CLIMB_POWERS: dict[str, tuple[str, float]] = {
+    "lower": ("Lower", 0.1),
+    "standard": ("Standard", 0.2),
+    "higher": ("Higher", 0.35),
+}
+"""The engine powers a person can pick: a word and the power in canonical units."""
+
+
+def climb_power_wkg(power: float) -> float:
+    """Return a climb's jet power per kilogram of initial mass, W/kg.
+
+    The canonical unit of power per mass is the Earth's circular speed at its
+    surface squared over its time unit: about 77 kW/kg. The climb is a short
+    one, under half an hour, so its powers are far above any engine flown.
+    """
+    return power * (EARTH.VU_kms * 1e3) ** 2 / EARTH.TU_s
+
+
+CLIMB_BUDGET_RANGE = (0.5, 1.0)
+"""Smallest and largest engine-on budget, as a share of the free answer's."""
+
+_RADIUS, _WIDER, _TURN = 1.1, 1.2, 0.5 * math.pi
+_SPEED = 1.0 / math.sqrt(_RADIUS)
+_DURATION = 1.15 * _TURN * _RADIUS / _SPEED
+_ON = "Engine-on time"
+_EXHAUST = "Exhaust velocity"
+
+
+@dataclass(frozen=True)
+class Climb:
+    """One question about a climb between two circular Earth orbits, in the orbit plane.
+
+    The climb is from 1.1 Earth radii (638 km up) to one a fifth wider (2,040 km
+    up) in a little over a quarter turn, 0.47 hours.
+
+    Attributes
+    ----------
+    question : str
+        A key of :data:`QUESTIONS`.
+    power : float
+        Jet power per unit of initial mass, canonical units (Earth radius and
+        the time that makes its gravitational parameter one).
+    budget_share : float
+        For ``"budget"``: the engine-on time allowed, as a share of the free answer's.
+    mass_kg : float
+        The vehicle's mass at the start, kg, to state propellant in kg.
+    """
+
+    question: str = "choose"
+    power: float = 0.2
+    budget_share: float = 0.8
+    mass_kg: float = 1000.0
+
+    def __post_init__(self) -> None:
+        if self.question not in QUESTIONS:
+            raise MissionError("invalid_value", f"There is no question named {self.question!r}.")
+        low, high = CLIMB_POWER_RANGE
+        if not (math.isfinite(self.power) and low <= self.power <= high):
+            raise MissionError("invalid_value", f"The power must be between {low} and {high}.")
+        low, high = CLIMB_BUDGET_RANGE
+        if not (math.isfinite(self.budget_share) and low <= self.budget_share <= high):
+            raise MissionError(
+                "invalid_value",
+                f"The limit must be between {low:.0%} and {high:.0%} of the free answer's time.",
+            )
+        if not (math.isfinite(self.mass_kg) and self.mass_kg > 0.0):
+            raise MissionError("invalid_value", "The mass must be positive.")
+
+
+@dataclass(frozen=True)
+class ClimbPiece:
+    """One solved flight or phase of a climb, in the units a person reads."""
+
+    name: str
+    t_hours: NDArray[np.float64]
+    position_km: NDArray[np.float64]
+    throttle: NDArray[np.float64]
+
+
+@dataclass(frozen=True)
+class ClimbAnswer:
+    """One answer to a climb question, with its checks.
+
+    Attributes
+    ----------
+    label : str
+        Which answer, in words: ``"Free"``, ``"With the limit"`` and so on.
+    exhaust_kms : float or None
+        The exhaust velocity chosen or used, km/s; None for the phased flight.
+    propellant_fraction : float
+        Propellant spent, as a share of the initial mass.
+    engine_on_hours : float or None
+        How long the electric engine runs, hours.
+    flight_hours : float
+        The flight's length, hours.
+    flyable, optimal : bool
+        The feasibility and Pontryagin reports' verdicts.
+    pieces : tuple of ClimbPiece
+        The flight drawn: one piece, or one per phase.
+    prices : tuple of dict
+        Each limit's price from the Pontryagin report, as its rows give them.
+    """
+
+    label: str
+    exhaust_kms: float | None
+    propellant_fraction: float
+    engine_on_hours: float | None
+    flight_hours: float
+    flyable: bool
+    optimal: bool
+    pieces: tuple[ClimbPiece, ...]
+    prices: tuple[dict[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
+class ClimbResult:
+    """A climb question's answers, with what the question's extra solves found.
+
+    ``whole`` holds the branch-and-bound rows for ``"whole"``; ``phases`` each
+    phase's name and hours for ``"phases"``.
+    """
+
+    climb: Climb
+    answers: tuple[ClimbAnswer, ...]
+    whole: tuple[dict[str, Any], ...] = ()
+    phases: tuple[dict[str, Any], ...] = ()
+    note: str = ""
+
+
+def _sizing(power: float) -> tuple[Any, Problem, Guess]:
+    """Return the problems page's climb with the exhaust velocity left to the solver."""
+    vehicle = Extended(
+        build=lambda c: ThrustWithMass(TwoBody(1.0), c[_EXHAUST]),
+        constants={_EXHAUST: 2.0},
+        control_factor=lambda c: 2.0 * power / c[_EXHAUST],
+        totals=(
+            Total(
+                _ON,
+                lambda t, x, u, paid, c: paid * c[_EXHAUST] / (2.0 * power),
+                unit="h",
+                factor=EARTH.TU_s / 3600.0,
+            ),
+        ),
+    )
+    n = vehicle.state_dim
+    low, high = np.full(n, np.nan), np.full(n, np.nan)
+    chosen = vehicle.index(_EXHAUST)
+    low[chosen], high[chosen] = 0.5, 6.0
+    end = np.full(n, np.nan)
+    end[:6] = [0.0, _WIDER * _RADIUS, 0.0, -_SPEED / math.sqrt(_WIDER), 0.0, 0.0]
+    problem = Problem(
+        model=vehicle,
+        x0=vehicle.start([_RADIUS, 0.0, 0.0, 0.0, _SPEED, 0.0, 1.0]),
+        cost=Cost.END,
+        end_cost=EndCost("Propellant", lambda x: -x[6], "of the initial mass"),
+        control_lower=np.full(3, -1.0),
+        control_upper=np.full(3, 1.0),
+        control_norm_max=1.0,
+        tf_bounds=(_DURATION, _DURATION),
+        xf=end,
+        start_lower=low,
+        start_upper=high,
+        scales=EARTH,
+    )
+    t = np.linspace(0.0, _DURATION, 31)
+    angle = _TURN * t / _DURATION
+    r = _RADIUS * (1.0 + (_WIDER - 1.0) * t / _DURATION)
+    x = np.tile(problem.x0, (t.size, 1))
+    x[:, 0], x[:, 1] = r * np.cos(angle), r * np.sin(angle)
+    x[:, 3], x[:, 4] = -np.sin(angle) / np.sqrt(r), np.cos(angle) / np.sqrt(r)
+    guess = Guess(t, x, 0.3 * np.column_stack([-np.sin(angle), np.cos(angle), 0.0 * t]))
+    return vehicle, problem, guess
+
+
+def _piece(name: str, solution: Solution, start_hours: float = 0.0) -> ClimbPiece:
+    """Return a solution drawn in km and hours, with its throttle at each node."""
+    hours = (solution.t - solution.t[0]) * EARTH.TU_s / 3600.0 + start_hours
+    position = np.asarray(solution.x[:, :2], dtype=np.float64) * EARTH.radius_km
+    throttle = np.linalg.norm(np.asarray(solution.u, dtype=np.float64), axis=1)
+    return ClimbPiece(name, hours, position, throttle)
+
+
+def _answer(label: str, vehicle: Any, solution: Solution, **extra: Any) -> ClimbAnswer:
+    """Check one answer and read it in km/s, hours and shares of the mass."""
+    flown = feasibility_report(solution)
+    optimality = pontryagin_report(solution)
+    exhaust = float(solution.x[0, vehicle.index(_EXHAUST)]) * EARTH.VU_kms
+    on = float(solution.end_state[vehicle.index(_ON)]) * EARTH.TU_s / 3600.0
+    return ClimbAnswer(
+        label=label,
+        exhaust_kms=exhaust,
+        propellant_fraction=float(1.0 - solution.end_state[6]),
+        engine_on_hours=on,
+        flight_hours=float(solution.t[-1] - solution.t[0]) * EARTH.TU_s / 3600.0,
+        flyable=bool(flown.passed),
+        optimal=bool(optimality.passed),
+        pieces=(_piece(label, solution),),
+        prices=tuple(optimality.price_rows()),
+        **extra,
+    )
+
+
+def solve_climb(
+    climb: Climb | None = None, progress: Callable[[Progress], None] | None = None
+) -> ClimbResult:
+    """Answer one question about the problems page's climb, with both reports on each answer.
+
+    About 1 to 10 s, by question.
+    """
+    climb = Climb() if climb is None else climb
+    tell = progress or (lambda update: None)
+    vehicle, problem, guess = _sizing(climb.power)
+    tell(Progress("optimize", "Solving the climb with the exhaust velocity free"))
+    free = solve(problem, guess, mesh=30)
+    if not free.success:
+        raise NoTrajectoryError("The climb could not be solved at this power.")
+    answers = [_answer("Free choice", vehicle, free)]
+    if climb.question == "choose":
+        return ClimbResult(climb, tuple(answers))
+    if climb.question == "budget":
+        budget = climb.budget_share * float(free.end_state[vehicle.index(_ON)])
+        tell(Progress("optimize", "Solving it again within the limit on engine-on time"))
+        limited = solve(
+            problem.replace(terminal=(state_limit(vehicle, _ON, upper=budget),)),
+            guess,
+            mesh=30,
+        )
+        answers.append(_answer("With the limit", vehicle, limited))
+        return ClimbResult(climb, tuple(answers))
+    if climb.question == "whole":
+        chosen = vehicle.index(_EXHAUST)
+        low = np.array(problem.start_lower, dtype=np.float64)
+        high = np.array(problem.start_upper, dtype=np.float64)
+        low[chosen], high[chosen] = 1.0, 2.0
+        tell(Progress("optimize", "Trying whole exhaust velocities by branch and bound"))
+        search = solve_whole(
+            problem.replace(whole=(chosen,), start_lower=low, start_upper=high), guess, 30
+        )
+        if search.solution is None:
+            raise NoTrajectoryError("No whole exhaust velocity in range gives a climb.")
+        answers.append(_answer("Whole numbers only", vehicle, search.solution))
+        # One row per problem branch and bound solved: the range of exhaust
+        # velocity it allowed, its propellant (the cost is minus the final mass)
+        # and whether its answer was kept.
+        rows = tuple(
+            {
+                "lowest_kms": float(row["bounds"][0][0]) * EARTH.VU_kms,
+                "highest_kms": float(row["bounds"][0][1]) * EARTH.VU_kms,
+                "propellant_fraction": None
+                if row.get("cost") is None
+                else 1.0 + float(row["cost"]),
+                "kept": str(row["kept"]),
+            }
+            for row in search.rows()
+        )
+        return ClimbResult(climb, tuple(answers), whole=rows)
+    # A chemical burn, a coast and an electric burn on one tank.
+    tell(Progress("optimize", "Solving the three phases together"))
+    staged, names = _phased()
+    summary = staged.summary()
+    flown = phased_feasibility_report(staged)
+    optimality = phased_pontryagin_report(staged)
+    start = 0.0
+    pieces = []
+    for name, solution in zip(names, staged.solutions, strict=True):
+        pieces.append(_piece(name, solution, start))
+        start = float(pieces[-1].t_hours[-1])
+    phased = ClimbAnswer(
+        label="Three phases",
+        exhaust_kms=None,
+        propellant_fraction=float(summary["propellant_fraction"]),
+        engine_on_hours=None,
+        flight_hours=start,
+        flyable=bool(flown.passed),
+        optimal=bool(optimality.passed),
+        pieces=tuple(pieces),
+    )
+    phases = tuple(
+        {"name": phase["name"], "hours": 24.0 * float(phase["flight_days"])}
+        for phase in summary["phases"]
+    )
+    return ClimbResult(climb, (phased,), phases=phases, note=QUESTIONS["phases"][1])
+
+
+def _phased() -> tuple[PhasedSolution, tuple[str, ...]]:
+    """Solve the problems page's climb as a chemical burn, a coast and an electric burn."""
+    end = [0.0, _WIDER * _RADIUS, 0.0, -_SPEED / math.sqrt(_WIDER), 0.0, 0.0]
+    propellant = EndCost("Propellant", lambda x: -x[6], "of the initial mass")
+
+    def phase(
+        begin: float, finish: float, exhaust: float, limit: float, last: bool = False
+    ) -> tuple[Problem, Guess]:
+        s = np.linspace(begin, finish, 13)
+        turn, radius = _TURN * s, _RADIUS * (1.0 + (_WIDER - 1.0) * s)
+        path = np.column_stack(
+            [
+                radius * np.cos(turn),
+                radius * np.sin(turn),
+                0.0 * s,
+                -np.sin(turn) / np.sqrt(radius),
+                np.cos(turn) / np.sqrt(radius),
+                0.0 * s,
+                np.ones(s.size),
+            ]
+        )
+        along = np.column_stack([-np.sin(turn), np.cos(turn), 0.0 * s])
+        problem = Problem(
+            model=ThrustWithMass(TwoBody(1.0), exhaust),
+            x0=path[0],
+            cost=Cost.END,
+            end_cost=propellant if last else propellant.later(),
+            control_lower=np.full(3, -limit),
+            control_upper=np.full(3, limit),
+            control_norm_max=limit if limit > 0.0 else None,
+            tf_bounds=(0.02 * _DURATION, _DURATION),
+            xf=np.append(end, np.nan) if last else None,
+            scales=EARTH,
+        )
+        return problem, Guess(s * _DURATION, path, 0.5 * limit * along)
+
+    names = ("Chemical burn", "Coast", "Electric burn")
+    parts = [
+        phase(0.0, 0.2, exhaust=0.4, limit=0.6),
+        phase(0.2, 0.7, exhaust=0.4, limit=0.0),
+        phase(0.7, 1.0, exhaust=2.5, limit=0.12, last=True),
+    ]
+    flight = Phases(
+        tuple(problem for problem, _ in parts), names=names, total_time=(_DURATION, _DURATION)
+    )
+    return solve_phases(flight, [start for _, start in parts], 10), names
