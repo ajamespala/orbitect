@@ -29,6 +29,7 @@ from numpy.typing import NDArray
 from orbitect.core import units
 from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.systems import EARTH_MOON
+from orbitect.models.base import SymbolicModel
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import (
     AccelerationControl,
@@ -162,6 +163,7 @@ def escape_problem(
     efficiency: float = 1.0,
     initial_mass_kg: float = 1000.0,
     propellant_kg: float | None = None,
+    model: SymbolicModel | None = None,
 ) -> Problem:
     """Build the escape problem, or the sealed escape with ``close_corridor``.
 
@@ -234,11 +236,19 @@ def escape_problem(
         vehicle that carries its mass (``exhaust_velocity_ms`` or
         ``power_w``). Like any limit it has a price in the Pontryagin report,
         under the name "Propellant on board".
+    model : SymbolicModel, optional
+        The ballistic model the vehicle flies in, in the Earth-Moon rotating
+        frame and its units. The default is the CR3BP. Pass
+        :class:`~orbitect.models.bcr4bp.BCR4BP` to add the Sun; its
+        ``sun_phase`` is then the Sun's angle at the moment of the starting
+        state. The start is the same state either way, and the corridor's
+        Jacobi constant is the Earth-Moon one, which the Sun goes on changing
+        after the flight ends.
 
     Returns
     -------
     Problem
-        Earth-Moon CR3BP, rotating frame, nondimensional.
+        Earth-Moon rotating frame, nondimensional.
 
     Raises
     ------
@@ -308,8 +318,11 @@ def escape_problem(
                 propagate(cr3bp, orbit.x0, (0.0, end), events=[clearance]).t[-1] for end in window
             ]
             window = (float(crossings[0]), float(crossings[1]))
-    model: AccelerationControl | ThrustWithMass | ImpulsiveControl | PowerLimitedThrust
-    model = AccelerationControl(cr3bp)
+    ballistic: SymbolicModel = cr3bp if model is None else model
+    if getattr(ballistic, "mu", system.mu) != system.mu:
+        raise ValueError(f"model must be of the {system.name} system")
+    controlled: AccelerationControl | ThrustWithMass | ImpulsiveControl | PowerLimitedThrust
+    controlled = AccelerationControl(ballistic)
     x0 = np.array(orbit.x0)
     if impulsive:
         if exhaust_velocity_ms is not None:
@@ -317,11 +330,11 @@ def escape_problem(
                 "instant burns carry no mass: their delta-v gives the propellant "
                 "through the rocket equation exactly"
             )
-        model = ImpulsiveControl(cr3bp)
+        controlled = ImpulsiveControl(ballistic)
         a_max = float(units.velocity_to_nd(max_burn_ms * 1e-3, system))
     if exhaust_velocity_ms is not None:
-        model = ThrustWithMass(
-            cr3bp,
+        controlled = ThrustWithMass(
+            ballistic,
             float(units.velocity_to_nd(exhaust_velocity_ms * 1e-3, system)),
             thrusters="single" if single_thruster else "per_axis",
         )
@@ -353,11 +366,13 @@ def escape_problem(
                 "power_w and initial_mass_kg must be positive and efficiency between 0 and 1"
             )
         jet_wkg = power_w * efficiency / initial_mass_kg
-        model = PowerLimitedThrust(cr3bp, float(units.specific_power_to_nd(jet_wkg, system)))
+        controlled = PowerLimitedThrust(
+            ballistic, float(units.specific_power_to_nd(jet_wkg, system))
+        )
         x0 = np.append(x0, 1.0)
         cost = Cost.CONTROL_ENERGY
     return Problem(
-        model=model,
+        model=controlled,
         x0=x0,
         cost=cost or (Cost.DELTA_V if single_thruster else Cost.L1_CONTROL),
         control_lower=-a_max * np.ones(3),

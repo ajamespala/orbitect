@@ -30,6 +30,22 @@
 .. automodule:: orbitect.models.cr3bp
 ```
 
+## Four-body model with the Sun
+
+```{eval-rst}
+.. automodule:: orbitect.models.bcr4bp
+
+.. automodule:: orbitect.models.functions
+```
+
+## Smooth building blocks and tables
+
+```{eval-rst}
+.. automodule:: orbitect.models.smooth
+
+.. automodule:: orbitect.models.tables
+```
+
 ## Two-body and J2 models
 
 ```{eval-rst}
@@ -216,6 +232,12 @@
 
 ```{eval-rst}
 .. automodule:: orbitect.verify.feasibility
+```
+
+## The coast after a flight
+
+```{eval-rst}
+.. automodule:: orbitect.verify.coast
 ```
 
 ## Pontryagin report

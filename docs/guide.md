@@ -73,6 +73,7 @@ system from a periodic orbit.
 | `efficiency` | 1 | With `power_w`: the share of the electrical power that reaches the jet |
 | `initial_mass_kg` | 1,000 | The vehicle's starting mass, for `power_w` and `propellant_kg` |
 | `propellant_kg` | none | Propellant on board. The flight may not spend more: a lower limit on the final mass, named "Propellant on board" in both reports, with its price like any other limit. Needs `exhaust_velocity_ms` or `power_w`. `propellant_on_board(fraction)` builds the same limit for any problem that carries its mass |
+| `model` | the CR3BP | The ballistic model the vehicle flies in. A `BCR4BP` adds the Sun, at the angle it is given; see [higher-fidelity models](fidelity.md) |
 
 ### Any problem: `Problem`
 
@@ -764,5 +765,7 @@ result has `success` False and the status `Maximum_WallTime_Exceeded`, and
   phase.
 - Without a keepout sphere, direct-exit solves can fail near the Moon, where the
   dynamics are stiff.
-- The model is the Earth-Moon CR3BP. It has no Sun, which matters beyond about a
-  million km from Earth.
+- The default model is the Earth-Moon CR3BP, which has no Sun. The Sun matters
+  beyond about a million km from Earth, and for every low-energy route; pass
+  `model=BCR4BP.from_system(...)` to add it. See
+  [higher-fidelity models](fidelity.md) for what changes.
