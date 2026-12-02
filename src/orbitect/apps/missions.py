@@ -101,6 +101,7 @@ from orbitect.verify.feasibility import FeasibilityReport, feasibility_report
 from orbitect.verify.pontryagin import PontryaginReport, pontryagin_report
 
 __all__ = [
+    "CLOSURE_LIMIT_KM",
     "DEFAULT_FAMILY",
     "DEFAULT_MEMBERS",
     "DESTINATIONS",
@@ -808,6 +809,9 @@ class FamilyMember:
         the path, shape (n,).
     x : numpy.ndarray
         States at those times, nondimensional, rotating frame, shape (n, 6).
+    closure_km : float
+        How far the orbit ends from where it began after one period, flown in
+        the model, in km: its own check that it is periodic.
     """
 
     orbit: PeriodicOrbit
@@ -816,6 +820,7 @@ class FamilyMember:
     moon_closest_km: float
     t: NDArray[np.float64]
     x: NDArray[np.float64]
+    closure_km: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -969,6 +974,11 @@ class _Watch:
             self._progress(Progress(stage, message, fraction=fraction))
 
 
+CLOSURE_LIMIT_KM = 1.0
+"""Largest gap between where an orbit begins and where it is one period later, in
+km, for it to pass as periodic."""
+
+
 def _measure(
     model: Model,
     orbit: PeriodicOrbit,
@@ -987,6 +997,7 @@ def _measure(
         moon_closest_km=float(units.length_to_km(nearest, system)),
         t=t,
         x=x,
+        closure_km=float(units.length_to_km(np.linalg.norm(x[-1, :3] - x[0, :3]), system)),
     )
 
 

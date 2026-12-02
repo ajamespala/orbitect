@@ -234,6 +234,46 @@
               <button type="button" class="link" id="tubes-hide">Hide these trajectories</button>
             </div>
           </section>
+          <section class="hill" id="hill">
+            <button type="button" class="secondary" id="hill-show">Show where it can never go</button>
+            <div id="hill-panel" hidden>
+              <h2>Where it can never go</h2>
+              <p class="hint">Coasting, a spacecraft keeps its energy, and that walls off part of space. The shaded shell is the wall, drawn in the view that turns with the Moon.</p>
+              <p class="error" id="hill-error" role="alert" hidden></p>
+              <div id="hill-result" hidden>
+                <p class="headline" id="hill-headline"></p>
+                <ul class="ways" id="hill-lines"></ul>
+                <label class="energy-label" for="hill-energy">Energy <span>less · more</span></label>
+                <div class="energy">
+                  <input type="range" id="hill-energy" step="0.0005" />
+                  <div class="marks" id="hill-marks" aria-hidden="true"></div>
+                </div>
+                <p class="hint" id="hill-jacobi"></p>
+                <p class="hint" id="hill-note" hidden></p>
+                <button type="button" class="link" id="hill-reset">Back to this orbit's energy</button>
+              </div>
+              <button type="button" class="link" id="hill-hide">Hide the forbidden region</button>
+            </div>
+          </section>
+          <section class="transfers" id="transfers" hidden>
+            <button type="button" class="secondary" id="transfers-show">Find free transfers across the Moon</button>
+            <div id="transfers-panel" hidden>
+              <h2>Free transfers across the Moon</h2>
+              <p class="hint">The trajectories that leave this orbit with no thrust, and those that arrive at the orbit on the other side of the Moon with the same energy, are cut by the plane through the Moon. Where the two cuts meet, a spacecraft can coast across for nothing.</p>
+              <p class="status" id="transfers-status" role="status" aria-live="polite" hidden></p>
+              <div class="progress" id="transfers-progress" hidden><i id="transfers-progress-bar"></i></div>
+              <p class="error" id="transfers-error" role="alert" hidden></p>
+              <div id="transfers-result" hidden>
+                <p class="headline" id="transfers-headline"></p>
+                <figure class="section-plot">
+                  <svg id="transfers-section" viewBox="0 0 320 220" role="img" aria-labelledby="transfers-caption"></svg>
+                  <figcaption id="transfers-caption"></figcaption>
+                </figure>
+                <ul class="check-list" id="transfers-list"></ul>
+              </div>
+              <button type="button" class="link" id="transfers-hide">Hide the transfers</button>
+            </div>
+          </section>
           <section class="branches" id="branches" aria-labelledby="branches-title" hidden>
             <h2 id="branches-title">Where other families leave</h2>
             <ul class="check-list" id="branch-list"></ul>
@@ -288,6 +328,9 @@
         <li class="computed-only"><i class="line branch"></i>Another family leaves here</li>
         <li class="branch-only"><i class="line parent"></i>The family it leaves</li>
         <li class="tubes-only"><i class="line push"></i>Where a small burn does most</li>
+        <li class="hill-only"><i class="line forbidden"></i>Edge of where it can never go</li>
+        <li class="transfers-only"><i class="line coast"></i>A free transfer</li>
+        <li class="transfers-only"><i class="line target"></i>The orbit it reaches</li>
         <li><i class="zone"></i>Keep-out zone</li>
       </ul>
     </aside>

@@ -18,6 +18,9 @@ The output folder holds the viewer's own files and a ``demo`` folder::
     demo/computed/<key>.json           the same for a family computed from the model
     demo/tubes/<key>.json              an orbitect.manifold/1 document per orbit and kind
     demo/trades/<start>--<destination>.json   an orbitect.trade/1 document per trip
+    demo/transfers/<key>.json          an orbitect.transfers/1 document per orbit
+    demo/hill/<regime>.json            an orbitect.hill/1 document for each range of
+                                       energy between two gateways
 
 ``index.html`` gains one line that tells the page to read these files instead of
 calling the solve API. A mission that cannot be posed or solved is recorded in
@@ -43,12 +46,16 @@ from orbitect import __version__
 from orbitect.apps.documents import (
     families_document,
     family_document,
+    hill_document,
     manifold_document,
     options_document,
     orbit_document,
     solve_document,
     trade_document,
+    transfers_document,
+    transfers_request_document,
 )
+from orbitect.apps.hill import hill_region, regime_jacobis
 from orbitect.apps.missions import (
     DESTINATIONS,
     ROUTE_KINDS,
@@ -63,6 +70,7 @@ from orbitect.apps.missions import (
     fly,
     fly_tubes,
 )
+from orbitect.apps.transfers import PARTNERS, FreeTransfers, find_free_transfers
 from orbitect.apps.web import STATIC_DIR
 from orbitect.apps.web.jobs import Browser, Solver
 from orbitect.orbits.catalog import list_orbits
@@ -88,12 +96,13 @@ MODE_TAG = '<meta name="orbitect-mode" content="demo" />'
 _VIEWPORT = '<meta name="viewport"'
 
 
-DEMO_COMPUTED = ("halo-l2-s", "halo-l2-s.2", "lyapunov-l2", "lyapunov-l2.0")
+DEMO_COMPUTED = ("halo-l2-s", "halo-l2-s.2", "lyapunov-l2", "lyapunov-l2.0", "lyapunov-l1")
 """The computed families a demo carries unless told otherwise.
 
 Two families followed from the model with their branch points, and one family
 that leaves each: the butterflies off the southern L2 halos, and the northern
-halos off the L2 Lyapunov orbits.
+halos off the L2 Lyapunov orbits. And the L1 Lyapunov orbits, whose free
+transfers across the Moon the demo carries.
 """
 
 
@@ -129,6 +138,17 @@ def _trade_one(
         outcome = f"{sum(len(series.points) for series in trade.series)} answers"
     seconds = time.monotonic() - began
     return document, error, f"trade {start} -> {destination}: {outcome} ({seconds:.0f} s)"
+
+
+DEMO_TRANSFERS = ("lyapunov-l1.computed",)
+"""Families whose transfers across the Moon a demo carries unless told otherwise: a
+family id for the catalog's members, with ``.computed`` for those of the model."""
+
+DEMO_TRANSFER_JACOBI = 3.15
+"""The energy of the demo's transfers: below the L2 gateway, so the way across is open."""
+
+DEMO_HILL_SAMPLES = 21
+"""Samples a side of the demo's Hill regions: about 400 kB each."""
 
 
 def tubes_key(family_id: str, member: int, kind: str) -> str:
@@ -265,11 +285,13 @@ def export_demo(
     families: Sequence[str] | None = None,
     computed: Sequence[str] | None = None,
     tubes: Sequence[str] | None = None,
+    transfers: Sequence[str] | None = None,
     trades: Sequence[str] | None = None,
     trade_kinds: Sequence[str] = ROUTE_KINDS,
     solver: Solver = fly,
     browser: Browser = browse_family,
     flier: Callable[..., Tubes] = fly_tubes,
+    finder: Callable[..., FreeTransfers] = find_free_transfers,
     comparer: Callable[..., RouteTrade] = compare_routes,
     time_limit_s: float = 300.0,
     jobs: int = 1,
@@ -473,6 +495,66 @@ def export_demo(
                 compared[key] = {"file": file}
             log(line)
 
+    # Free transfers across the Moon, from the orbit of each chosen family whose
+    # energy is nearest the one the families page uses: one search each.
+    crossed: dict[str, dict[str, Any]] = {}
+    wanted_transfers = list(DEMO_TRANSFERS if transfers is None else transfers)
+    if transfers is None:
+        wanted_transfers = [
+            name
+            for name in wanted_transfers
+            if (followed if name.endswith(".computed") else ribbons)
+            .get(name.removesuffix(".computed"), {})
+            .get("file")
+        ]
+    for wanted in wanted_transfers:
+        name = wanted.removesuffix(".computed")
+        source = "computed" if wanted != name else "catalog"
+        if name not in PARTNERS:
+            raise KeyError(f"the family {name!r} has no partner across the Moon")
+        entry = (followed if source == "computed" else ribbons).get(name, {})
+        if "file" not in entry:
+            raise KeyError(f"transfers need the family {wanted!r} to be in the demo as well")
+        members = json.loads((demo / entry["file"]).read_text())["members"]
+        member = min(
+            range(len(members)),
+            key=lambda k: abs(members[k]["jacobi_nd"] - DEMO_TRANSFER_JACOBI),
+        )
+        chosen = members[member]
+        key = f"{name}.computed.m{member}" if source == "computed" else f"{name}.m{member}"
+        began = time.monotonic()
+        try:
+            found = finder(
+                chosen["state_nd"], chosen["period_days"], name, time_limit_s=time_limit_s
+            )
+        except MissionError as failure:
+            crossed[key] = {
+                "family": name,
+                "source": source,
+                "member": member,
+                "error": {"code": failure.code, "message": failure.message},
+            }
+            log(f"transfers {key}: {failure.message}")
+            continue
+        request = transfers_request_document(
+            chosen["state_nd"], chosen["period_days"], name, member=member, source=source
+        )
+        file = f"transfers/{key}.json"
+        _write(demo / file, transfers_document(found, request))
+        crossed[key] = {"file": file, "family": name, "source": source, "member": member}
+        log(f"transfers {key}: {len(found.transfers)} ({time.monotonic() - began:.0f} s)")
+
+    # The Hill region changes shape only where a gateway opens, so one region for
+    # each range between two gateways shows every shape for a fifth of the bytes
+    # of a fine slider. The page snaps to the range an energy falls in.
+    regions: dict[str, Any] = {}
+    for regime, jacobi in regime_jacobis().items():
+        region = hill_region(jacobi, samples=DEMO_HILL_SAMPLES)
+        file = f"hill/{regime}.json"
+        _write(demo / file, hill_document(region, exact=False))
+        regions[regime] = {"file": file, "jacobi_nd": jacobi}
+    log(f"hill regions: {len(regions)}")
+
     manifest = {
         "schema": DEMO_SCHEMA,
         "version": __version__,
@@ -481,6 +563,8 @@ def export_demo(
         "computed": followed,
         "tubes": flown,
         "trades": compared,
+        "transfers": crossed,
+        "hill": {"gateways_nd": hill_region(3.0, samples=9).gateways, "regimes": regions},
     }
     _write(demo / "manifest.json", manifest)
     return manifest
@@ -532,6 +616,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"as halo-l2-s.m32; repeat for more, or give 'none' (default: {' '.join(DEMO_TUBES)})",
     )
     parser.add_argument(
+        "--transfers",
+        action="append",
+        metavar="FAMILY",
+        help="look for free transfers across the Moon from one orbit of this family; repeat "
+        f"for more, or give 'none' (default: {' '.join(DEMO_TRANSFERS)})",
+    )
+    parser.add_argument(
         "--trade",
         action="append",
         metavar="ORBIT",
@@ -565,6 +656,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         families=args.family,
         computed=None if args.computed is None else [k for k in args.computed if k != "none"],
         tubes=None if args.tubes is None else [k for k in args.tubes if k != "none"],
+        transfers=None if args.transfers is None else [k for k in args.transfers if k != "none"],
         trades=None if args.trade is None else [k for k in args.trade if k != "none"],
         trade_kinds=args.trade_kind or ROUTE_KINDS,
         time_limit_s=args.time_limit,

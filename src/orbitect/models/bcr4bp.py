@@ -228,6 +228,15 @@ class BCR4BP:
         sx, sy = _sun_position(t_arr, self.sun_distance, self.sun_rate, self.sun_phase)
         return np.stack([sx, sy, np.zeros_like(t_arr)], axis=-1)
 
+    def sun_components(self, t: Any) -> tuple[Any, Any, Any]:
+        """Return the Sun's position as three components, on numbers and symbols alike.
+
+        The form other terms of a model take a body's position in, such as
+        :class:`~orbitect.models.perturbations.SolarRadiationPressure`.
+        """
+        sx, sy = _sun_position(t, self.sun_distance, self.sun_rate, self.sun_phase)
+        return sx, sy, 0.0 * t
+
     def equations(self, t: Any, x: Sequence[Any]) -> tuple[Any, ...]:
         """Right-hand side on scalar components; see :class:`~orbitect.models.base.SymbolicModel`.
 

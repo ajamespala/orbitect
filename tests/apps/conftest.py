@@ -1,6 +1,7 @@
 """Shared fixtures: one real reference solve and one real family for the apps tests."""
 
 import pytest
+from lyapunov import lyapunov
 
 from orbitect.apps.missions import (
     FamilyRibbon,
@@ -12,6 +13,7 @@ from orbitect.apps.missions import (
     fly,
     fly_tubes,
 )
+from orbitect.apps.transfers import FreeTransfers, find_free_transfers
 from orbitect.orbits.catalog import load_orbit
 
 
@@ -71,3 +73,10 @@ def tubes(tube_updates: list[Progress]) -> Tubes:
     return fly_tubes(
         halo.x0, halo.period_days, starts=8, name="L2 halo orbit", progress=tube_updates.append
     )
+
+
+@pytest.fixture(scope="session")
+def l1_transfers() -> FreeTransfers:
+    """The free transfers from the L1 Lyapunov orbit at C = 3.15 to its L2 partner."""
+    orbit = lyapunov(1, 3.15)
+    return find_free_transfers(orbit.x0, orbit.period_days, "lyapunov-l1", samples=40)

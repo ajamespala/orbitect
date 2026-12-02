@@ -33,6 +33,8 @@ const COLOR = {
   craft: 0xffffff,
   branch: 0xffffff,
   parent: 0x7d8798,
+  forbidden: 0xc8b07e,
+  target: 0xff9ad5,
 };
 
 // Looking from the -y side and above, so the Moon is to the right of the Earth.
@@ -111,6 +113,8 @@ export class Viewer {
     this.track = null;
     this.ribbon = null;
     this.tubes = null;
+    this.hill = null;
+    this.transfer = null;
     this.flight = null;
     this.onTick = null;
     this.lastFrame = performance.now();
@@ -519,6 +523,90 @@ export class Viewer {
     this.applyFrame();
   }
 
+  /**
+   * Draw the region a spacecraft with one Jacobi constant can never enter, from an
+   * orbitect.hill/1 document, or clear it with null: the zero-velocity surface as
+   * a faint shell and its outline in the plane of the Moon's orbit. It belongs to
+   * the rotating frame, so it is hidden while the stars are held still.
+   */
+  setHill(hill) {
+    if (this.hill) {
+      dispose(this.hill.group);
+      this.hill = null;
+    }
+    if (!hill) return;
+    const group = new THREE.Group();
+    const { vertices_km: vertices, triangles } = hill.surface;
+    if (triangles.length > 0) {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(flat(vertices), 3));
+      geometry.setIndex(triangles.flat());
+      geometry.computeVertexNormals();
+      const shell = new THREE.Mesh(
+        geometry,
+        new THREE.MeshLambertMaterial({
+          color: COLOR.forbidden,
+          transparent: true,
+          opacity: 0.14,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      shell.renderOrder = 0;
+      group.add(shell);
+    }
+    for (const curve of hill.curves_km) {
+      const closed = [...curve, curve[0]];
+      group.add(this.makeLine(flat(closed), { color: COLOR.forbidden, width: 1.6, opacity: 0.85 }));
+    }
+    this.rotating.add(group);
+    this.hill = { group, document: hill };
+    this.applyFrame();
+  }
+
+  /**
+   * Draw a free transfer from an orbitect.transfers/1 document, or clear it with
+   * null: the orbit it reaches, and the transfer chosen (by index) as a bright
+   * line, with the others faint. With the stars held still only the chosen one is
+   * shown, as it would be seen from outside.
+   */
+  setTransfer(doc, chosen = 0) {
+    if (this.transfer) {
+      dispose(this.transfer.rotating);
+      dispose(this.transfer.inertial);
+      this.removeLabel(this.transfer.label);
+      this.transfer = null;
+    }
+    if (this.ribbon) this.dimRibbon(Boolean(doc));
+    if (!doc) return;
+    const rotating = new THREE.Group();
+    const inertial = new THREE.Group();
+    rotating.add(this.makeLine(flat(doc.departure.position_km), { color: COLOR.orbit, width: 2 }));
+    rotating.add(this.makeLine(flat(doc.arrival.position_km), { color: COLOR.target, width: 2 }));
+    doc.transfers.forEach((transfer, i) => {
+      const style =
+        i === chosen
+          ? { color: COLOR.coast, width: 2.6 }
+          : { color: COLOR.coast, width: 1, opacity: 0.3 };
+      const line = this.makeLine(flat(transfer.position_km), style);
+      line.renderOrder = i === chosen ? 6 : 2;
+      rotating.add(line);
+      if (i === chosen) {
+        const seen = pathToInertial(transfer.position_km, transfer.t_days, this.rate);
+        inertial.add(this.makeLine(flat(seen), { color: COLOR.coast, width: 2.6 }));
+      }
+    });
+    const marker = this.makeDot(COLOR.target, 8);
+    const end = doc.transfers[chosen] ? doc.transfers[chosen].position_km.at(-1) : doc.arrival.position_km[0];
+    marker.position.fromArray(end.map((v) => v * KM));
+    rotating.add(marker);
+    this.rotating.add(rotating);
+    this.scene.add(inertial);
+    const label = this.addLabel(doc.arrival.label.replace(/ orbits$/, " orbit"), marker, "chosen");
+    this.transfer = { rotating, inertial, label };
+    this.applyFrame();
+  }
+
   /** Choose what stays still: "rotating" (the Moon) or "inertial" (the stars). */
   setFrame(mode) {
     this.mode = mode;
@@ -531,6 +619,12 @@ export class Viewer {
     if (this.track) {
       this.track.rotating.visible = !inertial;
       this.track.inertial.visible = inertial;
+    }
+    if (this.hill) this.hill.group.visible = !inertial;
+    if (this.transfer) {
+      this.transfer.rotating.visible = !inertial;
+      this.transfer.inertial.visible = inertial;
+      this.transfer.label.element.hidden = inertial;
     }
     if (this.tubes) {
       this.tubes.rotating.visible = !inertial;

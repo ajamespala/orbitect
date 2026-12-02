@@ -49,9 +49,10 @@ jobs:
       - run: pytest --cov=orbitect --cov-report=term-missing
 
   catalog:
-    # Tests that download from JPL's live orbit catalog. They are skipped in the
-    # test job, so an outage at JPL cannot fail a build; here a failure shows
-    # without blocking a merge.
+    # Tests that download from JPL's live orbit catalog, and tests that need the
+    # DE440 ephemeris, which the optional extra brings as a 120 MB package. They
+    # are skipped in the test job, so an outage at JPL cannot fail a build; here
+    # a failure shows without blocking a merge.
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 15
@@ -63,7 +64,7 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-      - run: pip install -e ".[dev,web]"
+      - run: pip install -e ".[dev,web,ephemeris,gmat]"
       - run: pytest -m network
 
   viewer:

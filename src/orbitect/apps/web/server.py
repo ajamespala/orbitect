@@ -45,7 +45,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from orbitect import __version__
-from orbitect.apps.documents import families_document, options_document, orbit_document
+from orbitect.apps.documents import (
+    families_document,
+    hill_document,
+    options_document,
+    orbit_document,
+)
+from orbitect.apps.hill import HILL_SAMPLES, hill_region
 from orbitect.apps.missions import (
     DEFAULT_FAMILY,
     DEFAULT_MEMBERS,
@@ -59,6 +65,7 @@ from orbitect.apps.missions import (
     fly,
     fly_tubes,
 )
+from orbitect.apps.transfers import FreeTransfers, find_free_transfers
 from orbitect.apps.web import STATIC_DIR
 from orbitect.apps.web.jobs import (
     Browser,
@@ -70,6 +77,7 @@ from orbitect.apps.web.jobs import (
     manifold_task,
     solve_task,
     trade_task,
+    transfers_task,
 )
 
 __all__ = ["STATIC_DIR", "FamilyRequest", "SolveRequest", "create_app"]
@@ -195,6 +203,38 @@ class ManifoldJob(BaseModel):
     request: ManifoldRequest
 
 
+class TransfersRequest(BaseModel):
+    """An orbit whose free transfers to the other side of the Moon to look for."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    state_nd: list[float] = Field(
+        min_length=6,
+        max_length=6,
+        description="A state on the orbit, nondimensional, rotating frame: x, y, z, vx, vy, vz.",
+    )
+    period_days: float = Field(description="The orbit's period, days.")
+    family: str = Field(
+        description="Its family: lyapunov-l1, lyapunov-l2, or a northern or southern halo "
+        "family around L1 or L2."
+    )
+    days: float = Field(default=30.0, description="Longest flight of either leg, days.")
+    samples: int = Field(default=60, description="Points round each orbit its tube is cut from.")
+    member: int | None = Field(default=None, ge=0, description="Its place in its family.")
+    source: Literal["catalog", "computed"] = Field(
+        default="catalog", description="Where its family came from."
+    )
+
+
+class TransfersJob(BaseModel):
+    """An orbit's free transfers, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["transfers"]
+    request: TransfersRequest
+
+
 RouteKind = Literal["direct", "instant", "scanned", "aimed"]
 _ALL_KINDS: tuple[RouteKind, ...] = ("direct", "instant", "scanned", "aimed")
 
@@ -224,7 +264,9 @@ class TradeJob(BaseModel):
     request: TradeRequest = TradeRequest()
 
 
-JobRequest = Annotated[SolveJob | FamilyJob | ManifoldJob | TradeJob, Field(discriminator="kind")]
+JobRequest = Annotated[
+    SolveJob | FamilyJob | ManifoldJob | TradeJob | TransfersJob, Field(discriminator="kind")
+]
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -237,6 +279,7 @@ def create_app(
     browser: Browser = browse_family,
     flier: Callable[..., Tubes] = fly_tubes,
     comparer: Callable[..., RouteTrade] = compare_routes,
+    finder: Callable[..., FreeTransfers] = find_free_transfers,
     time_limit_s: float = 180.0,
     static_dir: Path | None = STATIC_DIR,
 ) -> FastAPI:
@@ -250,6 +293,8 @@ def create_app(
         What measures a family of orbits. Tests pass a stand-in.
     flier : callable
         What flies an orbit's tubes. Tests pass a stand-in.
+    finder : callable
+        What finds an orbit's free transfers. Tests pass a stand-in.
     comparer : callable
         What compares every route for a trip. Tests pass a stand-in.
     time_limit_s : float
@@ -326,6 +371,20 @@ def create_app(
             trip = body.request
             task = trade_task(trip.mission(), trip.flight_days, comparer, kinds=trip.kinds)
             return start(task)
+        if isinstance(body, TransfersJob):
+            pair = body.request
+            return start(
+                transfers_task(
+                    pair.state_nd,
+                    pair.period_days,
+                    pair.family,
+                    days=pair.days,
+                    samples=pair.samples,
+                    member=pair.member,
+                    source=pair.source,
+                    finder=finder,
+                )
+            )
         if isinstance(body, ManifoldJob):
             wanted = body.request
             return start(
@@ -351,6 +410,11 @@ def create_app(
                 )
             )
         return start(solve_task(body.request.mission(), solver))
+
+    @app.get("/api/hill", response_model=None)
+    def hill(jacobi_nd: float, samples: int = HILL_SAMPLES) -> dict[str, Any]:
+        # About 0.05 s at the default samples: quick enough to answer at once.
+        return hill_document(hill_region(jacobi_nd, samples=samples))
 
     @app.get("/api/jobs/{job_id}", response_model=None)
     def get_job(job_id: str) -> dict[str, Any] | JSONResponse:

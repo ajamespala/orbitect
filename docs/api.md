@@ -24,6 +24,18 @@
 .. automodule:: orbitect.core.frames
 ```
 
+## Time scales and epochs
+
+```{eval-rst}
+.. automodule:: orbitect.core.time
+```
+
+## The rotating frame at a date
+
+```{eval-rst}
+.. automodule:: orbitect.core.synodic
+```
+
 ## CR3BP model
 
 ```{eval-rst}
@@ -36,6 +48,36 @@
 .. automodule:: orbitect.models.bcr4bp
 
 .. automodule:: orbitect.models.functions
+```
+
+## Ephemeris n-body model
+
+```{eval-rst}
+.. automodule:: orbitect.models.ephemeris
+```
+
+## Sunlight, shadows and gravity harmonics
+
+```{eval-rst}
+.. automodule:: orbitect.models.perturbations
+```
+
+## Propagation in a stretched time
+
+```{eval-rst}
+.. automodule:: orbitect.propagate.regularized
+```
+
+## Carrying an orbit into another model
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.transition
+```
+
+## Cross-check against GMAT
+
+```{eval-rst}
+.. automodule:: orbitect.verify.gmat
 ```
 
 ## Smooth building blocks and tables
