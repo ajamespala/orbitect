@@ -62,6 +62,7 @@ conditions for a local optimum, with the price of every limit. Details are in
 - `orbitect.orbits.stability`: Floquet multipliers and signed stability indices of a periodic orbit, with the directions along which a small deviation grows and decays.
 - `orbitect.models.two_body`: two-body and J2 models for Earth orbits, on the same model interface.
 - `orbitect.models.bcr4bp`: the bicircular four-body model, the CR3BP with the Sun on a circle, on the same model interface, with the Sun's angle at departure as a setting.
+- `orbitect.models.smooth` and `orbitect.models.tables`: smooth steps, signs and absolute values, and interpolation tables in one and two variables, each evaluated on numbers and on the optimizer's symbols alike.
 - `orbitect.models.thrust`: thrust added to any model, as an acceleration, as a force on a vehicle that carries its mass, as an electric engine at constant power or as burns that act in an instant, and open-loop flight of a control history.
 - `orbitect.optimize.symbolic`: the same model equations as CasADi functions, so the optimizer and the propagator share one set of dynamics.
 - `orbitect.optimize.problem`: how a trajectory problem is posed: dynamics, controls bounded per axis or in magnitude, path and terminal constraints, cost, free final time and a free point of departure.

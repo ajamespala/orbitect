@@ -334,3 +334,18 @@ def test_manifold_reports_each_trajectory_and_stops_at_its_limit() -> None:
     # Each one flown has an outcome, a start and a flight, as in a full tube.
     assert len(part.outcomes) == len(part.trajectories) == part.starts.shape[0] == len(part)
     assert len(part.rows()) == len(part)
+
+
+def test_a_step_cap_gives_paths_dense_enough_to_draw() -> None:
+    # Left alone the integrator stores a state every several hours on a quiet
+    # coast. With a cap the same trajectories come back with a point at least
+    # that often, ending in the same place.
+    settings = {"kind": "unstable", "duration": 3.0, "starts": 3, "sides": (1,)}
+    coarse = manifold(CR, HALO.x0, HALO.period, **settings)
+    fine = manifold(CR, HALO.x0, HALO.period, max_step=0.02, **settings)
+    for a, b in zip(coarse.trajectories, fine.trajectories, strict=True):
+        assert np.diff(b.t).max() <= 0.02 * (1 + 1e-12)
+        assert b.t.size > a.t.size
+        np.testing.assert_allclose(b.x[-1], a.x[-1], rtol=0, atol=1e-7)
+    outcome, flown = fly_to_regions(CR, HALO.x0, 1.0, max_step=0.01)
+    assert outcome == "timeout" and np.diff(flown.t).max() <= 0.01 * (1 + 1e-12)

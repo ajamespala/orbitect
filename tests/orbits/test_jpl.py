@@ -208,3 +208,31 @@ def test_shipped_members_are_the_live_catalog_members(
     assert len(live) == entry["catalog_size"]
     np.testing.assert_array_equal(live.x0[entry["index"]], shipped.x0)
     np.testing.assert_array_equal(live.period[entry["index"]], shipped.period)
+
+
+def test_members_in_order_along_the_family() -> None:
+    # The southern L2 halos' Jacobi constant falls and rises again along the
+    # family, so the catalog's order jumps between its two stretches. In order
+    # along the family the path through the members is 14 times shorter, and
+    # the distance along it is a slider position.
+    by_jacobi = jpl.sample_family("halo", libration_point=2, branch="S")
+    along = jpl.sample_family("halo", libration_point=2, branch="S", order="along")
+    assert np.all(np.diff(by_jacobi.jacobi) >= 0.0)
+    assert not np.all(np.diff(along.jacobi) >= 0.0)
+    assert along.arclength[0] == 0.0 and np.all(np.diff(along.arclength) > 0.0)
+    assert along.arclength[-1] < by_jacobi.arclength[-1] / 10.0
+    # The same orbits, each with its own period, Jacobi constant and stability.
+    assert len(along) == len(by_jacobi)
+    for k in (0, 7, len(along) - 1):
+        match = int(np.argmin(np.abs(by_jacobi.jacobi - along.jacobi[k])))
+        np.testing.assert_array_equal(along.x0[k], by_jacobi.x0[match])
+        assert along.period[k] == by_jacobi.period[match]
+        assert along.stability[k] == by_jacobi.stability[match]
+    # No step along it is much longer than its neighbors: nothing was skipped.
+    steps = np.diff(along.arclength)
+    assert steps.max() < 6.0 * np.median(steps)
+    # A family already in order is left as it is.
+    lyapunov = jpl.sample_family("lyapunov", libration_point=1)
+    np.testing.assert_array_equal(lyapunov.along().x0, lyapunov.x0)
+    with pytest.raises(ValueError, match="order"):
+        jpl.sample_family("halo", libration_point=2, branch="S", order="period")

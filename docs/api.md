@@ -38,6 +38,14 @@
 .. automodule:: orbitect.models.functions
 ```
 
+## Smooth building blocks and tables
+
+```{eval-rst}
+.. automodule:: orbitect.models.smooth
+
+.. automodule:: orbitect.models.tables
+```
+
 ## Two-body and J2 models
 
 ```{eval-rst}
