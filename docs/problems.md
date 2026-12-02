@@ -362,13 +362,19 @@ each axis at 3,000 m/s), as one problem and as three phases:
 | --- | --- | --- | --- |
 | One problem | 102.89 kg | 42.7 days | Both reports pass |
 | A burn, a coast, a burn, one engine | 102.90 kg | 42.6 days | Both reports pass, in every phase and at both junctions |
-| A chemical burn, a coast, an electric engine (20,000 m/s, a fifth of the thrust), one 150 kg tank | 99.48 kg: 96.1 chemical, 3.7 electric | 2.0, 0.5 and 38.7 days | Both reports pass; the tank has room and costs nothing |
+| A chemical burn, a coast, an electric engine (20,000 m/s, a fifth of the thrust), one 150 kg tank | 99.48 kg: 96.14 chemical, 3.34 electric | 2.0, 0.5 and 38.7 days | Both reports pass; the tank has room and costs nothing |
 
 The strong engine does what has to be done at once, before the halo carries
 the vehicle into the keepout sphere, and the weak one trims the long way out
 for 3.4 kg less in all. The phases' fuel costs are weighted by one over their
 exhaust velocities (`Phases(weights=...)`), so that their sum is the
 propellant of the whole flight whatever the engines.
+
+A phase's own `propellant_fraction` in `summary()["phases"]` is of the mass
+that phase started with: the electric phase spends 3.7 kg per 1,000 kg of the
+904 kg it starts with, which is 3.34 kg of the flight's 1,000. Its
+`flight_propellant_fraction` is the share of the flight's starting mass, and
+those add up to the flight's `propellant_fraction`.
 
 ## Scaling
 

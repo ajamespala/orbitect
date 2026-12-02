@@ -224,7 +224,12 @@ class PhasedSolution:
             was minimized, nondimensional), ``flight_days``, ``delta_v_ms``
             (summed over the phases), ``propellant_fraction`` (of the mass the
             first phase started with, when the last phase carries mass) and
-            ``phases``: each phase's own summary with its ``name``.
+            ``phases``: each phase's own summary with its ``name``. A phase's
+            own ``propellant_fraction`` is of the mass that phase started
+            with; when every phase carries mass, each also has
+            ``flight_propellant_fraction``, its propellant as a share of the
+            mass the first phase started with, and those add up to the
+            flight's ``propellant_fraction``.
         """
         first, last = self.solutions[0], self.solutions[-1]
         summary: dict[str, Any] = {
@@ -243,6 +248,15 @@ class PhasedSolution:
             {"name": name, **solution.summary()}
             for name, solution in zip(self.phases.names, self.solutions, strict=True)
         ]
+        indices = [getattr(s.problem.model, "mass_index", None) for s in self.solutions]
+        if start is not None and all(index is not None for index in indices):
+            # Each phase's own fraction is of the mass it started with, so
+            # those do not add up; shares of the first mass do.
+            initial = float(first.x[0, start])
+            parts = zip(summary["phases"], self.solutions, indices, strict=True)
+            for row, solution, index in parts:
+                spent = float(solution.x[0, index] - solution.end_state[index])
+                row["flight_propellant_fraction"] = spent / initial
         return summary
 
     def rows(self) -> list[dict[str, Any]]:

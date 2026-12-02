@@ -113,6 +113,13 @@ def test_gate_two_engines_a_coast_and_one_tank_on_the_escape(one_phase: Solution
     used = [1000.0 * (solution.x[0, 6] - solution.x[-1, 6]) for solution in answer.solutions]
     total = 1000.0 * answer.summary()["propellant_fraction"]
     assert sum(used) == pytest.approx(total, rel=1e-9)
+    # The numbers the summary gives per phase add up to the flight's: 96.1 kg
+    # chemical and 3.3 kg electric. The electric phase's own fraction is of
+    # the 904 kg it starts with, 3.7 kg per 1,000, and is not a share of the flight.
+    rows = answer.summary()["phases"]
+    shares = [1000.0 * row["flight_propellant_fraction"] for row in rows]
+    assert shares == pytest.approx(used, abs=1e-9)
+    assert rows[2]["propellant_fraction"] > rows[2]["flight_propellant_fraction"]
     # The strong engine still does the work that has to be done at once, the
     # weak one saves a few kilograms over the long way out, and together they
     # spend less than the chemical engine alone.
