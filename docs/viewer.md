@@ -239,7 +239,7 @@ center, the page flies the start orbit for 30 days in the full ephemeris
 twice, with the measured field to degree 20 and with the Moon as a point, and
 reports the lowest height above the surface and how far apart the two flights
 end up. The field is turned with the Moon by the IAU's rotation model, offline,
-which is within 100 m at the surface of the true orientation. The reference
+which is within 100 m at the surface of the true orientation. The field is GRGM1200A, from the GRAIL mission. The page and the solve document name both, so the approximation stays visible. The reference
 halo passes 2,600 km from the Moon's center, 880 km above the surface, in the
 circular model. Placed on 1 Jan 2027 in the full ephemeris it dips to 630 km
 and stays above the surface for 30 days, and the field moves it up to 590 km

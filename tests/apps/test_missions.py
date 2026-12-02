@@ -611,7 +611,10 @@ def test_the_reference_escape_flown_again_in_the_full_ephemeris(result: MissionR
         "lowest_altitude_km",
         "drift_km",
         "orientation",
+        "field",
     }
+    assert document["moon_field"]["field"] == "GRGM1200A"
+    assert "about 100 m" in document["moon_field"]["orientation"]
 
 
 @pytest.mark.network

@@ -8,12 +8,18 @@ test("ephemerisView gives the third coast and the Moon's field in plain words", 
     available: true,
     note: "A flight of the answer, not a new answer.",
     coast: { model: "ephemeris", passed: true, verdict: "Stays away for 10.0 years" },
-    moon_field: { passed: true, degree: 20, verdict: "Stays above the surface for 30 days" },
+    moon_field: {
+      passed: true,
+      degree: 20,
+      field: "GRGM1200A",
+      orientation: "the IAU rotation model, offline, within about 100 m at the surface of the Moon's true orientation",
+      verdict: "Stays above the surface for 30 days",
+    },
   });
   assert.equal(view.note, "A flight of the answer, not a new answer.");
   assert.deepEqual(view.coast, { model: "ephemeris", passed: true, text: "Full ephemeris: Stays away for 10.0 years." });
   assert.equal(view.field.passed, true);
-  assert.match(view.field.text, /^The start orbit with the Moon's measured gravity, to degree 20: Stays above/);
+  assert.match(view.field.text, /^The start orbit with the Moon's measured gravity \(GRGM1200A to degree 20, turned by the IAU rotation model, offline, within about 100 m/);
 });
 
 test("without the extra only the note is left, and older documents show nothing", () => {
