@@ -1,0 +1,251 @@
+r"""How the Moon is turned: its principal axes against the inertial frame.
+
+A gravity field is given in the body's own axes, so the terms of
+:mod:`orbitect.models.gravity_field` need those axes at every instant. For
+the Moon they are the principal axes of its inertia, the frame lunar
+ephemerides integrate and GRAIL's fields are solved in.
+
+The Moon keeps one face to the Earth only on average. Its rotation is steady
+while its orbital speed is not, and its equator is tilted 6.7 degrees to its
+orbit, so the Earth as seen from the Moon swings about 8 degrees east and
+west and 7 north and south each month: the librations. A gravity field turned
+with the mean face instead of the true one is displaced by that much.
+
+Two sources are offered.
+
+:func:`lunar_axes`
+    The true orientation, from the binary kernel that goes with JPL's DE440
+    (frame ``MOON_PA_DE440``), read through SPICE. The kernel is 12 MB, too
+    large to ship, so :func:`fetch_lunar_kernels` downloads it to a cache
+    with a checksum. SPICE gives numbers only, so the nine entries of the
+    rotation are fitted once with Chebyshev polynomials over the span of a
+    model, exactly as body positions are, and the model evaluates the
+    polynomials on numbers and symbols alike.
+:func:`locked_axes`
+    An offline stand-in with no kernel: the first axis toward the Earth, the
+    third along the Moon's orbital angular momentum. It ignores the librations
+    and the tilt, and is off by up to 10 degrees. It is right for the zonal
+    terms to that accuracy and wrong for the detail of anything else; use it
+    to try things, not to fly them.
+
+**Which principal axes.** GRGM1200A was solved in the principal axes of DE430;
+the kernel here is DE440's. No DE430 kernel is distributed alongside it. The
+two older-and-newer frames that are, DE421's and DE440's, differ by 0.2
+arcseconds, 1.7 m at the surface, and DE430 lies between them in time. That
+is far below what a field cut at degree 100 resolves, about 50 km.
+
+**Pitfall.** The principal-axes frame is not the mean-Earth frame that maps
+use; the two differ by a fixed rotation of 104 arcseconds, 875 m at the
+surface. A field in one and an orientation in the other is a small, quiet
+error.
+
+Reference: Park, Folkner, Williams and Boggs, "The JPL Planetary and Lunar
+Ephemerides DE440 and DE441", *The Astronomical Journal* 161 (2021).
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable, Sequence
+from typing import Any
+
+import numpy as np
+
+from orbitect.core.progress import ProgressCallback
+from orbitect.models.ephemeris import ChebyshevTrack, EphemerisModel, _load
+from orbitect.models.gravity_field import fetch_to_cache
+
+__all__ = ["LUNAR_KERNELS", "AxesTrack", "fetch_lunar_kernels", "locked_axes", "lunar_axes"]
+
+_NAIF = "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/"
+
+#: The lunar orientation kernels :func:`fetch_lunar_kernels` downloads: URL and SHA-256.
+LUNAR_KERNELS: dict[str, dict[str, str]] = {
+    "orientation": {
+        "url": _NAIF + "pck/moon_pa_de440_200625.bpc",
+        "sha256": "60cd55aa401ea2ea97360636f567554bfe4e37bb829f901b4460a455dfaf783f",
+    },
+    "frames": {
+        "url": _NAIF + "fk/satellites/moon_de440_250416.tf",
+        "sha256": "a47c71e9c9f33796bdafb2c9d69a7ee447b6016ecad80f71cd6f3e479f9cf768",
+    },
+}
+
+
+class AxesTrack:
+    """A body's axes over time, fitted so that they evaluate on numbers and symbols.
+
+    Parameters
+    ----------
+    rows : sequence of three ChebyshevTrack
+        One track per body axis, each giving that axis's three components in
+        the model's frame.
+    fit_error : float
+        Largest error of any fitted component against its source, as an angle
+        in radians.
+    """
+
+    def __init__(self, rows: Sequence[ChebyshevTrack], fit_error: float = 0.0) -> None:
+        if len(rows) != 3:
+            raise ValueError("three axes are needed")
+        self.rows = tuple(rows)
+        self.fit_error = float(fit_error)
+
+    def __call__(self, t: Any) -> tuple[tuple[Any, Any, Any], ...]:
+        """Return the three axes at time ``t``, each as three components."""
+        return tuple(row.position(t) for row in self.rows)
+
+    def matrix(self, t: float) -> np.ndarray:
+        """Return the rotation from the model's frame to the body's at time ``t``, shape (3, 3)."""
+        return np.array(self(t), dtype=np.float64)
+
+    @classmethod
+    def fit(
+        cls,
+        source: Any,
+        start: float,
+        end: float,
+        *,
+        segment: float,
+        degree: int = 16,
+    ) -> AxesTrack:
+        """Fit a track to a function of time that returns a 3 by 3 rotation.
+
+        Parameters
+        ----------
+        source : callable
+            Returns the rotation from the model's frame to the body's, shape
+            (3, 3): its rows are the body's axes.
+        start, end, segment, degree
+            As for :meth:`~orbitect.models.ephemeris.ChebyshevTrack.fit`.
+        """
+
+        def axis(k: int) -> Callable[[float], np.ndarray]:
+            return lambda t: np.asarray(source(t))[k]
+
+        rows = [
+            ChebyshevTrack.fit(axis(k), start, end, segment=segment, degree=degree)
+            for k in range(3)
+        ]
+        return cls(rows, max(row.fit_error for row in rows))
+
+
+def fetch_lunar_kernels(
+    *,
+    cache: str | os.PathLike[str] | None = None,
+    max_seconds: float | None = None,
+    progress: ProgressCallback | None = None,
+) -> list[str]:
+    """Download the Moon's orientation kernels to a cache, once, and check them.
+
+    Returns
+    -------
+    list of str
+        Paths of the binary orientation kernel and the frame kernel, for
+        :func:`lunar_axes`.
+    """
+    return [
+        str(
+            fetch_to_cache(
+                entry["url"],
+                entry["sha256"],
+                cache=cache,
+                max_seconds=max_seconds,
+                progress=progress,
+            )
+        )
+        for entry in LUNAR_KERNELS.values()
+    ]
+
+
+def lunar_axes(
+    model: EphemerisModel,
+    days: float,
+    *,
+    kernels: Sequence[str] | None = None,
+    frame: str = "MOON_PA_DE440",
+    segment_days: float = 2.0,
+    degree: int = 16,
+    margin_days: float = 1.0,
+) -> AxesTrack:
+    """Fit the Moon's true orientation over a model's span, from SPICE.
+
+    Needs the ``ephemeris`` extra and the lunar kernels.
+
+    Parameters
+    ----------
+    model : EphemerisModel
+        The model the axes are for: its epoch, units and J2000 axes.
+    days : float
+        Span to cover after the model's epoch, in days.
+    kernels : sequence of str, optional
+        The orientation and frame kernels. Defaults to
+        :func:`fetch_lunar_kernels`, which downloads them on first use.
+    frame : str
+        SPICE name of the body frame.
+    segment_days, degree, margin_days
+        The fit: segment length, polynomial degree and extra coverage.
+
+    Returns
+    -------
+    AxesTrack
+        Pass it as ``axes`` to :meth:`~orbitect.models.gravity_field.GravityField.term`.
+    """
+    if model.epoch is None:
+        raise ValueError("the model must be tied to a date")
+    extra = list(kernels) if kernels is not None else fetch_lunar_kernels()
+    import naif_de440
+    import naif_leapseconds
+
+    spice = _load([naif_leapseconds.leapseconds, naif_de440.de440, *extra])
+    epoch, unit = model.epoch.tdb, model.system.TU_s
+    day = 86400.0 / unit
+
+    def rotation(t: float) -> np.ndarray:
+        return np.asarray(spice.pxform(model.frame, frame, epoch + t * unit))
+
+    return AxesTrack.fit(
+        rotation,
+        -margin_days * day,
+        (days + margin_days) * day,
+        segment=segment_days * day,
+        degree=degree,
+    )
+
+
+def locked_axes(
+    model: Any,
+    start: float,
+    end: float,
+    *,
+    body: str = "MOON",
+    toward: str = "EARTH",
+    segment: float = 0.5,
+    degree: int = 16,
+) -> AxesTrack:
+    """Fit a tidally locked stand-in for a body's axes: no kernel needed.
+
+    The first axis points from the body to the one it orbits, the third along
+    the orbital angular momentum. For the Moon it is off the true orientation
+    by up to 10 degrees; see the module's notes.
+
+    Parameters
+    ----------
+    model : EphemerisModel
+        A model with ``body_state``.
+    start, end : float
+        Span to cover, nondimensional time.
+    body, toward : str
+        The body, and the one its first axis points at.
+    segment, degree
+        The fit: segment length in nondimensional time and polynomial degree.
+    """
+
+    def rotation(t: float) -> np.ndarray:
+        state = model.body_state(toward, t) - model.body_state(body, t)
+        x = state[:3] / np.linalg.norm(state[:3])
+        z = np.cross(state[:3], state[3:])
+        z /= np.linalg.norm(z)
+        return np.array([x, np.cross(z, x), z])
+
+    return AxesTrack.fit(rotation, start, end, segment=segment, degree=degree)
