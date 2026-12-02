@@ -13,6 +13,7 @@ PAGES = [
     "guide.md",
     "problems.md",
     "earth.md",
+    "transfers.md",
     "escape.md",
     "fidelity.md",
     "viewer.md",

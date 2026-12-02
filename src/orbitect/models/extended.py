@@ -21,6 +21,9 @@ of a total is constant and is the price of its limit, and the costate of a
 constant, which must be zero at a free start, says :math:`\int \partial H /
 \partial c \, dt = 0`, the classic condition for a parameter.
 
+With burns that act in an instant a model takes constants and a clock, which
+a burn leaves alone, but no totals.
+
 Pitfalls. A rate that is not linear in the thrust (or in the thrust paid for)
 takes the problem outside what the Pontryagin report covers. A total that the
 problem never limits or prices costs unknowns for nothing. A constant with
@@ -142,8 +145,11 @@ class Extended:
         names = self.state_names[self.inner.state_dim :]
         if len(set(names)) != len(names):
             raise ValueError(f"constants and totals need distinct names, got {names}")
-        if getattr(self.inner, "impulsive", False):
-            raise ValueError("burns that act in an instant cannot be extended")
+        if self.impulsive and (self.totals or self.control_factor is not None):
+            raise ValueError(
+                "burns that act in an instant take constants and a clock, "
+                "not totals or a control factor"
+            )
 
     # --- Layout -------------------------------------------------------------------
     @cached_property
@@ -188,6 +194,22 @@ class Extended:
     def effort(self) -> str | None:
         """What the inner model's propellant flow is proportional to, or None."""
         return getattr(self.inner, "effort", None)
+
+    @property
+    def impulsive(self) -> bool:
+        """Whether the inner model's burns act in an instant."""
+        return bool(getattr(self.inner, "impulsive", False))
+
+    @property
+    def kick_matrix(self) -> NDArray[np.float64]:
+        """How an instant burn changes the state: the inner model's, and nothing else.
+
+        Only for a model whose burns act in an instant.
+        """
+        inner = np.asarray(self.inner.kick_matrix)  # type: ignore[attr-defined]
+        kick = np.zeros((self.state_dim, inner.shape[1]))
+        kick[: inner.shape[0]] = inner
+        return kick
 
     def index(self, name: str) -> int:
         """Index of a constant, a total or ``"Clock"`` in the state."""
