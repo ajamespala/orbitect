@@ -1770,3 +1770,24 @@ input[type="range"]::-moz-range-thumb {
   width: auto;
   padding: 0 14px;
 }
+
+/* --- Where multiple shooting cut a flight ----------------------------------------------- */
+
+.arc-strip {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  margin-top: 12px;
+}
+
+.arc-strip i {
+  flex-basis: 0;
+  min-width: 2px;
+  background: var(--coast);
+  border-radius: 2px;
+  opacity: 0.8;
+}
+
+.arc-strip i:nth-child(odd) {
+  background: var(--accent);
+}

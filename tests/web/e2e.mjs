@@ -707,6 +707,10 @@ try {
     assert.match(page.url(), /#routes$/);
     assert.equal(await text("#routes-trip"), "From the L2 halo orbit. Destination: Leave the Earth-Moon system.");
     assert.ok(await page.isHidden("#chart-card"));
+    // Under advanced settings: how finely multiple shooting cuts the flight.
+    assert.equal(await page.inputValue("#shooting_growth"), "1000");
+    assert.equal(await page.locator("#shooting_growth option").count(), 3);
+    assert.ok(await page.isEnabled("#shooting_growth"));
     await page.click("#compare");
     assert.ok(await page.isDisabled("#compare"));
     // Several solves and searches in a row: the first is the direct exit.

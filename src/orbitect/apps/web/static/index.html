@@ -179,6 +179,14 @@
           the keep-out zone and without it. The start orbit, the destination, the
           spacecraft and the zone are those set under Plan a flight.
         </p>
+        <details class="advanced" id="routes-advanced">
+          <summary>Advanced settings</summary>
+          <div class="field wide">
+            <label for="shooting_growth">How finely multiple shooting cuts the flight</label>
+            <select id="shooting_growth" name="shooting_growth" aria-describedby="shooting-hint"></select>
+            <p class="hint" id="shooting-hint">The small burn optimized by multiple shooting is flown as arcs, each short enough that a small change at its start grows by no more than this much by its end. Finer arcs are more reliable and slower.</p>
+          </div>
+        </details>
         <button type="button" class="primary" id="compare">Compare the routes</button>
         <p class="hint" id="routes-wait">This runs several solves and searches. Allow five to ten minutes.</p>
         <p class="status" id="routes-status" role="status" aria-live="polite" hidden></p>

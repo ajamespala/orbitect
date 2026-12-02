@@ -2,6 +2,7 @@
 // zone and without it.
 
 import { ROUTE_COLORS, drawTrade, formatDeltaV, formatPropellant, tradePoints } from "./chart.js";
+import { GROWTH_CHOICES, arcSpans, describeArcs } from "./arcs.js";
 import { formatElapsed, formatNumber } from "./format.js";
 
 const $ = (id) => document.getElementById(id);
@@ -27,7 +28,12 @@ function pointLine(point) {
  * api: the client to ask for trades. readMission(): the trip as the form has it.
  * describeTrip(): the trip in a sentence.
  */
-export function createComparer({ api, readMission, describeTrip }) {
+export function createComparer({ api, readMission, describeTrip, locked = false }) {
+  $("shooting_growth").replaceChildren(
+    ...GROWTH_CHOICES.map(({ value, label }) => new Option(label, String(value))),
+  );
+  // The demo holds the answers for the standard arcs only.
+  $("shooting_growth").disabled = locked;
   const state = {
     trade: null, // the orbitect.trade/1 document on show
     chosen: -1, // index of the chosen point among the trade's points
@@ -88,7 +94,24 @@ export function createComparer({ api, readMission, describeTrip }) {
       badge,
       numbers,
       element("p", "hint", `${point.detail}. ${series.description}`),
+      ...arcStrip(point),
     );
+  }
+
+  /** Where multiple shooting cut the flight: a strip of arcs and a sentence. */
+  function arcStrip(point) {
+    const spans = arcSpans(point.arc_starts_days ?? [], point.flight_days);
+    if (spans.length === 0) return [];
+    const strip = element("div", "arc-strip");
+    strip.setAttribute("role", "img");
+    strip.setAttribute("aria-label", describeArcs(spans));
+    for (const span of spans) {
+      const arc = element("i");
+      arc.style.flexGrow = String(span.share);
+      arc.title = `Day ${formatNumber(span.start, 1)} to ${formatNumber(span.end, 1)}`;
+      strip.append(arc);
+    }
+    return [strip, element("p", "hint arc-words", describeArcs(spans))];
   }
 
   function choose(index) {
@@ -177,7 +200,8 @@ export function createComparer({ api, readMission, describeTrip }) {
     showStatus("Sending the trip to the solver");
     const started = performance.now();
     try {
-      const trade = await api.trade(readMission(), {
+      const request = { ...readMission(), shooting_growth: Number($("shooting_growth").value) };
+      const trade = await api.trade(request, {
         signal: pending.signal,
         onUpdate: (job) => {
           if (!job.progress) return;

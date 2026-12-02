@@ -256,6 +256,8 @@ try {
     await page.selectOption("#destination", "leave_earth_moon");
     await page.click("#tab-routes");
     assert.equal(await text("#routes-trip"), "From the L2 halo orbit. Destination: Leave the Earth-Moon system.");
+    // The demo holds the standard arcs only, so the choice is shown but locked.
+    assert.ok(await page.isDisabled("#shooting_growth"));
     await page.click("#compare");
     await page.waitForSelector("#chart-card:not([hidden])", { timeout: 15_000 });
     // Two direct exits and three aimed burns; the aimed ones need the zone gone.

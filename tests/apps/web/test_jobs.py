@@ -275,6 +275,7 @@ def test_a_trade_is_a_job_with_a_longer_time_limit(queue: JobQueue, comparer) ->
         **mission_document(Mission()),
         "flight_days": [60.0, 150.0],
         "kinds": ["direct", "aimed"],
+        "shooting_growth": 1000.0,
     }
     done = wait_for(queue.submit(task), queue)
     assert done["kind"] == "trade" and done["status"] == "done"
