@@ -328,40 +328,51 @@ def size_constant(
     done: list[Level] = []
     total = len(values) + 3
 
-    def attempt(low: float, high: float, guess: Guess) -> Solution:
-        return solve(
-            _pinned(problem, index, low, high),
-            guess,
-            mesh=mesh,
-            method=method,
-            max_seconds=watch.remaining,
-        )
+    def attempt(low: float, high: float, start: Guess | Solution, value: float) -> Solution:
+        """Solve between two bounds, from a seed or warm from an earlier answer."""
+        pinned = _pinned(problem, index, low, high)
+        if isinstance(start, Solution):
+            # The earlier answer on its own mesh, with its multipliers: the
+            # solver starts where that answer stands. A cold start there sets
+            # the multipliers to zero and the barrier high, which can throw
+            # the iterate out of the valley it started in.
+            guess = _carried(start.as_guess(), index, value) if low == high else start.as_guess()
+            return solve(
+                pinned,
+                guess,
+                mesh=start.mesh,
+                method=method,
+                warm_start=True,
+                max_seconds=watch.remaining,
+            )
+        return solve(pinned, start, mesh=mesh, method=method, max_seconds=watch.remaining)
 
     def nearest(value: float) -> Level | None:
         solved = [level for level in done if level.converged]
         return min(solved, key=lambda level: abs(level.value - value)) if solved else None
 
-    def fixed(value: float, role: str, first: Guess | None) -> Level:
+    def fixed(value: float, role: str, origin: Solution | None) -> Level:
+        """Solve at one value: from the seed, or warm from ``origin``; else from a neighbor."""
         solution: Solution | None = None
-        origin = "seed"
+        source = "seed"
         try:
-            guess = first if first is not None else seed(value)
-            solution = attempt(value, value, guess)
+            solution = attempt(value, value, origin if origin else seed(value), value)
         except Exception:  # a seed that cannot be built falls back to a neighbor
             solution = None
-        if (solution is None or not solution.success) and not watch.expired:
+        if origin is not None:
+            source = f"{float(origin.x[0, index]) * factor:g}"
+        if (solution is None or not solution.success) and not watch.expired and origin is None:
             neighbor = nearest(value)
             if neighbor is not None and neighbor.solution is not None:
-                origin = f"{neighbor.value * factor:g}"
-                guess = _carried(neighbor.solution.as_guess(), index, value)
-                solution = attempt(value, value, guess)
-        if first is not None and origin == "seed":
-            origin = "free"
-        return Level(value, role, solution, origin)
+                source = f"{neighbor.value * factor:g}"
+                solution = attempt(value, value, neighbor.solution, value)
+        return Level(value, role, solution, source)
 
     def finish(bracket: tuple[float, float], complete: bool) -> SizingTrade:
         return SizingTrade(constant, done, bracket, unit, factor, initial_mass_kg, complete)
 
+    if narrowings < 0:
+        raise ValueError("narrowings must be zero or more")
     for value in values:
         if watch.expired:
             return finish((lowest, highest), False)
@@ -379,14 +390,12 @@ def size_constant(
     )
     if watch.expired:
         return finish(bracket, False)
-    if narrowings < 0:
-        raise ValueError("narrowings must be zero or more")
     for _ in range(narrowings + 1):
-        free = attempt(*bracket, best.solution.as_guess())
+        free = attempt(*bracket, best.solution, best.value)
         if watch.expired:
             break
-        # A local solver can climb out of the best level's valley into a
-        # worse one and still converge there. Such an answer is no choice.
+        # A local solver can still leave the best level's valley for a worse
+        # one and converge there. Such an answer is no choice: narrow and retry.
         if free.success and _spent(free) <= best.propellant_fraction * (1.0 + 1e-9):
             break
         bracket = (0.5 * (bracket[0] + best.value), 0.5 * (bracket[1] + best.value))
@@ -398,10 +407,7 @@ def size_constant(
     for role, scale in (("below", 1.0 - confirm_step), ("above", 1.0 + confirm_step)):
         if watch.expired:
             return finish(bracket, False)
-        value = chosen * scale
-        guess = _carried(free.as_guess(), index, value)
-        level = fixed(value, role, guess)
-        done.append(Level(level.value, role, level.solution, f"{chosen * factor:g}"))
+        done.append(fixed(chosen * scale, role, free))
         watch.tell(len(done), total, f"confirmed {role} the choice")
     return finish(bracket, True)
 
