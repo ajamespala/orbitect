@@ -117,6 +117,7 @@ export class Viewer {
     this.target = null;
     this.track = null;
     this.stop = null; // the coast after an early stop of the engine, when one is chosen
+    this.design = null; // a designed transfer between two orbits
     this.ribbon = null;
     this.tubes = null;
     this.hill = null;
@@ -251,6 +252,39 @@ export class Viewer {
     this.rotating.add(group);
     const box = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(positions, 3));
     this.startOrbit = { group, box, label: this.addLabel("Start", start, "start", 150) };
+  }
+
+  /**
+   * Draw a designed transfer: the orbit left, the orbit reached and one route
+   * between them, each a list of [x, y, z] km in the rotating frame. Null clears it.
+   */
+  setDesign(design) {
+    if (this.design) {
+      for (const label of this.design.labels) this.removeLabel(label);
+      dispose(this.design.group);
+      this.design = null;
+    }
+    if (!design) return;
+    const group = new THREE.Group();
+    const labels = [];
+    const box = new THREE.Box3();
+    const add = (points, style, text) => {
+      if (!points || points.length < 2) return;
+      const positions = flat(points);
+      group.add(this.makeLine(positions, style));
+      box.union(new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(positions, 3)));
+      if (text) {
+        const anchor = new THREE.Object3D();
+        anchor.position.fromArray(positions.slice(0, 3));
+        group.add(anchor);
+        labels.push(this.addLabel(text, anchor, "point"));
+      }
+    };
+    add(design.from, { color: COLOR.orbit, width: 1.6, opacity: 0.9 }, "Leave");
+    add(design.to, { color: COLOR.target, width: 1.6, opacity: 0.9 }, "Arrive");
+    add(design.route, { color: COLOR.burn, width: 2.6 });
+    this.rotating.add(group);
+    this.design = { group, labels, box };
   }
 
   /** Draw the keep-out zone around a center, both in km. */
@@ -753,6 +787,9 @@ export class Viewer {
     const box = new THREE.Box3();
     if (what === "tubes" && this.tubes) {
       box.copy(this.tubes.box);
+    } else if (what === "design" && this.design) {
+      box.copy(this.design.box);
+      if (this.bodies.Moon) box.expandByPoint(this.bodies.Moon.position);
     } else if (what === "family" && this.ribbon) {
       box.copy(this.ribbon.box);
       if (this.bodies.Moon) box.expandByPoint(this.bodies.Moon.position);

@@ -251,6 +251,7 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
         "hill regions",
         "earth trips",
         "problems",
+        "designs",
     ]
     with pytest.raises(ValueError, match="jobs must be at least 1"):
         export_demo(tmp_path, solver=finds_nothing, browser=finds_no_family, jobs=0)
@@ -258,8 +259,9 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
 
 def test_export_reports_each_solve_and_can_be_repeated(site: Path, stub: StubSolver) -> None:
     log = (site / "log.txt").read_text().splitlines()
-    assert len(log) == 14
+    assert len(log) == 15
     assert log[13] == "problems: 0"
+    assert log[14] == "designs: 0"
     assert log[11] == "hill regions: 5"
     # Every pair of named Earth orbits, as closed forms; none solved unless asked.
     assert log[12] == "earth trips: 3"
@@ -347,6 +349,7 @@ def test_command_line_exports_the_chosen_starts(
         "jobs": 1,
         "earth_solved": ("leo--geo",),
         "climbs": True,
+        "designs": ("halo_l2_southern--butterfly_northern", "nrho_9_2_l2_southern--low_lunar"),
     }
     wrote = "Wrote 1 of 2 solves, 1 of 1 orbit families, 0 of 1 computed families, 1 of 1"
     assert f"{wrote} sets of tubes and 0 of 0 trades to {tmp_path}" in capsys.readouterr().out
@@ -359,6 +362,8 @@ def test_command_line_exports_the_chosen_starts(
     assert asked["earth_solved"] == []
     main([str(tmp_path), "--no-problems"])
     assert asked["climbs"] is False
+    main([str(tmp_path), "--design", "none"])
+    assert asked["designs"] == []
     # Computed families can be chosen, or switched off.
     main([str(tmp_path), "--computed", "halo-l2-s", "--computed", "halo-l2-s.2"])
     assert asked["computed"] == ["halo-l2-s", "halo-l2-s.2"]

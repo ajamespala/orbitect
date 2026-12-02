@@ -5,6 +5,7 @@
 
 import { earthDemoKey } from "./earth.js";
 import { problemDemoKey } from "./problems.js";
+import { designDemoKey } from "./design.js";
 import { regimeOf } from "./hill.js";
 
 /** A failure with a short code and a sentence fit to show a person. */
@@ -35,6 +36,8 @@ const EARTH_SOLVE_NOT_IN_DEMO =
   "Only the trip from low Earth orbit to geostationary orbit is solved in the demo. Install Orbitect and run orbitect-web to solve this one.";
 const PROBLEM_NOT_IN_DEMO =
   "This demo has each question at each engine power for the standard spacecraft and limit. Install Orbitect and run orbitect-web to ask this one.";
+const DESIGN_NOT_IN_DEMO =
+  "This pair of orbits is not designed in the demo, which has the halo to the butterfly and the 9:2 NRHO to a low lunar orbit with the standard settings. Install Orbitect and run orbitect-web to design it.";
 const HILL_NOT_IN_DEMO = "This demo was made without the forbidden regions.";
 const DEMO_BROKEN = "The demo's files could not be loaded. Try reloading the page.";
 
@@ -188,6 +191,9 @@ export function createApi({
     /** The same with every option solved and checked: a job of a few minutes. */
     earthSolve: (trip, watch) => run("jobs", { kind: "earth", request: trip }, { ...watch, cancel: true }),
 
+    /** Routes between two orbits, as an orbitect.orbit-transfer/1 document: a job of minutes. */
+    design: (request, watch) => run("jobs", { kind: "design", request }, { ...watch, cancel: true }),
+
     /** One question about the problems page's climb, as an orbitect.problem/1 document: seconds. */
     problem: (request, watch) => run("jobs", { kind: "problem", request }, { ...watch, cancel: true }),
   };
@@ -232,6 +238,19 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
       const asSolved =
         same(mission.vehicle ?? {}, defaults.vehicle) && same(mission.options ?? {}, defaults.options);
       if (!entry || !asSolved) throw new ApiError("not_in_demo", TRADE_NOT_IN_DEMO);
+      if (entry.error) throw new ApiError(entry.error.code, entry.error.message);
+      const result = await read(entry.file);
+      if (signal && signal.aborted) throw abortError();
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
+
+    /** A precomputed transfer between two orbits, read from the demo. */
+    async design(request, { onUpdate = () => {}, signal } = {}) {
+      manifest ??= await read("manifest.json");
+      const key = designDemoKey(request);
+      const entry = key && (manifest.designs ?? {})[key];
+      if (!entry) throw new ApiError("not_in_demo", DESIGN_NOT_IN_DEMO);
       if (entry.error) throw new ApiError(entry.error.code, entry.error.message);
       const result = await read(entry.file);
       if (signal && signal.aborted) throw abortError();

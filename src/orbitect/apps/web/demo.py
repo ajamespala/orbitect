@@ -52,6 +52,7 @@ from orbitect.apps.documents import (
     manifold_document,
     options_document,
     orbit_document,
+    orbit_transfer_document,
     problem_document,
     solve_document,
     trade_document,
@@ -70,10 +71,12 @@ from orbitect.apps.missions import (
     EarthTrip,
     Mission,
     MissionError,
+    OrbitPair,
     RouteTrade,
     Tubes,
     browse_family,
     compare_routes,
+    design_orbit_transfer,
     earth_trade,
     family_infos,
     fly,
@@ -127,6 +130,9 @@ Lyapunov orbits, and a near-rectilinear halo orbit of 6.5 days.
 DEMO_TRADES = ("halo_l2_southern",)
 
 DEMO_EARTH_SOLVED = ("leo--geo",)
+
+DEMO_DESIGNS = ("halo_l2_southern--butterfly_northern", "nrho_9_2_l2_southern--low_lunar")
+"""Transfers between orbits the demo designs, with the default vehicle and flight times."""
 """Earth trips whose every option the demo solves and checks: a few minutes each."""
 """The start orbits whose trips a demo compares route by route unless told otherwise."""
 
@@ -310,6 +316,7 @@ def export_demo(
     jobs: int = 1,
     earth_solved: Sequence[str] = (),
     climbs: bool = False,
+    designs: Sequence[str] = (),
     log: Callable[[str], None] = print,
 ) -> dict[str, Any]:
     """Write the viewer and precomputed results for every start and destination.
@@ -607,6 +614,23 @@ def export_demo(
                 log(f"problem {key} ({time.monotonic() - began:.0f} s)")
     log(f"problems: {len(problems)}")
 
+    # The transfer designer: a few pairs of orbits, minutes each.
+    designed: dict[str, Any] = {}
+    for key in designs:
+        departure, arrival = key.split("--")
+        began = time.monotonic()
+        try:
+            pair = OrbitPair(departure=departure, arrival=arrival)
+            answer = design_orbit_transfer(pair, max_seconds=4.0 * time_limit_s)
+        except MissionError as error:
+            designed[key] = {"error": {"code": error.code, "message": str(error)}}
+            continue
+        file = f"designs/{key}.json"
+        _write(demo / file, orbit_transfer_document(answer))
+        designed[key] = {"file": file}
+        log(f"design {key}: {len(answer.trade.options)} routes ({time.monotonic() - began:.0f} s)")
+    log(f"designs: {len(designed)}")
+
     manifest = {
         "schema": DEMO_SCHEMA,
         "version": __version__,
@@ -618,6 +642,7 @@ def export_demo(
         "transfers": crossed,
         "earth": earth,
         "problems": problems,
+        "designs": designed,
         "hill": {"gateways_nd": hill_region(3.0, samples=9).gateways, "regimes": regions},
     }
     _write(demo / "manifest.json", manifest)
@@ -697,6 +722,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"for more, or give 'none' (default: {' '.join(DEMO_EARTH_SOLVED)})",
     )
     parser.add_argument(
+        "--design",
+        action="append",
+        metavar="PAIR",
+        help="design the transfer between two shipped orbits, such as "
+        "halo_l2_southern--butterfly_northern; repeat for more, or give 'none' "
+        f"(default: {' '.join(DEMO_DESIGNS)})",
+    )
+    parser.add_argument(
         "--no-problems",
         action="store_true",
         help="leave out the problems page's precomputed answers (twelve solves, about a minute)",
@@ -731,6 +764,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.earth_solved is None
         else [k for k in args.earth_solved if k != "none"],
         climbs=not args.no_problems,
+        designs=DEMO_DESIGNS if args.design is None else [k for k in args.design if k != "none"],
     )
     solved = sum("file" in entry for entry in manifest["solves"].values())
     drawn = sum("file" in entry for entry in manifest["families"].values())

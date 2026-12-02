@@ -6,6 +6,7 @@ import { createBrowser } from "./browse.js";
 import { createComparer } from "./compare.js";
 import { createEarthPage } from "./earthpage.js";
 import { createProblemsPage } from "./problemspage.js";
+import { createDesignPage } from "./designpage.js";
 import {
   formatElapsed,
   formatLimit,
@@ -639,7 +640,7 @@ async function setMode(mode, view = null) {
   const before = state.mode;
   state.mode = mode;
   document.body.dataset.mode = mode;
-  for (const name of ["mission", "orbits", "routes", "earth", "problems"]) {
+  for (const name of ["mission", "orbits", "routes", "earth", "problems", "design"]) {
     $(`tab-${name}`).setAttribute("aria-selected", String(name === mode));
     $(`${name}-pane`).hidden = name !== mode;
   }
@@ -648,7 +649,21 @@ async function setMode(mode, view = null) {
   if (before === "routes" && mode !== "routes") state.comparer.leave();
   if (before === "earth" && mode !== "earth") state.earth.leave();
   if (before === "problems" && mode !== "problems") state.problems.leave();
-  if (mode === "problems") {
+  if (before === "design" && mode !== "design") state.design.leave();
+  if (mode === "design") {
+    // The 3D view stays: the two orbits and a route are drawn in it.
+    setPlaying(false);
+    stopReveal();
+    $("timeline").hidden = true;
+    if (viewer) {
+      viewer.setTrajectory(null);
+      viewer.setSun(null);
+      viewer.setTarget(0, "");
+      viewer.setStartOrbit(null);
+    }
+    writeAddress();
+    state.design.enter();
+  } else if (mode === "problems") {
     setPlaying(false);
     stopReveal();
     $("timeline").hidden = true;
@@ -739,6 +754,11 @@ async function start() {
   });
   state.earth = createEarthPage({ api });
   state.problems = createProblemsPage({ api });
+  state.design = createDesignPage({
+    api,
+    viewer,
+    orbits: state.options.starts.map((start) => ({ id: start.id, label: start.label })),
+  });
   const opening = modeFromAddress();
   if (opening.mode === "routes") {
     drawKeepout();
@@ -757,6 +777,7 @@ async function start() {
   $("tab-routes").addEventListener("click", () => state.mode !== "routes" && setMode("routes"));
   $("tab-earth").addEventListener("click", () => state.mode !== "earth" && setMode("earth"));
   $("tab-problems").addEventListener("click", () => state.mode !== "problems" && setMode("problems"));
+  $("tab-design").addEventListener("click", () => state.mode !== "design" && setMode("design"));
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();

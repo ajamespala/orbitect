@@ -574,3 +574,16 @@ def test_a_climb_question_is_a_job(client: TestClient) -> None:
     assert started.status_code == 202
     done = wait_for(client, started.json()["id"], at="jobs")
     assert done["result"]["schema"] == "orbitect.problem/1"
+
+
+def test_a_transfer_between_orbits_is_a_job(client: TestClient) -> None:
+    from orbitect.apps.web.server import DesignJob
+
+    job = DesignJob(kind="design", request={"arrival": "low_lunar", "flight_days": [4.0]})
+    pair = job.request.pair()
+    assert pair.arrival == "low_lunar" and pair.flight_days == (4.0,)
+    refused = client.post(
+        "/api/jobs", json={"kind": "design", "request": {"arrival": "halo_l2_southern"}}
+    )
+    assert refused.status_code == 422
+    assert "two different orbits" in refused.json()["error"]["message"]

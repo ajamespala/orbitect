@@ -63,16 +63,19 @@ from orbitect.apps.missions import (
     DESTINATIONS,
     ENGINES,
     EPHEMERIS_EXTRA,
+    LOW_LUNAR,
     MAX_DAYS_RANGE,
     MINIMIZE,
     MODELS,
     MOON_RADIUS_KM,
     QUESTIONS,
     ROUTE_KINDS,
+    ROUTE_POINTS,
     SHOOTING_GROWTH,
     ClimbAnswer,
     ClimbResult,
     Coast,
+    DesignedTransfer,
     EarthTrade,
     FamilyMember,
     FamilyRibbon,
@@ -105,6 +108,7 @@ __all__ = [
     "MEMBER_SCHEMA",
     "OPTIONS_SCHEMA",
     "ORBIT_SCHEMA",
+    "ORBIT_TRANSFER_SCHEMA",
     "PROBLEM_SCHEMA",
     "SOLVE_SCHEMA",
     "TRADE_SCHEMA",
@@ -121,6 +125,7 @@ __all__ = [
     "mission_document",
     "options_document",
     "orbit_document",
+    "orbit_transfer_document",
     "problem_document",
     "solve_document",
     "trade_document",
@@ -1497,4 +1502,79 @@ def problem_document(result: ClimbResult) -> dict[str, Any]:
         "whole": [dict(row) for row in result.whole],
         "phases": [dict(row) for row in result.phases],
         "note": result.note,
+    }
+
+
+ORBIT_TRANSFER_SCHEMA = "orbitect.orbit-transfer/1"
+"""Schema tag of the transfer designer's answer."""
+
+_ORBIT_KEYS = ("id", "label", "period_days", "frame", "position_km")
+
+
+def orbit_transfer_document(result: DesignedTransfer) -> dict[str, Any]:
+    """Return the transfer designer's answer as an ``orbitect.orbit-transfer/1`` document.
+
+    ``options`` lists every route found, fastest first: its kind (``direct`` or
+    ``low-energy``), delta-v in m/s, flight time in days, burns, propellant in
+    kg, the two reports' verdicts and its path, rotating frame, km. ``summary``
+    gives the cheapest of each kind. ``departure`` and ``arrival`` draw the two
+    orbits.
+    """
+    pair, trade = result.pair, result.trade
+    system = EARTH_MOON
+
+    def route(points: Any) -> dict[str, Any] | None:
+        if points is None:
+            return None
+        keep = np.unique(
+            np.linspace(0, len(points) - 1, min(len(points), ROUTE_POINTS)).astype(int)
+        )
+        return {
+            "frame": _FRAME,
+            "position_km": _rows(
+                np.round(np.asarray(units.length_to_km(points[keep], system)), 1)
+            ),
+        }
+
+    if pair.arrival == LOW_LUNAR:
+        # Any plane will do; it is drawn in the plane of the Moon's orbit.
+        radius = MOON_RADIUS_KM + pair.low_lunar_altitude_km
+        angle = np.linspace(0.0, 2.0 * math.pi, 121)
+        moon_km = float(units.length_to_km(system.x_secondary, system))
+        circle = np.column_stack(
+            [moon_km + radius * np.cos(angle), radius * np.sin(angle), 0.0 * angle]
+        )
+        arrival = {
+            "id": LOW_LUNAR,
+            "label": pair.arrival_label(),
+            "radius_km": radius,
+            "frame": _FRAME,
+            "position_km": _rows(np.round(circle, 1)),
+        }
+    else:
+        drawn = orbit_document(pair.arrival, points=181)
+        arrival = {
+            key: drawn[key] for key in ("id", "label", "period_days", "frame", "position_km")
+        }
+    leaving = orbit_document(pair.departure, points=181)
+    return {
+        "schema": ORBIT_TRANSFER_SCHEMA,
+        "version": __version__,
+        "request": {
+            "departure": pair.departure,
+            "arrival": pair.arrival,
+            "low_lunar_altitude_km": pair.low_lunar_altitude_km,
+            "flight_days": list(pair.flight_days),
+            "mass_kg": pair.mass_kg,
+            "isp_s": pair.isp_s,
+        },
+        "departure": {key: leaving[key] for key in _ORBIT_KEYS},
+        "arrival": arrival,
+        "summary": trade.summary(),
+        "complete": bool(trade.complete),
+        "low_energy": result.section,
+        "options": [
+            {**option.row(), "path": route(points)}
+            for option, points in zip(trade.options, result.paths, strict=True)
+        ],
     }

@@ -70,6 +70,8 @@ try {
   chosen.push("--trade-kind", "direct", "--trade-kind", "aimed");
   // Solving every Earth option takes four minutes; the closed forms are enough here.
   chosen.push("--earth-solved", "none");
+  // Designing a transfer takes minutes; the live test designs one.
+  chosen.push("--design", "none");
   const exported = spawnSync(PYTHON, ["-m", "orbitect.apps.web.demo", site, ...chosen], {
     stdio: "inherit",
   });
@@ -293,6 +295,14 @@ try {
     await page.click("#problem-go");
     await page.waitForSelector("#problem-error:not([hidden])");
     assert.match(await text("#problem-error"), /This demo has each question at each engine power/);
+    await page.click("#tab-mission");
+  });
+
+  await step("Between orbits: a pair the demo did not design says so", async () => {
+    await page.click("#tab-design");
+    await page.click("#design-go");
+    await page.waitForSelector("#design-error:not([hidden])");
+    assert.match(await text("#design-error"), /not designed in the demo/);
     await page.click("#tab-mission");
   });
 

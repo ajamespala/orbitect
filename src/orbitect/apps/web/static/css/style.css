@@ -213,6 +213,7 @@ body[data-mode="orbits"] .mission-only,
 body[data-mode="routes"] .mission-only,
 body[data-mode="earth"] .mission-only,
 body[data-mode="problems"] .mission-only,
+body[data-mode="design"] .mission-only,
 body:not([data-mode="orbits"]) .orbits-only {
   display: none !important;
 }

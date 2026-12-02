@@ -66,6 +66,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orbitect.apps.circular import CircularTrade, circular_transfer_trade
+from orbitect.apps.orbit_transfers import CircularOrbit, OrbitTransferTrade, design_transfer
 from orbitect.core import units
 from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.progress import ProgressUpdate, TimeLimitReachedError
@@ -113,6 +114,7 @@ from orbitect.orbits.family import Family, closest_approach
 from orbitect.orbits.jpl import list_families, sample_family
 from orbitect.orbits.maneuvers import edelbaum_profile, hohmann
 from orbitect.orbits.manifolds import FloquetFrame, Manifold, floquet_frame, manifold
+from orbitect.orbits.poincare import Section
 from orbitect.orbits.porkchop import Porkchop, porkchop
 from orbitect.orbits.stability import Floquet, floquet
 from orbitect.propagate.propagator import propagate
@@ -3823,3 +3825,182 @@ def _phased() -> tuple[PhasedSolution, tuple[str, ...]]:
         tuple(problem for problem, _ in parts), names=names, total_time=(_DURATION, _DURATION)
     )
     return solve_phases(flight, [start for _, start in parts], 10), names
+
+
+# --- Between orbits: the transfer designer -------------------------------------------
+
+LOW_LUNAR = "low_lunar"
+"""The name a person picks for a circular orbit about the Moon as a destination."""
+
+LOW_LUNAR_ALTITUDE_RANGE = (20.0, 5000.0)
+"""Lowest and highest low lunar orbit the designer takes, altitude in km."""
+
+TRANSFER_DAYS_RANGE = (0.5, 60.0)
+"""Shortest and longest direct flight the designer takes, days."""
+
+TRANSFER_POINTS = 8
+"""Points tried on each orbit by the two-burn scan: about 0.7 s a cell."""
+
+ROUTE_POINTS = 240
+"""Most points of a drawn route."""
+
+
+@dataclass(frozen=True)
+class OrbitPair:
+    """A transfer to design: from one shipped orbit to another, or to a low lunar orbit.
+
+    Attributes
+    ----------
+    departure : str
+        A shipped orbit's name.
+    arrival : str
+        A shipped orbit's name, or :data:`LOW_LUNAR` for a circular orbit about the Moon.
+    low_lunar_altitude_km : float
+        Height of that circular orbit above the Moon's mean radius, km.
+    flight_days : tuple of float
+        Flight times of the direct routes, days.
+    mass_kg, isp_s : float
+        The vehicle, for propellant.
+    """
+
+    departure: str = "halo_l2_southern"
+    arrival: str = "butterfly_northern"
+    low_lunar_altitude_km: float = 100.0
+    flight_days: tuple[float, ...] = (3.0, 6.0, 10.0)
+    mass_kg: float = 1000.0
+    isp_s: float = 320.0
+
+    def __post_init__(self) -> None:
+        shipped = list_orbits()
+        if self.departure not in shipped:
+            raise MissionError("unknown_start", f"There is no orbit named {self.departure!r}.")
+        if self.arrival != LOW_LUNAR and self.arrival not in shipped:
+            raise MissionError("unknown_destination", f"There is no orbit named {self.arrival!r}.")
+        if self.arrival == self.departure:
+            raise MissionError("invalid_value", "Pick two different orbits.")
+        low, high = LOW_LUNAR_ALTITUDE_RANGE
+        if not (
+            math.isfinite(self.low_lunar_altitude_km) and low <= self.low_lunar_altitude_km <= high
+        ):
+            raise MissionError(
+                "invalid_value", f"The low lunar orbit must be {low:.0f} to {high:,.0f} km up."
+            )
+        low, high = TRANSFER_DAYS_RANGE
+        if not self.flight_days or not all(
+            math.isfinite(d) and low <= d <= high for d in self.flight_days
+        ):
+            raise MissionError(
+                "invalid_value", f"Each flight time must be {low} to {high:.0f} days."
+            )
+        if not (math.isfinite(self.mass_kg) and self.mass_kg > 0.0):
+            raise MissionError("invalid_value", "The mass must be positive.")
+        if not (math.isfinite(self.isp_s) and 50.0 <= self.isp_s <= 20_000.0):
+            raise MissionError("invalid_value", "The specific impulse must be 50 to 20,000 s.")
+
+    def arrival_target(self) -> PeriodicOrbit | CircularOrbit:
+        """Return the destination as the engine takes it."""
+        if self.arrival == LOW_LUNAR:
+            return CircularOrbit(
+                MOON_RADIUS_KM + self.low_lunar_altitude_km,
+                f"Low lunar orbit, {self.low_lunar_altitude_km:,.0f} km up",
+            )
+        return load_orbit(self.arrival)
+
+    def arrival_label(self) -> str:
+        """Return the destination in words."""
+        if self.arrival == LOW_LUNAR:
+            return f"Low lunar orbit, {self.low_lunar_altitude_km:,.0f} km up"
+        return start_label(self.arrival)
+
+
+@dataclass(frozen=True)
+class DesignedTransfer:
+    """The transfer designer's answer: every route found, each with its path.
+
+    Attributes
+    ----------
+    pair : OrbitPair
+    trade : OrbitTransferTrade
+        The engine's options, fastest first.
+    paths : tuple of NDArray or None
+        Each option's flown path, rotating frame, nondimensional positions,
+        in the order of ``trade.options``; None where it could not be drawn.
+    section : str
+        Where low-energy routes were sought, in words, or why they were not.
+    """
+
+    pair: OrbitPair
+    trade: OrbitTransferTrade
+    paths: tuple[NDArray[np.float64] | None, ...]
+    section: str
+
+
+def _section_between(departure: PeriodicOrbit, arrival: PeriodicOrbit) -> Section | None:
+    """Return the plane through the Moon, when the two orbits lie on either side of it."""
+    moon = departure.system.x_secondary
+    a, b = departure.x0[0] - moon, arrival.x0[0] - moon
+    if a * b >= 0.0:
+        return None
+    from_near = a < 0.0
+    sign = -1.0 if from_near else 1.0
+    return Section(
+        "x",
+        moon,
+        direction=1 if from_near else -1,
+        keep=lambda s: bool(sign * s[1] > 0.0),
+        name="the plane through the Moon",
+    )
+
+
+def design_orbit_transfer(
+    pair: OrbitPair | None = None,
+    *,
+    max_seconds: float | None = None,
+    progress: Callable[[Progress], None] | None = None,
+) -> DesignedTransfer:
+    """Find the routes between two orbits by :func:`design_transfer`, and draw each.
+
+    Direct routes for each flight time, refined and checked by both reports;
+    for orbits on either side of the Moon, low-energy routes along their
+    manifolds too. Minutes, within ``max_seconds``.
+    """
+    pair = OrbitPair() if pair is None else pair
+    tell = progress or (lambda update: None)
+
+    def relay(update: ProgressUpdate) -> None:
+        tell(Progress("optimize", update.message))
+
+    departure = load_orbit(pair.departure)
+    arrival = pair.arrival_target()
+    section = None if isinstance(arrival, CircularOrbit) else _section_between(departure, arrival)
+    said = (
+        "The plane through the Moon: the two orbits' marked points lie on either side of it."
+        if section is not None
+        else "Not sought: routes along the manifolds are looked for between orbits whose "
+        "marked points lie on either side of the Moon."
+    )
+    trade = design_transfer(
+        departure,
+        arrival,
+        flight_days=pair.flight_days,
+        points=TRANSFER_POINTS,
+        section=section,
+        mass_kg=pair.mass_kg,
+        isp_s=pair.isp_s,
+        max_seconds=max_seconds,
+        progress=relay,
+    )
+    model = CR3BP(EARTH_MOON.mu)
+    paths: list[NDArray[np.float64] | None] = []
+    for option in trade.options:
+        try:
+            if option.solution is not None:
+                flown = feasibility_report(option.solution)
+                paths.append(np.asarray(flown.x[:, :3], dtype=np.float64))
+            elif option.connection is not None:
+                paths.append(np.asarray(option.connection.fly(model).x[:, :3], dtype=np.float64))
+            else:
+                paths.append(None)
+        except (ValueError, RuntimeError):
+            paths.append(None)
+    return DesignedTransfer(pair, trade, tuple(paths), said)

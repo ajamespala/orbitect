@@ -865,6 +865,27 @@ try {
     assert.ok(await page.isHidden("#problem-card"));
   });
 
+  await step("Between orbits: from the halo to the butterfly in three days, drawn and checked", async () => {
+    await page.click("#tab-design");
+    assert.ok(await page.isVisible("#design-pane"));
+    assert.equal(await page.inputValue("#design-from"), "halo_l2_southern");
+    assert.equal(await page.inputValue("#design-to"), "butterfly_northern");
+    await page.click("#design-advanced summary");
+    await page.fill("#design-days", "3");
+    await page.click("#design-go");
+    await page.waitForSelector("#design-result:not([hidden])", { timeout: 600_000 });
+    assert.match(await text("#design-headline"), /Cheapest direct route: \d{3} m\/s in 3\.0 days, \d+ kg/);
+    assert.ok((await page.locator('#design-table tbody tr[data-kind="direct"]').count()) >= 1);
+    assert.match(await text("#design-verdict"), /PASS · It can be flown and it is a local optimum/);
+    assert.match(await text("#design-low-energy"), /The plane through the Moon/);
+    // Two different orbits, said plainly.
+    await page.selectOption("#design-to", "halo_l2_southern");
+    await page.click("#design-go");
+    await page.waitForSelector("#design-error:not([hidden])");
+    assert.match(await text("#design-error"), /two different orbits/);
+    await page.click("#tab-mission");
+  });
+
   await step("a link to a family opens the browser on it", async () => {
     await page.goto(`${base}#orbits/lyapunov-l3`);
     await page.reload();
