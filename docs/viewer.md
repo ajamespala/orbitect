@@ -1,10 +1,12 @@
 # The viewer
 
-The visual front end, in a 3D view of the Earth-Moon system. It does two things.
-*Plan a flight*: pick a start orbit and a destination, and watch a checked
-trajectory appear. *Browse orbits*: pick a family of periodic orbits and slide
-along it, with each orbit's stability and its distance from the Moon in plain
-words. It comes in two forms. The [demo](https://ajamespala.github.io/orbitect/app/) runs in a browser
+The visual front end, in a 3D view of the Earth-Moon system. It does three
+things. *Plan a flight*: pick a start orbit and a destination, and watch a
+checked trajectory appear. *Browse orbits*: pick a family of periodic orbits and
+slide along it, with each orbit's stability and its distance from the Moon in
+plain words. *Compare routes*: every kind of answer for one trip on one chart of
+delta-v and propellant against flight time, with a keep-out zone and without. It
+comes in two forms. The [demo](https://ajamespala.github.io/orbitect/app/) runs in a browser
 with nothing to install and shows answers computed ahead of time. The full viewer
 runs on your own machine, where a small web server does live solves with the same
 engine as the rest of the package.
@@ -183,6 +185,55 @@ viewer says so.
 Each trajectory is drawn from where it has moved 1,000 km off the orbit; until
 then it is the orbit, lap after lap.
 
+## Compare routes
+
+![One chart of delta-v and propellant against flight time for leaving the reference halo: two direct exits near 250 m/s, two instant burns near 160, and without the keep-out zone a falling line of small burns down to 0.0007 m/s at 150 days](images/viewer_trade.png)
+
+A design question has a trade for an answer, not a number. The third tab puts
+every kind of answer the engine has for one trip on one chart: delta-v on the
+left axis, the same axis in propellant for the chosen spacecraft on the right,
+and flight time along the bottom. The delta-v axis is logarithmic, because the
+answers span six orders of magnitude. The trip, the spacecraft and the keep-out
+zone are the ones set under Plan a flight.
+
+Four kinds of answer, each looked for with the zone (filled points) and without
+it (hollow points):
+
+| Kind | What it is | Checked by |
+| --- | --- | --- |
+| Direct, thrusting | Leave at once under the spacecraft's own thrust, optimized | Flying it, and Pontryagin's conditions |
+| Direct, one instant burn | The same for an engine that burns in an instant: the least that leaving at once can cost | Flying it, and Pontryagin's conditions |
+| A small burn, then a long coast | One small burn found by a scan and shrunk for each limit on flight time, then weeks of coasting on the orbit's instability | Flying it. Not optimized |
+| A small burn, aimed | The same route with the burn worked out from the orbit's unstable manifold | Flying it. Not optimized |
+
+Every point has a pass or fail and says what was checked. Pressing a point, on
+the chart or in the list, shows its delta-v in m/s, its propellant in kg or
+grams, its flight time in days, the verdict and how the trip is flown. A kind
+with no answer says why.
+
+For the reference trip, leaving the L2 halo with a 1 N, 1,000 kg spacecraft:
+
+| Kind | With the 62,112 km zone | Without it |
+| --- | --- | --- |
+| Direct, thrusting | 264.6 m/s, 84.4 kg, 42.5 days | 227.8 m/s, 73.1 kg, 57.6 days |
+| Direct, one instant burn | 163.6 m/s, 53.1 kg, 37.5 days | 149.2 m/s, 48.5 kg, 49.0 days |
+| A small burn, then a long coast | none: all 224 burns tried end in the zone | 5.0 m/s in 56 days, 2.0 in 79, 0.5 in 94, 0.08 in 138 |
+| A small burn, aimed | none: all 60 trajectories that leave the orbit enter the zone | 0.095 m/s in 100 days, 0.014 in 118, 0.0007 in 150 |
+
+That is the whole story of this trip on one screen. Among direct exits the zone
+costs 14 to 37 m/s. Its real price is the bottom two rows: with the zone there is
+no low-energy way out of this orbit at all, and without it leaving costs
+fractions of a gram, paid for in months. These are the values of the
+[escape page](escape.md), reproduced by the viewer's own adapter.
+
+Three cautions the chart also states. The low-energy points are flown, not
+optimized, and each is a burn that works, not the least that could. With no zone
+the direct solves need a gentle start: the zone is shrunk in steps and then
+removed, and for the instant burn the answer shown is the one with the zone
+shrunk to 40,373 km, which the flight stays 10,000 km clear of, so the zone does
+not shape it. And a trade is several solves and searches in a row: about five
+minutes for this trip, with progress on the way and up to fifteen allowed.
+
 ## From Python
 
 The viewer is a thin layer over `orbitect.apps.missions`, which works on its own:
@@ -255,6 +306,30 @@ Its settings are `kind` (`"unstable"` for leaving, `"stable"` for arriving),
 `days` (120; from 5 to 365), `starts` (24 points round the orbit, each on both
 sides; from 4 to 60) and `time_limit_s`.
 
+A trip's trade comes from `compare_routes`:
+
+```python
+from orbitect.apps.missions import Mission, compare_routes
+
+trade = compare_routes(Mission(), kinds=["aimed"], flight_days=[120, 150])
+for series in trade.series:
+    zone = "with the zone" if series.zone else "without it"
+    print(f"{series.label}, {zone}: {series.note}")
+    for point in series.points:
+        print(
+            f"  {point.delta_v_ms:.4f} m/s, {1000 * point.propellant_kg:.1f} g, "
+            f"{point.flight_days:.0f} days: {'pass' if point.passed else 'fail'}"
+        )
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `mission` | the reference escape | Start orbit, destination, vehicle and the zone's radius |
+| `kinds` | all four | Any of `direct`, `instant`, `scanned`, `aimed` |
+| `zones` | both | `True` for answers with the zone, `False` for those without |
+| `flight_days` | 60, 80, 100, 120, 150 | Limits on flight time for the two low-energy kinds; the longest is how long a coast may last |
+| `time_limit_s` | none | Stop looking after this long; kinds not reached say so |
+
 The settings of `browse_family`:
 
 | Setting | Default | Meaning |
@@ -276,7 +351,7 @@ each is a job: post it, then poll.
 | `GET /api/options` | start orbits, destinations, defaults, limits and the system's geometry |
 | `GET /api/orbits/{name}` | one period of a start orbit, for drawing |
 | `GET /api/families` | the families that can be browsed, with plain names |
-| `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve`, `family` or `manifold`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted. A manifold's request is an orbit's `state_nd` and `period_days`, with `kind`, `days` and `starts` if wanted |
+| `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve`, `family`, `manifold` or `trade`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted. A manifold's request is an orbit's `state_nd` and `period_days`, with `kind`, `days` and `starts` if wanted. A trade's request is a mission, as for a solve, with `flight_days` and `kinds` if wanted |
 | `GET /api/jobs/{id}` | the job: `queued`, `running` with progress, `done` with a result, or `failed` with a reason |
 | `POST /api/solves`, `GET /api/solves/{id}` | the same for a solve alone: the body is the mission itself |
 
@@ -296,7 +371,8 @@ curl -X POST http://127.0.0.1:8000/api/jobs \
 ```
 
 Every kind of job shares one queue. One job runs at a time, for at most three
-minutes, and reports progress as it goes: a message, and for a family the share
+minutes (fifteen for a trade, which is several solves in a row), and reports
+progress as it goes: a message, and for a family the share
 of its orbits measured so far. Asking again for work that is queued, running or
 done returns the same job, so a repeated request costs nothing. Errors come back as
 `{"error": {"code": "...", "message": "..."}}` with a message fit to show a person.
@@ -528,6 +604,68 @@ that matches the model's position, velocity and acceleration, good to about
 a small burn there starts, as a fraction of the best place, and `direction` is
 the unit vector to burn along, or against.
 
+### A trade
+
+A finished trade job carries an `orbitect.trade/1` document:
+
+```json
+{
+  "schema": "orbitect.trade/1",
+  "request": {
+    "start": "halo_l2_southern",
+    "destination": "leave_earth_moon",
+    "vehicle": {"mass_kg": 1000.0, "thrust_n": 1.0, "exhaust_velocity_ms": 3000.0},
+    "options": {"keepout_km": 62112.0, "max_days": 120.0, "free_departure": false},
+    "flight_days": [60.0, 80.0, 100.0, 120.0, 150.0],
+    "kinds": ["direct", "instant", "scanned", "aimed"]
+  },
+  "start": {"id": "halo_l2_southern", "label": "L2 halo orbit", "period_days": 6.4328},
+  "destination": {"id": "leave_earth_moon", "label": "Leave the Earth-Moon system"},
+  "zone": {"label": "Keep-out zone", "radius_km": 62112.0},
+  "series": [
+    {
+      "kind": "direct",
+      "zone": true,
+      "label": "Direct, thrusting",
+      "description": "Leave at once under the spacecraft's own thrust, ...",
+      "note": "",
+      "elapsed_s": 8.1,
+      "points": [
+        {
+          "flight_days": 42.5,
+          "delta_v_ms": 264.6,
+          "propellant_kg": 84.4,
+          "passed": true,
+          "verdict": "The trajectory can be flown and is a local optimum",
+          "detail": "Thrusting at up to 1 N on each axis, then coasting",
+          "limit_days": null
+        }
+      ]
+    },
+    {
+      "kind": "aimed",
+      "zone": true,
+      "label": "A small burn, aimed",
+      "description": "...",
+      "note": "0 of 60 trajectories that leave the orbit arrive, so there is no burn to aim.",
+      "elapsed_s": 1.6,
+      "points": []
+    }
+  ],
+  "cheapest": {
+    "with_zone": {"kind": "instant", "flight_days": 37.5, "delta_v_ms": 163.6, "propellant_kg": 53.1, "passed": true, "verdict": "...", "detail": "...", "limit_days": null},
+    "without_zone": {"kind": "aimed", "flight_days": 149.8, "delta_v_ms": 0.00068, "propellant_kg": 0.00023, "passed": true, "verdict": "...", "detail": "...", "limit_days": 150.0}
+  }
+}
+```
+
+There are two series for each kind asked for, with the zone and without, in that
+order. A series with no answer has an empty `points` and its reason in `note`; a
+series with answers may carry a caution there. `limit_days` is the flight time
+that was allowed when a low-energy point was looked for. `cheapest` is the least
+delta-v among the points that passed, with the zone and without. A trade that
+runs out of time is still a document: the kinds it did not reach say so.
+
 `GET /api/families` returns the menu as an `orbitect.families/1` document: each
 family's `id`, `label`, `description`, `group`, number of `members` and range of
 `period_days`, and the `default` family to open on.
@@ -569,6 +707,11 @@ first orbit and the 6.5-day near-rectilinear one (orbits 1 and 33), leaving and
 arriving: four files, 1.3 MB (0.5 MB compressed) and about a minute. `--tubes`
 chooses others by family and member, such as `halo-l2-s.m32`. For any other
 orbit the demo says its tubes are not included.
+
+And it carries the trade for the reference trip, one file of 6 kB that takes
+about five minutes of the export to make. `--trade ORBIT` chooses other start
+orbits, `--trade none` leaves it out, and `--trade-kind` limits the kinds of
+answer looked for.
 
 ## What the viewer covers
 
@@ -612,11 +755,11 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `optimality.price_rows` | Shown. Plan a flight: *What each limit costs* |
 | `max_seconds` | Shown. Every job has a time limit, and it reaches into the engine's own |
 | `progress` | Shown. The progress line and bar under a running job |
-| `scan_burns` | Planned, F2. The low-energy answers on the trade chart |
-| `scan.refine` | Planned, F2. Shrinking a scanned burn |
-| `scan.trade` | Planned, F2. The curve of delta-v against flight time |
-| `scan.rows` | Planned, F2. The points of that curve |
-| `map_departures` | Planned, F2. Aimed departures and their trade curve |
+| `scan_burns` | Shown. Compare routes: *A small burn, then a long coast* |
+| `scan.refine` | Shown. Compare routes: it is what shrinks each scanned burn |
+| `scan.trade` | Shown. Compare routes: the smallest burn for each limit on flight time |
+| `scan.rows` | Shown. Compare routes: each point's delta-v, flight time and burn |
+| `map_departures` | Shown. Compare routes: *A small burn, aimed* |
 | `solve_indirect` | Planned, F2. An indirect cross-check under advanced settings |
 | `solve_shooting` | Planned, F2. The low-energy answers on the trade chart, optimized and checked like the direct ones |
 | `shooting_mesh` | Planned, F2. Where a long flight is cut into arcs, under advanced settings |
@@ -650,6 +793,12 @@ an exported demo.
   rule out a better trajectory elsewhere. The [guide](guide.md) explains how far
   to trust an answer.
 - Orbit-to-orbit transfers are not offered yet.
+- The trade compares leaving an orbit, for the thruster-per-axis vehicle. Other
+  engines (one steerable engine, a mass carried in the model, constant power), a
+  choice of what to minimize, and the low-energy answers optimized by multiple
+  shooting are in the engine and not yet on the chart. The low-energy kinds need
+  an unstable start orbit, and a start inside the zone cannot be compared at all,
+  since the trip with the zone cannot be posed.
 - From the catalog the orbit browser shows the shipped members, 8 to 41 a family,
   so the slider moves in steps. Their order along the family is worked out from
   the members themselves, which is reliable where they are close together and

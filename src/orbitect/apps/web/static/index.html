@@ -30,6 +30,7 @@
       <div class="tabs" role="tablist" aria-label="What to do">
         <button type="button" role="tab" id="tab-mission" aria-controls="mission-pane" aria-selected="true">Plan a flight</button>
         <button type="button" role="tab" id="tab-orbits" aria-controls="orbits-pane" aria-selected="false">Browse orbits</button>
+        <button type="button" role="tab" id="tab-routes" aria-controls="routes-pane" aria-selected="false">Compare routes</button>
       </div>
 
       <div id="mission-pane" role="tabpanel" aria-labelledby="tab-mission">
@@ -129,6 +130,39 @@
       </section>
       </div>
 
+      <div id="routes-pane" role="tabpanel" aria-labelledby="tab-routes" hidden>
+        <p class="hint lead" id="routes-trip"></p>
+        <p class="hint">
+          Every kind of answer the engine has for this trip, on one chart: leaving at
+          once under thrust, the least any engine could spend, and small burns that
+          let the orbit's own instability do the work over months. Each is found with
+          the keep-out zone and without it. The start orbit, the destination, the
+          spacecraft and the zone are those set under Plan a flight.
+        </p>
+        <button type="button" class="primary" id="compare">Compare the routes</button>
+        <p class="hint" id="routes-wait">This runs several solves and searches. Allow five to ten minutes.</p>
+        <p class="status" id="routes-status" role="status" aria-live="polite" hidden></p>
+        <div class="progress" id="routes-progress" hidden><i id="routes-progress-bar"></i></div>
+        <p class="error" id="routes-error" role="alert" hidden></p>
+
+        <section class="result" id="routes-result" aria-labelledby="routes-title" hidden>
+          <h2 id="routes-title">The least delta-v that passed its checks</h2>
+          <dl class="metrics two">
+            <div>
+              <dt>With the keep-out zone</dt>
+              <dd><span id="cheapest-zone"></span><small id="cheapest-zone-days"></small></dd>
+            </div>
+            <div>
+              <dt>Without it</dt>
+              <dd><span id="cheapest-free"></span><small id="cheapest-free-days"></small></dd>
+            </div>
+          </dl>
+          <p class="hint" id="routes-zone"></p>
+          <section class="route-detail" id="route-detail" hidden></section>
+          <ul class="routes" id="routes-list"></ul>
+        </section>
+      </div>
+
       <div id="orbits-pane" role="tabpanel" aria-labelledby="tab-orbits" hidden>
         <div class="field">
           <label for="family">Family of orbits</label>
@@ -216,6 +250,19 @@
         </section>
       </div>
     </main>
+
+    <section class="chart-card" id="chart-card" aria-labelledby="chart-title" hidden>
+      <h2 id="chart-title"></h2>
+      <svg id="trade-chart" role="group" aria-label="Delta-v and propellant against flight time"></svg>
+      <ul class="legend chart-legend" aria-label="Legend">
+        <li><i class="dot direct"></i>Direct, thrusting</li>
+        <li><i class="dot instant"></i>Direct, one instant burn</li>
+        <li><i class="dot scanned"></i>A small burn, then a long coast</li>
+        <li><i class="dot aimed"></i>A small burn, aimed</li>
+        <li><i class="ring filled"></i>With the keep-out zone</li>
+        <li><i class="ring"></i>Without it</li>
+      </ul>
+    </section>
 
     <aside class="viewbar" id="viewbar" aria-label="View">
       <div class="segmented" role="group" aria-label="What stays still in the view">

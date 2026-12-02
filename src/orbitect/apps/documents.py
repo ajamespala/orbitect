@@ -18,6 +18,9 @@ Three documents, each tagged with a ``schema`` name and version:
     stability and its closest pass of the Moon, in order along the family. A
     family computed from the model also lists its branch points, each with the
     request that asks for the family leaving there.
+``orbitect.trade/1``
+    Every kind of answer for one trip, each with the keep-out zone and without:
+    delta-v and propellant against flight time, with a pass or fail on each.
 ``orbitect.manifold/1``
     The trajectories that leave one orbit, or arrive at it, without thrust, each
     with how it ends, and the best place on the orbit for a small burn.
@@ -58,9 +61,11 @@ from orbitect.apps.missions import (
     DESTINATIONS,
     MAX_DAYS_RANGE,
     MOON_RADIUS_KM,
+    ROUTE_KINDS,
     FamilyRibbon,
     Mission,
     MissionResult,
+    RouteTrade,
     Tubes,
     family_infos,
     moon_distance_km,
@@ -82,6 +87,7 @@ __all__ = [
     "OPTIONS_SCHEMA",
     "ORBIT_SCHEMA",
     "SOLVE_SCHEMA",
+    "TRADE_SCHEMA",
     "families_document",
     "family_document",
     "family_request_document",
@@ -91,6 +97,8 @@ __all__ = [
     "options_document",
     "orbit_document",
     "solve_document",
+    "trade_document",
+    "trade_request_document",
 ]
 
 OPTIONS_SCHEMA = "orbitect.options/1"
@@ -99,6 +107,7 @@ SOLVE_SCHEMA = "orbitect.solve/1"
 FAMILIES_SCHEMA = "orbitect.families/1"
 FAMILY_SCHEMA = "orbitect.family/1"
 MANIFOLD_SCHEMA = "orbitect.manifold/1"
+TRADE_SCHEMA = "orbitect.trade/1"
 
 _FRAME = "rotating"
 _DAY_S = 86400.0
@@ -756,4 +765,83 @@ def manifold_document(tubes: Tubes, *, points: int = 200) -> dict[str, Any]:
                 "radius_km": MOON.radius_km,
             },
         },
+    }
+
+
+def trade_request_document(
+    mission: Mission, flight_days: Sequence[float], kinds: Sequence[str] = ROUTE_KINDS
+) -> dict[str, Any]:
+    """Return the request body that asks for a trip's trade: the mission, the limits, the kinds."""
+    return {
+        **mission_document(mission),
+        "flight_days": [float(days) for days in flight_days],
+        "kinds": list(kinds),
+    }
+
+
+def trade_document(trade: RouteTrade) -> dict[str, Any]:
+    """Return a trip's trade as an ``orbitect.trade/1`` document.
+
+    Parameters
+    ----------
+    trade : RouteTrade
+        The result of :func:`orbitect.apps.missions.compare_routes`.
+
+    Returns
+    -------
+    dict
+        Under ``series``, each kind of answer with the keep-out zone (``zone``
+        true) and without it: a plain label and description, a ``note`` that
+        says why there are no answers or gives a caution, and its ``points``.
+        A point has its flight time in days, its delta-v in m/s, its propellant
+        in kg for the request's vehicle, a pass or fail with the verdict in
+        words, and how the trip is flown. ``cheapest`` names the least delta-v
+        among the points that passed, with the zone and without.
+    """
+    mission = trade.mission
+
+    def point_document(point: Any) -> dict[str, Any]:
+        return {
+            "flight_days": point.flight_days,
+            "delta_v_ms": point.delta_v_ms,
+            "propellant_kg": point.propellant_kg,
+            "passed": point.passed,
+            "verdict": point.verdict,
+            "detail": point.detail,
+            "limit_days": point.limit_days,
+        }
+
+    def cheapest(zone: bool) -> dict[str, Any] | None:
+        best = trade.cheapest(zone)
+        if best is None:
+            return None
+        kind = next(s.kind for s in trade.series if s.zone == zone and best in s.points)
+        return {"kind": kind, **point_document(best)}
+
+    orbit = load_orbit(mission.start)
+    destination = DESTINATIONS[mission.destination]
+    return {
+        "schema": TRADE_SCHEMA,
+        "version": __version__,
+        "request": trade_request_document(mission, trade.flight_days, trade.kinds),
+        "start": {
+            "id": mission.start,
+            "label": start_label(mission.start),
+            "period_days": orbit.period_days,
+        },
+        "destination": {"id": destination.id, "label": destination.label},
+        "zone": {"label": "Keep-out zone", "radius_km": mission.keepout_km},
+        "series": [
+            {
+                "kind": series.kind,
+                "zone": series.zone,
+                "label": series.label,
+                "description": series.description,
+                "note": series.note,
+                "elapsed_s": series.seconds,
+                "points": [point_document(point) for point in series.points],
+            }
+            for series in trade.series
+        ],
+        "cheapest": {"with_zone": cheapest(True), "without_zone": cheapest(False)},
     }
