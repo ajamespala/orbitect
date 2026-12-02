@@ -73,6 +73,22 @@ shared dynamics and checked. The worked example is the
 the same example is a
 [notebook](docs/notebooks/circular_transfers.ipynb).
 
+**Station-keeping and mission budgets.** What it costs to stay on an unstable
+orbit, as a Monte Carlo of x-axis crossing control with navigation and
+execution errors, and every leg of a mission in delta-v and kilograms.
+
+```python
+from orbitect.apps.budget import Leg, mission_budget
+
+budget = mission_budget([Leg("Transfer", 400.0), Leg("Disposal", 163.6)], mass_kg=1000.0)
+print(round(budget.summary()["propellant_kg"], 1), "kg")
+```
+
+On the Gateway's 9:2 orbit, with 1 km and 1 cm/s navigation errors, holding
+station costs SKREADME. The worked example is the
+[station-keeping page](https://ajamespala.github.io/orbitect/stationkeeping.html),
+and the same example is a [notebook](docs/notebooks/station_keeping.ipynb).
+
 ## What's here
 
 - `orbitect.core.systems`: the CR3BP mass ratio and characteristic units, with

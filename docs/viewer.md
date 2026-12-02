@@ -1038,6 +1038,16 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `phased_report.summary` | Planned, F5. The pass or fail badge for the whole flight and for each phase |
 | `whole.summary` | Planned, F5. The whole number chosen and what rounding cost |
 | `whole.rows` | Planned, F5. The branches tried, as a short table |
+| `station_keeping(orbit)` | Planned, F5. The station-keeping page: pick an orbit and the errors, see the budget per revolution and per year as a histogram over trials, with the uncontrolled orbit drawn leaving |
+| `crossing_sensitivity(model, t0, x0, count, span)` | Planned, F5. Used by the station-keeping page, not shown |
+| `target_burn(model, t0, x0, count, span)` | Planned, F5. Used by the station-keeping page, not shown |
+| `mission_budget(legs)` | Planned, F5. The trade calculator page: legs as rows, delta-v and kg per leg, totals and a pass or fail against the tank |
+| `station_keeping_leg(result, years)` | Planned, F5. A station-keeping row filled from the Monte Carlo |
+| `Leg(name, delta_v_ms)` | Planned, F5. One editable row of the trade calculator |
+| `keeping.summary` | Planned, F5. The budget's headline numbers and the pass badge |
+| `keeping.rows` | Planned, F5. One row per trial |
+| `budget.summary` | Planned, F5. The totals and the tank check |
+| `budget.rows` | Planned, F5. One row per leg |
 | `scaling.summary` | Stays out. The sizes a solver setting worked out for itself |
 | `circular_transfer_trade(r1_km, r2_km)` | Planned, F5. The Earth-centered trade page: Hohmann, bi-elliptic and spirals as one table and one chart of delta-v and propellant against time |
 | `hohmann(r1, r2, mu)` | Planned, F5. The two burns and the transfer ellipse drawn in the Earth-centered view |

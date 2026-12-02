@@ -14,6 +14,7 @@ PAGES = [
     "problems.md",
     "earth.md",
     "escape.md",
+    "stationkeeping.md",
     "fidelity.md",
     "viewer.md",
     "../README.md",
