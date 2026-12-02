@@ -11,6 +11,7 @@ import {
   formatUnit,
   splitUnit,
 } from "./format.js";
+import { parseView, viewKey } from "./ribbon.js";
 import { Viewer } from "./scene.js";
 import { burnIntervals, burnTime } from "./track.js";
 
@@ -381,18 +382,18 @@ function measurePanel() {
 
 /** The address says which tab is open, so a link can point at a family. */
 function modeFromAddress() {
-  const match = /^#orbits(?:\/([\w-]+))?$/.exec(window.location.hash);
-  return match ? { mode: "orbits", family: match[1] ?? null } : { mode: "mission", family: null };
+  const match = /^#orbits(?:\/(.+))?$/.exec(window.location.hash);
+  return match ? { mode: "orbits", view: parseView(match[1]) } : { mode: "mission", view: null };
 }
 
-function writeAddress(family = null) {
-  const hash = state.mode === "orbits" ? `#orbits${family ? `/${family}` : ""}` : "";
+function writeAddress(view = null) {
+  const hash = state.mode === "orbits" ? `#orbits${view ? `/${viewKey(view)}` : ""}` : "";
   if (hash !== window.location.hash) {
     window.history.replaceState(null, "", hash || window.location.pathname + window.location.search);
   }
 }
 
-async function setMode(mode, family = null) {
+async function setMode(mode, view = null) {
   state.mode = mode;
   document.body.dataset.mode = mode;
   for (const name of ["mission", "orbits"]) {
@@ -409,8 +410,8 @@ async function setMode(mode, family = null) {
       viewer.setTarget(0, "");
       viewer.setStartOrbit(null);
     }
-    writeAddress(family);
-    await state.browser.enter(family);
+    writeAddress(view ?? state.browser.view);
+    await state.browser.enter(view);
   } else {
     state.browser.leave();
     writeAddress();
@@ -452,13 +453,14 @@ async function start() {
     api,
     viewer,
     options,
-    onChange: (family) => writeAddress(family),
+    onChange: (view) => writeAddress(view),
     onLayout: measurePanel,
   });
   const opening = modeFromAddress();
   if (opening.mode === "orbits") {
     if (viewer) viewer.fit("system", { animate: false });
-    await setMode("orbits", opening.family);
+    // The page is ready before the family is: a computed one can take a minute.
+    setMode("orbits", opening.view);
   } else {
     drawKeepout();
     await drawStartOrbit({ refit: "jump" });

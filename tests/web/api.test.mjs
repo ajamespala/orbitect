@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ApiError, createApi, createStaticApi } from "../../src/orbitect/apps/web/static/js/api.js";
+import {
+  ApiError,
+  computedKey,
+  createApi,
+  createStaticApi,
+  familyRequest,
+} from "../../src/orbitect/apps/web/static/js/api.js";
 
 /** A fetch stand-in that answers from a script and records what was asked. */
 function scripted(answers) {
@@ -251,4 +257,56 @@ test("a demo exported before families existed still says so plainly", async () =
   const { fetch } = scripted([{ body: { solves: {} } }]);
   const api = createStaticApi({ fetch });
   await assert.rejects(api.family("dro"), (error) => error.code === "not_in_demo");
+});
+
+test("a computed family is asked for with the branch points taken", async () => {
+  assert.deepEqual(familyRequest("dro"), { id: "dro" });
+  assert.deepEqual(familyRequest("dro", "catalog", [3]), { id: "dro" });
+  assert.deepEqual(familyRequest("halo-l2-s", "computed"), { id: "halo-l2-s", source: "computed", branch: [] });
+  assert.equal(computedKey("halo-l2-s"), "halo-l2-s");
+  assert.equal(computedKey("halo-l2-s", [2, 0]), "halo-l2-s.2.0");
+
+  const { fetch, calls } = scripted([
+    { status: 202, body: { id: "j9", status: "done", result: { label: "Butterfly orbits, southern" } } },
+  ]);
+  const api = createApi({ fetch, sleep: noSleep });
+  const family = await api.family("halo-l2-s", { source: "computed", branch: [2] });
+  assert.equal(family.label, "Butterfly orbits, southern");
+  assert.deepEqual(JSON.parse(calls[0].body), {
+    kind: "family",
+    request: { id: "halo-l2-s", source: "computed", branch: [2] },
+  });
+});
+
+test("the demo keeps computed families apart from the catalog's", async () => {
+  const manifest = {
+    families: { "halo-l2-s": { file: "families/halo-l2-s.json" } },
+    computed: {
+      "halo-l2-s": { file: "computed/halo-l2-s.json" },
+      "halo-l2-s.2": { file: "computed/halo-l2-s.2.json" },
+    },
+  };
+  const { fetch, calls } = scripted([
+    { body: manifest },
+    { body: { source: "catalog" } },
+    { body: { source: "computed" } },
+    { body: { label: "Butterfly orbits, southern" } },
+  ]);
+  const api = createStaticApi({ fetch });
+  assert.equal((await api.family("halo-l2-s")).source, "catalog");
+  assert.equal((await api.family("halo-l2-s", { source: "computed" })).source, "computed");
+  const branch = await api.family("halo-l2-s", { source: "computed", branch: [2] });
+  assert.equal(branch.label, "Butterfly orbits, southern");
+  assert.deepEqual(calls.map((c) => c.url), [
+    "demo/manifest.json",
+    "demo/families/halo-l2-s.json",
+    "demo/computed/halo-l2-s.json",
+    "demo/computed/halo-l2-s.2.json",
+  ]);
+  // A branch the demo does not carry says so.
+  await assert.rejects(
+    api.family("halo-l2-s", { source: "computed", branch: [1] }),
+    (error) => error.code === "not_in_demo",
+  );
+  await assert.rejects(api.family("dro", { source: "computed" }), (error) => error.code === "not_in_demo");
 });

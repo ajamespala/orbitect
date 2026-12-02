@@ -15,7 +15,9 @@ Three documents, each tagged with a ``schema`` name and version:
     names.
 ``orbitect.family/1``
     One family as a ribbon of orbits: each member's path over one period, its
-    stability and its closest pass of the Moon, in order along the family.
+    stability and its closest pass of the Moon, in order along the family. A
+    family computed from the model also lists its branch points, each with the
+    request that asks for the family leaving there.
 
 Conventions: every key that holds a physical quantity ends in its unit (``_km``,
 ``_kms``, ``_ms``, ``_ms2``, ``_days``, ``_kg``, ``_n``; ``_nd`` for the engine's
@@ -355,8 +357,9 @@ def families_document() -> dict[str, Any]:
     dict
         An ``orbitect.families/1`` document: each family's id, plain-language
         label and description, the heading it is listed under, how many members
-        it has and the range of their periods. ``default`` is the family a
-        browser should open on.
+        it has and the range of their periods, and whether it can also be
+        computed from the model. ``default`` is the family a browser should open
+        on.
     """
     return {
         "schema": FAMILIES_SCHEMA,
@@ -370,15 +373,32 @@ def families_document() -> dict[str, Any]:
                 "group": info.group,
                 "members": info.members,
                 "period_days": {"min": info.period_days[0], "max": info.period_days[1]},
+                "computable": info.computable,
             }
             for info in family_infos().values()
         ],
     }
 
 
-def family_request_document(family_id: str, source: str = "catalog") -> dict[str, Any]:
-    """Return the request body that asks for a family."""
-    return {"id": family_id, "source": source}
+def family_request_document(
+    family_id: str,
+    source: str = "catalog",
+    branch: Sequence[int] = (),
+    max_members: int | None = None,
+) -> dict[str, Any]:
+    """Return the request body that asks for a family.
+
+    A catalog family is named by its id alone. A computed one also says which
+    branch points were taken to reach it and how many orbits were asked for.
+    """
+    if source == "catalog":
+        return {"id": family_id, "source": source}
+    return {
+        "id": family_id,
+        "source": source,
+        "branch": [int(index) for index in branch],
+        "max_members": max_members,
+    }
 
 
 def family_document(ribbon: FamilyRibbon) -> dict[str, Any]:
@@ -400,6 +420,12 @@ def family_document(ribbon: FamilyRibbon) -> dict[str, Any]:
         member stays outside a sphere around the Moon exactly when its
         ``moon_closest_km`` is larger than the sphere's radius. ``scene`` gives
         the Moon's center and radius.
+
+        For a computed family, ``bifurcations`` lists the members at which its
+        stability changes: the kind, where along the family, the orbit's path,
+        and under ``request`` what to ask for to get the family that leaves
+        there (null where none does). ``parent`` says which family this one
+        left, and where; it is null for a family that was asked for by name.
     """
     info = ribbon.info
     system = EARTH_MOON
@@ -429,15 +455,53 @@ def family_document(ribbon: FamilyRibbon) -> dict[str, Any]:
             }
         )
     periods = [member.orbit.period_days for member in ribbon.members]
+
+    def request(branch: Sequence[int]) -> dict[str, Any]:
+        return family_request_document(info.id, ribbon.source, branch, ribbon.max_members)
+
+    bifurcations = []
+    for index, point in enumerate(ribbon.branch_points):
+        found = point.bifurcation
+        summary = found.summary()
+        bifurcations.append(
+            {
+                "index": index,
+                "kind": found.kind,
+                "title": point.title,
+                "label": found.label,
+                "arclength_nd": found.arclength,
+                "period_days": summary["period_days"],
+                "jacobi_nd": summary["jacobi"],
+                "new_family_period_days": summary["new_family_period_days"],
+                "leaves": point.branch_label,
+                "request": None
+                if point.branch_label is None
+                else request([*ribbon.branch, index]),
+                "state_nd": _rows(np.asarray(found.orbit.x0)),
+                "t_days": _rows(np.round(np.asarray(units.time_to_days(point.t, system)), 5)),
+                "position_km": [
+                    [round(v) for v in row]
+                    for row in _rows(np.asarray(units.length_to_km(point.x[:, :3], system)))
+                ],
+            }
+        )
+    parent = None
+    if ribbon.branch:
+        parent = {
+            "request": request(ribbon.branch[:-1]),
+            "bifurcation": ribbon.branch[-1],
+            "arclength_nd": ribbon.parent_arclength,
+        }
     return {
         "schema": FAMILY_SCHEMA,
         "version": __version__,
         "id": info.id,
-        "label": info.label,
-        "description": info.description,
+        "label": ribbon.label,
+        "description": ribbon.description,
         "group": info.group,
         "source": ribbon.source,
-        "request": family_request_document(info.id, ribbon.source),
+        "request": request(ribbon.branch),
+        "parent": parent,
         "summary": {
             "members": len(members),
             "stable_members": sum(member["stability"]["stable"] for member in members),
@@ -446,7 +510,7 @@ def family_document(ribbon: FamilyRibbon) -> dict[str, Any]:
         },
         "frame": _FRAME,
         "members": members,
-        "bifurcations": [],
+        "bifurcations": bifurcations,
         "scene": {
             "frame": _FRAME,
             "moon": {
