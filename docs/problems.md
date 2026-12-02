@@ -196,7 +196,7 @@ methods.
 sphere, for the reference vehicle with an engine of fixed jet power: 1 mm/s^2 on
 each axis at 3,000 m/s, so the thrust falls as the exhaust velocity rises, 45
 days allowed. This example takes a minute, so the docs build shows it without
-running it; `tests/design/test_sizing.py` runs the same call.
+running it; `tests/design/test_engine_sizing.py` runs the same call.
 
 ```{code-block} python
 from orbitect.apps.sizing import escape_sizing_problem, escape_sizing_seed, size_constant
