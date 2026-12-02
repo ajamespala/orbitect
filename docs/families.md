@@ -929,7 +929,7 @@ Everything on this page is a plain call that returns plain data.
 | `continue_family(equations, x0, period, ...)` | A `Family`: `x0`, `period`, `jacobi`, `indices`, `stable`, `arclength`, and `rows()`, one dictionary per member | About 0.3 s a member |
 | `family.member(s)`, `family.at(period_days=...)` | A `PeriodicOrbit`, or a list of them | About 0.5 s |
 | `family.closest_approach_km()` | Nearest pass of the Moon for each member, in km | About 0.05 s a member |
-| `compute_family(family, ...)` | A `Family` computed from the model, with the same arguments as `fetch_family` | 1 to 30 s, by family |
+| `compute_family(family, ...)` | A `Family` computed from the model, with the same arguments as `fetch_family`. By default it keeps the first member that passes below a body's surface, to mark where the family meets the body; `keep_below_surface=False` ends it one member sooner, so that every member can be flown | 1 to 30 s, by family |
 | `family.outside(radius_km)` | Which members never enter a sphere around the Moon | About 0.05 s a member |
 | `find_bifurcations(family)` | A list of `Bifurcation`: `kind`, `label`, `orbit`, `arclength`, and `summary()`. The list has `complete`, False if `max_seconds` cut the search short | About 2 s each |
 | `branch_family(family, bifurcation)` | The `Family` that branches off there | As `continue_family` |
@@ -949,6 +949,13 @@ Everything on this page is a plain call that returns plain data.
 `continue_family`, `compute_family`, `find_bifurcations` and `manifold` take
 `max_seconds` and `progress`, as described in the [guide](guide.md). A family or a tube cut short
 by its limit has `complete` False and holds what was reached.
+
+A walk also gives up on any single trial orbit that takes more than `patience`
+(default 25) times the slowest member accepted so far, and never less than one
+second, and shortens its step instead. This is what lets a family that grows
+toward a body end on its own: the L3 Lyapunov family, whose large members graze
+the Earth, takes about half a minute where it took several. `progress` is told
+each time the step is shortened.
 
 A family is a ribbon of orbits: draw each member from its state and period
 (propagate one period), color it by `stable` or by its stability index, and use
