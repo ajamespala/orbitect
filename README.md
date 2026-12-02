@@ -67,6 +67,8 @@ conditions for a local optimum, with the price of every limit. Details are in
 - `orbitect.models.ephemeris`: point-mass n-body dynamics with the bodies where JPL's DE440 says they are, read through SPICE as an optional extra, on the same model interface.
 - `orbitect.models.perturbations`: solar radiation pressure with the Earth's and the Moon's shadow as smooth functions, and gravity harmonics of any degree and order, added to any model.
 - `orbitect.propagate.regularized`: propagation in a stretched time, for accuracy through close approaches.
+- `orbitect.orbits.transition`: an orbit carried from the CR3BP into the four-body model and the ephemeris by multiple shooting, held as near the original as continuity allows.
+- `orbitect.verify.gmat`: the same flight propagated here and in NASA's GMAT, as an optional cross-check.
 - `orbitect.models.smooth` and `orbitect.models.tables`: smooth steps, signs and absolute values, and interpolation tables in one and two variables, each evaluated on numbers and on the optimizer's symbols alike.
 - `orbitect.models.thrust`: thrust added to any model, as an acceleration, as a force on a vehicle that carries its mass, as an electric engine at constant power or as burns that act in an instant, and open-loop flight of a control history.
 - `orbitect.optimize.symbolic`: the same model equations as CasADi functions, so the optimizer and the propagator share one set of dynamics.

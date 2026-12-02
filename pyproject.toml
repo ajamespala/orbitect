@@ -47,6 +47,9 @@ ephemeris = [
     "naif-de440",  # the DE440 planetary and lunar ephemeris, as a package
     "naif-leapseconds",  # NAIF's leap-second kernel
 ]
+gmat = [
+    "gmatpy>=0.2",  # the GMAT engine, for cross-checks only
+]
 docs = [
     "sphinx>=7.3",
     "furo>=2024.8",
@@ -116,6 +119,6 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 # The optional ephemeris extra: untyped, and absent unless it is installed.
-module = ["spiceypy.*", "naif_de440.*", "naif_leapseconds.*"]
+module = ["spiceypy.*", "naif_de440.*", "naif_leapseconds.*", "gmatpy.*"]
 ignore_missing_imports = true
 follow_untyped_imports = false

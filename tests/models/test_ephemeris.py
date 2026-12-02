@@ -227,6 +227,7 @@ def test_tracks_match_spice_to_a_millimetre(de440: EphemerisModel) -> None:
     # Velocity, against SPICE's own.
     import spiceypy
 
+    spice_position("MOON", 0.0)  # makes this package's kernels the loaded ones
     state, _ = spiceypy.spkezr("MOON", de440.epoch.tdb + 3.0e5, "J2000", "NONE", "EARTH")
     mine = de440.body_state("MOON", 3.0e5 / EARTH_MOON.TU_s)[3:] * EARTH_MOON.VU_kms
     np.testing.assert_allclose(mine, state[3:], rtol=0, atol=1e-9)

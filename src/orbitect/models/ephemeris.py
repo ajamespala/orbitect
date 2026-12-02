@@ -47,6 +47,10 @@ with no light-time correction, which is right for dynamics.
 - **A model covers a span.** Outside ``[0, span]`` the tracks are not valid
   and the numeric evaluation refuses. Build the model for the whole flight,
   with margin.
+- **One ephemeris at a time.** SPICE keeps a single pool of kernels for the
+  whole process. Building a model loads the kernels it names and unloads any
+  others, so kernels loaded by other code in the same process do not survive
+  it. A model already built is not affected: it carries its own tracks.
 - **Which GM.** The gravitational parameters must be the ones the ephemeris
   was built with, or the Moon's orbit and the pull that keeps it there
   disagree. The defaults are DE440's. A comparison with another tool is only
@@ -649,11 +653,18 @@ class EphemerisModel:
         )
 
 
-_LOADED: set[str] = set()
+_LOADED: tuple[str, ...] = ()
 
 
 def _load(kernels: Sequence[str] | None) -> Any:
-    """Import spiceypy and make sure the kernels are loaded, once each."""
+    """Import spiceypy and make the given kernels the only ones loaded.
+
+    SPICE keeps one pool of kernels for the whole process, and a later kernel
+    overrides an earlier one. Two models built on different ephemerides would
+    otherwise read each other's, so the pool is cleared whenever the set asked
+    for differs from the set that is loaded.
+    """
+    global _LOADED
     try:
         import spiceypy
     except ImportError as error:  # pragma: no cover - exercised only without the extra
@@ -670,10 +681,13 @@ def _load(kernels: Sequence[str] | None) -> Any:
                 'not installed: pip install "orbitect[ephemeris]"'
             ) from error
         kernels = [naif_leapseconds.leapseconds, naif_de440.de440]
-    for path in kernels:
-        if str(path) not in _LOADED:
-            spiceypy.furnsh(str(path))
-            _LOADED.add(str(path))
+    wanted = tuple(str(path) for path in kernels)
+    # Other code may have cleared or added to the pool since: count what is there.
+    if wanted != _LOADED or spiceypy.ktotal("ALL") != len(wanted):
+        spiceypy.kclear()
+        for path in wanted:
+            spiceypy.furnsh(path)
+        _LOADED = wanted
     return spiceypy
 
 

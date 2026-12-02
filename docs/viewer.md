@@ -794,6 +794,12 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `Perturbed` | Planned, F4. Sunlight and uneven gravity as switches on a model |
 | `sunlight.sunlight` | Planned, F4. A trajectory shaded where it is in shadow |
 | `propagate_regularized` | Planned, F4. A drawing of a close pass with its steps |
+| `stack_revolutions` | Planned, F4. An orbit laid down for carrying into another model |
+| `carry_into` | Planned, F4. The same chain in a dated model |
+| `refine_trajectory` | Planned, F4. An orbit carried into the next model, drawn beside the original |
+| `refine_in_stages` | Planned, F4. The same over years, with progress |
+| `continue_through` | Planned, F4. The same through a sequence of models |
+| `cross_check_gmat` | Planned, F4. The GMAT cross-check as a table |
 
 ## How it is built
 

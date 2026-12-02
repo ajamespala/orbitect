@@ -167,6 +167,7 @@ def test_matches_spice(text: str) -> None:
     # leap-second kernel. Needs the optional ephemeris extra.
     spiceypy = pytest.importorskip("spiceypy")
     kernels = pytest.importorskip("naif_leapseconds")
+    spiceypy.kclear()
     spiceypy.furnsh(kernels.leapseconds)
     try:
         epoch = Epoch.from_utc(text)

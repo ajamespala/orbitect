@@ -264,7 +264,9 @@ constant by itself, and costs up to 171 m/s where the Sun lowers it. Every one
 of those sealed escapes stays away for ten years. So does every unsealed one.
 
 What this means for a design: a final Jacobi constant is not a disposal
-criterion once the Sun is in the model. The date of departure matters more
+criterion once the Sun is in the model. It stays in the package as what it
+is, a three-body result: `close_corridor` remains an optional constraint, a
+check and a reference value, and the Sun can undo it. The date of departure matters more
 than the seal, and the check that settles it is a long coast in the best
 model at hand. These coasts are chaotic, so one coast is one sample: the
 verdict wants several Sun angles and nearby states before it is relied on. A
@@ -802,6 +804,161 @@ Reference: Berry and Healy, "The generalized Sundman transformation for
 propagation of high-eccentricity elliptical orbits", *Advances in the
 Astronautical Sciences* 112 (2002).
 
+## From one model to the next: carrying an orbit over
+
+A periodic orbit of the CR3BP is not an orbit of a model with the Sun in it,
+or of the ephemeris. What survives is a nearby trajectory that keeps the
+orbit's shape for as long as it is asked to. Finding it is a correction
+problem, the same at every step of fidelity.
+
+### The method
+
+Lay the orbit down revolution after revolution as a chain of nodes: states
+$X_k$ at times $t_k$. In the new model the arc flown from one node no longer
+arrives at the next, and the gaps are the defects
+
+$$
+F_k = \varphi(t_k \to t_{k+1};\,X_k) - X_{k+1} .
+$$
+
+Newton's method closes them. Each arc's state transition matrix gives the
+defect's slope, $dF_k = \Phi_k\,dX_k - dX_{k+1}$. There are six more unknowns
+than equations, so there is a choice of correction, and it matters:
+
+- **The smallest correction**, $dX = -J^T (J J^T)^{-1} F$, closes the gaps
+  with the least movement at each step. Over many steps the trajectory can
+  wander: carried into the ephemeris this way, a near-rectilinear orbit's
+  perilune sank 17 km below the lunar surface.
+- **The correction that ends nearest the orbit** closes the gaps and leaves
+  the nodes as close to the starting chain as continuity allows. This is the
+  default (`stay_close`, or `reference` for a single solve), and it gives the
+  continuous trajectory nearest the CR3BP's orbit.
+
+The matrix $J J^T$ is banded, so years of nodes cost no more per node than a
+week. A long chain corrected all at once starts with every arc wrong and the
+corrections fight for many iterations; `refine_in_stages` grows it a stretch
+at a time, so that all but the newest nodes are already continuous.
+
+### Into a dated model
+
+Three things change at once between the CR3BP and the ephemeris:
+
+- **The frame.** States go through the rotating frame of the real Earth and
+  Moon at each node's date, in pulsating units, so the orbit keeps its place
+  relative to the Moon.
+- **The clock.** The CR3BP's time is the Moon's angle about the Earth. The
+  real Moon speeds up and slows down, so node dates follow from
+  $d\tau = dt/\sqrt{d(t)^3/GM}$: `pulsating_times`. Skipping this leaves a
+  timing error that grows by hours over a year, and at perilune an hour is
+  thousands of km.
+- **The nodes.** An arc through perilune multiplies an error many thousands of
+  times, and a node at perilune starts from the least reliable state. Three
+  nodes a revolution, starting at apolune, keeps them away.
+
+```python
+from orbitect.models.cr3bp import CR3BP
+from orbitect.orbits.transition import continue_through, refine_trajectory, stack_revolutions
+
+nrho = load_orbit("nrho_9_2_l2_southern")
+times, chain = stack_revolutions(CR3BP(sun.mu), nrho.x0, nrho.period, revolutions=4)
+
+# Into the four-body model, the Sun's mass raised in two steps.
+steps = [BCR4BP.from_system(sun_phase_deg=30.0, sun_scale=s) for s in (0.5, 1.0)]
+with_sun = continue_through(steps, times, chain)[-1]
+print(with_sun)
+
+# Into the ephemeris (with the optional extra):
+#   model = EphemerisModel.from_spice(Epoch.from_utc("2026-12-01"), days=30)
+#   dates, carried = carry_into(model, times, chain)
+#   in_ephemeris = refine_in_stages(model, dates, carried)
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `nodes_per_revolution` (`stack_revolutions`) | 3 | Nodes laid down in each revolution |
+| `units` (`carry_into`) | `"pulsating"` | The convention for the frame and the clock |
+| `tol` | 1e-10 | Largest defect allowed: 4 cm and 1e-7 m/s for the Earth and the Moon |
+| `step_limit` | 0.02 | Farthest any node may move in one correction, 7,800 km |
+| `reference`, `stay_close` | none; on | The chain to stay close to |
+| `nodes_per_stage` (`refine_in_stages`) | 30 | Nodes added at each stage |
+| `max_iterations` | 100 | Most corrections in one solve |
+| `max_seconds`, `progress` | none | A time limit and a progress callback |
+
+### The 9:2 near-rectilinear halo orbit in the ephemeris
+
+The CR3BP's 9:2 NRHO, 118 revolutions of it, laid into the DE440 model from 1
+December 2026 and grown thirty nodes at a time, anchored to the CR3BP's orbit:
+
+| | |
+| --- | --- |
+| Span | 759 days (2.08 years), 118 revolutions, 355 nodes |
+| Largest gap between arcs | 4.3 mm and 6e-8 m/s |
+| Farthest any node moved from the CR3BP's orbit | 10,000 km |
+| Apolune distance from the Moon, over all revolutions | 67,800 to 75,600 km (71,000 in the CR3BP) |
+| Closest pass of the Moon's center | 2,830 km: 1,090 km above the surface |
+| Corrections, and time on one core | 276; 66 minutes |
+
+It is the same orbit, breathing with the Moon's distance and the Sun's angle.
+The first 193 days alone take under three minutes. The run is too long for
+the test suite, which carries six revolutions the same way; to repeat it, call
+`stack_revolutions` with 118 revolutions, `carry_into` a model built for 780
+days, and `refine_in_stages`.
+
+Pitfalls: convergence is not existence. The corrector returns a continuous
+trajectory of the length asked for and says nothing about the next
+revolution; an unstable orbit leaves soon after the last node, and a real
+vehicle needs station-keeping, for which this is the reference. And the
+result depends on the starting date, because the Sun and the Moon's
+eccentricity enter with it.
+
+Reference: Dei Tos and Topputo, "Trajectory refinement of three-body orbits in
+the real solar system model", *Advances in Space Research* 59 (2017).
+
+## Checked against GMAT
+
+NASA's GMAT is flight-proven and independent of this package, so a
+propagation that agrees with it checks the equations, the frames, the time
+scales and the ephemeris handling here at once. It is an optional cross-check
+and never a dependency: `cross_check_gmat` runs where the `gmatpy` package is
+installed (`pip install "orbitect[gmat,ephemeris]"`).
+
+Two correct propagators disagree by kilometres in a month unless they are
+given the same problem, so the comparison matches:
+
+- **The ephemeris.** The GMAT build carries DE405, so the model on this side
+  is built on the same DE405 file through SPICE.
+- **The constants.** GMAT's default gravitational parameters, which differ
+  from DE440's in the eighth digit.
+- **The forces.** Point masses for the Earth, the Moon and the Sun on both
+  sides.
+- **The frame and the clock.** Earth-centered J2000 axes and a UTC epoch.
+
+The test flight is thirty days from the apolune of the 9:2 near-rectilinear
+halo orbit laid into the real Earth-Moon frame on 1 December 2026. It passes
+the Moon closely four times, and each pass magnifies any difference between
+the two propagators.
+
+| Days | Position difference | Velocity difference |
+| --- | --- | --- |
+| 1 | 0.4 mm | 0.00002 mm/s |
+| 5 | 0.25 m | 0.0007 mm/s |
+| 10 | 0.53 m | 0.006 mm/s |
+| 20 | 0.75 m | 0.003 mm/s |
+| 30 | 2.1 m | 0.012 mm/s |
+
+The gate asked for 1 km after 30 days. The same check with this package's
+default model, on DE440 with DE440's constants, differs from GMAT by 0.8 km
+after 30 days: both are right, and that is what a different ephemeris and
+eighth-digit constants are worth.
+
+One thing found on the way: SPICE keeps a single pool of kernels for the whole
+process, and a later kernel overrides an earlier one. A DE440 model and a
+DE405 model built in the same session were reading each other's ephemeris
+until each model was made to load exactly its own kernels.
+
+`gmatpy` is a third-party packaging of the GMAT engine, not a NASA release.
+It is used as GMAT's own Python interface would be.
+
 ## For the front end
 
 Everything on this page is a plain call that returns plain data.
@@ -821,6 +978,9 @@ Everything on this page is a plain call that returns plain data.
 | `Perturbed(model, [SolarRadiationPressure(...), GravityHarmonics(...)])` | A model, accepted wherever the CR3BP is | Instant to build |
 | `sunlight.sunlight(t, state)` | The fraction of sunlight at a state, 0 to 1, for shading a trajectory where it is in shadow | Instant |
 | `propagate_regularized(model, x0, t_span, centers=...)` | A `Trajectory`, as from `propagate`, at the integrator's own steps | About as `propagate`; faster through close passes |
+| `stack_revolutions(model, x0, period, revolutions)`, `carry_into(model, times, states)` | Node times and states, as arrays | Instant |
+| `refine_trajectory(model, times, states)`, `refine_in_stages(...)`, `continue_through(models, times, states)` | A `RefinedTrajectory` (or a list of them): `passed`, `summary()`, `rows()` and `fly()` for the path to draw | 2 s for 6 revolutions with the Sun; 10 s for 6 in the ephemeris; minutes for years. Takes `max_seconds` and `progress` |
+| `cross_check_gmat(state_km, epoch, days)` | A `GmatCheck`: `passed`, `summary()`, `rows()` | 3 s for 30 days; needs the optional extras |
 | `smooth_step`, `smooth_sign`, `smooth_abs`, `smooth_max`, `smooth_min`, `clip` | The same kind of value they are given: a number, an array or a symbol | Instant |
 | `Table1D(x, values)`, `Table2D(x, y, values)` | A function of one or two variables: call it, or ask for `derivative(x)` or `gradient(x, y)` | Instant to build; a microsecond or so a lookup |
 
