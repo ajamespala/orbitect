@@ -229,12 +229,12 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
       return result;
     },
 
-    /** The orbits whose transfers this demo carries, as { "family|source": member }. */
+    /** The orbits whose transfers this demo carries: [{ family, source, member }]. */
     async transfersOffered() {
       manifest ??= await read("manifest.json");
-      return Object.fromEntries(
-        Object.values(manifest.transfers ?? {}).map((entry) => [`${entry.family}|${entry.source}`, entry.member]),
-      );
+      return Object.values(manifest.transfers ?? {})
+        .filter((entry) => entry.file)
+        .map(({ family, source, member }) => ({ family, source, member }));
     },
 
     async transfers(request, { key, onUpdate = () => {}, signal } = {}) {

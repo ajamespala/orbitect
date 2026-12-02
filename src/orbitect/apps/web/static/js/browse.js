@@ -468,10 +468,12 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
       transfersStatus("");
       let message = error.message;
       if (error.code === "not_in_demo" && api.transfersOffered) {
-        const offered = (await api.transfersOffered())[`${family}|${source}`];
-        if (offered !== undefined) {
-          const from = source === "computed" ? "computed from the model" : "from the catalog";
-          message += ` In this demo, try orbit ${offered + 1} of this family ${from}.`;
+        // Point to an orbit of this family the demo does carry, from either source.
+        const offered = (await api.transfersOffered()).filter((entry) => entry.family === family);
+        const best = offered.find((entry) => entry.source === source) ?? offered[0];
+        if (best) {
+          const from = best.source === "computed" ? "computed from the model" : "from the catalog";
+          message += ` In this demo, try orbit ${best.member + 1} of this family ${from}.`;
         }
       }
       transfersError(message);
