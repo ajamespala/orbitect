@@ -331,6 +331,94 @@ says whether the vehicle comes back. It works in any model, and passing
 nondimensional units. The report's `passed` is true when the whole coast was
 flown and the vehicle stayed away.
 
+## Smooth building blocks
+
+The models that come next have parts that are not smooth by nature: a shadow
+that turns sunlight off, engine data that exists only as a table. An optimizer
+that follows gradients needs every part of a model to have one. These blocks
+give each such part a form that evaluates on numbers and on the optimizer's
+symbols alike, like every model's equations, with derivatives that are tested.
+
+### Steps, signs and absolute values
+
+A corner or a jump is replaced by a curve over a width the caller chooses:
+
+$$
+\operatorname{step}_w(x) = \tfrac12\bigl(1 + \tanh(x/w)\bigr), \qquad
+\operatorname{sign}_w(x) = \tanh(x/w), \qquad
+|x|_w = \sqrt{x^2 + w^2} - w .
+$$
+
+Each is exact in the limit of zero width. The step also comes in a compact
+form, a quintic that is exactly 0 below $-w$ and exactly 1 above $w$ with two
+continuous derivatives, for where an exact zero matters: the tanh form leaves
+a little sunlight in the deepest shadow.
+
+The width is a modeling choice with a price on each side. Too wide and the
+model is wrong: the smooth absolute value is off by up to $w$. Too narrow and
+the corner is back as far as a solver can tell, because the curvature is about
+$1/w$ and a solver stepping farther than $w$ never sees the curve. A few times
+the solver's step in that variable is the usual choice, tightened in stages
+when the answer needs it.
+
+```python
+from orbitect.models.smooth import smooth_abs, smooth_step
+
+# Sunlight on a panel as it crosses a shadow edge 50 km wide, x in km.
+print(smooth_step(-200.0, 50.0), smooth_step(0.0, 50.0), smooth_step(200.0, 50.0))
+print(smooth_step(-200.0, 50.0, compact=True))  # exactly zero
+print(smooth_abs(3.0, 0.1))  # 2.9017: within the width of 3
+```
+
+| Function | Limit as the width goes to zero | Off by at most |
+| --- | --- | --- |
+| `smooth_step(x, width)` | 0 below zero, 1 above | 1 percent beyond 2.3 widths |
+| `smooth_step(x, width, compact=True)` | the same | nothing beyond one width |
+| `smooth_sign(x, width)` | -1 below zero, 1 above | 2 percent beyond 2.3 widths |
+| `smooth_abs(x, width)` | the absolute value | `width`, and never above it |
+| `smooth_max(a, b, width)`, `smooth_min(a, b, width)` | the larger, the smaller | `width / 2` |
+| `clip(x, lower, upper)` | not smooth: holds `x` between two limits | |
+
+### Tables
+
+`Table1D` and `Table2D` turn a table into a function a model can use inside
+its equations. Between grid points the table is a polynomial in the distance
+from the grid point to the left, with coefficients fixed when the table is
+built. On a number the interval is looked up and its polynomial evaluated. A
+symbol has no value to look up, so every interval's polynomial is evaluated
+and multiplied by a flag that is 1 inside the interval and 0 outside. Both are
+the same polynomial with the same coefficients, so the optimizer
+differentiates exactly the function the propagator integrates.
+
+```python
+import numpy as np
+
+from orbitect.models.tables import Table1D, Table2D
+
+# Thrust in mN against input power in kW, as an engine's data sheet gives it.
+thrust = Table1D([0.5, 1.0, 2.0, 3.0, 4.5], [18.0, 40.0, 85.0, 127.0, 185.0])
+print(thrust(2.6), thrust.derivative(2.6))
+
+# The same engine at several throttle settings: a table in two variables.
+power = np.array([0.5, 1.0, 2.0, 3.0, 4.5])
+throttle = np.array([0.4, 0.7, 1.0])
+surface = Table2D(power, throttle, np.outer(thrust.values, throttle**1.2))
+print(surface(2.6, 0.85), surface.gradient(2.6, 0.85))
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `kind` | `"cubic"` | `"cubic"`: a spline through every point with two continuous derivatives, the one to use inside an optimizer; it can overshoot where the data turn sharply. `"pchip"` (one variable only): a cubic that never overshoots, with one continuous derivative. `"linear"`: straight lines, with a corner at every grid point |
+| `outside` | `"hold"` | Outside the grid, `"hold"` returns the edge value, which is safe and has a corner at the edge; `"extend"` continues the edge polynomial, which is smooth and can run away |
+
+Pitfalls: a symbolic evaluation costs every interval, 16 terms a cell in two
+variables, so keep tables to tens of points an axis and resample anything much
+larger. The flags make the function piecewise, so its derivative at a grid
+point is one-sided. And make the grid cover the range the model will visit:
+what a table returns outside it is a choice, not data.
+
+Reference: de Boor, *A Practical Guide to Splines* (2001).
+
 ## For the front end
 
 Everything on this page is a plain call that returns plain data.
@@ -343,6 +431,8 @@ Everything on this page is a plain call that returns plain data.
 | `solve(problem, guess)` with the Sun | A `Solution` as before | 15 to 70 s for the escape, started from the CR3BP's answer; without the keepout sphere several minutes, and it can fail |
 | `coast_on(solution, days=...)`, `coast_from(model, t0, x0, duration)` | A `CoastReport`: `passed`, `verdict`, `returned`, `complete`, `summary()` and `rows()` | About 0.3 s for ten years |
 | `DepartureMap.fly(aim, problem=...)` | A `BurnCandidate`: an aimed burn flown in another problem, such as the same one with the Sun | About 1 s |
+| `smooth_step`, `smooth_sign`, `smooth_abs`, `smooth_max`, `smooth_min`, `clip` | The same kind of value they are given: a number, an array or a symbol | Instant |
+| `Table1D(x, values)`, `Table2D(x, y, values)` | A function of one or two variables: call it, or ask for `derivative(x)` or `gradient(x, y)` | Instant to build; a microsecond or so a lookup |
 
 | Call | Keys |
 | --- | --- |
@@ -367,6 +457,8 @@ says so. A coast far from the Earth has few stored states, so draw it from
   CR3BP's halo with the Sun. Aims from the CR3BP can be flown with the Sun
   through `fly(aim, problem=...)`.
 - A coast's verdict is one sample of a chaotic flight.
+- A table costs every one of its intervals when it is evaluated on symbols, so
+  tables inside an optimizer should stay at tens of points an axis.
 - The sealed escape's flight-time window, 45 to 51 days, was chosen for the
   CR3BP. With the Sun the best time to seal depends on the Sun's angle, and
   the window pins several solves to one of its ends.

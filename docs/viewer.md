@@ -773,6 +773,14 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `DepartureMap.fly` | Planned, F4. An aimed departure re-flown with the Sun, beside the CR3BP's |
 | `coast.summary` | Planned, F4. A Phase 5 call |
 | `coast.rows` | Planned, F4. A Phase 5 call |
+| `smooth_step` | Stays out. A building block for models, with nothing of its own to draw |
+| `smooth_sign` | Stays out. A building block for models |
+| `smooth_abs` | Stays out. A building block for models |
+| `smooth_max` | Stays out. A building block for models |
+| `smooth_min` | Stays out. A building block for models |
+| `clip` | Stays out. A building block for models |
+| `Table1D` | Stays out. A building block for models |
+| `Table2D` | Stays out. A building block for models |
 
 ## How it is built
 
