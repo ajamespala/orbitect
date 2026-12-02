@@ -144,3 +144,53 @@ export function farthestPoint(positions, center) {
   });
   return best;
 }
+
+/** Which family is on show: its id, where its orbits come from, and the branches taken. */
+export function viewKey({ id, source = "catalog", branch = [] }) {
+  return source === "catalog" ? id : [id, "computed", ...branch].join("/");
+}
+
+/** Read a view back from its key, as written in the page's address. Null if it is not one. */
+export function parseView(key) {
+  const match = /^([a-z0-9-]+)(?:\/computed((?:\/\d+)*))?$/.exec(key ?? "");
+  if (!match) return null;
+  if (match[2] === undefined) return { id: match[1], source: "catalog", branch: [] };
+  const branch = match[2].split("/").filter(Boolean).map(Number);
+  return { id: match[1], source: "computed", branch };
+}
+
+/** The view of the family a branched family left, or null for a family asked for by name. */
+export function parentView(view) {
+  if (!view.branch || view.branch.length === 0) return null;
+  return { ...view, branch: view.branch.slice(0, -1) };
+}
+
+/** Where each branch point sits on the slider, as a fraction of the family's length. */
+export function branchMarks(family) {
+  const total = family.summary.arclength_nd || 1;
+  return family.bifurcations.map((point) => ({
+    index: point.index,
+    at: Math.min(1, Math.max(0, point.arclength_nd / total)),
+    leaves: point.leaves,
+    title: point.title,
+  }));
+}
+
+/** A branch point in plain words: where it is, and what leaves the family there. */
+export function describeBranchPoint(point) {
+  const where = `Where one lap takes ${point.period_days.toFixed(2)} days`;
+  if (!point.leaves) {
+    return { where, leaves: "Nothing leaves here: the family turns around." };
+  }
+  // A name stays as it is; a description reads on from the colon.
+  const named = !/^A /.test(point.leaves);
+  const what = named ? point.leaves : point.leaves[0].toLowerCase() + point.leaves.slice(1);
+  return { where, leaves: `Leaves here: ${what}.` };
+}
+
+/** The branch points that sit on a member: those nearer to it than to any other. */
+export function branchPointsAt(family, index) {
+  return family.bifurcations.filter(
+    (point) => nearestMember(family.members, point.arclength_nd) === index,
+  );
+}
