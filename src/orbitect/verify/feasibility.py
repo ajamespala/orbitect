@@ -32,9 +32,10 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
 from orbitect.core import units
+from orbitect.models.extended import mass_index, position_dim
 from orbitect.optimize.collocation import Solution
 from orbitect.optimize.problem import Constraint
 from orbitect.propagate.controlled import propagate_pieces
@@ -191,6 +192,7 @@ def feasibility_report(
     samples: int = 4,
     rtol: float = DEFAULT_RTOL,
     atol: float = DEFAULT_ATOL,
+    start: ArrayLike | None = None,
 ) -> FeasibilityReport:
     """Fly a solution's control through the propagator and check the result.
 
@@ -210,6 +212,9 @@ def feasibility_report(
         between nodes.
     rtol, atol : float
         Integrator tolerances.
+    start : array_like, shape (n,), optional
+        State to fly from, for a phase that follows another: where the flight
+        of the earlier phases ended. By default the problem's own start.
 
     Returns
     -------
@@ -218,10 +223,15 @@ def feasibility_report(
     """
     problem = solution.problem
     scales = problem.scales
-    half = problem.model.state_dim // 2
+    half = position_dim(problem.model)
     # With a free point of departure the true start is wherever the propagator
     # puts the unpowered path at the solver's departure phase.
     origin = problem.start_state(solution.departure_phase)
+    free = problem.start_free
+    # Values the solver chose at the start are flown as chosen.
+    origin[free] = solution.x[0, free]
+    if start is not None:
+        origin = np.array(start, dtype=np.float64)
     knots = solution.knot_index
     pieces, paid = solution.flight_pieces()
     # Burns that act in an instant are applied as the propagator reaches them.
@@ -243,8 +253,26 @@ def feasibility_report(
     component_margins, magnitude_margins = solution.control_margins()
     checks: list[Check] = []
 
-    start = float(np.abs(solution.x[0] - origin).max())
-    checks.append(Check("Initial state error", f"<= {_START_TOL:.0e}", start, start <= _START_TOL))
+    off = float(np.abs(solution.x[0] - origin).max())
+    # A phase flown on from the one before it starts with that phase's flight
+    # error, so its start is held to the tolerance of a flown state.
+    start_tol = _START_TOL if start is None else max(position_tol, velocity_tol)
+    checks.append(Check("Initial state error", f"<= {start_tol:.0e}", off, off <= start_tol))
+    if problem.start_lower is not None and problem.start_upper is not None:
+        chosen = solution.x[0, free]
+        room = float(
+            np.minimum(
+                chosen - problem.start_lower[free], problem.start_upper[free] - chosen
+            ).min()
+        )
+        checks.append(
+            Check(
+                "Values chosen at the start: smallest margin to their bounds",
+                f">= {-_BOUND_TOL:.0e}",
+                room,
+                room >= -_BOUND_TOL,
+            )
+        )
 
     for constraint in problem.terminal:
         margin = float(constraint.margin(end))
@@ -319,16 +347,32 @@ def feasibility_report(
                 Check(f"{which} {label} error [{unit}]", f"<= {limit:.3g}", value, value <= limit)
             )
 
-    if problem.model.state_dim > 2 * half:
-        # A state beyond positions and velocities: the mass, as a fraction of the
-        # initial mass.
-        mass_error = float(np.abs(at_nodes[-1, 2 * half :] - solved[-1, 2 * half :]).max())
+    mass = mass_index(problem.model)
+    if mass is not None:
+        # The mass, as a fraction of the initial mass.
+        mass_error = float(abs(at_nodes[-1, mass] - solved[-1, mass]))
         checks.append(
             Check(
                 "Endpoint mass error [fraction of initial mass]",
                 f"<= {mass_tol:.3g}",
                 mass_error,
                 mass_error <= mass_tol,
+            )
+        )
+
+    names = getattr(problem.model, "state_names", ())
+    for index in range(2 * half, len(names)):
+        if index == mass:
+            continue
+        # A constant, a total or a clock: compare with its own size.
+        size = max(1.0, float(np.abs(solved[:, index]).max()))
+        error = float(abs(at_nodes[-1, index] - solved[-1, index])) / size
+        checks.append(
+            Check(
+                f"Endpoint error, {names[index]} [fraction of its size]",
+                f"<= {mass_tol:.3g}",
+                error,
+                error <= mass_tol,
             )
         )
 

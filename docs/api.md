@@ -128,6 +128,12 @@
 .. automodule:: orbitect.models.thrust
 ```
 
+## Constants, totals and a clock as extra states
+
+```{eval-rst}
+.. automodule:: orbitect.models.extended
+```
+
 ## Optimal control problems
 
 ```{eval-rst}
@@ -138,6 +144,18 @@
 
 ```{eval-rst}
 .. automodule:: orbitect.optimize.collocation
+```
+
+## Several phases
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.phases
+```
+
+## Whole-number constants
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.whole
 ```
 
 ## Starting guesses
@@ -294,6 +312,12 @@
 
 ```{eval-rst}
 .. automodule:: orbitect.verify.pontryagin
+```
+
+## Reports for several phases
+
+```{eval-rst}
+.. automodule:: orbitect.verify.phased
 ```
 
 ## Benchmarks
