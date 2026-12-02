@@ -498,22 +498,36 @@ def fetch_to_cache(
         raise OSError("only https downloads are made")
     watch = Watch(max_seconds, progress)
     partial = target.with_suffix(target.suffix + ".part")
-    try:
-        with urllib.request.urlopen(url, timeout=60) as response, partial.open("wb") as out:
-            total = int(response.headers.get("Content-Length") or 0) or None
-            done = 0
-            while True:
-                chunk = response.read(4 << 20)
-                if not chunk:
-                    break
-                out.write(chunk)
-                done += len(chunk)
-                watch.tell(done, total, f"{done / 1e6:.0f} MB of {target.name}")
-                if watch.expired:
-                    raise OSError(f"{watch.reason} while downloading {target.name}")
-        if _sha256(partial) != sha256:
-            raise OSError(f"{target.name} does not match its checksum; the download is discarded")
-        partial.replace(target)
-    finally:
-        partial.unlink(missing_ok=True)
-    return target
+    request = urllib.request.Request(url, headers={"User-Agent": "orbitect"})
+    last: OSError | None = None
+    # A dropped connection is retried twice; anything else is reported at once.
+    for _attempt in range(3):
+        try:
+            with (
+                urllib.request.urlopen(request, timeout=60) as response,
+                partial.open("wb") as out,
+            ):
+                total = int(response.headers.get("Content-Length") or 0) or None
+                done = 0
+                while True:
+                    chunk = response.read(4 << 20)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    done += len(chunk)
+                    watch.tell(done, total, f"{done / 1e6:.0f} MB of {target.name}")
+                    if watch.expired:
+                        raise TimeoutError(f"{watch.reason} while downloading {target.name}")
+            if _sha256(partial) != sha256:
+                raise ValueError(
+                    f"{target.name} does not match its checksum; the download is discarded"
+                )
+            partial.replace(target)
+            return target
+        except (TimeoutError, ValueError) as error:
+            partial.unlink(missing_ok=True)
+            raise OSError(str(error)) from error
+        except OSError as error:
+            partial.unlink(missing_ok=True)
+            last = error
+    raise OSError(f"could not download {target.name}: {last}")
