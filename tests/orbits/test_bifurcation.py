@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from orbitect.core.bodies import MOON
+from orbitect.core.progress import ProgressUpdate
 from orbitect.core.systems import EARTH_MOON
 from orbitect.orbits.bifurcation import Bifurcation, branch_family, find_bifurcations
 from orbitect.orbits.catalog import load_orbit
@@ -283,3 +284,14 @@ def test_bad_requests_are_refused(halos: Family, halo_bifurcations: list[Bifurca
     # A step off the parent so large that the corrector cannot find the branch.
     with pytest.raises(ContinuationError):
         branch_family(halos, halo_bifurcations[-1], offset=0.3, max_members=2)
+
+
+def test_time_limit_and_progress(halos: Family) -> None:
+    updates: list[ProgressUpdate] = []
+    found = find_bifurcations(halos, progress=updates.append)
+    assert found.complete and len(found) >= 3
+    assert [u.done for u in updates] == list(range(1, updates[-1].total + 1))
+    assert "found after" in updates[-1].message
+    cut = find_bifurcations(halos, max_seconds=1e-9)
+    assert not cut.complete and len(cut) == 0
+    assert isinstance(cut, list)
