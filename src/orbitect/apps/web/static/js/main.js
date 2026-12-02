@@ -13,6 +13,7 @@ import {
   propellantBasis,
   splitUnit,
 } from "./format.js";
+import { describeHill } from "./hill.js";
 import { parseView, viewKey } from "./ribbon.js";
 import { Viewer } from "./scene.js";
 import { burnIntervals, burnTime } from "./track.js";
@@ -170,7 +171,38 @@ async function drawStartOrbit({ refit }) {
 }
 
 /** Anything on screen from an earlier solve no longer matches the form: clear it. */
+/**
+ * Draw the forbidden region at the flight's own energy: as it leaves ("start"),
+ * once its last burn is done ("end"), or not at all ("off"). After the last burn
+ * it shows whether the way back in is open.
+ */
+async function showFlightHill(when) {
+  for (const name of ["off", "start", "end"]) {
+    $(`flight-hill-${name}`).setAttribute("aria-pressed", String(name === when));
+  }
+  const said = $("flight-hill-said");
+  const jacobi = state.solve && state.solve.jacobi_nd ? state.solve.jacobi_nd[when] : undefined;
+  if (when === "off" || jacobi === undefined) {
+    said.hidden = true;
+    if (viewer) viewer.setHill(null);
+    return;
+  }
+  try {
+    const hill = await api.hill(jacobi);
+    if (!state.solve) return;
+    const words = describeHill(hill);
+    said.textContent = `${words.headline}. ${words.reach} ${words.lines.slice(0, 3).join(". ")}.` +
+      (words.note ? ` ${words.note}` : "");
+    said.hidden = false;
+    if (viewer) viewer.setHill(hill);
+  } catch (error) {
+    said.textContent = error.message;
+    said.hidden = false;
+  }
+}
+
 function clearResult() {
+  showFlightHill("off");
   if (state.pending) state.pending.abort();
   state.pending = null;
   state.solve = null;
@@ -458,6 +490,7 @@ async function setMode(mode, view = null) {
     $(`${name}-pane`).hidden = name !== mode;
   }
   if (before === "orbits" && mode !== "orbits") state.browser.leave();
+  if (before === "mission" && mode !== "mission") showFlightHill("off");
   if (before === "routes" && mode !== "routes") state.comparer.leave();
   if (mode === "routes") {
     // A chart, not a scene: the flight on show waits for the way back.
@@ -561,6 +594,9 @@ async function start() {
     if (["engine", "minimize", "track_mass"].includes(event.target.id)) settleEngine();
     if (event.target.id === "exhaust_velocity_ms") describeImpulse();
   });
+  for (const when of ["off", "start", "end"]) {
+    $(`flight-hill-${when}`).addEventListener("click", () => showFlightHill(when));
+  }
   $("reset").addEventListener("click", () => {
     const startBefore = $("start").value;
     applyDefaults();
