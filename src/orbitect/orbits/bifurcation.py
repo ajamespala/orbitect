@@ -38,6 +38,7 @@ from typing import Any, Literal
 import numpy as np
 from numpy.typing import NDArray
 
+from orbitect.core.progress import ProgressCallback, Watch
 from orbitect.orbits.catalog import PeriodicOrbit
 from orbitect.orbits.continuation import ContinuationError
 from orbitect.orbits.family import Family, continue_family
@@ -49,10 +50,10 @@ from orbitect.orbits.shooting import (
     correct,
 )
 from orbitect.orbits.stability import stability_indices
-from orbitect.propagate.propagator import propagate
+from orbitect.propagate.propagator import propagate, time_limit
 from orbitect.verify.propagation import monodromy
 
-__all__ = ["Bifurcation", "branch_family", "find_bifurcations"]
+__all__ = ["Bifurcation", "Bifurcations", "branch_family", "find_bifurcations"]
 
 Kind = Literal["fold", "branch", "period_doubling"]
 
@@ -138,7 +139,26 @@ def _null_direction(
     return direction
 
 
-def find_bifurcations(family: Family, *, xtol: float = 1e-10) -> list[Bifurcation]:
+class Bifurcations(list["Bifurcation"]):
+    """The bifurcations found along a family: a list, with whether the search finished.
+
+    Attributes
+    ----------
+    complete : bool
+        False if a time limit cut the search short; the list then holds what
+        had been found.
+    """
+
+    complete: bool = True
+
+
+def find_bifurcations(
+    family: Family,
+    *,
+    xtol: float = 1e-10,
+    max_seconds: float | None = None,
+    progress: ProgressCallback | None = None,
+) -> Bifurcations:
     """Locate the folds, branch points and period doublings along a family.
 
     Each is found where a stability index is on opposite sides of +1 or -1 at
@@ -151,11 +171,19 @@ def find_bifurcations(family: Family, *, xtol: float = 1e-10) -> list[Bifurcatio
         A family built with its stability indices.
     xtol : float
         Tolerance on each bifurcation's distance along the family.
+    max_seconds : float, optional
+        Wall-clock limit in seconds. The search is done one stability index
+        and one critical value at a time, and stops between them; the result
+        then has ``complete`` False and holds what was found.
+    progress : callable, optional
+        Called with a :class:`~orbitect.core.progress.ProgressUpdate` after
+        each of those searches.
 
     Returns
     -------
-    list of Bifurcation
-        In order along the family.
+    Bifurcations
+        A list of :class:`Bifurcation` in order along the family, with a
+        ``complete`` flag.
 
     Raises
     ------
@@ -177,6 +205,9 @@ def find_bifurcations(family: Family, *, xtol: float = 1e-10) -> list[Bifurcatio
     real = np.abs(family.indices.imag) <= 1e-6
 
     found: list[Bifurcation] = []
+    watch = Watch(max_seconds, progress)
+    complete = True
+    done = 0
     for column in range(count):
 
         def index(x0: NDArray[np.float64], period: float, column: int = column) -> float:
@@ -185,12 +216,19 @@ def find_bifurcations(family: Family, *, xtol: float = 1e-10) -> list[Bifurcatio
 
         values = family.indices[:, column].real
         for value in (1.0, -1.0):
+            if watch.expired:
+                complete = False
+                break
             # Only between members whose indices are both real: a complex pair's
             # real part crossing 1 is not a bifurcation.
             usable = np.where(real[:, column], values, np.nan)
             for s in _crossings(family, index, value, usable, xtol):
                 found.append(_describe(family, s, value))
-    return sorted(found, key=lambda item: item.arclength)
+            done += 1
+            watch.tell(done, 2 * count, f"{len(found)} found after {done} of {2 * count} searches")
+    result = Bifurcations(sorted(found, key=lambda item: item.arclength))
+    result.complete = complete
+    return result
 
 
 def _crossings(
@@ -321,12 +359,13 @@ def branch_family(
     start = x0 + (offset / direction[pivot]) * direction
     unknown = equations.names[_position(equations, pivot)]
     try:
-        first = correct(
-            equations,
-            equations.unknowns(start, multiple * period),
-            fix=unknown,
-            tol=options.get("tol", family.tol),
-        )
+        with time_limit(options.get("max_seconds")):
+            first = correct(
+                equations,
+                equations.unknowns(start, multiple * period),
+                fix=unknown,
+                tol=options.get("tol", family.tol),
+            )
     except ShootingError as error:
         raise ContinuationError(f"the step off the parent family failed: {error}") from error
     moved = first.x0 - x0

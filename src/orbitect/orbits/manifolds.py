@@ -56,6 +56,7 @@ backward for the stable one.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
@@ -355,6 +356,7 @@ def fly_to_regions(
     reach: Sequence[Region] = (),
     rtol: float = 1e-10,
     atol: float = 1e-12,
+    max_step: float = math.inf,
 ) -> tuple[str, Trajectory]:
     """Fly a state without thrust until it arrives, breaks a limit or runs out of time.
 
@@ -373,6 +375,10 @@ def fly_to_regions(
         Regions to arrive in. The flight ends when it is inside all of them.
     rtol, atol : float
         Integrator tolerances.
+    max_step : float
+        Largest step between stored states, nondimensional time. The integrator
+        takes long steps on a quiet coast, too few to draw a smooth curve from;
+        a cap gives a path dense enough to draw. No cap by default.
 
     Returns
     -------
@@ -402,7 +408,15 @@ def fly_to_regions(
     if reach and arrived(0.0, state) >= 0.0:
         return "reached", propagate(model, state, (0.0, 0.0), rtol=rtol, atol=atol)
     try:
-        flown = propagate(model, state, (0.0, duration), events=events, rtol=rtol, atol=atol)
+        flown = propagate(
+            model,
+            state,
+            (0.0, duration),
+            events=events,
+            rtol=rtol,
+            atol=atol,
+            max_step=max_step,
+        )
     except PropagationError:
         return "failed", propagate(model, state, (0.0, 0.0), rtol=rtol, atol=atol)
     if not flown.terminated:
@@ -506,6 +520,7 @@ def manifold(
     system: UnitScales = EARTH_MOON,
     rtol: float = 1e-10,
     atol: float = 1e-12,
+    max_step: float = math.inf,
     max_seconds: float | None = None,
     progress: ProgressCallback | None = None,
 ) -> Manifold:
@@ -548,6 +563,10 @@ def manifold(
         Unit scales, for ``offset_km`` and for reporting.
     rtol, atol : float
         Integrator tolerances for the flights.
+    max_step : float
+        Largest step between the stored states of each trajectory,
+        nondimensional time. Cap it to get paths dense enough to draw: 0.02
+        is two hours in the Earth-Moon system. No cap by default.
     max_seconds : float, optional
         Wall-clock limit in seconds. The work stops within one trajectory of it
         and returns those flown, with ``complete`` False.
@@ -590,7 +609,14 @@ def manifold(
                 break
             start = frame.states[k] + side * step * directions[k]
             outcome, flown = fly_to_regions(
-                model, start, span, stay_in=stay_in, reach=reach, rtol=rtol, atol=atol
+                model,
+                start,
+                span,
+                stay_in=stay_in,
+                reach=reach,
+                rtol=rtol,
+                atol=atol,
+                max_step=max_step,
             )
             phases.append(frame.times[k])
             signs.append(side)

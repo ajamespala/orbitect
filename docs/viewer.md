@@ -981,6 +981,50 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `solve_shooting` | Planned, F2. The low-energy answers on the trade chart, optimized and checked like the direct ones |
 | `shooting_mesh` | Planned, F2. Where a long flight is cut into arcs, under advanced settings |
 | `shooting.summary` | Planned, F2. The numbers and checks of a flight refined by multiple shooting |
+| `BCR4BP.from_system` | Planned, F4. The model switch: the same flight with the Sun, at a chosen Sun angle |
+| `model.sun_position` | Planned, F4. The Sun's direction drawn in the rotating view |
+| `model.sun_angle` | Planned, F4. The Sun's angle on a dial |
+| `escape_problem` | Planned, F4. The model switch on the escape mission |
+| `coast_on` | Planned, F4. What happens after the engine is off: the long coast drawn on, with its verdict |
+| `coast_from` | Planned, F4. The same long coast from any state |
+| `DepartureMap.fly` | Planned, F4. An aimed departure re-flown with the Sun, beside the CR3BP's |
+| `coast.summary` | Planned, F4. A Phase 5 call |
+| `coast.rows` | Planned, F4. A Phase 5 call |
+| `smooth_step` | Stays out. A building block for models, with nothing of its own to draw |
+| `smooth_sign` | Stays out. A building block for models |
+| `smooth_abs` | Stays out. A building block for models |
+| `smooth_max` | Stays out. A building block for models |
+| `smooth_min` | Stays out. A building block for models |
+| `clip` | Stays out. A building block for models |
+| `Table1D` | Stays out. A building block for models |
+| `Table2D` | Stays out. A building block for models |
+| `Epoch.from_utc` | Planned, F4. Dates on the time axis |
+| `epoch.utc` | Planned, F4. Dates on the time axis |
+| `epoch.iso` | Planned, F4. Dates on the time axis |
+| `epoch.jd` | Planned, F4. Dates on the time axis |
+| `epoch.seconds` | Planned, F4. Dates on the time axis |
+| `mean_sun_phase_deg` | Planned, F4. A departure date turned into the Sun's angle |
+| `synodic_frame` | Planned, F4. The rotating view of a dated trajectory |
+| `frame.to_inertial` | Planned, F4. The inertial view of a trajectory |
+| `frame.to_rotating` | Planned, F4. The rotating view of a dated trajectory |
+| `EphemerisModel.from_spice` | Planned, F4. The model switch: the full ephemeris |
+| `Perturbed` | Planned, F4. Sunlight and uneven gravity as switches on a model |
+| `sunlight.sunlight` | Planned, F4. A trajectory shaded where it is in shadow |
+| `propagate_regularized` | Planned, F4. A drawing of a close pass with its steps |
+| `stack_revolutions` | Planned, F4. An orbit laid down for carrying into another model |
+| `carry_into` | Planned, F4. The same chain in a dated model |
+| `refine_trajectory` | Planned, F4. An orbit carried into the next model, drawn beside the original |
+| `refine_in_stages` | Planned, F4. The same over years, with progress |
+| `continue_through` | Planned, F4. The same through a sequence of models |
+| `cross_check_gmat` | Planned, F4. The GMAT cross-check as a table |
+| `lunar_field` | Planned, F4. The Moon's measured gravity as a switch on a model, with its degree as a setting |
+| `read_shadr` | Planned, F4. Stays out of the first version: a field from the user's own file |
+| `fetch_field` | Planned, F4. The full field, downloaded on request with progress |
+| `fetch_lunar_kernels` | Planned, F4. The Moon's orientation data, downloaded on first use with progress |
+| `lunar_axes` | Planned, F4. The Moon drawn turning as it really does |
+| `locked_axes` | Planned, F4. The same without the orientation data, approximately |
+| `lunar_gravity` | Planned, F4. The Moon's measured gravity as one switch, with a notice when the offline orientation is in use |
+| `IauLunarAxes` | Planned, F4. The Moon drawn turning, without any download |
 
 ## How it is built
 
