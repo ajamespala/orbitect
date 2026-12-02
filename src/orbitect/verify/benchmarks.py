@@ -40,7 +40,13 @@ from orbitect.optimize.problem import Constraint, Cost, Problem, outside_sphere,
 from orbitect.orbits.catalog import PeriodicOrbit, load_orbit
 from orbitect.propagate.propagator import propagate
 
-__all__ = ["ESCAPE_REFERENCE", "SEALED_REFERENCE", "EscapeReference", "escape_problem"]
+__all__ = [
+    "ESCAPE_REFERENCE",
+    "SEALED_REFERENCE",
+    "EscapeReference",
+    "escape_problem",
+    "propellant_on_board",
+]
 
 
 @dataclass(frozen=True)
@@ -58,8 +64,15 @@ class EscapeReference:
     average_position_error_km, endpoint_position_error_km : float
         Re-propagation errors of the reference solution.
     propellant_kg : float
-        Propellant for 1,000 kg at 3,000 m/s exhaust velocity, from the rocket
-        equation on the Euclidean delta-v.
+        Propellant for 1,000 kg at 3,000 m/s exhaust velocity, by the delta-v
+        convention of the reference values: the rocket equation applied to the
+        Euclidean delta-v. No vehicle here burns this amount. The reference
+        vehicle has a thruster on each axis and pays for the per-axis effort:
+        106.2 kg by the rocket equation on its 337 m/s, and 102.9 kg when the
+        mass is carried in the model and the trajectory optimized with it. A
+        single engine of the same peak thrust flies a different trajectory and
+        burns a different amount again. The figure is kept as a reference
+        value, for comparison with other sources that quote it.
     """
 
     delta_v_ms: float
@@ -92,6 +105,43 @@ SEALED_REFERENCE = EscapeReference(
 that closes the L2 corridor."""
 
 
+def propellant_on_board(fraction: float, initial_mass_kg: float = 1.0) -> Constraint:
+    """Build the terminal constraint that a flight spends no more than its tank holds.
+
+    For any problem whose last state component is the mass as a fraction of
+    the initial mass, which is how every mass-carrying model here keeps it.
+
+    Parameters
+    ----------
+    fraction : float
+        Propellant on board as a fraction of the initial mass, between 0 and 1.
+    initial_mass_kg : float
+        The initial mass, so that the margin is reported in kg. With the
+        default of 1 the margin is a fraction of the initial mass.
+
+    Returns
+    -------
+    Constraint
+        Named "Propellant on board": the final mass fraction must be at least
+        ``1 - fraction``. Its margin is the propellant left.
+    """
+    if not 0.0 < fraction < 1.0:
+        raise ValueError(f"fraction must be between 0 and 1, got {fraction!r}")
+    floor = 1.0 - fraction
+
+    def left(x: NDArray[np.float64]) -> NDArray[np.float64]:
+        return np.asarray((x[..., -1] - floor) * initial_mass_kg)
+
+    return Constraint(
+        "Propellant on board",
+        lambda x: x[-1],
+        lower=floor,
+        margin_function=left,
+        margin_unit="kg" if initial_mass_kg != 1.0 else "of initial mass",
+        tolerance=1e-6 * initial_mass_kg,
+    )
+
+
 def escape_problem(
     *,
     orbit: str | PeriodicOrbit = "halo_l2_southern",
@@ -111,6 +161,7 @@ def escape_problem(
     power_w: float | None = None,
     efficiency: float = 1.0,
     initial_mass_kg: float = 1000.0,
+    propellant_kg: float | None = None,
 ) -> Problem:
     """Build the escape problem, or the sealed escape with ``close_corridor``.
 
@@ -175,8 +226,14 @@ def escape_problem(
         With ``power_w``: the share of the electrical power that reaches the
         jet, between 0 and 1.
     initial_mass_kg : float
-        With ``power_w``: the vehicle's mass at the start, in kg. Only the
-        power per kg matters.
+        The vehicle's mass at the start, in kg, for ``power_w`` and
+        ``propellant_kg``.
+    propellant_kg : float, optional
+        Propellant on board, in kg. The flight may not spend more: the final
+        mass must be at least ``initial_mass_kg - propellant_kg``. It needs a
+        vehicle that carries its mass (``exhaust_velocity_ms`` or
+        ``power_w``). Like any limit it has a price in the Pontryagin report,
+        under the name "Propellant on board".
 
     Returns
     -------
@@ -270,6 +327,16 @@ def escape_problem(
         )
         x0 = np.append(x0, 1.0)
     electric = power_w is not None
+    tank: list[Constraint] = []
+    if propellant_kg is not None:
+        if exhaust_velocity_ms is None and power_w is None:
+            raise ValueError(
+                "a propellant limit needs a vehicle that carries its mass: "
+                "give exhaust_velocity_ms or power_w"
+            )
+        if not 0.0 < propellant_kg < initial_mass_kg:
+            raise ValueError("propellant_kg must be positive and less than initial_mass_kg")
+        tank.append(propellant_on_board(propellant_kg / initial_mass_kg, initial_mass_kg))
     if power_w is not None:
         if impulsive or exhaust_velocity_ms is not None:
             raise ValueError(
@@ -302,6 +369,6 @@ def escape_problem(
             float(units.days_to_nd(max_days, system)),
         ),
         path=tuple(path),
-        terminal=tuple(terminal),
+        terminal=(*terminal, *tank),
         scales=system,
     )

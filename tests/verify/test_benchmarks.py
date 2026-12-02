@@ -9,7 +9,15 @@ from orbitect.core import units
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import propellant_mass
-from orbitect.optimize import Cost, Guess, Solution, burn_coast_guess, coast_guess, solve
+from orbitect.optimize import (
+    Cost,
+    Guess,
+    Solution,
+    burn_coast_guess,
+    coast_guess,
+    scan_burns,
+    solve,
+)
 from orbitect.orbits.catalog import load_orbit
 from orbitect.verify.benchmarks import ESCAPE_REFERENCE, SEALED_REFERENCE, escape_problem
 from orbitect.verify.feasibility import FeasibilityReport, feasibility_report
@@ -595,3 +603,82 @@ def test_one_engine_with_its_mass_spends_a_little_less_than_the_rocket_equation(
     assert by_rocket_equation == pytest.approx(44.3, abs=0.1)
     assert kilograms == pytest.approx(44.1, abs=0.1)
     assert kilograms < by_rocket_equation
+
+
+# --- Propellant on board --------------------------------------------------------------------
+
+
+def test_propellant_on_board_is_a_limit_on_the_final_mass() -> None:
+    from orbitect.verify.benchmarks import propellant_on_board
+
+    problem = escape_problem(exhaust_velocity_ms=3000.0, propellant_kg=150.0)
+    tank = problem.terminal[-1]
+    assert tank.name == "Propellant on board" and tank.lower == pytest.approx(0.85)
+    # Its margin is the propellant left, in kg.
+    assert tank.margin(np.append(problem.x0[:6], 0.90)) == pytest.approx(50.0)
+    assert tank.margin(np.append(problem.x0[:6], 0.80)) == pytest.approx(-50.0)
+    # Only the share of the vehicle matters to the solver.
+    twice = escape_problem(exhaust_velocity_ms=3000.0, propellant_kg=300.0, initial_mass_kg=2000.0)
+    assert twice.terminal[-1].lower == pytest.approx(0.85)
+    assert escape_problem(power_w=3000.0, propellant_kg=50.0).terminal[-1].lower == pytest.approx(
+        0.95
+    )
+    assert "Propellant on board" not in [c.name for c in escape_problem().terminal]
+    with pytest.raises(ValueError, match="carries its mass"):
+        escape_problem(propellant_kg=100.0)
+    with pytest.raises(ValueError, match="less than initial_mass_kg"):
+        escape_problem(exhaust_velocity_ms=3000.0, propellant_kg=1000.0)
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        propellant_on_board(1.2)
+    assert propellant_on_board(0.1).margin(np.array([0.0, 0.95])) == pytest.approx(0.05)
+
+
+@pytest.mark.slow
+def test_direct_end_the_tank_is_respected_priced_and_enforced() -> None:
+    # The reference vehicle with its mass needs 102.9 kg. A 200 kg tank changes
+    # nothing and costs nothing; a 95 kg tank cannot do it, and the solver
+    # says so instead of overspending.
+    plain = escape_problem(exhaust_velocity_ms=3000.0)
+    free = solve(plain, burn_coast_guess(plain), mesh=30, method="radau")
+    assert free.success, free.status
+    needed_kg = 1000.0 * (1.0 - free.x[-1, -1])
+    assert needed_kg == pytest.approx(102.9, abs=0.2)
+
+    roomy = solve(
+        escape_problem(exhaust_velocity_ms=3000.0, propellant_kg=200.0),
+        free.as_guess(),
+        mesh=30,
+        method="radau",
+    )
+    assert roomy.success and roomy.cost == pytest.approx(free.cost, rel=1e-5)
+    flown = feasibility_report(roomy)
+    assert flown.passed
+    assert flown["Propellant on board"].value == pytest.approx(200.0 - needed_kg, abs=0.2)
+    price = pontryagin_report(roomy).price("Propellant on board")
+    assert price.active == "no" and price.value == 0.0
+
+    short = solve(
+        escape_problem(exhaust_velocity_ms=3000.0, propellant_kg=95.0),
+        free.as_guess(),
+        mesh=30,
+        method="radau",
+        max_seconds=120.0,
+    )
+    assert not short.success
+
+
+def test_low_energy_end_a_small_tank_is_enough_for_a_small_burn() -> None:
+    # No keepout sphere: the 0.5 m/s disposal needs 0.17 kg of 1,000 at 3,000
+    # m/s. A 1 kg tank lets it through; a 0.05 kg tank does not, and the scan
+    # reports no arrival instead of a flight that overspends.
+    ms = float(units.velocity_to_nd(1e-3))
+    waits = np.linspace(0.0, load_orbit("halo_l2_southern").period, 8, endpoint=False)
+    vehicle = {"keepout_km": None, "max_days": 150.0, "exhaust_velocity_ms": 3000.0}
+    vehicle["single_thruster"] = True
+    enough = scan_burns(escape_problem(propellant_kg=1.0, **vehicle), [0.5 * ms], waits)
+    too_little = scan_burns(escape_problem(propellant_kg=0.05, **vehicle), [0.5 * ms], waits)
+    assert enough.arrivals()
+    best = enough.cheapest()
+    spent_kg = 1000.0 * (1.0 - enough.guess(best).x[-1, -1])
+    assert spent_kg == pytest.approx(0.17, abs=0.02)
+    assert not too_little.arrivals()

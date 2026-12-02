@@ -71,7 +71,8 @@ system from a periodic orbit.
 | `max_burn_ms` | 1,000 | With `impulsive`: the largest velocity change of one burn on each axis, m/s |
 | `power_w` | none | Fly an electric engine at constant power, with this much electrical power in W. The state gains the mass, `a_max_ms2` bounds the thrust per unit of initial mass in magnitude, and the cost is the thrust energy, which for this engine is the propellant; see below |
 | `efficiency` | 1 | With `power_w`: the share of the electrical power that reaches the jet |
-| `initial_mass_kg` | 1,000 | With `power_w`: the vehicle's starting mass. Only the power per kg matters |
+| `initial_mass_kg` | 1,000 | The vehicle's starting mass, for `power_w` and `propellant_kg` |
+| `propellant_kg` | none | Propellant on board. The flight may not spend more: a lower limit on the final mass, named "Propellant on board" in both reports, with its price like any other limit. Needs `exhaust_velocity_ms` or `power_w`. `propellant_on_board(fraction)` builds the same limit for any problem that carries its mass |
 
 ### Any problem: `Problem`
 
