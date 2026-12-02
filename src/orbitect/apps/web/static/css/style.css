@@ -211,13 +211,16 @@ body:not([data-branched]) .branch-only {
 
 body[data-mode="orbits"] .mission-only,
 body[data-mode="routes"] .mission-only,
+body[data-mode="earth"] .mission-only,
 body:not([data-mode="orbits"]) .orbits-only {
   display: none !important;
 }
 
 /* The trade view is a chart, not a scene: the view's own controls step aside. */
 body[data-mode="routes"] .viewbar,
-body[data-mode="routes"] #labels {
+body[data-mode="routes"] #labels,
+body[data-mode="earth"] .viewbar,
+body[data-mode="earth"] #labels {
   display: none;
 }
 
@@ -1853,4 +1856,99 @@ input[type="range"]::-moz-range-thumb {
   margin-left: auto;
   font-size: 11px;
   padding: 1px 8px;
+}
+
+/* The Earth-orbit page: a drawing seen from above the orbits, and a porkchop plot. */
+
+.earth-card #earth-view {
+  flex: 3;
+  width: 100%;
+  min-height: 0;
+}
+
+.earth-card #earth-porkchop {
+  flex: 2;
+  width: 100%;
+  min-height: 0;
+}
+
+#earth-view .earth {
+  fill: #4f8fe6;
+}
+
+#earth-view .orbit {
+  fill: none;
+  stroke: var(--muted);
+  stroke-dasharray: 3 4;
+  stroke-width: 1;
+}
+
+#earth-view .route {
+  fill: none;
+  stroke: var(--muted);
+  stroke-opacity: 0.35;
+  stroke-width: 1;
+}
+
+#earth-view .route.chosen {
+  stroke: #ffb347;
+  stroke-opacity: 1;
+  stroke-width: 2;
+}
+
+#earth-view .caption,
+#earth-porkchop .axis {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+#earth-porkchop .best {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
+.earth-headline {
+  margin: 4px 0 10px;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.earth-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.earth-table th,
+.earth-table td {
+  padding: 4px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+
+.earth-table td {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.earth-table tbody tr {
+  cursor: pointer;
+}
+
+.earth-table tbody tr[aria-selected="true"] {
+  background: rgba(255, 179, 71, 0.12);
+}
+
+.earth-table .mark {
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.earth-table .mark.pass {
+  color: var(--pass);
+}
+
+.earth-table .mark.fail {
+  color: var(--fail);
 }

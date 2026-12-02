@@ -68,6 +68,8 @@ try {
   // The reference trip's trade, with two of its four kinds of answer to keep this quick:
   // the direct exits and the burns aimed by the manifold.
   chosen.push("--trade-kind", "direct", "--trade-kind", "aimed");
+  // Solving every Earth option takes four minutes; the closed forms are enough here.
+  chosen.push("--earth-solved", "none");
   const exported = spawnSync(PYTHON, ["-m", "orbitect.apps.web.demo", site, ...chosen], {
     stdio: "inherit",
   });
@@ -256,6 +258,25 @@ try {
     assert.match(await text("#family-error"), /not part of the demo/);
     assert.ok(await page.isHidden("#member"));
     assert.ok(await page.isHidden("#along"));
+  });
+
+  await step("Earth orbits are in the demo: the named pairs as closed forms", async () => {
+    await page.click("#tab-earth");
+    await page.waitForSelector("#earth-result:not([hidden])", { timeout: 15_000 });
+    assert.equal(await page.locator("#earth-table tbody tr").count(), 5);
+    assert.match(await text("#earth-headline"), /Least delta-v: Hohmann, 3,854 m\/s/);
+    assert.equal(await page.locator("#earth-porkchop rect").count(), 48 * 48);
+    // This demo was made without the solved trip, and says so.
+    await page.click("#earth-solve");
+    await page.waitForSelector("#earth-error:not([hidden])");
+    assert.match(await text("#earth-error"), /Only the trip from low Earth orbit to geostationary orbit is solved/);
+    // A pair not in the demo says so.
+    await page.click("#earth-advanced summary");
+    await page.fill("#earth-to-km", "30000");
+    await page.click("#earth-go");
+    await page.waitForSelector("#earth-error:not([hidden])");
+    assert.match(await text("#earth-error"), /not part of the demo/);
+    await page.click("#tab-mission");
   });
 
   await step("the trade chart puts every answer for the reference trip side by side", async () => {

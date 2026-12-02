@@ -30,6 +30,7 @@ from typing import Any, Protocol
 import numpy as np
 
 from orbitect.apps.documents import (
+    earth_document,
     family_document,
     family_request_document,
     manifold_document,
@@ -48,6 +49,7 @@ from orbitect.apps.missions import (
     MAX_MEMBERS_RANGE,
     ROUTE_KINDS,
     SHOOTING_GROWTH,
+    EarthTrip,
     FamilyMember,
     FamilyRibbon,
     Mission,
@@ -61,6 +63,7 @@ from orbitect.apps.missions import (
     check_shooting_growth,
     check_tubes,
     compare_routes,
+    earth_trade,
     family_infos,
     family_orbits,
     fly,
@@ -374,6 +377,26 @@ def trade_task(
         mission, check_flight_days(flight_days), kinds, check_shooting_growth(shooting_growth)
     )
     return Task("trade", request, run, TRADE_TIME_FACTOR)
+
+
+EARTH_TIME_FACTOR = 2.0
+"""Solving every option of an Earth-orbit trade may run this many times the queue's limit."""
+
+
+def earth_task(trip: EarthTrip) -> Task:
+    """Return the task that solves and checks every option of an Earth-orbit trade.
+
+    The closed forms alone are instant and answered without a job; this solves
+    each option as an optimal control problem and checks it, within the time
+    limit. Options not reached stay as their closed forms, and the document's
+    ``summary.complete`` is false.
+    """
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        result = earth_trade(trip, solve_options=True, max_seconds=time_limit_s, progress=progress)
+        return earth_document(result)
+
+    return Task("earth", asdict(trip), run, EARTH_TIME_FACTOR)
 
 
 _CANCELLED = {"code": "cancelled", "message": "The work was set aside before it finished."}

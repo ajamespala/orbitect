@@ -46,6 +46,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from orbitect import __version__
 from orbitect.apps.documents import (
+    earth_document,
     families_document,
     hill_document,
     options_document,
@@ -56,6 +57,7 @@ from orbitect.apps.missions import (
     DEFAULT_FAMILY,
     DEFAULT_MEMBERS,
     SHOOTING_GROWTH,
+    EarthTrip,
     Mission,
     MissionError,
     RouteTrade,
@@ -63,6 +65,7 @@ from orbitect.apps.missions import (
     Vehicle,
     browse_family,
     compare_routes,
+    earth_trade,
     fly,
     fly_tubes,
 )
@@ -74,6 +77,7 @@ from orbitect.apps.web.jobs import (
     QueueFullError,
     Solver,
     Task,
+    earth_task,
     family_task,
     manifold_task,
     member_task,
@@ -349,8 +353,33 @@ class TradeJob(BaseModel):
     request: TradeRequest = TradeRequest()
 
 
+class EarthRequest(BaseModel):
+    """A transfer between two circular Earth orbits; anything left out takes its default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    from_altitude_km: float = Field(default=400.0, description="Height of the first orbit, km.")
+    to_altitude_km: float = Field(default=35_786.0, description="Height of the second orbit, km.")
+    mass_kg: float = Field(default=1000.0, description="The vehicle's mass at the start, kg.")
+    chemical_isp_s: float = Field(default=320.0, description="Specific impulse for burns, s.")
+    electric_isp_s: float = Field(default=1800.0, description="Electric engine's, s.")
+    lead_deg: float = Field(default=0.0, description="A target's lead on the second orbit, deg.")
+
+    def trip(self) -> EarthTrip:
+        return EarthTrip(**self.model_dump())
+
+
+class EarthJob(BaseModel):
+    """Every option of an Earth-orbit trade solved and checked, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["earth"]
+    request: EarthRequest = EarthRequest()
+
+
 JobRequest = Annotated[
-    SolveJob | FamilyJob | ManifoldJob | TradeJob | TransfersJob | MemberJob,
+    SolveJob | FamilyJob | ManifoldJob | TradeJob | TransfersJob | MemberJob | EarthJob,
     Field(discriminator="kind"),
 ]
 
@@ -463,6 +492,8 @@ def create_app(
                 shooting_growth=trip.shooting_growth,
             )
             return start(task)
+        if isinstance(body, EarthJob):
+            return start(earth_task(body.request.trip()))
         if isinstance(body, MemberJob):
             wanted_member = body.request
             if wanted_member.family.source != "computed":
@@ -518,6 +549,26 @@ def create_app(
                 )
             )
         return start(solve_task(body.request.mission(), solver))
+
+    @app.get("/api/earth", response_model=None)
+    def earth(
+        from_altitude_km: float = 400.0,
+        to_altitude_km: float = 35_786.0,
+        mass_kg: float = 1000.0,
+        chemical_isp_s: float = 320.0,
+        electric_isp_s: float = 1800.0,
+        lead_deg: float = 0.0,
+    ) -> dict[str, Any]:
+        # The closed forms and the porkchop: a fraction of a second, so no job.
+        trip = EarthRequest(
+            from_altitude_km=from_altitude_km,
+            to_altitude_km=to_altitude_km,
+            mass_kg=mass_kg,
+            chemical_isp_s=chemical_isp_s,
+            electric_isp_s=electric_isp_s,
+            lead_deg=lead_deg,
+        ).trip()
+        return earth_document(earth_trade(trip))
 
     @app.get("/api/hill", response_model=None)
     def hill(jacobi_nd: float, samples: int = HILL_SAMPLES) -> dict[str, Any]:

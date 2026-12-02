@@ -31,6 +31,7 @@
         <button type="button" role="tab" id="tab-mission" aria-controls="mission-pane" aria-selected="true">Plan a flight</button>
         <button type="button" role="tab" id="tab-orbits" aria-controls="orbits-pane" aria-selected="false">Browse orbits</button>
         <button type="button" role="tab" id="tab-routes" aria-controls="routes-pane" aria-selected="false">Compare routes</button>
+        <button type="button" role="tab" id="tab-earth" aria-controls="earth-pane" aria-selected="false">Earth orbits</button>
       </div>
 
       <div id="mission-pane" role="tabpanel" aria-labelledby="tab-mission">
@@ -243,6 +244,65 @@
         </section>
       </div>
 
+      <div id="earth-pane" role="tabpanel" aria-labelledby="tab-earth" hidden>
+        <p class="hint">
+          Every way between two circular orbits around the Earth, in one plane: two
+          burns half way round (Hohmann), three burns by way of a far point
+          (bi-elliptic), and a slow spiral under an electric engine at three thrust
+          levels. Each with its delta-v, flight time and propellant.
+        </p>
+        <div class="field">
+          <label for="earth-from">From</label>
+          <select id="earth-from"></select>
+        </div>
+        <div class="field">
+          <label for="earth-to">To</label>
+          <select id="earth-to"></select>
+        </div>
+        <div class="field">
+          <label for="earth-mass">Spacecraft mass</label>
+          <div class="unit"><input type="number" id="earth-mass" min="1" step="1" value="1000" /><span>kg</span></div>
+        </div>
+        <details class="advanced" id="earth-advanced">
+          <summary>Advanced settings</summary>
+          <div class="field">
+            <label for="earth-from-km">First orbit's height</label>
+            <div class="unit"><input type="number" id="earth-from-km" min="160" step="1" value="400" /><span>km</span></div>
+          </div>
+          <div class="field">
+            <label for="earth-to-km">Second orbit's height</label>
+            <div class="unit"><input type="number" id="earth-to-km" min="160" step="1" value="35786" /><span>km</span></div>
+          </div>
+          <div class="field">
+            <label for="earth-chemical">Specific impulse of the engine for burns</label>
+            <div class="unit"><input type="number" id="earth-chemical" min="50" step="1" value="320" /><span>s</span></div>
+          </div>
+          <div class="field">
+            <label for="earth-electric">Specific impulse of the electric engine</label>
+            <div class="unit"><input type="number" id="earth-electric" min="50" step="1" value="1800" /><span>s</span></div>
+          </div>
+          <div class="field">
+            <label for="earth-lead">A target on the second orbit starts this far ahead</label>
+            <div class="unit"><input type="number" id="earth-lead" step="1" value="0" /><span>degrees</span></div>
+          </div>
+        </details>
+        <button type="button" class="primary" id="earth-go">Show the options</button>
+        <p class="status" id="earth-status" role="status" aria-live="polite" hidden></p>
+        <div class="progress" id="earth-progress" hidden><i id="earth-progress-bar"></i></div>
+        <p class="error" id="earth-error" role="alert" hidden></p>
+        <section class="result" id="earth-result" aria-labelledby="earth-title" hidden>
+          <h2 id="earth-title">The options</h2>
+          <ul class="earth-headline" id="earth-headline"></ul>
+          <table class="earth-table" id="earth-table">
+            <thead><tr><th scope="col">Option</th><th scope="col">Delta-v</th><th scope="col">Time</th><th scope="col">Propellant</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <p class="hint" id="earth-verdict"></p>
+          <button type="button" id="earth-solve">Solve and check each option</button>
+          <p class="hint">Solves each option as an optimal control problem and checks it by flying it and against the conditions for a local optimum. A few minutes.</p>
+        </section>
+      </div>
+
       <div id="orbits-pane" role="tabpanel" aria-labelledby="tab-orbits" hidden>
         <div class="field">
           <label for="family">Family of orbits</label>
@@ -380,6 +440,13 @@
       </div>
     </main>
 
+    <section class="chart-card earth-card" id="earth-card" aria-labelledby="earth-card-title" hidden>
+      <h2 id="earth-card-title">Around the Earth, seen from above the orbits</h2>
+      <svg id="earth-view" role="img" aria-label="The two orbits and the chosen option, Earth-centered"></svg>
+      <h2>Meeting a target on the second orbit</h2>
+      <p class="hint" id="earth-porkchop-said"></p>
+      <svg id="earth-porkchop" role="img" aria-label="Delta-v of two-burn transfers by departure and flight time"></svg>
+    </section>
     <section class="chart-card" id="chart-card" aria-labelledby="chart-title" hidden>
       <h2 id="chart-title"></h2>
       <svg id="trade-chart" role="group" aria-label="Delta-v and propellant against flight time"></svg>

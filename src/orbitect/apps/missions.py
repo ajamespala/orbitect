@@ -65,8 +65,9 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from orbitect.apps.circular import CircularTrade, circular_transfer_trade
 from orbitect.core import units
-from orbitect.core.bodies import MOON
+from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.progress import ProgressUpdate, TimeLimitReachedError
 from orbitect.core.synodic import mean_sun_phase_deg
 from orbitect.core.systems import EARTH_MOON, UnitScales
@@ -104,7 +105,9 @@ from orbitect.orbits.catalog import PeriodicOrbit, list_orbits, load_orbit
 from orbitect.orbits.continuation import ContinuationError
 from orbitect.orbits.family import Family, closest_approach
 from orbitect.orbits.jpl import list_families, sample_family
+from orbitect.orbits.maneuvers import edelbaum_profile, hohmann
 from orbitect.orbits.manifolds import FloquetFrame, Manifold, floquet_frame, manifold
+from orbitect.orbits.porkchop import Porkchop, porkchop
 from orbitect.orbits.stability import Floquet, floquet
 from orbitect.propagate.propagator import propagate
 from orbitect.verify.benchmarks import escape_problem
@@ -117,6 +120,7 @@ __all__ = [
     "DEFAULT_FAMILY",
     "DEFAULT_MEMBERS",
     "DESTINATIONS",
+    "EARTH_ORBITS",
     "ENGINES",
     "EPHEMERIS_EXTRA",
     "FAMILY_SOURCES",
@@ -131,6 +135,8 @@ __all__ = [
     "TUBE_STARTS_RANGE",
     "BranchPoint",
     "Destination",
+    "EarthTrade",
+    "EarthTrip",
     "EphemerisCheck",
     "FamilyInfo",
     "FamilyMember",
@@ -153,6 +159,7 @@ __all__ = [
     "check_flight_days",
     "check_tubes",
     "compare_routes",
+    "earth_trade",
     "ephemeris_available",
     "ephemeris_check",
     "family_infos",
@@ -3233,3 +3240,213 @@ def compare_routes(
     order = {kind: index for index, kind in enumerate(ROUTE_KINDS)}
     series.sort(key=lambda item: (order[item.kind], not item.zone))
     return RouteTrade(mission, limits, tuple(series), shooting_growth)
+
+
+# --- Between Earth orbits, for an Earth-centered page --------------------------------
+
+EARTH_ORBITS: dict[str, tuple[str, float]] = {
+    "leo": ("Low Earth orbit, 400 km up", 400.0),
+    "meo": ("Navigation satellites' orbit, 20,200 km up", 20_200.0),
+    "geo": ("Geostationary orbit, 35,786 km up", 35_786.0),
+}
+"""Circular orbits a person can pick by name: a label and the altitude in km."""
+
+EARTH_ALTITUDE_RANGE = (160.0, 400_000.0)
+"""Lowest and highest circular orbit the Earth page takes, altitude in km."""
+
+EARTH_ACCELERATIONS_MS2 = (1e-4, 1e-3, 1e-2)
+"""Thrust accelerations of the low-thrust options, m/s^2: an electric engine
+on a heavy satellite, a light one, and a strong one."""
+
+PORKCHOP_CELLS = 48
+"""Cells along each axis of the porkchop plot."""
+
+SPIRAL_POINTS = 1200
+"""Most points of a drawn spiral."""
+
+
+@dataclass(frozen=True)
+class EarthTrip:
+    """A transfer between two circular orbits around the Earth, in one plane.
+
+    Attributes
+    ----------
+    from_altitude_km, to_altitude_km : float
+        Heights of the two orbits above the Earth's equatorial radius, in km.
+        The second is the higher.
+    mass_kg : float
+        The vehicle's mass at the start, in kg.
+    chemical_isp_s, electric_isp_s : float
+        Specific impulse of the engine for burns and of the electric engine, s.
+    lead_deg : float
+        How far ahead of the vehicle, in degrees, a target on the second orbit
+        is at the start; it sets the porkchop plot.
+
+    Raises
+    ------
+    MissionError
+        If a value is out of range.
+    """
+
+    from_altitude_km: float = 400.0
+    to_altitude_km: float = 35_786.0
+    mass_kg: float = 1000.0
+    chemical_isp_s: float = 320.0
+    electric_isp_s: float = 1800.0
+    lead_deg: float = 0.0
+
+    def __post_init__(self) -> None:
+        low, high = EARTH_ALTITUDE_RANGE
+        for value in (self.from_altitude_km, self.to_altitude_km):
+            if not (math.isfinite(value) and low <= value <= high):
+                raise MissionError(
+                    "invalid_value",
+                    f"Each orbit's height must be between {low:,.0f} and {high:,.0f} km.",
+                )
+        if not self.to_altitude_km > self.from_altitude_km:
+            raise MissionError("invalid_value", "The second orbit must be higher than the first.")
+        if not (math.isfinite(self.mass_kg) and self.mass_kg > 0.0):
+            raise MissionError("invalid_value", "The mass must be positive.")
+        for isp in (self.chemical_isp_s, self.electric_isp_s):
+            if not (math.isfinite(isp) and 50.0 <= isp <= 20_000.0):
+                raise MissionError(
+                    "invalid_value", "Each specific impulse must be between 50 and 20,000 s."
+                )
+        if not math.isfinite(self.lead_deg):
+            raise MissionError("invalid_value", "The target's lead must be a number of degrees.")
+
+    @property
+    def r1_km(self) -> float:
+        """Radius of the first orbit, km."""
+        return EARTH.radius_km + self.from_altitude_km
+
+    @property
+    def r2_km(self) -> float:
+        """Radius of the second orbit, km."""
+        return EARTH.radius_km + self.to_altitude_km
+
+
+@dataclass(frozen=True)
+class EarthPath:
+    """One option drawn in the orbit plane, Earth-centered and inertial, in km."""
+
+    name: str
+    position_km: NDArray[np.float64]
+    revolutions: float
+
+
+@dataclass(frozen=True)
+class EarthTrade:
+    """Every way between two circular Earth orbits, drawn, with a porkchop plot.
+
+    Attributes
+    ----------
+    trip : EarthTrip
+    trade : CircularTrade
+        The engine's trade: closed forms, and solves with their checks if asked.
+    paths : tuple of EarthPath
+        Each closed-form option drawn in the orbit plane.
+    porkchop : Porkchop
+        Two-burn transfers to a target on the second orbit, by departure time
+        and flight time, in km, km/s and seconds.
+    """
+
+    trip: EarthTrip
+    trade: CircularTrade
+    paths: tuple[EarthPath, ...]
+    porkchop: Porkchop
+
+
+def _conic(r_a: float, r_b: float, start: float, points: int = 181) -> NDArray[np.float64]:
+    """Half an ellipse from radius ``r_a`` at angle ``start`` to ``r_b`` half a turn on, km."""
+    a = 0.5 * (r_a + r_b)
+    e = (r_b - r_a) / (r_b + r_a)
+    theta = np.linspace(0.0, math.pi, points)
+    r = a * (1.0 - e * e) / (1.0 + e * np.cos(theta))
+    return np.column_stack([r * np.cos(theta + start), r * np.sin(theta + start)])
+
+
+def _spiral(trip: EarthTrip, acceleration_ms2: float) -> EarthPath:
+    """Edelbaum's spiral drawn from its radius history, the angle from the circular rate."""
+    mu = EARTH.mu_km3s2
+    acceleration = acceleration_ms2 * 1e-3
+    fine = edelbaum_profile(trip.r1_km, trip.r2_km, mu, acceleration, points=20_001)
+    t, r = fine["t"], fine["radius"]
+    rate = np.sqrt(mu / r**3)
+    angle = np.concatenate([[0.0], np.cumsum(0.5 * (rate[1:] + rate[:-1]) * np.diff(t))])
+    keep = np.unique(np.linspace(0, t.size - 1, SPIRAL_POINTS).astype(int))
+    position = np.column_stack([r[keep] * np.cos(angle[keep]), r[keep] * np.sin(angle[keep])])
+    name = f"Spiral at {acceleration_ms2 * 1e3:g} mm/s^2"
+    return EarthPath(name, position, float(angle[-1] / (2.0 * math.pi)))
+
+
+def earth_trade(
+    trip: EarthTrip | None = None,
+    *,
+    solve_options: bool = False,
+    max_seconds: float | None = None,
+    progress: Callable[[Progress], None] | None = None,
+) -> EarthTrade:
+    """Lay out every way between two circular Earth orbits, drawn, with a porkchop plot.
+
+    Without ``solve_options`` the trade is the closed forms alone and takes a
+    fraction of a second, porkchop included. With it each option is also solved
+    and checked by :func:`orbitect.apps.circular.circular_transfer_trade`: a few
+    minutes, within ``max_seconds``.
+    """
+    trip = EarthTrip() if trip is None else trip
+    tell = progress or (lambda update: None)
+
+    def relay(update: ProgressUpdate) -> None:
+        tell(Progress("optimize", update.message))
+
+    tell(Progress("guess", "Working out the closed forms"))
+    trade = circular_transfer_trade(
+        trip.r1_km,
+        trip.r2_km,
+        accelerations_ms2=EARTH_ACCELERATIONS_MS2,
+        mass_kg=trip.mass_kg,
+        chemical_isp_s=trip.chemical_isp_s,
+        electric_isp_s=trip.electric_isp_s,
+        solve_options=solve_options,
+        max_seconds=max_seconds,
+        progress=relay if solve_options else None,
+    )
+    far = 2.0 * trip.r2_km
+    paths = [
+        EarthPath("Hohmann", _conic(trip.r1_km, trip.r2_km, 0.0), 0.5),
+        EarthPath(
+            "Bi-elliptic",
+            np.vstack([_conic(trip.r1_km, far, 0.0), _conic(far, trip.r2_km, math.pi)[1:]]),
+            1.0,
+        ),
+    ]
+    paths += [
+        _spiral(trip, acceleration) for acceleration in sorted(EARTH_ACCELERATIONS_MS2)[::-1]
+    ]
+    # Named as the trade names its options, which come in the same order.
+    paths = [
+        replace(path, name=option.name) for path, option in zip(paths, trade.options, strict=True)
+    ]
+    # The porkchop: to a target on the second orbit, `lead_deg` ahead at the start.
+    mu = EARTH.mu_km3s2
+    v1, v2 = math.sqrt(mu / trip.r1_km), math.sqrt(mu / trip.r2_km)
+    lead = math.radians(trip.lead_deg)
+    start = (np.array([trip.r1_km, 0.0, 0.0]), np.array([0.0, v1, 0.0]))
+    target = (
+        trip.r2_km * np.array([math.cos(lead), math.sin(lead), 0.0]),
+        v2 * np.array([-math.sin(lead), math.cos(lead), 0.0]),
+    )
+    n1, n2 = v1 / trip.r1_km, v2 / trip.r2_km
+    synodic = 2.0 * math.pi / (n1 - n2)
+    half = hohmann(trip.r1_km, trip.r2_km, mu).duration
+    tell(Progress("verify", "Mapping two-burn transfers to a target on the second orbit"))
+    chart = porkchop(
+        start,
+        target,
+        mu,
+        np.linspace(0.0, synodic, PORKCHOP_CELLS),
+        np.linspace(0.3 * half, 2.0 * half, PORKCHOP_CELLS),
+        directions="prograde",
+    )
+    return EarthTrade(trip, trade, tuple(paths), chart)

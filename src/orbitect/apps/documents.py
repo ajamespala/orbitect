@@ -70,6 +70,7 @@ from orbitect.apps.missions import (
     ROUTE_KINDS,
     SHOOTING_GROWTH,
     Coast,
+    EarthTrade,
     FamilyMember,
     FamilyRibbon,
     Mission,
@@ -92,6 +93,7 @@ from orbitect.verify.feasibility import Check, FeasibilityReport
 from orbitect.verify.pontryagin import PontryaginReport
 
 __all__ = [
+    "EARTH_SCHEMA",
     "FAMILIES_SCHEMA",
     "FAMILY_SCHEMA",
     "HILL_SCHEMA",
@@ -102,6 +104,7 @@ __all__ = [
     "SOLVE_SCHEMA",
     "TRADE_SCHEMA",
     "TRANSFERS_SCHEMA",
+    "earth_document",
     "families_document",
     "family_document",
     "family_request_document",
@@ -1343,5 +1346,76 @@ def transfers_document(found: FreeTransfers, request: dict[str, Any]) -> dict[st
                 "center_km": _position_km(EARTH_MOON.x_secondary),
                 "radius_km": MOON.radius_km,
             },
+        },
+    }
+
+
+EARTH_SCHEMA = "orbitect.earth/1"
+"""Schema tag of an Earth-orbit trade document."""
+
+
+def earth_document(result: EarthTrade) -> dict[str, Any]:
+    """Return an Earth-orbit trade as an ``orbitect.earth/1`` document.
+
+    Under ``options`` every way between the two orbits with its delta-v in m/s,
+    flight time in days and propellant in kg, and, if they were solved, the
+    solved values and a pass or fail from each report. Under ``paths`` each
+    option drawn in the orbit plane, Earth-centered and inertial, in km. Under
+    ``porkchop`` two-burn transfers to a target on the second orbit by departure
+    time and flight time, with the cheapest cell.
+    """
+    trip, trade, chart = result.trip, result.trade, result.porkchop
+    total = chart.delta_v * 1e3
+    best = chart.best()
+    return {
+        "schema": EARTH_SCHEMA,
+        "version": __version__,
+        "request": {
+            "from_altitude_km": trip.from_altitude_km,
+            "to_altitude_km": trip.to_altitude_km,
+            "mass_kg": trip.mass_kg,
+            "chemical_isp_s": trip.chemical_isp_s,
+            "electric_isp_s": trip.electric_isp_s,
+            "lead_deg": trip.lead_deg,
+        },
+        "body": {"name": EARTH.name, "radius_km": EARTH.radius_km},
+        "r1_km": trip.r1_km,
+        "r2_km": trip.r2_km,
+        "summary": {
+            key: value
+            for key, value in trade.summary().items()
+            if key not in ("body", "r1_km", "r2_km")
+        },
+        "options": trade.rows(),
+        "paths": {
+            "frame": "inertial",
+            "center": "Earth",
+            "plane": "the orbits' plane",
+            "options": [
+                {
+                    "name": path.name,
+                    "revolutions": round(path.revolutions, 2),
+                    "position_km": _rows(np.round(path.position_km, 1)),
+                }
+                for path in result.paths
+            ],
+        },
+        "porkchop": {
+            "lead_deg": trip.lead_deg,
+            "departure_days": _rows(np.round(chart.departures / 86400.0, 6)),
+            "flight_days": _rows(np.round(chart.flight_times / 86400.0, 6)),
+            # Rows by departure, columns by flight time; null where no transfer.
+            "delta_v_ms": [
+                [None if not math.isfinite(v) else round(float(v), 1) for v in row]
+                for row in total
+            ],
+            "best": {
+                "departure_days": best["departure"] / 86400.0,
+                "flight_days": best["flight_time"] / 86400.0,
+                "departure_delta_v_ms": best["departure_delta_v"] * 1e3,
+                "arrival_delta_v_ms": best["arrival_delta_v"] * 1e3,
+                "delta_v_ms": best["delta_v"] * 1e3,
+            },
+            "complete": bool(chart.complete),
         },
     }

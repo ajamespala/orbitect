@@ -4,6 +4,7 @@
 import { createApi, createStaticApi } from "./api.js";
 import { createBrowser } from "./browse.js";
 import { createComparer } from "./compare.js";
+import { createEarthPage } from "./earthpage.js";
 import {
   formatElapsed,
   formatLimit,
@@ -637,14 +638,22 @@ async function setMode(mode, view = null) {
   const before = state.mode;
   state.mode = mode;
   document.body.dataset.mode = mode;
-  for (const name of ["mission", "orbits", "routes"]) {
+  for (const name of ["mission", "orbits", "routes", "earth"]) {
     $(`tab-${name}`).setAttribute("aria-selected", String(name === mode));
     $(`${name}-pane`).hidden = name !== mode;
   }
   if (before === "orbits" && mode !== "orbits") state.browser.leave();
   if (before === "mission" && mode !== "mission") showFlightHill("off");
   if (before === "routes" && mode !== "routes") state.comparer.leave();
-  if (mode === "routes") {
+  if (before === "earth" && mode !== "earth") state.earth.leave();
+  if (mode === "earth") {
+    // An Earth-centered drawing, not the Earth-Moon scene.
+    setPlaying(false);
+    stopReveal();
+    $("timeline").hidden = true;
+    writeAddress();
+    state.earth.enter();
+  } else if (mode === "routes") {
     // A chart, not a scene: the flight on show waits for the way back.
     setPlaying(false);
     stopReveal();
@@ -720,6 +729,7 @@ async function start() {
       return `From the ${name($("start"))}. Destination: ${name($("destination"))}.`;
     },
   });
+  state.earth = createEarthPage({ api });
   const opening = modeFromAddress();
   if (opening.mode === "routes") {
     drawKeepout();
@@ -736,6 +746,7 @@ async function start() {
   $("tab-mission").addEventListener("click", () => state.mode !== "mission" && setMode("mission"));
   $("tab-orbits").addEventListener("click", () => state.mode !== "orbits" && setMode("orbits"));
   $("tab-routes").addEventListener("click", () => state.mode !== "routes" && setMode("routes"));
+  $("tab-earth").addEventListener("click", () => state.mode !== "earth" && setMode("earth"));
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();

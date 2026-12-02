@@ -802,6 +802,42 @@ try {
     assert.equal(await text("#badge-mark"), "PASS");
   });
 
+  await step("Earth orbits: every way from low Earth orbit to geostationary, drawn, with a porkchop", async () => {
+    await page.click("#tab-earth");
+    await page.waitForSelector("#earth-result:not([hidden])", { timeout: 20_000 });
+    assert.ok(await page.isVisible("#earth-card"));
+    assert.ok(await page.isHidden("#viewbar"));
+    assert.equal(await page.locator("#earth-table tbody tr").count(), 5);
+    assert.match(await text("#earth-headline"), /Least delta-v: Hohmann, 3,854 m\/s in 5\.3 hours/);
+    assert.match(await text("#earth-headline"), /Least propellant: Spiral at 10 mm\/s\^2, 229 kg/);
+    // Every option drawn, the chosen one bright; a spiral winds round many times.
+    assert.equal(await page.locator("#earth-view path.route").count(), 5);
+    await page.locator('#earth-table tbody tr[data-name="Spiral at 1 mm/s^2"]').click();
+    assert.equal(await page.getAttribute('#earth-view path.chosen', "data-name"), "Spiral at 1 mm/s^2");
+    assert.match(await text("#earth-view .caption"), /Spiral at 1 mm\/s\^2, 336 times round/);
+    assert.match(await text("#earth-verdict"), /Closed form: not solved/);
+    // The porkchop: 48 by 48 cells, the cheapest ringed at the Hohmann cost.
+    assert.equal(await page.locator("#earth-porkchop rect").count(), 48 * 48);
+    assert.equal(await page.locator("#earth-porkchop circle.best").count(), 1);
+    assert.match(await text("#earth-porkchop-said"), /The cheapest, ringed: 3,856 m\/s/);
+  });
+
+  await step("Earth orbits: another pair, a height typed in, and a refusal in plain words", async () => {
+    await page.selectOption("#earth-from", "meo");
+    assert.equal(await page.inputValue("#earth-from-km"), "20200");
+    await page.click("#earth-go");
+    await page.waitForFunction(() => /Hohmann, 788 m\/s/.test(document.querySelector("#earth-headline").textContent));
+    await page.click("#earth-advanced summary");
+    await page.fill("#earth-to-km", "100");
+    assert.equal(await page.inputValue("#earth-to"), "custom");
+    await page.click("#earth-go");
+    await page.waitForSelector("#earth-error:not([hidden])");
+    assert.match(await text("#earth-error"), /height must be between/);
+    // Leaving the tab puts the drawing away.
+    await page.click("#tab-mission");
+    assert.ok(await page.isHidden("#earth-card"));
+  });
+
   await step("a link to a family opens the browser on it", async () => {
     await page.goto(`${base}#orbits/lyapunov-l3`);
     await page.reload();
