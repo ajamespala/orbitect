@@ -12,12 +12,13 @@ Endpoints, all JSON:
     The families of orbits that can be browsed (``orbitect.families/1``).
 ``POST /api/jobs``
     Queue a piece of work. The body gives its ``kind`` and a ``request``:
-    ``"solve"`` with a mission, or ``"family"`` with a family's id. Anything left
-    out takes its default. Answers 202 with a job.
+    ``"solve"`` with a mission, ``"family"`` with a family's id, or
+    ``"manifold"`` with an orbit's state and period. Anything left out takes its
+    default. Answers 202 with a job.
 ``GET /api/jobs/{id}``
     The job: ``queued``, ``running`` with the latest progress, ``done`` with a
-    result (``orbitect.solve/1`` or ``orbitect.family/1``), or ``failed`` with a
-    reason in plain words.
+    result (``orbitect.solve/1``, ``orbitect.family/1`` or
+    ``orbitect.manifold/1``), or ``failed`` with a reason in plain words.
 ``POST /api/solves``, ``GET /api/solves/{id}``
     The same queue for solves alone: the body is the mission itself.
 
@@ -27,7 +28,7 @@ Everything else is the viewer's static files. Errors come back as
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -45,9 +46,11 @@ from orbitect.apps.missions import (
     DEFAULT_MEMBERS,
     Mission,
     MissionError,
+    Tubes,
     Vehicle,
     browse_family,
     fly,
+    fly_tubes,
 )
 from orbitect.apps.web import STATIC_DIR
 from orbitect.apps.web.jobs import (
@@ -57,6 +60,7 @@ from orbitect.apps.web.jobs import (
     Solver,
     Task,
     family_task,
+    manifold_task,
     solve_task,
 )
 
@@ -155,7 +159,35 @@ class FamilyJob(BaseModel):
     request: FamilyRequest = FamilyRequest()
 
 
-JobRequest = Annotated[SolveJob | FamilyJob, Field(discriminator="kind")]
+class ManifoldRequest(BaseModel):
+    """An orbit whose tubes to fly: the trajectories that leave it or arrive at it."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    state_nd: list[float] = Field(
+        min_length=6,
+        max_length=6,
+        description="A state on the orbit, nondimensional, rotating frame: x, y, z, vx, vy, vz.",
+    )
+    period_days: float = Field(description="The orbit's period, days.")
+    kind: Literal["unstable", "stable"] = Field(
+        default="unstable", description="Trajectories that leave the orbit, or that arrive."
+    )
+    days: float = Field(default=120.0, description="Longest flight of each trajectory, days.")
+    starts: int = Field(default=24, description="Points around the orbit to start from.")
+    name: str = Field(default="orbit", max_length=80, description="A label for the orbit.")
+
+
+class ManifoldJob(BaseModel):
+    """An orbit's tubes, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["manifold"]
+    request: ManifoldRequest
+
+
+JobRequest = Annotated[SolveJob | FamilyJob | ManifoldJob, Field(discriminator="kind")]
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -166,6 +198,7 @@ def create_app(
     *,
     solver: Solver = fly,
     browser: Browser = browse_family,
+    flier: Callable[..., Tubes] = fly_tubes,
     time_limit_s: float = 180.0,
     static_dir: Path | None = STATIC_DIR,
 ) -> FastAPI:
@@ -177,6 +210,8 @@ def create_app(
         What solves a mission. Tests pass a stand-in; the default is the real one.
     browser : Browser
         What measures a family of orbits. Tests pass a stand-in.
+    flier : callable
+        What flies an orbit's tubes. Tests pass a stand-in.
     time_limit_s : float
         Longest one job may run, in seconds.
     static_dir : Path or None
@@ -247,6 +282,19 @@ def create_app(
 
     @app.post("/api/jobs", status_code=202, response_model=None)
     def start_job(body: JobRequest) -> dict[str, Any] | JSONResponse:
+        if isinstance(body, ManifoldJob):
+            wanted = body.request
+            return start(
+                manifold_task(
+                    wanted.state_nd,
+                    wanted.period_days,
+                    kind=wanted.kind,
+                    days=wanted.days,
+                    starts=wanted.starts,
+                    name=wanted.name,
+                    flier=flier,
+                )
+            )
         if isinstance(body, FamilyJob):
             asked = body.request
             return start(

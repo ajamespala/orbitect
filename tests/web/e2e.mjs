@@ -310,6 +310,75 @@ try {
     await page.click("#orbit-advanced summary");
   });
 
+  await step("an orbit's tubes: where it leads with no thrust, with the zone and without", async () => {
+    await slideTo(2.05);
+    assert.equal(await text("#member-title"), "Orbit 33 of 41");
+    assert.ok(await page.isHidden("#tubes-panel"));
+    await page.click("#tubes-show");
+    await page.waitForFunction(
+      () => /Flying trajectory \d+ of 48/.test(document.getElementById("tubes-status").textContent),
+      null,
+      { timeout: 60_000 },
+    );
+    await page.waitForSelector("#tubes-result:not([hidden])", { timeout: FAMILY_TIMEOUT_MS });
+    assert.match(await text("#tubes-lead"), /48 trajectories that drift off this orbit .* 120 days/);
+    // With the zone every one ends inside it: the orbit itself goes there.
+    const row = (id) => page.locator(`#tubes-endings tr[data-ending="${id}"] td`);
+    assert.deepEqual(await row("keepout").allTextContents(), ["Enters the keep-out zone", "48", "–"]);
+    // Without it some leave the Earth-Moon system for nothing.
+    const leaving = await row("reached").allTextContents();
+    assert.equal(leaving[0], "Leaves the Earth-Moon system");
+    assert.equal(leaving[1], "–");
+    assert.ok(Number(leaving[2]) >= 3, `only ${leaving[2]} trajectories leave`);
+    const counts = await page.locator("#tubes-endings tbody td:nth-child(3)").allTextContents();
+    assert.equal(counts.reduce((sum, count) => sum + (Number(count) || 0), 0), 48);
+    assert.match(await text("#tubes-push"), /A small burn does most [\d,]+ km from the Moon, 3\.2 days into the lap/);
+    assert.match(await text("#tubes-push"), /along the direction of travel/);
+    const labels = await page.locator("#labels .label").allTextContents();
+    assert.ok(labels.includes("Best place to burn"));
+    await shot("9a-tubes");
+    await page.uncheck("#tubes-zone");
+    await page.click("#fit-tubes");
+    await shot("9b-tubes-without-the-zone");
+    // Shrinking the zone to just above the surface recounts at once, with no new
+    // flight: the trajectories that get away now do so with the zone as well.
+    await page.click("#orbit-advanced summary");
+    await page.fill("#browse-keepout", "1800");
+    const freed = await row("reached").allTextContents();
+    assert.equal(freed[1], freed[2]);
+    assert.equal(freed[2], leaving[2]);
+    await page.fill("#browse-keepout", "62112");
+    await page.click("#orbit-advanced summary");
+  });
+
+  await step("the trajectories that arrive, and putting them away", async () => {
+    await page.click("#tubes-stable");
+    await page.waitForFunction(
+      () => /drift onto this orbit/.test(document.getElementById("tubes-lead").textContent)
+        && !document.getElementById("tubes-result").hidden,
+      null,
+      { timeout: FAMILY_TIMEOUT_MS },
+    );
+    assert.equal(await page.getAttribute("#tubes-stable", "aria-pressed"), "true");
+    assert.match(await text("#tubes-endings"), /Arrives from outside the Earth-Moon system|Was already nearby/);
+    await page.click("#tubes-hide");
+    assert.ok(await page.isHidden("#tubes-panel"));
+    assert.ok(await page.isVisible("#tubes-show"));
+    const labels = await page.locator("#labels .label").allTextContents();
+    assert.ok(!labels.includes("Best place to burn"));
+    // Moving to another orbit puts them away too, and a stable orbit has none.
+    await page.click("#tubes-show");
+    await page.waitForSelector("#tubes-result:not([hidden])", { timeout: 10_000 });
+    await page.focus("#along-slider");
+    await page.keyboard.press("End");
+    assert.ok(await page.isHidden("#tubes-panel"));
+    await page.click("#tubes-show");
+    await page.waitForSelector("#tubes-error:not([hidden])", { timeout: 60_000 });
+    assert.match(await text("#tubes-error"), /Nothing leaves this orbit on its own/);
+    await page.click("#tubes-hide");
+    await page.keyboard.press("Home");
+  });
+
   await step("with the stars held still the chosen orbit follows the Moon around", async () => {
     await page.click("#frame-inertial");
     await page.click("#fit-family");

@@ -7,7 +7,16 @@ import pytest
 
 from orbitect.apps.documents import FAMILY_SCHEMA, SOLVE_SCHEMA, mission_document
 from orbitect.apps.missions import Mission, MissionError
-from orbitect.apps.web.jobs import Job, JobQueue, QueueFullError, Task, family_task, solve_task
+from orbitect.apps.web.jobs import (
+    Job,
+    JobQueue,
+    QueueFullError,
+    Task,
+    family_task,
+    manifold_task,
+    solve_task,
+)
+from orbitect.orbits.catalog import load_orbit
 
 from stub_solver import StubBrowser, StubSolver
 
@@ -229,3 +238,26 @@ def test_a_family_that_cannot_be_had_is_refused_before_it_is_queued(
     with pytest.raises(MissionError) as refused:
         family_task(browser=stub_browser, **asked)
     assert refused.value.code == code and stub_browser.calls == []
+
+
+def test_tubes_are_a_job_on_the_same_queue(queue: JobQueue, flier) -> None:
+    halo = load_orbit("halo_l2_southern")
+    task = manifold_task(list(halo.x0), halo.period_days, kind="stable", flier=flier)
+    assert task.kind == "manifold"
+    assert task.request == {
+        "state_nd": list(halo.x0),
+        "period_days": halo.period_days,
+        "kind": "stable",
+        "days": 120.0,
+        "starts": 24,
+        "name": "orbit",
+    }
+    done = wait_for(queue.submit(task), queue)
+    assert done["kind"] == "manifold" and done["status"] == "done"
+    assert done["result"]["schema"] == "orbitect.manifold/1"
+    assert flier.asked[0]["kind"] == "stable" and flier.asked[0]["time_limit_s"] == 42.0
+    # Leaving and arriving are different work; so is another orbit.
+    other = manifold_task(list(halo.x0), halo.period_days, flier=flier)
+    assert other.key != task.key
+    with pytest.raises(MissionError, match="between 5 and 365 days"):
+        manifold_task(list(halo.x0), halo.period_days, days=1000.0, flier=flier)

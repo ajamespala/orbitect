@@ -39,6 +39,10 @@ of JPL's catalog or, for the families the engine's atlas can build, computed fro
 the model alone. A computed family also carries its branch points, the members
 at which other families leave it, and any of those families can be asked for in
 turn.
+
+For any one orbit, :func:`fly_tubes` flies the trajectories that leave it or
+arrive at it without thrust, its invariant manifolds, and finds where on the
+orbit a small burn does most.
 """
 
 from __future__ import annotations
@@ -56,6 +60,7 @@ from numpy.typing import NDArray
 from orbitect.core import units
 from orbitect.core.bodies import MOON
 from orbitect.core.progress import ProgressUpdate, TimeLimitReachedError
+from orbitect.core.systems import EARTH_MOON
 from orbitect.models.base import Model
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import propellant_mass
@@ -75,6 +80,7 @@ from orbitect.orbits.catalog import PeriodicOrbit, list_orbits, load_orbit
 from orbitect.orbits.continuation import ContinuationError
 from orbitect.orbits.family import Family, closest_approach
 from orbitect.orbits.jpl import list_families, sample_family
+from orbitect.orbits.manifolds import FloquetFrame, Manifold, floquet_frame, manifold
 from orbitect.orbits.stability import Floquet, floquet
 from orbitect.propagate.propagator import propagate
 from orbitect.verify.benchmarks import escape_problem
@@ -89,6 +95,9 @@ __all__ = [
     "MAX_DAYS_RANGE",
     "MAX_MEMBERS_RANGE",
     "MOON_RADIUS_KM",
+    "TUBE_DAYS_RANGE",
+    "TUBE_KINDS",
+    "TUBE_STARTS_RANGE",
     "BranchPoint",
     "Destination",
     "FamilyInfo",
@@ -100,10 +109,13 @@ __all__ = [
     "NoTrajectoryError",
     "Progress",
     "TimeLimitError",
+    "Tubes",
     "Vehicle",
     "browse_family",
+    "check_tubes",
     "family_infos",
     "fly",
+    "fly_tubes",
     "moon_distance_km",
     "orbit_path",
     "start_label",
@@ -1241,3 +1253,225 @@ def browse_family(
     if not low <= max_members <= high:
         raise MissionError("invalid_value", f"A family can have between {low} and {high} orbits.")
     return _computed_ribbon(info, path, max_members, points, watch)
+
+
+# --- Leaving and arriving for free: an orbit's tubes -------------------------------------
+
+TUBE_KINDS = ("unstable", "stable")
+"""The two tubes of an orbit: trajectories that leave it, and trajectories that arrive."""
+
+TUBE_DAYS_RANGE = (5.0, 365.0)
+"""Shortest and longest value accepted for how long each trajectory of a tube is flown."""
+
+TUBE_STARTS_RANGE = (4, 60)
+"""Fewest and most points around an orbit that a tube may start from."""
+
+_ESCAPE_KM = 1.5e6
+
+
+@dataclass(frozen=True)
+class Tubes:
+    """The trajectories that leave an orbit, or arrive at it, without thrust.
+
+    Attributes
+    ----------
+    orbit : PeriodicOrbit
+        The orbit.
+    kind : str
+        ``"unstable"``: the trajectories leave the orbit and are flown forward.
+        ``"stable"``: they arrive at it and are flown backward, so their times
+        run from 0 down.
+    days : float
+        Longest flight of each trajectory, in days.
+    escape_km : float
+        Distance from the barycenter that counts as having left the Earth-Moon
+        system, in km. A trajectory that reaches it has the outcome
+        ``"reached"``.
+    manifold : Manifold
+        The engine's result: one trajectory for each start and side, with how
+        each ended. No keep-out zone is applied, so the same tubes serve with
+        and without one.
+    moon_closest_km : numpy.ndarray
+        Closest pass of the Moon's center along each trajectory, in km, shape
+        (m,). A trajectory enters a keep-out zone exactly when this is not
+        larger than the zone's radius.
+    frame : FloquetFrame
+        The orbit's best push: at each phase round the orbit, how much a small
+        burn there starts the orbit's growing motion, and which way to point it.
+    t, x : numpy.ndarray
+        One period of the orbit, evenly spaced in distance, for drawing:
+        nondimensional times, shape (n,), and states, shape (n, 6).
+    """
+
+    orbit: PeriodicOrbit
+    kind: str
+    days: float
+    escape_km: float
+    manifold: Manifold
+    moon_closest_km: NDArray[np.float64]
+    frame: FloquetFrame
+    t: NDArray[np.float64]
+    x: NDArray[np.float64]
+
+    def outcomes(self, keepout_km: float | None = None) -> list[str]:
+        """How each trajectory ends, with a keep-out zone around the Moon or without.
+
+        Parameters
+        ----------
+        keepout_km : float, optional
+            Radius of the zone, in km. None for no zone.
+
+        Returns
+        -------
+        list of str
+            ``"reached"`` (left the Earth-Moon system, or for a stable tube came
+            from outside it), ``"timeout"`` (still near at the end of the
+            flight), ``"keepout"`` (entered the zone), or the name of a surface
+            it struck.
+        """
+        ended = list(self.manifold.outcomes)
+        if keepout_km is None:
+            return ended
+        return [
+            "keepout" if closest <= keepout_km else outcome
+            for outcome, closest in zip(ended, self.moon_closest_km, strict=True)
+        ]
+
+
+def _in_range(label: str, value: float, low: float, high: float, unit: str) -> None:
+    if not (math.isfinite(value) and low <= value <= high):
+        span = f"between {low:g} and {high:g} {unit}".strip()
+        raise MissionError("invalid_value", f"{label} must be {span}.")
+
+
+def check_tubes(
+    state: Sequence[float], period_days: float, *, kind: str, days: float, starts: int
+) -> None:
+    """Raise a :class:`MissionError` if a request for an orbit's tubes cannot be posed."""
+    if kind not in TUBE_KINDS:
+        raise MissionError("invalid_value", f"A tube is one of {TUBE_KINDS}.")
+    _in_range("The flight of each trajectory", days, *TUBE_DAYS_RANGE, "days")
+    _in_range("The number of starting points", starts, *TUBE_STARTS_RANGE, "")
+    x0 = np.asarray(state, dtype=np.float64)
+    if x0.shape != (6,) or not np.all(np.isfinite(x0)):
+        raise MissionError("invalid_value", "An orbit's state is six finite numbers.")
+    if not (math.isfinite(period_days) and period_days > 0.0):
+        raise MissionError("invalid_value", "An orbit's period must be a positive number.")
+
+
+def fly_tubes(
+    state: Sequence[float],
+    period_days: float,
+    *,
+    kind: str = "unstable",
+    days: float = 120.0,
+    starts: int = 24,
+    name: str = "orbit",
+    points: int = 181,
+    progress: Callable[[Progress], None] | None = None,
+    time_limit_s: float | None = None,
+) -> Tubes:
+    """Fly the trajectories that leave a periodic orbit, or arrive at it, for free.
+
+    The orbit's growing motion is found by
+    :func:`orbitect.orbits.manifolds.floquet_frame`, which also gives the best
+    place and direction for a small burn. :func:`orbitect.orbits.manifolds.manifold`
+    then steps a little off the orbit at points around it, on both sides, and
+    flies each start without thrust: forward for the trajectories that leave
+    (``"unstable"``), backward for those that arrive (``"stable"``). A flight
+    ends when it is 1.5 million km from the barycenter, the mission's own goal,
+    when it strikes the Moon or the Earth, or when its time is up.
+
+    Parameters
+    ----------
+    state : sequence of float
+        A state on the orbit, ``[x, y, z, vx, vy, vz]``, nondimensional, rotating
+        frame.
+    period_days : float
+        The orbit's period, in days.
+    kind : {"unstable", "stable"}
+        Leaving or arriving.
+    days : float
+        Longest flight of each trajectory, in days; within :data:`TUBE_DAYS_RANGE`.
+    starts : int
+        Points around the orbit to start from, each on both sides; within
+        :data:`TUBE_STARTS_RANGE`.
+    name : str
+        A label for the orbit.
+    points : int
+        Samples along the orbit's own path, for drawing.
+    progress : callable, optional
+        Called with a :class:`Progress` after each trajectory is flown.
+    time_limit_s : float, optional
+        Give up once this many seconds have passed.
+
+    Returns
+    -------
+    Tubes
+
+    Raises
+    ------
+    MissionError
+        If a setting is out of range, the state does not close on itself after
+        one period, or the orbit is stable and so has no tubes.
+    TimeLimitError
+        If the time limit runs out.
+    """
+    check_tubes(state, period_days, kind=kind, days=days, starts=starts)
+    x0 = np.asarray(state, dtype=np.float64)
+    system = EARTH_MOON
+    model = CR3BP(system.mu)
+    period = float(units.days_to_nd(period_days, system))
+    watch = _Watch(progress, time_limit_s)
+
+    watch.tell("measure", "Checking the orbit and finding which way it grows", 0.0)
+    t, x = orbit_path(model, x0, period, points=points)
+    if float(np.linalg.norm(x[-1] - x0)) > 1e-4:
+        raise MissionError(
+            "not_periodic",
+            "This state does not come back to itself after one period, so it is not a "
+            "periodic orbit.",
+        )
+    try:
+        frame = floquet_frame(model, x0, period, samples=120)
+    except ValueError as stable:
+        raise MissionError(
+            "no_tubes",
+            "Nothing leaves this orbit on its own: it is stable, or its growing motion "
+            "spirals instead of heading one way. There are no tubes to draw.",
+        ) from stable
+    orbit = PeriodicOrbit(
+        name=name,
+        family="",
+        system=system,
+        x0=x0,
+        period=period,
+        jacobi=float(model.jacobi_constant(x0)),
+        stability=frame.stability.stability_index,
+    )
+    # The mission's own goal and the surfaces of the bodies, with no keep-out
+    # zone: the zone is applied afterward, from each trajectory's closest pass.
+    posed = escape_problem(orbit=orbit, keepout_km=None, final_radius_km=_ESCAPE_KM)
+    total = 2 * starts
+
+    def flown(update: ProgressUpdate) -> None:
+        share = 0.05 + 0.95 * (update.fraction or 0.0)
+        watch.tell("fly", f"Flying trajectory {update.done} of {total}", share)
+
+    tube = manifold(
+        model,
+        x0,
+        period,
+        kind=kind,  # type: ignore[arg-type]
+        duration=float(units.days_to_nd(days, system)),
+        starts=starts,
+        stay_in=posed.path,
+        reach=posed.terminal[:1],
+        system=system,
+        max_seconds=watch.remaining,
+        progress=flown,
+    )
+    if not tube.complete:
+        raise watch.out_of_time()
+    moon = np.array([system.x_secondary, 0.0, 0.0])
+    return Tubes(orbit, kind, days, _ESCAPE_KM, tube, tube.closest_approach_km(moon), frame, t, x)

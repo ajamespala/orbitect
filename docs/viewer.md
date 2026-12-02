@@ -150,6 +150,39 @@ the way: each orbit as it is found, then the search for branch points, then each
 orbit as it is measured. The same from an L2 Lyapunov orbit: its first branch
 point is where the halos leave the plane.
 
+### Where an orbit leads
+
+![The trajectories that drift off a near-rectilinear halo orbit with no thrust, in a 3D view: grey ones still nearby after 120 days, blue ones leaving the Earth-Moon system](images/viewer_tubes.png)
+
+An unstable orbit has trajectories that leave it and trajectories that arrive at
+it with no thrust at all: its tubes, or invariant manifolds, which the
+[families page](families.md) explains. *Show where this orbit leads* flies them
+for the chosen orbit, from 24 points round it on both sides, each for up to 120
+days.
+
+- **Leaving it, or arriving at it.** The two tubes. Arriving trajectories are
+  followed backward in time.
+- **How each one ends**, counted in a table with two columns, with the keep-out
+  zone and without it, so the price of the zone is on screen: leaves the
+  Earth-Moon system (1.5 million km out, the same goal as a planned flight),
+  still nearby when the time is up, enters the keep-out zone, hits the Moon or
+  the Earth. The trajectories are colored the same way. Moving the keep-out
+  radius recounts at once: the flights are flown without a zone and each carries
+  its closest pass of the Moon.
+- **Where a small burn does most.** Arrows round the orbit point the way a small
+  burn should go and are longest where it does most, with the best place marked
+  and said in a sentence.
+
+For the 6.5-day near-rectilinear halo orbit of the picture: with the 62,112 km
+zone all 48 trajectories end inside it, because the orbit itself goes there.
+Without the zone 7 leave the Earth-Moon system for nothing, 39 are still nearby
+after 120 days and 2 hit the Moon. A small burn does most at the closest pass of
+the Moon, along the direction of travel. A stable orbit has no tubes, and the
+viewer says so.
+
+Each trajectory is drawn from where it has moved 1,000 km off the orbit; until
+then it is the orbit, lap after lap.
+
 ## From Python
 
 The viewer is a thin layer over `orbitect.apps.missions`, which works on its own:
@@ -204,6 +237,26 @@ butterflies = browse_family("halo-l2-s", source="computed", branch=[2])
 print(butterflies.label, butterflies.members[0].orbit.period_days)
 ```
 
+An orbit's tubes come from `fly_tubes`, which takes any state on a periodic
+orbit and its period:
+
+```python
+from collections import Counter
+
+from orbitect.apps.missions import fly_tubes
+
+orbit = halos.members[32].orbit
+tubes = fly_tubes(orbit.x0, orbit.period_days, starts=8)
+print("no zone:", Counter(tubes.outcomes()))
+print("with it:", Counter(tubes.outcomes(62112.0)))
+```
+
+Its settings are `kind` (`"unstable"` for leaving, `"stable"` for arriving),
+`days` (120; from 5 to 365), `starts` (24 points round the orbit, each on both
+sides; from 4 to 60) and `time_limit_s`.
+
+The settings of `browse_family`:
+
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `source` | `"catalog"` | `"computed"` follows the family from the model |
@@ -223,7 +276,7 @@ each is a job: post it, then poll.
 | `GET /api/options` | start orbits, destinations, defaults, limits and the system's geometry |
 | `GET /api/orbits/{name}` | one period of a start orbit, for drawing |
 | `GET /api/families` | the families that can be browsed, with plain names |
-| `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve` or `family`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted |
+| `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve`, `family` or `manifold`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted. A manifold's request is an orbit's `state_nd` and `period_days`, with `kind`, `days` and `starts` if wanted |
 | `GET /api/jobs/{id}` | the job: `queued`, `running` with progress, `done` with a result, or `failed` with a reason |
 | `POST /api/solves`, `GET /api/solves/{id}` | the same for a solve alone: the body is the mission itself |
 
@@ -427,6 +480,54 @@ is given like a member's. A family reached this way has a `parent` block with th
 parent's `request`, the index of the `bifurcation` it left by and that point's
 `arclength_nd` on the parent; for a family asked for by name `parent` is `null`.
 
+### An orbit's tubes
+
+A finished manifold job carries an `orbitect.manifold/1` document:
+
+```json
+{
+  "schema": "orbitect.manifold/1",
+  "request": {"state_nd": [1.0182, 0.0, -0.1793, 0.0, -0.0947, 0.0], "period_days": 6.472,
+              "kind": "unstable", "days": 120.0, "starts": 24, "name": "L2 halo orbits, southern, orbit 33"},
+  "kind": "unstable",
+  "days": 120.0,
+  "escape_km": 1500000.0,
+  "frame": "rotating",
+  "orbit": {"name": "...", "period_days": 6.472, "jacobi_nd": 3.0505, "growth_per_revolution": 1.892,
+            "frame": "rotating", "t_days": [0.0, 0.11277], "position_km": [[396780, 0, -69871], [396765, -938, -69805]]},
+  "outcomes": [
+    {"id": "reached", "label": "Leaves the Earth-Moon system", "count": 7},
+    {"id": "timeout", "label": "Still nearby after 120 days", "count": 39},
+    {"id": "keepout", "label": "Enters the keep-out zone", "count": 0},
+    {"id": "Moon surface", "label": "Hits the Moon", "count": 2}
+  ],
+  "trajectories": [
+    {"phase_days": 0.0, "side": 1, "outcome": "timeout", "flight_days": 120.0,
+     "moon_closest_km": 2567.5, "t_days": [30.9687, 31.9188], "position_km": [[393377, 10966, -59456], [395429, 4036, -68771]]}
+  ],
+  "push": {
+    "frame": "rotating",
+    "best": {"phase_days": 3.236, "moon_distance_km": 2709.1, "direction": [-0.004, -0.9997, -0.025]},
+    "rows": [{"phase_days": 0.0, "position_km": [396780, 0, -69871], "velocity_kms": [0.0, -0.0963, 0.0],
+              "gain": 0.352, "direction": [0.936, 0.347, -0.057]}]
+  },
+  "scene": {"frame": "rotating", "moon": {"center_km": [384968.1, 0.0, 0.0], "radius_km": 1737.4}}
+}
+```
+
+The numbers are shortened and rounded here. No keep-out zone is applied. A
+trajectory enters a zone exactly when its `moon_closest_km` is not larger than
+the zone's radius, and its ending is then `keepout`, which `outcomes` names with
+a count of zero; that is how the page shows both columns from one document. Each
+trajectory starts beside the orbit at `phase_days` of the lap, on `side` 1 or -1;
+its `t_days` count from that start and run from 0 down for a stable tube. The
+path is for drawing: it is filled in between the integrator's steps with a curve
+that matches the model's position, velocity and acceleration, good to about
+10 km, and it begins where the trajectory is first 1,000 km off the orbit.
+`push.rows` go round the orbit: `gain` is how much of the orbit's growing motion
+a small burn there starts, as a fraction of the best place, and `direction` is
+the unit vector to burn along, or against.
+
 `GET /api/families` returns the menu as an `orbitect.families/1` document: each
 family's `id`, `label`, `description`, `group`, number of `members` and range of
 `period_days`, and the `default` family to open on.
@@ -463,6 +564,12 @@ a half. `--computed KEY` chooses others, where a key is a family id followed by
 the branch points taken, such as `halo-l2-s.2`; `--computed none` leaves them
 out. A family or branch that is not in the demo says so.
 
+The demo also carries the tubes of two southern L2 halos from the catalog, the
+first orbit and the 6.5-day near-rectilinear one (orbits 1 and 33), leaving and
+arriving: four files, 1.3 MB (0.5 MB compressed) and about a minute. `--tubes`
+chooses others by family and member, such as `halo-l2-s.m32`. For any other
+orbit the demo says its tubes are not included.
+
 ## What the viewer covers
 
 Everything the engine can do, the viewer should be able to show. This table has
@@ -484,8 +591,8 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `branch_family` | Shown. Browse orbits: *Show this family* |
 | `family.member` | Planned, F3. Any point of the slider, not only the orbits found by the walk |
 | `family.at` | Planned, F3. Jump to the orbit with a given period |
-| `floquet_frame` | Planned, F3. Where on an orbit a small burn does most, as arrows |
-| `manifold` | Planned, F3. The trajectories that leave an orbit or arrive at it, colored by how they end |
+| `floquet_frame` | Shown. Browse orbits: arrows round the chosen orbit, and where a small burn does most in a sentence |
+| `manifold` | Shown. Browse orbits: *Show where this orbit leads*, leaving and arriving, counted with the keep-out zone and without |
 | `crossings` | Planned, F3. Poincaré sections |
 | `cut_manifold` | Planned, F3. Poincaré sections of a tube |
 | `find_connections` | Planned, F3. Free transfers between two orbits |
@@ -553,5 +660,9 @@ an exported demo.
   fails to find its first orbit. The viewer reports either in plain words.
 - A branch point is followed to one side only: north of the plane from a branch
   point, and the side the butterflies are on from a period doubling.
+- An orbit's tubes are flown from the orbit as given. In the demo they exist for
+  two orbits only; live, for any orbit of any family. With the stars held still
+  they are drawn for the flight as it would be seen from outside. Poincaré
+  sections of a tube and free transfers between two orbits are next.
 - A computed family ends at the first orbit that dips below the lunar surface and
   keeps that orbit, so its last member fails the surface check.

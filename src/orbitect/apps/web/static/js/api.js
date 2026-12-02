@@ -17,6 +17,8 @@ const NOT_IN_DEMO =
   "This mission is not part of the demo. Install Orbitect and run orbitect-web to solve it.";
 const FAMILY_NOT_IN_DEMO =
   "This family is not part of the demo. Install Orbitect and run orbitect-web to see it.";
+const TUBES_NOT_IN_DEMO =
+  "This orbit's tubes are not part of the demo. Install Orbitect and run orbitect-web to fly them.";
 const DEMO_BROKEN = "The demo's files could not be loaded. Try reloading the page.";
 
 /** What to ask for: a catalog family by its id, a computed one with the branches taken. */
@@ -114,6 +116,13 @@ export function createApi({
      */
     family: (id, { source = "catalog", branch = [], ...watch } = {}) =>
       run("jobs", { kind: "family", request: familyRequest(id, source, branch) }, watch),
+
+    /**
+     * Queue an orbit's tubes and wait for their orbitect.manifold/1 document.
+     * request gives state_nd, period_days and kind ("unstable" or "stable").
+     * key is the demo's name for them; the live API has no use for it.
+     */
+    tubes: (request, { key, ...watch } = {}) => run("jobs", { kind: "manifold", request }, watch),
   };
 }
 
@@ -144,6 +153,24 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
     options: async () => (options ??= await read("options.json")),
     orbit: (id) => read(`orbits/${encodeURIComponent(id)}.json`),
     families: () => read("families.json"),
+
+    /** The keys of the tubes this demo carries. */
+    async tubesKeys() {
+      manifest ??= await read("manifest.json");
+      return Object.keys(manifest.tubes ?? {});
+    },
+
+    async tubes(request, { key, onUpdate = () => {}, signal } = {}) {
+      manifest ??= await read("manifest.json");
+      if (signal && signal.aborted) throw abortError();
+      const entry = (manifest.tubes ?? {})[key];
+      if (!entry) throw new ApiError("not_in_demo", TUBES_NOT_IN_DEMO);
+      if (entry.error) throw new ApiError(entry.error.code, entry.error.message);
+      const result = await read(entry.file);
+      if (signal && signal.aborted) throw abortError();
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
 
     async family(id, { source = "catalog", branch = [], onUpdate = () => {}, signal } = {}) {
       manifest ??= await read("manifest.json");
