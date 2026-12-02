@@ -237,7 +237,7 @@ def compute_family(
     tol: float = 1e-11,
     amplitude: float | None = None,
     start_radius_km: float = 20_000.0,
-    eccentricity: float = 0.35,
+    eccentricity: float | None = None,
     max_seconds: float | None = None,
     progress: ProgressCallback | None = None,
 ) -> Family:
@@ -285,9 +285,12 @@ def compute_family(
     start_radius_km : float
         For distant retrograde orbits: radius of the first orbit around the
         smaller body, in km. The family is walked outward from it.
-    eccentricity : float
+    eccentricity : float, optional
         For resonant orbits: eccentricity of the two-body ellipse the walk
-        starts from. The family is walked both ways from it.
+        starts from. The family is walked both ways from it. The default is
+        0.35 for an orbit inside the smaller body's, and for a wider one the
+        value that puts its closest point halfway out to the smaller body, so
+        that the first orbit does not start on top of it.
 
     max_seconds : float, optional
         Wall-clock limit in seconds, for the whole call, parents included. If it
@@ -452,7 +455,13 @@ def compute_family(
 
     if branch is None or len(branch) != 2 or not branch.isdigit():
         raise ValueError('give the resonance as two digits, such as branch="31" for 3:1')
-    state, period = resonant_seed(system.mu, int(branch[0]), int(branch[1]), eccentricity)
+    revolutions, months = int(branch[0]), int(branch[1])
+    if eccentricity is None:
+        # An orbit wider than the Moon's has to start well inside it: at 0.35
+        # the 1:2 orbit's closest point is the Moon itself.
+        axis = ((1.0 - system.mu) * (months / revolutions) ** 2) ** (1.0 / 3.0)
+        eccentricity = 0.35 if axis < 1.0 else 1.0 - 0.5 / axis
+    state, period = resonant_seed(system.mu, revolutions, months, eccentricity)
     return _limit_named(
         watch,
         continue_family(

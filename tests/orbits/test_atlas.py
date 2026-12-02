@@ -347,3 +347,20 @@ def test_a_family_can_end_before_it_goes_below_the_surface() -> None:
     below = int(np.argmin(lowest))
     shared = np.delete(np.arange(len(kept)), below)
     np.testing.assert_allclose(clear.x0, kept.x0[shared], rtol=0, atol=1e-12)
+
+
+def test_a_resonance_wider_than_the_moons_orbit_starts_clear_of_the_moon() -> None:
+    # At the old default eccentricity the 1:2 orbit's closest point was the
+    # Moon itself and its first orbit could not be corrected. The default now
+    # starts halfway out, and the family found is the catalog's 1:2.
+    family = compute_family("resonant", branch="12", max_members=6)
+    assert len(family) >= 6
+    catalog = sample_family("resonant", branch="12")
+    k = int(np.argmin(np.abs(catalog.x0[:, 0] - 0.5)))
+    nearest = int(np.argmin(np.abs(family.x0[:, 0] - catalog.x0[k, 0])))
+    assert abs(family.x0[nearest, 0] - catalog.x0[k, 0]) < 0.02
+    assert family.period[nearest] == pytest.approx(catalog.period[k], rel=2e-3)
+    assert family.x0[nearest, 4] == pytest.approx(catalog.x0[k, 4], rel=0.05)
+    # Inside the Moon's orbit the default is what it was.
+    inner = compute_family("resonant", branch="31", max_members=2)
+    assert len(inner) >= 2
