@@ -1,11 +1,13 @@
 """Missions: plain choices become a problem, a solve and a checked answer."""
 
+import json
 import math
 from dataclasses import replace
 
 import numpy as np
 import pytest
 
+from orbitect.apps.documents import solve_document
 from orbitect.apps.missions import (
     DESTINATIONS,
     MOON_RADIUS_KM,
@@ -191,6 +193,12 @@ def test_instant_burns_are_the_floor_for_leaving_at_once() -> None:
     assert instant.spent_ms == instant.delta_v_ms
     assert instant.propellant_kg == pytest.approx(53.1, abs=0.2)
     assert instant.solution.summary()["burns"]
+    # Its thrust energy is infinite; the document carries it as null, strict JSON.
+    document = solve_document(instant)
+    assert (
+        json.loads(json.dumps(document, allow_nan=False))["measures"]["thrust_energy_m2s3"] is None
+    )
+    assert document["propellant"]["follows"] == "delta_v"
 
 
 def test_a_flight_that_needs_more_propellant_than_is_on_board_fails(

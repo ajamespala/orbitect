@@ -125,6 +125,17 @@ _FRAME = "rotating"
 _DAY_S = 86400.0
 
 
+def _finite(value: Any) -> Any:
+    """Return a JSON value with every NaN or infinity, at any depth, made null."""
+    if isinstance(value, float):
+        return _number(value)
+    if isinstance(value, dict):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_finite(item) for item in value]
+    return value
+
+
 def _number(value: float) -> float | None:
     """Return a JSON-safe float: JSON has no NaN or infinity, so those become null."""
     value = float(value)
@@ -332,7 +343,7 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
     # The disposal sphere is the first terminal constraint; its radius is where
     # the squared-distance form crosses zero at the center.
     target_km = float(units.length_to_km(math.sqrt(-problem.terminal[0].value(np.zeros(6)))))
-    return {
+    document = {
         "schema": SOLVE_SCHEMA,
         "version": __version__,
         "request": mission_document(mission),
@@ -403,6 +414,9 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "cost_type": problem.cost.value,
         },
     }
+    # An instant burn has infinite thrust energy, which JSON cannot carry: null.
+    finite: dict[str, Any] = _finite(document)
+    return finite
 
 
 def families_document() -> dict[str, Any]:
