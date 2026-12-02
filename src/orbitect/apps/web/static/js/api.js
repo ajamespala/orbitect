@@ -3,6 +3,8 @@
 //   createApi        the live API: queue a solve or a family and wait for its answer.
 //   createStaticApi  a demo: precomputed answers read from files beside the page.
 
+import { regimeOf } from "./hill.js";
+
 /** A failure with a short code and a sentence fit to show a person. */
 export class ApiError extends Error {
   constructor(code, message) {
@@ -21,6 +23,9 @@ const TRADE_NOT_IN_DEMO =
   "This trip's comparison is not part of the demo. Install Orbitect and run orbitect-web to make it.";
 const TUBES_NOT_IN_DEMO =
   "This orbit's tubes are not part of the demo. Install Orbitect and run orbitect-web to fly them.";
+const TRANSFERS_NOT_IN_DEMO =
+  "The transfers from this orbit are not part of the demo. Install Orbitect and run orbitect-web to look for them.";
+const HILL_NOT_IN_DEMO = "This demo was made without the forbidden regions.";
 const DEMO_BROKEN = "The demo's files could not be loaded. Try reloading the page.";
 
 /** What to ask for: a catalog family by its id, a computed one with the branches taken. */
@@ -142,6 +147,20 @@ export function createApi({
      * key is the demo's name for them; the live API has no use for it.
      */
     tubes: (request, { key, ...watch } = {}) => run("jobs", { kind: "manifold", request }, watch),
+
+    /**
+     * Queue the search for an orbit's free transfers across the Moon and wait for
+     * its orbitect.transfers/1 document. request gives state_nd, period_days and
+     * family; key is the demo's name for it.
+     */
+    transfers: (request, { key, ...watch } = {}) => run("jobs", { kind: "transfers", request }, watch),
+
+    /**
+     * The forbidden region at a Jacobi constant, as an orbitect.hill/1 document.
+     * Traced at once (about 0.05 s), so it is a plain request, not a job.
+     */
+    hill: (jacobi, { signal } = {}) =>
+      request(`hill?jacobi_nd=${encodeURIComponent(Number(jacobi).toFixed(6))}`, { signal }),
   };
 }
 
@@ -193,6 +212,41 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
     async tubesKeys() {
       manifest ??= await read("manifest.json");
       return Object.keys(manifest.tubes ?? {});
+    },
+
+    /**
+     * The demo ships one region for each range of energy between two gateways; the
+     * one for the range jacobi falls in stands in for it, marked exact: false.
+     */
+    async hill(jacobi, { signal } = {}) {
+      manifest ??= await read("manifest.json");
+      if (signal && signal.aborted) throw abortError();
+      const hill = manifest.hill;
+      if (!hill) throw new ApiError("not_in_demo", HILL_NOT_IN_DEMO);
+      const entry = hill.regimes[regimeOf(Number(jacobi), hill.gateways_nd)];
+      const result = await read(entry.file);
+      if (signal && signal.aborted) throw abortError();
+      return result;
+    },
+
+    /** The orbits whose transfers this demo carries: [{ family, source, member }]. */
+    async transfersOffered() {
+      manifest ??= await read("manifest.json");
+      return Object.values(manifest.transfers ?? {})
+        .filter((entry) => entry.file)
+        .map(({ family, source, member }) => ({ family, source, member }));
+    },
+
+    async transfers(request, { key, onUpdate = () => {}, signal } = {}) {
+      manifest ??= await read("manifest.json");
+      if (signal && signal.aborted) throw abortError();
+      const entry = (manifest.transfers ?? {})[key];
+      if (!entry) throw new ApiError("not_in_demo", TRANSFERS_NOT_IN_DEMO);
+      if (entry.error) throw new ApiError(entry.error.code, entry.error.message);
+      const result = await read(entry.file);
+      if (signal && signal.aborted) throw abortError();
+      onUpdate({ status: "done", progress: null, result });
+      return result;
     },
 
     async tubes(request, { key, onUpdate = () => {}, signal } = {}) {

@@ -18,6 +18,8 @@
   --burn: #ffb347;
   --coast: #a9c9ff;
   --zone: #ff7a7a;
+  --forbidden: #c8b07e;
+  --target: #ff9ad5;
   --pass: #3fd08f;
   --fail: #ff7a7a;
   --radius: 14px;
@@ -201,6 +203,8 @@ body {
 
 body:not([data-source="computed"]) .computed-only,
 body:not([data-tubes]) .tubes-only,
+body:not([data-hill]) .hill-only,
+body:not([data-transfers]) .transfers-only,
 body:not([data-branched]) .branch-only {
   display: none !important;
 }
@@ -666,11 +670,15 @@ button:disabled {
 
 /* Where an orbit leads with no thrust: its tubes, counted by how they end. */
 
-.tubes {
+.tubes,
+.hill,
+.transfers {
   margin-top: 12px;
 }
 
-.tubes h2 {
+.tubes h2,
+.hill h2,
+.transfers h2 {
   margin: 0 0 8px;
   font-size: 12px;
   font-weight: 600;
@@ -1569,4 +1577,144 @@ input[type="range"]::-moz-range-thumb {
   .status::before {
     animation-duration: 2.4s;
   }
+}
+
+/* Where an orbit can never go: the forbidden region and the energy slider. */
+
+.hill .headline {
+  margin: 10px 0 4px;
+  font-weight: 600;
+}
+
+.hill .ways {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.energy-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.energy-label span {
+  color: var(--faint);
+}
+
+.energy {
+  position: relative;
+  padding-bottom: 18px;
+}
+
+.energy input {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.energy .marks span {
+  position: absolute;
+  bottom: 0;
+  transform: translateX(-50%);
+  font-size: 11px;
+  color: var(--forbidden);
+  white-space: nowrap;
+}
+
+.energy .marks span::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  width: 1px;
+  height: 8px;
+  background: var(--forbidden);
+}
+
+.legend .line.forbidden {
+  background: var(--forbidden);
+}
+
+/* Free transfers across the Moon: the Poincaré section and the list. */
+
+.transfers .headline {
+  margin: 10px 0 8px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.section-plot {
+  margin: 0 0 10px;
+}
+
+.section-plot svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.section-plot .frame {
+  fill: rgba(255, 255, 255, 0.02);
+  stroke: var(--line-strong);
+}
+
+.section-plot .tick,
+.section-plot .axis {
+  fill: var(--faint);
+  font-size: 9px;
+}
+
+.section-plot .axis {
+  fill: var(--muted);
+}
+
+.section-plot .crossing {
+  pointer-events: none;
+  opacity: 0.85;
+}
+
+.section-plot .crossing.leaving {
+  fill: var(--orbit);
+}
+
+.section-plot .crossing.arriving {
+  fill: var(--target);
+}
+
+.section-plot .meet {
+  fill: transparent;
+  pointer-events: all;
+  stroke: var(--text);
+  stroke-width: 1.4;
+  cursor: pointer;
+}
+
+.section-plot .meet.near {
+  stroke-dasharray: 2 2;
+}
+
+.section-plot .meet.chosen {
+  stroke: var(--accent);
+  stroke-width: 2.4;
+}
+
+.section-plot figcaption {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.check-list .pickable {
+  cursor: pointer;
+}
+
+.check-list .pickable.chosen {
+  box-shadow: inset 3px 0 0 var(--accent);
+  padding-left: 8px;
+}
+
+.legend .line.target {
+  background: var(--target);
 }

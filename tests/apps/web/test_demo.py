@@ -7,7 +7,9 @@ import pytest
 
 from orbitect.apps.documents import (
     FAMILY_SCHEMA,
+    HILL_SCHEMA,
     SOLVE_SCHEMA,
+    TRANSFERS_SCHEMA,
     families_document,
     family_document,
     options_document,
@@ -148,7 +150,13 @@ def test_site_has_the_computed_families_asked_for(site: Path, stub_browser: Stub
     assert computed_key("halo-l2-s") == "halo-l2-s"
     assert computed_key("halo-l2-s", [2, 0]) == "halo-l2-s.2.0"
     # What a demo carries by default: two families and one branch off each.
-    assert DEMO_COMPUTED == ("halo-l2-s", "halo-l2-s.2", "lyapunov-l2", "lyapunov-l2.0")
+    assert DEMO_COMPUTED == (
+        "halo-l2-s",
+        "halo-l2-s.2",
+        "lyapunov-l2",
+        "lyapunov-l2.0",
+        "lyapunov-l1",
+    )
 
 
 def test_site_has_the_tubes_asked_for(site: Path, ribbon: FamilyRibbon, flier) -> None:
@@ -240,6 +248,7 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
         "family dro",
         "family halo-l2-s",
         "computed dro.0",
+        "hill regions",
     ]
     with pytest.raises(ValueError, match="jobs must be at least 1"):
         export_demo(tmp_path, solver=finds_nothing, browser=finds_no_family, jobs=0)
@@ -247,7 +256,8 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
 
 def test_export_reports_each_solve_and_can_be_repeated(site: Path, stub: StubSolver) -> None:
     log = (site / "log.txt").read_text().splitlines()
-    assert len(log) == 11
+    assert len(log) == 12
+    assert log[11] == "hill regions: 5"
     assert log[10].startswith("trade halo_l2_southern -> leave_earth_moon: 1 answers")
     assert log[8].startswith("tubes dro.m3.unstable: 16 trajectories")
     assert log[6].startswith("computed halo-l2-s: 8 orbits")
@@ -319,6 +329,7 @@ def test_command_line_exports_the_chosen_starts(
         "families": ["dro"],
         "computed": None,
         "tubes": None,
+        "transfers": None,
         "trades": None,
         "trade_kinds": ("direct", "instant", "scanned", "aimed"),
         "time_limit_s": 300.0,
@@ -367,3 +378,75 @@ def test_demo_module_does_not_need_the_web_extra() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, check=False
     )
     assert done.returncode == 0, done.stderr
+
+
+def test_site_has_one_hill_region_for_each_range_of_energy(site: Path) -> None:
+    manifest = json.loads((site / "demo" / "manifest.json").read_text())
+    hill = manifest["hill"]
+    assert list(hill["regimes"]) == ["closed", "L1", "L2", "L3", "L4"]
+    sizes = []
+    for regime, entry in hill["regimes"].items():
+        path = site / "demo" / entry["file"]
+        document = json.loads(path.read_text())
+        assert document["schema"] == HILL_SCHEMA and document["exact"] is False
+        assert document["jacobi_nd"] == entry["jacobi_nd"]
+        assert sum(document["open"].values()) == {"closed": 0, "L1": 1, "L2": 2, "L3": 3}.get(
+            regime, 5
+        )
+        sizes.append(path.stat().st_size)
+    # The five together stay under 2.5 MB, 2.0 MB as made.
+    assert sum(sizes) < 2.5e6
+    assert hill["gateways_nd"]["L1"] > hill["gateways_nd"]["L2"]
+
+
+def test_site_has_the_transfers_of_the_orbit_nearest_the_chosen_energy(
+    tmp_path: Path, stub: StubSolver, stub_browser: StubBrowser, l1_transfers
+) -> None:
+    asked: list[tuple] = []
+
+    def find_at_once(state, period_days, family, **settings):
+        asked.append((family, period_days))
+        return l1_transfers
+
+    manifest = export_demo(
+        tmp_path,
+        starts=["halo_l2_southern"],
+        families=["lyapunov-l1"],
+        computed=[],
+        tubes=[],
+        trades=[],
+        transfers=["lyapunov-l1"],
+        solver=stub,
+        browser=stub_browser,
+        finder=find_at_once,
+        log=lambda line: None,
+    )
+    ((key, entry),) = manifest["transfers"].items()
+    assert entry["family"] == "lyapunov-l1" and entry["source"] == "catalog"
+    assert key == f"lyapunov-l1.m{entry['member']}"
+    members = json.loads((tmp_path / "demo" / "families" / "lyapunov-l1.json").read_text())
+    jacobis = [member["jacobi_nd"] for member in members["members"]]
+    assert entry["member"] == min(range(len(jacobis)), key=lambda k: abs(jacobis[k] - 3.15))
+    document = json.loads((tmp_path / "demo" / entry["file"]).read_text())
+    assert document["schema"] == TRANSFERS_SCHEMA
+    assert document["request"]["member"] == entry["member"]
+    assert document["request"]["source"] == "catalog"
+    assert asked == [("lyapunov-l1", members["members"][entry["member"]]["period_days"])]
+
+
+def test_transfers_need_a_family_with_a_partner(
+    tmp_path: Path, stub: StubSolver, stub_browser: StubBrowser
+) -> None:
+    with pytest.raises(KeyError, match="no partner across the Moon"):
+        export_demo(
+            tmp_path,
+            starts=["halo_l2_southern"],
+            families=["dro"],
+            computed=[],
+            tubes=[],
+            trades=[],
+            transfers=["dro"],
+            solver=stub,
+            browser=stub_browser,
+            log=lambda line: None,
+        )

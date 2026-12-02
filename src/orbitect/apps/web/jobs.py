@@ -27,6 +27,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol
 
+import numpy as np
+
 from orbitect.apps.documents import (
     family_document,
     family_request_document,
@@ -36,6 +38,8 @@ from orbitect.apps.documents import (
     solve_document,
     trade_document,
     trade_request_document,
+    transfers_document,
+    transfers_request_document,
 )
 from orbitect.apps.missions import (
     DEFAULT_MEMBERS,
@@ -56,6 +60,7 @@ from orbitect.apps.missions import (
     fly,
     fly_tubes,
 )
+from orbitect.apps.transfers import FreeTransfers, check_transfer_request, find_free_transfers
 
 __all__ = [
     "Browser",
@@ -68,6 +73,7 @@ __all__ = [
     "manifold_task",
     "solve_task",
     "trade_task",
+    "transfers_task",
 ]
 
 _LOG = logging.getLogger(__name__)
@@ -238,6 +244,49 @@ def manifold_task(
 
     request = manifold_request_document(state, period_days, kind, days, starts, name)
     return Task("manifold", request, run)
+
+
+def transfers_task(
+    state: Sequence[float],
+    period_days: float,
+    family: str,
+    *,
+    days: float = 30.0,
+    samples: int = 60,
+    member: int | None = None,
+    source: str = "catalog",
+    finder: Callable[..., FreeTransfers] = find_free_transfers,
+) -> Task:
+    """Return the task that finds free transfers, to an ``orbitect.transfers/1`` document.
+
+    The settings are those of :func:`orbitect.apps.transfers.find_free_transfers`;
+    ``member`` is carried in the request for a demo. ``finder`` stands in for the
+    search in tests.
+
+    Raises
+    ------
+    MissionError
+        If the request cannot be posed.
+    """
+    x0 = np.asarray(state, dtype=np.float64)
+    check_transfer_request(x0, period_days, family, days, samples)
+    request = transfers_request_document(
+        state, period_days, family, days=days, samples=samples, member=member, source=source
+    )
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        found = finder(
+            x0,
+            period_days,
+            family,
+            days=days,
+            samples=samples,
+            progress=progress,
+            time_limit_s=time_limit_s,
+        )
+        return transfers_document(found, request)
+
+    return Task("transfers", request, run)
 
 
 TRADE_TIME_FACTOR = 5.0
