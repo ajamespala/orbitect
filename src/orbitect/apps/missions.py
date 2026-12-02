@@ -34,14 +34,18 @@ The same module prepares orbit families for a browser. :func:`browse_family`
 takes one of the families in :func:`family_infos`, puts its members in order
 along the family, and measures each: its path over one period, its stability and
 its closest pass of the Moon. The result is a :class:`FamilyRibbon`, a set of
-orbits to draw side by side and slide along.
+orbits to draw side by side and slide along. The members are the shipped samples
+of JPL's catalog or, for the families the engine's atlas can build, computed from
+the model alone. A computed family also carries its branch points, the members
+at which other families leave it, and any of those families can be asked for in
+turn.
 """
 
 from __future__ import annotations
 
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import cache
 from itertools import pairwise
@@ -51,6 +55,7 @@ from numpy.typing import NDArray
 
 from orbitect.core import units
 from orbitect.core.bodies import MOON
+from orbitect.core.progress import ProgressUpdate, TimeLimitReachedError
 from orbitect.models.base import Model
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import propellant_mass
@@ -64,8 +69,11 @@ from orbitect.optimize import (
     solve,
 )
 from orbitect.optimize.problem import Problem
+from orbitect.orbits.atlas import ATLAS_FAMILIES, compute_family
+from orbitect.orbits.bifurcation import Bifurcation, branch_family, find_bifurcations
 from orbitect.orbits.catalog import PeriodicOrbit, list_orbits, load_orbit
-from orbitect.orbits.family import closest_approach
+from orbitect.orbits.continuation import ContinuationError
+from orbitect.orbits.family import Family, closest_approach
 from orbitect.orbits.jpl import list_families, sample_family
 from orbitect.orbits.stability import Floquet, floquet
 from orbitect.propagate.propagator import propagate
@@ -75,9 +83,13 @@ from orbitect.verify.pontryagin import PontryaginReport, pontryagin_report
 
 __all__ = [
     "DEFAULT_FAMILY",
+    "DEFAULT_MEMBERS",
     "DESTINATIONS",
+    "FAMILY_SOURCES",
     "MAX_DAYS_RANGE",
+    "MAX_MEMBERS_RANGE",
     "MOON_RADIUS_KM",
+    "BranchPoint",
     "Destination",
     "FamilyInfo",
     "FamilyMember",
@@ -162,11 +174,13 @@ class NoTrajectoryError(MissionError):
 class TimeLimitError(MissionError):
     """The solve ran past its time limit and was stopped."""
 
-    def __init__(self, limit_s: float) -> None:
-        super().__init__(
-            "time_limit",
-            f"No trajectory was found within {limit_s:.0f} seconds, so the search was stopped.",
+    def __init__(self, limit_s: float, what: str | None = None) -> None:
+        message = (
+            f"No trajectory was found within {limit_s:.0f} seconds, so the search was stopped."
+            if what is None
+            else f"{what} was not finished within {limit_s:.0f} seconds, so it was stopped."
         )
+        super().__init__("time_limit", message)
 
 
 @dataclass(frozen=True)
@@ -572,6 +586,9 @@ class FamilyInfo:
         Number of shipped members.
     period_days : tuple of float
         Shortest and longest period among them, in days.
+    computable : bool
+        Whether the engine can also build the family from the model alone, which
+        gives as many members as wanted and the family's branch points.
     """
 
     id: str
@@ -583,10 +600,20 @@ class FamilyInfo:
     branch: str | None
     members: int = 0
     period_days: tuple[float, float] = (0.0, 0.0)
+    computable: bool = False
 
 
 DEFAULT_FAMILY = "halo-l2-s"
 """The family a browser opens on: the southern L2 halos, which run into the NRHOs."""
+
+FAMILY_SOURCES = ("catalog", "computed")
+"""Where a family's members can come from: JPL's shipped samples, or the model alone."""
+
+MAX_MEMBERS_RANGE = (5, 200)
+"""Fewest and most orbits a computed family may be asked for."""
+
+DEFAULT_MEMBERS = 60
+"""How many orbits a computed family has unless asked otherwise."""
 
 _POINT_PLACE = {
     1: "L1, between the Earth and the Moon",
@@ -673,7 +700,8 @@ def _family_info(family: str, point: int | None, branch: str | None) -> FamilyIn
     else:
         label, group = identifier.replace("-", " ").capitalize(), "Other"
         text = ""
-    return FamilyInfo(identifier, label, text, group, family, point, branch)
+    computable = family in ATLAS_FAMILIES and (family != "halo" or point in (1, 2, 3))
+    return FamilyInfo(identifier, label, text, group, family, point, branch, computable=computable)
 
 
 @cache
@@ -760,23 +788,75 @@ class FamilyMember:
 
 
 @dataclass(frozen=True)
+class BranchPoint:
+    """A member of a computed family at which its stability changes.
+
+    Attributes
+    ----------
+    bifurcation : Bifurcation
+        The engine's account: what kind it is, where along the family, and the
+        orbit there.
+    title : str
+        The kind in two or three plain words, such as ``"Period doubling"``.
+    branch_label : str or None
+        Name of the family that leaves here, or None where none does (a fold).
+    t : numpy.ndarray
+        Times along one period of the orbit there, nondimensional, shape (n,).
+    x : numpy.ndarray
+        States at those times, nondimensional, rotating frame, shape (n, 6).
+    """
+
+    bifurcation: Bifurcation
+    title: str
+    branch_label: str | None
+    t: NDArray[np.float64]
+    x: NDArray[np.float64]
+
+
+@dataclass(frozen=True)
 class FamilyRibbon:
     """A family of orbits in order along the family, each measured for drawing.
 
     Attributes
     ----------
     info : FamilyInfo
-        Which family, with its plain-language name.
+        The family asked for, with its plain-language name. For a family that
+        branches off another this is the family the walk began from; see
+        ``branch``, ``label`` and ``description``.
     source : str
         Where the members come from: ``"catalog"`` for the shipped samples of
-        JPL's catalog.
+        JPL's catalog, ``"computed"`` for the model alone.
     members : tuple of FamilyMember
         The orbits, in order along the family.
+    branch_points : tuple of BranchPoint
+        Where the family's stability changes, in order along it. Empty for a
+        catalog family.
+    branch : tuple of int
+        How this family was reached from ``info``: the index of the branch point
+        taken at each step. Empty for the family itself.
+    label, description : str
+        Plain-language name and one or two sentences about this family.
+    parent_arclength : float or None
+        For a family that branches off another, where on its parent it leaves,
+        as distance along the parent.
+    max_members : int or None
+        Most orbits asked for, for a computed family.
     """
 
     info: FamilyInfo
     source: str
     members: tuple[FamilyMember, ...]
+    branch_points: tuple[BranchPoint, ...] = ()
+    branch: tuple[int, ...] = ()
+    label: str = ""
+    description: str = ""
+    parent_arclength: float | None = None
+    max_members: int | None = None
+
+    def __post_init__(self) -> None:
+        if not self.label:
+            object.__setattr__(self, "label", self.info.label)
+            object.__setattr__(self, "description", self.info.description)
 
     def __len__(self) -> int:
         return len(self.members)
@@ -824,30 +904,304 @@ def _along_family(points: NDArray[np.float64]) -> list[int]:
     return best
 
 
+class _Watch:
+    """Progress and a time limit for one long computation."""
+
+    def __init__(
+        self, progress: Callable[[Progress], None] | None, time_limit_s: float | None
+    ) -> None:
+        self._progress = progress
+        self._limit = time_limit_s
+        self._started = time.monotonic()
+
+    def check(self) -> None:
+        """Raise once the time limit has passed."""
+        if self._limit is not None and time.monotonic() - self._started > self._limit:
+            raise self.out_of_time()
+
+    def out_of_time(self) -> TimeLimitError:
+        """Return the error that says the limit ran out."""
+        return TimeLimitError(self._limit or 0.0, "The work")
+
+    @property
+    def remaining(self) -> float | None:
+        """Seconds left of the limit, for an engine call; None if there is no limit."""
+        self.check()
+        if self._limit is None:
+            return None
+        return max(1e-3, self._limit - (time.monotonic() - self._started))
+
+    def tell(self, stage: str, message: str, fraction: float | None = None) -> None:
+        """Check the time, then pass an update on."""
+        self.check()
+        if self._progress is not None:
+            self._progress(Progress(stage, message, fraction=fraction))
+
+
+def _measure(
+    model: Model,
+    orbit: PeriodicOrbit,
+    arclength: float,
+    points: int,
+) -> FamilyMember:
+    """Measure one orbit for drawing: its path, stability and closest pass of the Moon."""
+    system = orbit.system
+    moon = np.array([system.x_secondary, 0.0, 0.0])
+    t, x = orbit_path(model, orbit.x0, orbit.period, points=points)
+    nearest = closest_approach(model, orbit.x0, orbit.period, moon)
+    return FamilyMember(
+        orbit=orbit,
+        arclength=arclength,
+        stability=floquet(model, orbit.x0, orbit.period, directions=False),
+        moon_closest_km=float(units.length_to_km(nearest, system)),
+        t=t,
+        x=x,
+    )
+
+
+def _catalog_ribbon(info: FamilyInfo, points: int, watch: _Watch) -> FamilyRibbon:
+    """Order and measure the shipped members of a family."""
+    sample = sample_family(info.family, libration_point=info.libration_point, branch=info.branch)
+    order = _along_family(np.column_stack([sample.x0, sample.period]))
+    model = CR3BP(sample.system.mu)
+
+    members: list[FamilyMember] = []
+    travelled = 0.0
+    for count, index in enumerate(order):
+        message = f"Measuring orbit {count + 1} of {len(order)}"
+        watch.tell("measure", message, count / len(order))
+        orbit = sample[index]
+        if members:
+            before = members[-1].orbit
+            step = np.append(orbit.x0 - before.x0, orbit.period - before.period)
+            travelled += float(np.linalg.norm(step))
+        members.append(_measure(model, orbit, travelled, points))
+
+    # Which end is the small one, and so the start.
+    home: NDArray[np.float64] | None = None
+    if info.libration_point is not None:
+        home = model.lagrange_points()[info.libration_point - 1]
+    elif info.group == _MOON_GROUP:
+        home = np.array([sample.system.x_secondary, 0.0, 0.0])
+    first, last = members[0], members[-1]
+    if home is None:
+        backward = first.orbit.jacobi < last.orbit.jacobi
+    else:
+        reach = [float(np.linalg.norm(m.x[:, :3] - home, axis=1).max()) for m in (first, last)]
+        backward = reach[0] > reach[1]
+    if backward:
+        members = [replace(m, arclength=travelled - m.arclength) for m in reversed(members)]
+    return FamilyRibbon(info, "catalog", tuple(members))
+
+
+_BRANCH_TITLES = {
+    "fold": "Turning point",
+    "branch": "Branch point",
+    "period_doubling": "Period doubling",
+}
+
+# Share of a computed family's progress bar given to following the family; finding
+# its branch points and measuring its members take the rest.
+_FOLLOW_SHARE, _BRANCH_SHARE = 0.55, 0.15
+
+# Families already followed in this process, with their branch points, so that a
+# family branching off one does not follow its parent again.
+_Followed = tuple[Family, tuple[Bifurcation, ...]]
+_FOLLOWED: dict[tuple[str, tuple[int, ...], int], _Followed] = {}
+
+
+def _known_branch(info: FamilyInfo, found: Sequence[Bifurcation], index: int) -> FamilyInfo | None:
+    """Return the shipped family that leaves ``info`` at one of its branch points, if named.
+
+    Two are known by name: the halos leave a Lyapunov family at its first branch
+    point, and the butterflies leave the L2 halos at their last period doubling.
+    """
+    kinds = [item.kind for item in found]
+    infos = family_infos()
+    if info.family == "lyapunov" and kinds[index] == "branch" and "branch" not in kinds[:index]:
+        return infos.get(f"halo-l{info.libration_point}-n")
+    doubling = kinds[index] == "period_doubling" and "period_doubling" not in kinds[index + 1 :]
+    if info.family == "halo" and info.libration_point == 2 and doubling:
+        return infos.get(f"butterfly-{(info.branch or '').lower()}")
+    return None
+
+
+def _follow(
+    info: FamilyInfo, branch: tuple[int, ...], max_members: int, watch: _Watch
+) -> _Followed:
+    """Follow a family from the model, or the family reached from it by ``branch``."""
+    key = (info.id, branch, max_members)
+    if key in _FOLLOWED:
+        return _FOLLOWED[key]
+    seen = 0
+
+    def member(update: ProgressUpdate) -> None:
+        # The engine reports each orbit as it is found, on the family asked for
+        # and on any family it has to follow first to reach it. The bar creeps
+        # toward its share without knowing how many orbits there will be.
+        nonlocal seen
+        seen += 1
+        share = _FOLLOW_SHARE * seen / (seen + 0.5 * max_members)
+        watch.tell("follow", f"Following the family: orbit {update.done}", share)
+
+    try:
+        if not branch:
+            watch.tell("follow", "Finding the first orbit of the family", 0.0)
+            family = compute_family(
+                info.family,
+                libration_point=info.libration_point,
+                branch=info.branch,
+                max_members=max_members,
+                max_seconds=watch.remaining,
+                progress=member,
+            )
+        else:
+            parent, found = _follow(info, branch[:-1], max_members, watch)
+            index = branch[-1]
+            if not 0 <= index < len(found):
+                raise MissionError(
+                    "unknown_branch", f"This family has no branch point number {index + 1}."
+                )
+            if found[index].direction is None:
+                raise MissionError(
+                    "no_branch", "No family leaves at a turning point; pick another branch point."
+                )
+            watch.tell("follow", "Stepping off onto the new family", 0.0)
+            # The atlas's own conventions: north of the plane from a branch point,
+            # and the side the butterflies are found on from a period doubling.
+            offset = 1e-3 if found[index].kind == "branch" else -1e-3
+            family = branch_family(
+                parent,
+                found[index],
+                offset=offset,
+                max_members=max_members,
+                max_seconds=watch.remaining,
+                progress=member,
+            )
+    except MissionError:
+        raise
+    except TimeLimitReachedError as late:
+        raise watch.out_of_time() from late
+    except (ContinuationError, ValueError) as error:
+        raise MissionError(
+            "no_family", f"The family could not be followed from the model: {error}."
+        ) from error
+    if not family.complete:
+        # Half a family would put its branch points in the wrong places.
+        raise watch.out_of_time()
+    watch.tell("branch", "Finding where other families leave it", _FOLLOW_SHARE)
+    _FOLLOWED[key] = family, tuple(find_bifurcations(family))
+    return _FOLLOWED[key]
+
+
+def _computed_ribbon(
+    info: FamilyInfo, branch: tuple[int, ...], max_members: int, points: int, watch: _Watch
+) -> FamilyRibbon:
+    """Follow a family from the model, find its branch points and measure its members."""
+    family, found = _follow(info, branch, max_members, watch)
+    model, total = family.model, len(family)
+    done = _FOLLOW_SHARE + _BRANCH_SHARE
+    members = []
+    for index in range(total):
+        share = done + (1.0 - done) * index / total
+        watch.tell("measure", f"Measuring orbit {index + 1} of {total}", share)
+        members.append(_measure(model, family[index], float(family.arclength[index]), points))
+
+    # Name the family that leaves at each branch point, where there is one.
+    here = info
+    for depth, index in enumerate(branch):
+        known = _known_branch(here, _follow(info, branch[:depth], max_members, watch)[1], index)
+        here = known if known is not None else replace(here, family="", id=here.id)
+    branch_points = []
+    for index, item in enumerate(found):
+        leaving = _known_branch(here, found, index) if here.family else None
+        if item.direction is None:
+            label = None
+        elif leaving is not None:
+            label = leaving.label
+        elif item.kind == "period_doubling":
+            label = "A family of orbits that close after two laps"
+        else:
+            label = "A second family with the same period"
+        t, x = orbit_path(model, np.asarray(item.orbit.x0), item.orbit.period, points=points)
+        branch_points.append(BranchPoint(item, _BRANCH_TITLES[item.kind], label, t, x))
+
+    label, description, leaves_at = info.label, info.description, None
+    if branch:
+        left = _follow(info, branch[:-1], max_members, watch)[1][branch[-1]]
+        leaves_at = left.arclength
+        days = left.orbit.period_days
+        if here.family:
+            label, description = here.label, here.description
+        elif left.kind == "period_doubling":
+            label = f"Two-lap orbits from the {days:.2f}-day orbit"
+            description = (
+                "Orbits that close after two laps instead of one. They leave their parent "
+                f"family at its orbit of {days:.2f} days, where it doubles its period."
+            )
+        else:
+            label = f"The family crossing at the {days:.2f}-day orbit"
+            description = (
+                "A second family with the same period, which crosses its parent family "
+                f"at its orbit of {days:.2f} days."
+            )
+    return FamilyRibbon(
+        info,
+        "computed",
+        tuple(members),
+        tuple(branch_points),
+        branch,
+        label,
+        description,
+        leaves_at,
+        max_members,
+    )
+
+
 def browse_family(
     family_id: str = DEFAULT_FAMILY,
     *,
+    source: str = "catalog",
+    branch: Sequence[int] = (),
+    max_members: int = DEFAULT_MEMBERS,
     points: int = 181,
     progress: Callable[[Progress], None] | None = None,
     time_limit_s: float | None = None,
 ) -> FamilyRibbon:
     """Prepare a family of orbits for drawing: order its members and measure each.
 
-    The members are the shipped samples of JPL's catalog. They are put in order
-    along the family, which the samples themselves are not. The family starts at
-    its small end: for a family around a libration point or the Moon, the member
-    that strays least from it; for the resonant orbits, the one with the largest
-    Jacobi constant. Distance along the family is measured between neighbors in
-    their starting state and period, nondimensional.
+    With ``source="catalog"`` the members are the shipped samples of JPL's
+    catalog. They are put in order along the family, which the samples
+    themselves are not. The family starts at its small end: for a family around
+    a libration point or the Moon, the member that strays least from it; for the
+    resonant orbits, the one with the largest Jacobi constant. Distance along
+    the family is measured between neighbors in their starting state and period,
+    nondimensional.
+
+    With ``source="computed"`` the family is followed from the model alone by
+    :func:`orbitect.orbits.atlas.compute_family`, its branch points are found by
+    :func:`orbitect.orbits.bifurcation.find_bifurcations`, and distance along
+    the family is the engine's own. ``branch`` then asks for a family that
+    leaves it instead.
 
     Parameters
     ----------
     family_id : str
         A key of :func:`family_infos`.
+    source : {"catalog", "computed"}
+        Where the members come from. Only the families marked ``computable``
+        can be computed.
+    branch : sequence of int
+        For a computed family: follow the family that leaves at this branch
+        point, counted from 0 along the family. More than one number goes on
+        from that family's own branch points.
+    max_members : int
+        Most orbits of a computed family; within :data:`MAX_MEMBERS_RANGE`.
     points : int
         Samples along each orbit's path.
     progress : callable, optional
-        Called with a :class:`Progress` before each member is measured.
+        Called with a :class:`Progress` as the work goes: for each orbit followed
+        and each orbit measured.
     time_limit_s : float, optional
         Give up once this many seconds have passed.
 
@@ -858,7 +1212,8 @@ def browse_family(
     Raises
     ------
     MissionError
-        If there is no family with that id.
+        If there is no family with that id, the family cannot be computed, a
+        setting is out of range, or there is no such branch point.
     TimeLimitError
         If the time limit runs out.
     """
@@ -866,50 +1221,23 @@ def browse_family(
     if family_id not in infos:
         raise MissionError("unknown_family", f"There is no orbit family named {family_id!r}.")
     info = infos[family_id]
-    started = time.monotonic()
-    sample = sample_family(info.family, libration_point=info.libration_point, branch=info.branch)
-    order = _along_family(np.column_stack([sample.x0, sample.period]))
-    model = CR3BP(sample.system.mu)
-    moon = np.array([sample.system.x_secondary, 0.0, 0.0])
-
-    members: list[FamilyMember] = []
-    travelled = 0.0
-    for count, index in enumerate(order):
-        if time_limit_s is not None and time.monotonic() - started > time_limit_s:
-            raise TimeLimitError(time_limit_s)
-        if progress is not None:
-            message = f"Measuring orbit {count + 1} of {len(order)}"
-            progress(Progress("measure", message, fraction=count / len(order)))
-        orbit = sample[index]
-        if members:
-            before = members[-1].orbit
-            step = np.append(orbit.x0 - before.x0, orbit.period - before.period)
-            travelled += float(np.linalg.norm(step))
-        t, x = orbit_path(model, orbit.x0, orbit.period, points=points)
-        nearest = closest_approach(model, orbit.x0, orbit.period, moon)
-        members.append(
-            FamilyMember(
-                orbit=orbit,
-                arclength=travelled,
-                stability=floquet(model, orbit.x0, orbit.period, directions=False),
-                moon_closest_km=float(units.length_to_km(nearest, sample.system)),
-                t=t,
-                x=x,
+    path = tuple(int(index) for index in branch)
+    if source not in FAMILY_SOURCES:
+        raise MissionError("invalid_value", f"A family comes from one of {FAMILY_SOURCES}.")
+    watch = _Watch(progress, time_limit_s)
+    if source == "catalog":
+        if path:
+            raise MissionError(
+                "invalid_value", "Branch points belong to a family computed from the model."
             )
+        return _catalog_ribbon(info, points, watch)
+    if not info.computable:
+        raise MissionError(
+            "not_computable",
+            f"The {info.label} can be shown from the catalog only: the engine does not "
+            "yet build this family from the model.",
         )
-
-    # Which end is the small one, and so the start.
-    home: NDArray[np.float64] | None = None
-    if info.libration_point is not None:
-        home = model.lagrange_points()[info.libration_point - 1]
-    elif info.group == _MOON_GROUP:
-        home = moon
-    first, last = members[0], members[-1]
-    if home is None:
-        backward = first.orbit.jacobi < last.orbit.jacobi
-    else:
-        reach = [float(np.linalg.norm(m.x[:, :3] - home, axis=1).max()) for m in (first, last)]
-        backward = reach[0] > reach[1]
-    if backward:
-        members = [replace(m, arclength=travelled - m.arclength) for m in reversed(members)]
-    return FamilyRibbon(info, "catalog", tuple(members))
+    low, high = MAX_MEMBERS_RANGE
+    if not low <= max_members <= high:
+        raise MissionError("invalid_value", f"A family can have between {low} and {high} orbits.")
+    return _computed_ribbon(info, path, max_members, points, watch)

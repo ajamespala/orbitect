@@ -358,7 +358,7 @@ phase's objects exist.
 
 - [x] F1: the reference escape solved and checked in the browser
 - [ ] F2: the escape from the reference halo as one chart of delta-v and propellant against flight time, with the direct, instant-burn and low-energy answers side by side, each with and without the keepout sphere and each with a pass or fail
-- [ ] F3: slide along the halo family into the NRHOs and see the butterfly branch leave it
+- [x] F3: slide along the halo family into the NRHOs and see the butterfly branch leave it
 - [ ] Coverage: every call in the engine's "For the front end" sections has a row in the viewer's coverage table, checked by a test, and no row for a finished stage says "planned"
 - [ ] F6: a mission typed into the viewer returns ranked, verified candidates
 

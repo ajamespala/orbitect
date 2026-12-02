@@ -30,6 +30,8 @@ const COLOR = {
   zone: 0xff7a7a,
   guide: 0x5c6677,
   craft: 0xffffff,
+  branch: 0xffffff,
+  parent: 0x7d8798,
 };
 
 // Looking from the -y side and above, so the Moon is to the right of the Earth.
@@ -350,11 +352,13 @@ export class Viewer {
 
   /**
    * Draw a family of orbits from an orbitect.family/1 document as a ribbon, one
-   * line per member colored by its stability, or clear it with null.
+   * line per member colored by its stability, or clear it with null. The orbits
+   * at its branch points are drawn in white. backdrop is the family this one
+   * left, if any, drawn dimly behind it with the orbit where the two meet.
    */
-  setRibbon(family) {
+  setRibbon(family, { backdrop = null } = {}) {
     if (this.ribbon) {
-      this.removeLabel(this.ribbon.label);
+      for (const label of this.ribbon.labels) this.removeLabel(label);
       dispose(this.ribbon.group);
       if (this.ribbon.trace) dispose(this.ribbon.trace);
       this.ribbon = null;
@@ -362,19 +366,41 @@ export class Viewer {
     if (!family) return;
     const group = new THREE.Group();
     const box = new THREE.Box3();
-    const lines = family.members.map((member) => {
-      const positions = flat(member.position_km);
-      const line = this.makeLine(positions, { color: stabilityColor(member), width: 1.2 });
+    const labels = [];
+    const draw = (path, style) => {
+      const positions = flat(path);
+      const line = this.makeLine(positions, style);
       line.material.transparent = true;
       group.add(line);
+      return { line, positions };
+    };
+    if (backdrop) {
+      for (const member of backdrop.members) {
+        draw(member.position_km, { color: COLOR.parent, width: 1, opacity: 0.3 });
+      }
+    }
+    const lines = family.members.map((member) => {
+      const { line, positions } = draw(member.position_km, {
+        color: stabilityColor(member),
+        width: 1.2,
+      });
       box.union(new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(positions, 3)));
       return line;
     });
+    // In white: the orbits where other families leave this one, and the orbit
+    // where this one left its parent. A turning point, where nothing leaves, is
+    // marked on the slider only.
+    const meets = backdrop && family.parent ? [backdrop.bifurcations[family.parent.bifurcation]] : [];
+    for (const point of [...family.bifurcations.filter((item) => item.leaves), ...meets]) {
+      const { line } = draw(point.position_km, { color: COLOR.branch, width: 1.5, opacity: 0.9 });
+      line.renderOrder = 3;
+    }
     const marker = this.makeDot(COLOR.craft, 7);
     group.add(marker);
     this.rotating.add(group);
     const label = this.addLabel("", marker, "chosen");
-    this.ribbon = { family, group, lines, box, marker, label, trace: null, chosen: -1 };
+    labels.push(label);
+    this.ribbon = { family, group, lines, box, marker, label, labels, trace: null, chosen: -1 };
   }
 
   /**
@@ -429,7 +455,7 @@ export class Viewer {
       // The ribbon's shapes belong to the rotating frame. With the stars held
       // still only the chosen orbit is shown, as it would be seen from outside.
       this.ribbon.group.visible = !inertial;
-      this.ribbon.label.element.hidden = inertial;
+      for (const label of this.ribbon.labels) label.element.hidden = inertial;
       if (this.ribbon.trace) this.ribbon.trace.visible = inertial;
     }
   }
