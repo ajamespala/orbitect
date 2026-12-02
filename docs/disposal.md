@@ -82,7 +82,50 @@ verdict = judge_disposal(0.0, state, days=365.25)
 print(verdict.summary()["check"], verdict.summary()["lowest_gateway_margin"])
 ```
 
-PLANNER
+## Planning a departure
+
+`plan_departure` takes any shipped orbit and a list of engines. For each engine
+it optimizes the direct exit to 1.5 million km, starting every solve from one
+seed (the escape with 1 mm/s^2 on each axis). Beside them a burn scan looks for
+the low-energy way out: one small burn at 16 points around the orbit and up to
+150 days of coasting. Every ending is then judged as above, with the real Sun at
+eight angles.
+
+```{code-block} python
+from orbitect.apps.disposal import plan_departure
+
+trade = plan_departure(orbit="halo_l2_southern", keepout_km=62112.0)
+for row in trade.rows():
+    print(row["name"], row["delta_v_ms"], row["propellant_kg"], row["check"], row["gateway_closed"])
+```
+
+This takes about two minutes, so the docs show it without running it;
+`tests/design/test_disposal.py` runs the same call. On the reference halo, for
+1,000 kg at 3,000 m/s:
+
+| Way out | Delta-v | Propellant | Flight | Ten-year coasts, 8 Sun angles | Sun-Earth gateway |
+| --- | --- | --- | --- | --- | --- |
+| With the keepout sphere: instant burns, one engine | 163.6 m/s | 53.1 kg | 37.5 days | all stay away | open at every angle, by 1.9e-4 to 4.2e-4 |
+| With the sphere: one engine of 2 mm/s^2, carrying its mass | 192.8 m/s | 64.3 kg | 38.6 days | all stay away | open, by 1.4e-4 to 4.3e-4 |
+| With the sphere: the same engine, mass not carried | 200.4 m/s | 64.6 kg | 38.7 days | not judged | |
+| With the sphere: low-energy | none: the halo enters the sphere within a day and a half of every departure | | | | |
+NOSPHERE
+
+**What the gateway says.** Every ending is outside the Earth's region and
+stays away for ten years at all eight Sun angles, and the gateway is open
+behind every one of them. That is no accident. A vehicle leaves through the
+neck at L1 or L2 only if its Sun-Earth constant is below the neck's value, so
+any exit that coasts out has the gateway open behind it. Nor can it be shut
+where these flights end: 1.5 million km out, even a vehicle brought to rest in
+the Sun-Earth frame, which gives a point the highest value it can have, is at
+or below the gateway in every direction. Farther out along the Sun-Earth line
+it can be shut (at 5 million km, by 2.7e-3), but never 90 degrees from it,
+where the Sun-Earth problem's own horseshoe region lies. So a disposal that
+meets the gateway needs a second burn well beyond 1.5 million km, near the
+Sun-Earth line. An open gateway means a return is possible, not that it
+happens: these coasts show none within ten years, and returns through an open
+neck in the Sun-Earth problem come on the scale of the Earth's synodic
+resonances, decades.
 
 ## Settings
 
