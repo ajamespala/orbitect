@@ -1,7 +1,9 @@
 name: CI
 
+# One run per change: a pull request runs once, and main runs once after each merge.
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:

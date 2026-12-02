@@ -185,7 +185,7 @@ The tools people actually use, built on Phases 1 to 5.
 
 - Automatic scaling of variables, constraints and cost, from their bounds and from derivatives at the starting guess, so a problem far from unit size, such as a low Earth orbit in Earth-Moon units, needs no hand tuning. Every scale factor stays a named setting.
 
-- Departure and disposal planner: leaving the Earth-Moon system from any starting orbit at any thrust level.
+- Departure and disposal planner: leaving the Earth-Moon system from any starting orbit at any thrust level. A disposal is judged by a long coast in the best model available and by the Sun-Earth Jacobi constant of the orbit it is left on: above the Sun-Earth gateway value the way back to the Earth is closed, as the Earth-Moon seal was meant to do and, with the Sun, does not. The Earth-Moon seal remains a check and an optional constraint.
 
 - Station-keeping Monte Carlo using x-axis crossing control.
 
@@ -285,6 +285,8 @@ Know where things are, and how well.
 
 - Tracking coverage and custody tool: sensors, visibility, uncertainty growth between sightings.
 
+- Access and choke-point maps: for a given energy, the regions of cislunar space that can be reached without adding any, the gateways at the libration points that connect them, the orbits that sit at or watch each gateway, and the cost and time to move between regions. Built on the zero-velocity surfaces, the family atlas and the manifolds; the basis for studies of which places in cislunar space matter most.
+
 - Lunar navigation coverage and DOP; horizon-based optical navigation.
 
 
@@ -349,11 +351,11 @@ phase's objects exist.
 | --- | --- | --- |
 | F1 (done) | Phases 2, 3 | A 3D Earth-Moon view: pick a start orbit and a destination, watch the trajectory appear, and read delta-v in m/s, propellant in kg, time in days and a pass or fail badge, with the feasibility and Pontryagin reports and the price of each limit. Live solves locally, and a static demo with precomputed answers |
 | F2 | Phases 2, 3 | The trade view: delta-v and propellant against flight time for every kind of answer (direct, instant burns, low-energy), with and without each constraint, side by side. More destinations, single-engine and mass-carrying vehicles, an electric engine at constant power, instant burns, and a choice of what to minimize. The burn scan and the aimed departures with their trade curves. Under advanced settings, the transcription used and an indirect cross-check |
-| F3 | Phase 4 | An orbit browser: every family as a ribbon of orbits to slide along, colored by stability, with the keepout sphere shown and branch points marked. Manifold tubes, Poincaré sections with their intersections, free transfers between orbits, zero-velocity surfaces that open and close with the Jacobi constant. For each orbit, its stability in plain words, where a push works best, and its own checks. Any family from JPL's catalog, and families computed from the model |
+| F3 | Phase 4 | An orbit browser: every family as a ribbon of orbits to slide along, colored by stability, with the keepout sphere shown and branch points marked. Manifold tubes, Poincaré sections with their intersections, free transfers between orbits, zero-velocity surfaces in 3D that open and close with the Jacobi constant, with the libration points and gateways named. For each orbit, its stability in plain words, where a push works best, and its own checks. Any family from JPL's catalog, and families computed from the model |
 | F4 | Phase 5 | A model switch (CR3BP, with the Sun, full ephemeris) and dates on the time axis |
 | F5 | Phase 6 | The mission design apps as pages: trade calculator, transfer designer, disposal planner, station-keeping budgets. An Earth-centered view for low Earth and geostationary orbits, with the two-body tools the engine has had since Phase 1: orbital elements, Kepler propagation and Lambert transfers |
 | F6 | Phase 8 | Orbit discovery: describe a mission in plain words, review the spec the tool drew from it, and browse a ranked gallery of candidate orbits in the rotating and inertial frames, with every meeting marked, the whole-mission trade table and a pass or fail on each check |
-| F7 | Phase 9 | Tracking coverage and navigation uncertainty drawn on the trajectory |
+| F7 | Phase 9 | Tracking coverage and navigation uncertainty drawn on the trajectory. Access maps: reachable regions, gateways and the orbits that hold them, in 3D |
 | F8 | Phase 10 | A hosted solver, so the public viewer runs live solves with any settings instead of showing precomputed answers; the polished web app for v1.0 |
 
 - [x] F1: the reference escape solved and checked in the browser
