@@ -69,6 +69,12 @@ test("the region is described against the orbit's own energy", () => {
   assert.equal(describeHill(hill(3.05)).note, "");
   assert.match(describeHill(hill(3.05, false)).note, /demo/);
   assert.equal(describeHill(hill(3.05)).jacobi, "Jacobi constant 3.0500");
+  assert.equal(
+    describeHill(hill(3.05)).reach,
+    "Reachable without adding energy: around the Earth and the Moon, and out past the Moon to beyond Earth-Moon space.",
+  );
+  assert.match(describeHill(hill(3.2)).reach, /: only the region around the Earth, or the one around the Moon/);
+  for (const item of REGIMES) assert.ok(item.reach.endsWith("."), item.id);
 });
 
 test("requests are cached to four decimals", () => {

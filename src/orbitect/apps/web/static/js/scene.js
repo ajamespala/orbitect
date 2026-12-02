@@ -214,11 +214,12 @@ export class Viewer {
       this.addLabel(body.name, group, "body", body.name === "Moon" ? 46 : 0);
     }
     this.neighborhood = new THREE.Box3();
+    this.pointLabels = {};
     for (const point of system.lagrange_points) {
       const dot = this.makeDot(COLOR.guide, 4);
       dot.position.fromArray(point.position_km.map((v) => v * KM));
       this.rotating.add(dot);
-      this.addLabel(point.name, dot, "point", 220);
+      this.pointLabels[point.name] = this.addLabel(point.name, dot, "point", 220);
       // L1 and L2, either side of the Moon, belong in the opening view.
       if (point.name === "L1" || point.name === "L2") this.neighborhood.expandByPoint(dot.position);
     }
@@ -533,6 +534,14 @@ export class Viewer {
     if (this.hill) {
       dispose(this.hill.group);
       this.hill = null;
+    }
+    // Each libration point says whether its gateway is open at this energy.
+    for (const [name, label] of Object.entries(this.pointLabels ?? {})) {
+      const open = hill ? hill.open[name] : undefined;
+      label.element.textContent = open === undefined ? name : `${name} ${open ? "open" : "shut"}`;
+      label.element.classList.toggle("open", open === true);
+      label.element.classList.toggle("shut", open === false);
+      label.hideBelow = hill ? 0 : 220;
     }
     if (!hill) return;
     const group = new THREE.Group();
