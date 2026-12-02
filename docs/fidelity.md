@@ -419,6 +419,127 @@ what a table returns outside it is a choice, not data.
 
 Reference: de Boor, *A Practical Guide to Splines* (2001).
 
+## Dates: time scales and epochs
+
+A CR3BP trajectory has no date. One in the real system does, and "when" has
+more than one answer, because several clocks are in use.
+
+| Scale | What it is | Relation |
+| --- | --- | --- |
+| TAI | Atomic time: SI seconds on the Earth's surface, never interrupted | The base of the others |
+| UTC | Civil time. Ticks with TAI, and is kept within 0.9 s of the Earth's rotation by leap seconds | TAI minus a whole number of seconds: 10 in 1972, 37 since 2017 |
+| TT | The uniform scale of geocentric ephemerides | TAI + 32.184 s, exactly |
+| TDB | The time argument of JPL's ephemerides and of SPICE, which calls it ET | TT plus a yearly term of at most 1.7 ms |
+
+The last relation is relativity at work: a clock on the Earth runs fast and
+slow over the year as the Earth's speed and its depth in the Sun's potential
+change. To the accuracy needed here,
+
+$$
+\mathrm{TDB} - \mathrm{TT} = K \sin E, \qquad E = M + e_b \sin M, \qquad M = M_0 + M_1\,t,
+$$
+
+with $K$ = 1.657 ms, $e_b$ = 0.01671, $M_0$ = 6.239996 rad and $M_1$ =
+1.99096871e-7 rad/s, $t$ in seconds past J2000. These are the constants SPICE
+uses, so an `Epoch` and SPICE agree to the last digit a float holds.
+
+An `Epoch` is a moment, stored as TDB seconds past J2000 and read in or out
+in any scale:
+
+```python
+from orbitect.core.time import Epoch
+
+departure = Epoch.from_utc("2027-03-01T06:30:00")
+print(departure.tdb)  # TDB seconds past J2000: what an ephemeris is asked for
+print(departure.iso("tt"), departure.jd("tdb"))
+arrival = departure + 42.5 * 86400.0
+print(arrival.utc(), arrival - departure)
+```
+
+Pitfalls, each of which has cost a mission analyst a day:
+
+- **Leap seconds are announced, not computed.** The table ends with the one at
+  the start of 2017, the latest there is. If another is announced, a later
+  date is off by a second until `LEAP_SECONDS` is extended.
+- **A UTC day is not always 86,400 s.** Differences between epochs are in
+  seconds; never subtract calendar fields. `2016-12-31T23:59:60` is a real
+  moment, and reads and prints as one.
+- **UTC before 1972** was defined differently and is refused.
+- **Seconds of what?** A day of TT is 29 microseconds longer or shorter in TDB
+  at some times of year. `epoch - epoch` is in TDB; `seconds("tai")`
+  differences are SI seconds on the Earth.
+- **A float holds 0.1 microseconds** at dates near now. That is a tenth of a
+  millimetre at 1 km/s.
+
+Lunar time is not implemented. The IAU defined a Lunar Coordinate Time in
+2024. NASA's Coordinated Lunar Time strategy, due by the end of 2026, had not
+been published when this was written, and nothing here anticipates it.
+
+Reference: Kaplan, *The IAU Resolutions on Astronomical Reference Systems,
+Time Scales, and Earth Rotation Models*, USNO Circular 179 (2005).
+
+## The rotating frame at a date
+
+The CR3BP's frame turns steadily about a fixed axis with the two bodies a
+fixed distance apart. The real Moon's distance varies by 12 percent over a
+month, its angular rate with it, and its orbital plane slowly turns. The frame
+that takes the CR3BP's place is built from where the two bodies are at one
+instant. With $r$ and $v$ the Moon's position and velocity relative to the
+Earth in an inertial frame, and $h = r \times v$,
+
+$$
+\hat x = \frac{r}{|r|}, \qquad \hat z = \frac{h}{|h|}, \qquad \hat y = \hat z \times \hat x,
+$$
+
+with the origin at the barycenter. A rotating-frame position $\rho$ and
+velocity $\dot\rho$ then correspond to the inertial
+
+$$
+r_I = r_b + R\,\rho, \qquad v_I = v_b + R\,\dot\rho + \dot R\,\rho ,
+$$
+
+where $R$ has the three axes as columns. Its rate $\dot R$ follows from the
+same vectors, and from the Moon's acceleration where the turning of the
+orbital plane matters.
+
+Two conventions turn km into the CR3BP's units, and the choice is a setting:
+
+| `units` | Length and time units | Use |
+| --- | --- | --- |
+| `"pulsating"` | The bodies' distance at that instant, $d(t)$, and $\sqrt{d^3/GM}$ | Carrying a CR3BP orbit into the ephemeris: the bodies stay exactly at $-\mu$ and $1-\mu$, so a halo keeps its place relative to the Moon as the Moon moves in and out |
+| `"fixed"` | The system's own, the same at every date | A model integrated in fixed units. The Moon then wanders 6 percent either side of $1-\mu$ |
+
+```python
+import numpy as np
+
+from orbitect.core.synodic import mean_sun_phase_deg, synodic_frame
+
+# The Earth and the Moon at some instant, in any inertial frame, km and km/s.
+earth_r, earth_v = np.array([-4.5e3, 1.2e3, 0.0]), np.array([-3.1e-3, -1.2e-2, 0.0])
+moon_r, moon_v = np.array([3.6e5, -9.8e4, 2.1e4]), np.array([0.25, 0.98, 0.05])
+frame = synodic_frame(earth_r, earth_v, moon_r, moon_v)
+
+halo_state = np.array([1.0175, 0.0, -0.1788, 0.0, -0.0932, 0.0])
+inertial = frame.to_inertial(halo_state)  # km and km/s
+print(np.allclose(frame.to_rotating(inertial), halo_state))
+
+# The Sun's angle for the four-body model at a date, from the Moon's mean motion.
+sun = BCR4BP.from_system(sun_phase_deg=mean_sun_phase_deg(departure))
+```
+
+`mean_sun_phase_deg` gives the four-body model's `sun_phase_deg` for a
+departure date from the Moon's mean elongation. It is within about 6 degrees
+of the true angle, which is all that model's fidelity warrants; an ephemeris
+gives the true one.
+
+Pitfalls: the two conventions agree only for bodies on a circle, and a state
+written with one and read with the other is wrong by the Moon's eccentricity.
+And a rotating-frame velocity is not the inertial velocity turned: the
+$\dot R\,\rho$ term is 1 km/s at the Moon's distance.
+
+Reference: Dei Tos and Topputo, "Trajectory refinement of three-body orbits in
+the real solar system model", *Advances in Space Research* 59 (2017).
+
 ## For the front end
 
 Everything on this page is a plain call that returns plain data.
@@ -431,6 +552,9 @@ Everything on this page is a plain call that returns plain data.
 | `solve(problem, guess)` with the Sun | A `Solution` as before | 15 to 70 s for the escape, started from the CR3BP's answer; without the keepout sphere several minutes, and it can fail |
 | `coast_on(solution, days=...)`, `coast_from(model, t0, x0, duration)` | A `CoastReport`: `passed`, `verdict`, `returned`, `complete`, `summary()` and `rows()` | About 0.3 s for ten years |
 | `DepartureMap.fly(aim, problem=...)` | A `BurnCandidate`: an aimed burn flown in another problem, such as the same one with the Sun | About 1 s |
+| `Epoch.from_utc(text)`, `epoch.utc()`, `epoch.iso(scale)`, `epoch.jd(scale)`, `epoch.seconds(scale)`, `epoch + seconds` | An `Epoch`, or its date as text or a number in UTC, TAI, TT or TDB | Instant |
+| `mean_sun_phase_deg(epoch)` | The four-body model's `sun_phase_deg` for a departure at that date, degrees | Instant |
+| `synodic_frame(...)`, `frame.to_inertial(state, units)`, `frame.to_rotating(state, units)` | A `SynodicFrame`; states in km and km/s on the inertial side, nondimensional on the rotating side | Instant |
 | `smooth_step`, `smooth_sign`, `smooth_abs`, `smooth_max`, `smooth_min`, `clip` | The same kind of value they are given: a number, an array or a symbol | Instant |
 | `Table1D(x, values)`, `Table2D(x, y, values)` | A function of one or two variables: call it, or ask for `derivative(x)` or `gradient(x, y)` | Instant to build; a microsecond or so a lookup |
 
@@ -438,6 +562,11 @@ Everything on this page is a plain call that returns plain data.
 | --- | --- |
 | `coast.summary()` | `passed`, `verdict`, `returned`, `complete`, `duration_days`, `return_radius_km`, `closest_km`, `closest_days`, `return_days` (None if it stays away), `farthest_km`; for a model with a Jacobi constant `jacobi_start`, `jacobi_min`, `jacobi_max` |
 | `coast.rows()` | One per stored state: `t_days`, `position_km`, `distance_km`, `jacobi` |
+
+For dates on the time axis, hold one `Epoch` for the start of a flight and
+add the flight's elapsed seconds to it: `(epoch + t_seconds).utc(0)` is the
+label. With the four-body model, `mean_sun_phase_deg(epoch)` turns a chosen
+departure date into the Sun's angle.
 
 For a model switch, build the problem with `model=None` (the CR3BP) or with a
 `BCR4BP`, and offer the Sun's angle at departure as a dial from 0 to 360

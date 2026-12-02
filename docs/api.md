@@ -24,6 +24,18 @@
 .. automodule:: orbitect.core.frames
 ```
 
+## Time scales and epochs
+
+```{eval-rst}
+.. automodule:: orbitect.core.time
+```
+
+## The rotating frame at a date
+
+```{eval-rst}
+.. automodule:: orbitect.core.synodic
+```
+
 ## CR3BP model
 
 ```{eval-rst}
