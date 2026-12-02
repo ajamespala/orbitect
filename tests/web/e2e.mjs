@@ -815,7 +815,7 @@ try {
     await page.locator('#earth-table tbody tr[data-name="Spiral at 1 mm/s^2"]').click();
     assert.equal(await page.getAttribute('#earth-view path.chosen', "data-name"), "Spiral at 1 mm/s^2");
     assert.match(await text("#earth-view .caption"), /Spiral at 1 mm\/s\^2, 336 times round/);
-    assert.match(await text("#earth-verdict"), /Closed form: not solved/);
+    assert.match(await text("#earth-verdict"), /Edelbaum.s formula: about 336 revolutions, too many to solve/);
     // The porkchop: 48 by 48 cells, the cheapest ringed at the Hohmann cost.
     assert.equal(await page.locator("#earth-porkchop rect").count(), 48 * 48);
     assert.equal(await page.locator("#earth-porkchop circle.best").count(), 1);
