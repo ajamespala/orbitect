@@ -720,8 +720,12 @@ class MissionResult:
 
     @property
     def enough_propellant(self) -> bool:
-        """True if the flight needs no more propellant than is on board."""
-        return self.propellant_left_kg >= 0.0
+        """True if the flight needs no more propellant than is on board.
+
+        Within a millionth of the spacecraft's mass, the tolerance the solver
+        keeps to the tanks with: a flight that uses them up exactly passes.
+        """
+        return self.propellant_left_kg >= -1e-6 * self.mission.vehicle.mass_kg
 
     @property
     def spent_ms(self) -> float:
@@ -878,7 +882,10 @@ def fly(
         close_corridor=False, free_departure=False, variant=False, tank=tanked("departure")
     )
     try:
-        guess = burn_coast_guess(departure)
+        # The first guess only needs to get out; the tanks are the optimizer's to keep to.
+        guess = burn_coast_guess(
+            mission.problem(close_corridor=False, free_departure=False, variant=False, tank=False)
+        )
     except GuessError as error:
         raise NoTrajectoryError(str(error)) from error
     tell(Progress("optimize", "Optimizing the departure"))

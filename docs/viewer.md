@@ -95,8 +95,15 @@ thrust. There is no exhaust velocity to set, because the engine picks its own at
 every moment; the page reports the average, the one fixed exhaust velocity that
 would have burned the same propellant. One pitfall: the electric engine, like
 one engine, has its thrust limited in size, and from the marked start of the
-reference halo 1 N is not enough to clear the keep-out zone. With 1.41 N, the
-same reach as two 1 N thrusters on a diagonal, it leaves at once.
+reference halo 1 N is not enough to clear the keep-out zone. Leaving at the best point
+with 1 N, the solver reaches about 25 kg but stops short of a converged answer
+that passes the optimality check, so the page will usually say it is not shown
+to be a local optimum. With 1.41 N, the same reach as two 1 N thrusters on a
+diagonal, it leaves at once: 70.0 kg against 102.9 kg for the 1 N thrusters at
+3,000 m/s, because where gentle thrust is enough the engine throws its
+propellant faster, on average at 3,502 m/s (357 s). It takes the longest to
+solve of any choice, about six minutes, since it is three solves in a row, so
+the page gives it three times the usual time limit.
 
 #### A second opinion
 
@@ -144,6 +151,8 @@ integral of the acceleration's size; the propellant follows the thruster effort,
 | Thrusters, thrust energy | 272.5 m/s | 137.0 kg | 120.0 days | pass |
 | Thrusters, flight time | 2,126.1 m/s | 707.0 kg | 14.2 days | pass |
 | Thrusters, getting lighter | 244.0 m/s | 102.9 kg | 42.6 days | pass |
+| Thrusters, flight time, getting lighter, 200 kg in the tanks | 531.1 m/s | 200.0 kg | 23.3 days | pass |
+| Electric engine, 3 kW at 60 percent, up to 1.41 N | 254.1 m/s | 70.0 kg | 64.7 days | pass |
 
 Leaving and staying out is harder: with instant burns no trajectory is found, and
 with the mass carried it runs past the time limit. The page says so in plain
