@@ -529,14 +529,18 @@ def solve_spiral(
     return solve_on_mesh(problem, Guess(angle, x, u), intervals, max_seconds=max_seconds)
 
 
-def _checked(solutions: tuple[Solution, ...], optimality: bool) -> tuple[bool | None, bool | None]:
+def _checked(
+    solutions: tuple[Solution, ...], optimality: bool, costate_tol: float
+) -> tuple[bool | None, bool | None]:
     """Run the reports on each solution; a verdict holds only if every one passes."""
     if not all(solution.success for solution in solutions):
         return False, None
     flyable = all(feasibility_report(solution).passed for solution in solutions)
     optimal = None
     if optimality:
-        optimal = all(pontryagin_report(solution).passed for solution in solutions)
+        optimal = all(
+            pontryagin_report(solution, costate_tol=costate_tol).passed for solution in solutions
+        )
     return flyable, optimal
 
 
@@ -553,6 +557,7 @@ def circular_transfer_trade(
     solve_options: bool = True,
     check_optimality: bool = True,
     max_revolutions: float = 45.0,
+    spiral_costate_tol: float = 1e-3,
     max_seconds: float | None = None,
     progress: ProgressCallback | None = None,
 ) -> CircularTrade:
@@ -583,6 +588,12 @@ def circular_transfer_trade(
     max_revolutions : float
         A spiral of more revolutions than this is not solved; its row is
         Edelbaum's formula.
+    spiral_costate_tol : float
+        How closely a spiral's costates must obey their equation for the
+        Pontryagin report to pass. The report's own default, a millionth,
+        supposes a mesh refined until the trajectory is accurate to rounding;
+        a spiral is solved on a fixed mesh of 60 intervals a revolution, on
+        which the costates are good to about four digits.
     max_seconds : float, optional
         Wall-clock limit on the whole trade. Options not reached stay as their
         closed forms, and ``complete`` is False.
@@ -619,6 +630,7 @@ def circular_transfer_trade(
         solutions: tuple[Solution, ...] = (),
         optimality: bool = False,
         note: str = "",
+        costate_tol: float = 1e-6,
     ) -> TradeOption:
         dv_ms, days = closed.delta_v * to_ms, closed.duration * to_days
         if solutions and not all(solution.success for solution in solutions):
@@ -629,7 +641,7 @@ def circular_transfer_trade(
             return TradeOption(name, engine, dv_ms, days, propellant(dv_ms, isp_s), note=note)
         solved_ms = float(sum(solution.delta_v_ms for solution in solutions))
         solved_days = float(sum(solution.duration_days for solution in solutions))
-        flyable, optimal = _checked(solutions, optimality)
+        flyable, optimal = _checked(solutions, optimality, costate_tol)
         burned = None
         mass = getattr(solutions[-1].problem.model, "mass_index", None)
         if mass_kg is not None and mass is not None:
@@ -719,7 +731,16 @@ def circular_transfer_trade(
                 ),
             )
         options.append(
-            option(name, "low thrust", closed, electric_isp_s, solved, check_optimality, note)
+            option(
+                name,
+                "low thrust",
+                closed,
+                electric_isp_s,
+                solved,
+                check_optimality,
+                note,
+                spiral_costate_tol,
+            )
         )
         watch.tell(3 + index, count, name)
     options.sort(key=lambda entry: entry.flight_days)

@@ -1667,6 +1667,10 @@ def _solve_program(
         "ipopt.max_iter": max_iter,
         "ipopt.print_level": 5 if verbose else 0,
         "ipopt.sb": "yes",
+        # A trial step into a region where the model has no value (a square
+        # root of a negative number, say) is routine: IPOPT shortens the step.
+        # CasADi's warning about each one is only shown when asked for.
+        "show_eval_warnings": verbose,
     }
     # IPOPT's default starting barrier parameter, 0.1, suits costs of order 100.
     # These problems are nondimensional with costs of order one, and at 0.1 the

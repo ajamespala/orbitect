@@ -156,7 +156,9 @@ def test_gate_low_earth_orbit_to_geostationary_as_one_trade() -> None:
     assert three.flyable and three.optimal is None and "Hohmann spends less" in three.note
     solved = trade["Spiral at 28 mm/s^2"]
     assert solved.flyable and solved.optimal
-    assert 0.0 < solved.agreement < 0.07
+    # With the mass the thrust is constant, the push grows, and the gap to
+    # Edelbaum's constant-acceleration figure is 10% at this thrust.
+    assert 0.0 < solved.agreement < 0.12
     # Carrying the mass, its propellant is the rocket equation's for its delta-v.
     assert solved.solved_propellant_kg == pytest.approx(
         1000.0 * (1.0 - math.exp(-solved.solved_delta_v_ms / (1800.0 * 9.80665))), rel=1e-4
