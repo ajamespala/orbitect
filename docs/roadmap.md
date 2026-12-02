@@ -428,6 +428,12 @@ Candidates for what is still open:
 | Indirect shooting with homotopy, started from the instant-burn optimum | any | It carries the costates the shooting solution lacks |
 | Sequential convex programming, differential dynamic programming | 7 | Built around the step limit that made the difference here |
 
+### The slow-test watchdog on Python 3.12
+
+The test suite prints where a test is once it has run five minutes. On CPython 3.12 printing that report crashes the interpreter: a second thread reads the running thread's frames while they change. Twice a slow docs test on a busy Linux runner ended a whole test job with a segmentation fault (exit code 139) after every other test had passed. It is not CasADi or any compiled extension of ours: a script that only propagates an orbit crashes the same way, 20 times in 30 single reports on 3.12.3 and never in 30 on 3.13, and the failed jobs ran 3.12.16.
+
+The watchdog is therefore off on 3.12 and on from 3.13 (`tests/conftest.py`). What remains: on 3.12 a test that hangs shows only as the job's 90-minute limit, without the name of the test, and the docs examples for the guide take three minutes on a fast machine, close enough to the watchdog's five that a slow runner passes it.
+
 ## Advanced topics map
 
 Each topic lands in the first phase that has the tools it depends on. Manifolds, for example, wait for Phase 4 because they need the corrector, the STM and continuation.
