@@ -59,12 +59,17 @@ def test_direct_exits_reproduce_the_known_answers(
         assert point.limit_days is None
     # The zone's price among direct exits, and the cheapest of each column.
     assert direct.cheapest(True) is with_zone and direct.cheapest(False) is without
-    assert [update.message for update in direct_updates] == [
+    # Each stage is said once as it begins, then again after each mesh refinement,
+    # so that a job can be stopped between refinements.
+    first = {update.message: update.fraction for update in reversed(direct_updates)}
+    assert list(dict.fromkeys(update.message for update in direct_updates)) == [
         "Direct exit with the keep-out zone",
         "Direct exit without the keep-out zone",
         "Done",
     ]
-    assert [update.fraction for update in direct_updates] == [0.0, 0.5, 1.0]
+    assert list(first.values())[::-1] == [0.0, 0.5, 1.0]
+    fractions = [update.fraction for update in direct_updates]
+    assert fractions == sorted(fractions)
 
 
 def test_the_instant_burn_is_the_floor_for_leaving_at_once(direct: RouteTrade) -> None:
