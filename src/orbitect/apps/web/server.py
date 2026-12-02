@@ -39,7 +39,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from orbitect import __version__
-from orbitect.apps.documents import families_document, options_document, orbit_document
+from orbitect.apps.documents import (
+    families_document,
+    hill_document,
+    options_document,
+    orbit_document,
+)
 from orbitect.apps.missions import (
     DEFAULT_FAMILY,
     DEFAULT_MEMBERS,
@@ -49,15 +54,24 @@ from orbitect.apps.missions import (
     browse_family,
     fly,
 )
+from orbitect.apps.study import (
+    DEFAULT_STARTS,
+    DEFAULT_TUBE_DAYS,
+    HILL_SAMPLES,
+    hill_region,
+    study_orbit,
+)
 from orbitect.apps.web import STATIC_DIR
 from orbitect.apps.web.jobs import (
     Browser,
     JobQueue,
     QueueFullError,
     Solver,
+    Studier,
     Task,
     family_task,
     solve_task,
+    study_task,
 )
 
 __all__ = ["STATIC_DIR", "FamilyRequest", "SolveRequest", "create_app"]
@@ -137,6 +151,29 @@ class FamilyRequest(BaseModel):
     )
 
 
+class StudyRequest(BaseModel):
+    """One periodic orbit to study: its stability, best push, tubes and Hill region."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    state_nd: list[float] = Field(
+        min_length=6,
+        max_length=6,
+        description="A state on the orbit: position and velocity, nondimensional, rotating "
+        "frame, as a family document's member gives it.",
+    )
+    period_nd: float = Field(gt=0, description="The orbit's period, nondimensional.")
+    label: str = Field(default="This orbit", max_length=120, description="What to call it.")
+    tube_days: float = Field(
+        default=DEFAULT_TUBE_DAYS, description="How long each tube trajectory is flown, in days."
+    )
+    starts: int = Field(
+        default=DEFAULT_STARTS, description="Points around the orbit each tube starts from."
+    )
+    family: str | None = Field(default=None, description="The family the orbit is from.")
+    member: int | None = Field(default=None, ge=0, description="Its place in that family.")
+
+
 class SolveJob(BaseModel):
     """A solve, as a job."""
 
@@ -155,7 +192,16 @@ class FamilyJob(BaseModel):
     request: FamilyRequest = FamilyRequest()
 
 
-JobRequest = Annotated[SolveJob | FamilyJob, Field(discriminator="kind")]
+class StudyJob(BaseModel):
+    """A study of one orbit, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["study"]
+    request: StudyRequest
+
+
+JobRequest = Annotated[SolveJob | FamilyJob | StudyJob, Field(discriminator="kind")]
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -166,6 +212,7 @@ def create_app(
     *,
     solver: Solver = fly,
     browser: Browser = browse_family,
+    studier: Studier = study_orbit,
     time_limit_s: float = 180.0,
     static_dir: Path | None = STATIC_DIR,
 ) -> FastAPI:
@@ -177,6 +224,8 @@ def create_app(
         What solves a mission. Tests pass a stand-in; the default is the real one.
     browser : Browser
         What measures a family of orbits. Tests pass a stand-in.
+    studier : Studier
+        What studies one orbit. Tests pass a stand-in.
     time_limit_s : float
         Longest one job may run, in seconds.
     static_dir : Path or None
@@ -258,7 +307,26 @@ def create_app(
                     max_members=asked.max_members or DEFAULT_MEMBERS,
                 )
             )
+        if isinstance(body, StudyJob):
+            orbit = body.request
+            return start(
+                study_task(
+                    orbit.state_nd,
+                    orbit.period_nd,
+                    studier,
+                    label=orbit.label,
+                    tube_days=orbit.tube_days,
+                    starts=orbit.starts,
+                    family=orbit.family,
+                    member=orbit.member,
+                )
+            )
         return start(solve_task(body.request.mission(), solver))
+
+    @app.get("/api/hill", response_model=None)
+    def hill(jacobi_nd: float, samples: int = HILL_SAMPLES) -> dict[str, Any]:
+        # About 0.05 s at the default samples: quick enough to answer at once.
+        return hill_document(hill_region(jacobi_nd, samples=samples))
 
     @app.get("/api/jobs/{job_id}", response_model=None)
     def get_job(job_id: str) -> dict[str, Any] | JSONResponse:

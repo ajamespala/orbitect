@@ -30,6 +30,8 @@ from orbitect.apps.documents import (
     family_request_document,
     mission_document,
     solve_document,
+    study_document,
+    study_request_document,
 )
 from orbitect.apps.missions import (
     DEFAULT_MEMBERS,
@@ -43,6 +45,13 @@ from orbitect.apps.missions import (
     family_infos,
     fly,
 )
+from orbitect.apps.study import (
+    DEFAULT_STARTS,
+    DEFAULT_TUBE_DAYS,
+    OrbitStudy,
+    check_request,
+    study_orbit,
+)
 
 __all__ = [
     "Browser",
@@ -50,9 +59,11 @@ __all__ = [
     "JobQueue",
     "QueueFullError",
     "Solver",
+    "Studier",
     "Task",
     "family_task",
     "solve_task",
+    "study_task",
 ]
 
 _LOG = logging.getLogger(__name__)
@@ -180,6 +191,74 @@ def family_task(
         return family_document(ribbon)
 
     return Task("family", family_request_document(family_id, source, branch, max_members), run)
+
+
+class Studier(Protocol):
+    """Anything that studies an orbit the way :func:`study_orbit` does."""
+
+    def __call__(
+        self,
+        state_nd: Sequence[float],
+        period_nd: float,
+        *,
+        label: str = ...,
+        tube_days: float = ...,
+        starts: int = ...,
+        progress: Callable[[Progress], None] | None = ...,
+        time_limit_s: float | None = ...,
+    ) -> OrbitStudy:
+        """Study the orbit through a state on it, to an :class:`OrbitStudy`."""
+        ...
+
+
+def study_task(
+    state_nd: Sequence[float],
+    period_nd: float,
+    studier: Studier = study_orbit,
+    *,
+    label: str = "This orbit",
+    tube_days: float = DEFAULT_TUBE_DAYS,
+    starts: int = DEFAULT_STARTS,
+    family: str | None = None,
+    member: int | None = None,
+) -> Task:
+    """Return the task that studies one orbit to an ``orbitect.study/1`` document.
+
+    Parameters
+    ----------
+    state_nd, period_nd
+        A state on the orbit, nondimensional, rotating frame, and its period.
+    studier : Studier
+        What does the work.
+    label, tube_days, starts
+        As for :func:`orbitect.apps.study.study_orbit`.
+    family, member
+        Where the orbit came from, if from a family; carried in the request.
+    """
+    check_request(tube_days, starts)
+    request = study_request_document(
+        state_nd,
+        period_nd,
+        label=label,
+        tube_days=tube_days,
+        starts=starts,
+        family=family,
+        member=member,
+    )
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        study = studier(
+            state_nd,
+            period_nd,
+            label=label,
+            tube_days=tube_days,
+            starts=starts,
+            progress=progress,
+            time_limit_s=time_limit_s,
+        )
+        return study_document(study, request)
+
+    return Task("study", request, run)
 
 
 class QueueFullError(RuntimeError):

@@ -10,15 +10,18 @@ from orbitect import __version__
 from orbitect.apps.documents import (
     FAMILIES_SCHEMA,
     FAMILY_SCHEMA,
+    HILL_SCHEMA,
     OPTIONS_SCHEMA,
     ORBIT_SCHEMA,
     SOLVE_SCHEMA,
+    STUDY_SCHEMA,
     families_document,
     mission_document,
     options_document,
 )
 from orbitect.apps.missions import Mission
 from orbitect.apps.web.server import STATIC_DIR, create_app
+from orbitect.orbits.catalog import load_orbit
 
 from stub_solver import StubBrowser, StubSolver
 
@@ -310,3 +313,64 @@ def test_real_solve_end_to_end_reproduces_the_reference() -> None:
     reports = done["result"]["reports"]
     assert [report["id"] for report in reports] == ["feasibility", "optimality"]
     assert all(check["passed"] for report in reports for check in report["checks"])
+
+
+# --- Studying one orbit ------------------------------------------------------------------
+
+
+def halo_request(**more: object) -> dict:
+    orbit = load_orbit("halo_l2_southern")
+    return {"state_nd": orbit.x0.tolist(), "period_nd": orbit.period} | more
+
+
+def test_a_study_is_a_job_that_ends_in_a_study_document(client: TestClient) -> None:
+    asked = halo_request(tube_days=15.0, starts=4, family="halo-l2-s", member=3)
+    job = client.post("/api/jobs", json={"kind": "study", "request": asked}).json()
+    assert job["kind"] == "study"
+    assert job["request"]["family"] == "halo-l2-s" and job["request"]["member"] == 3
+    done = wait_for(client, job["id"], at="jobs")
+    assert done["status"] == "done", done["error"]
+    study = done["result"]
+    assert study["schema"] == STUDY_SCHEMA and study["passed"]
+    assert [tube["kind"] for tube in study["tubes"]] == ["unstable", "stable"]
+    assert all(len(tube["trajectories"]) == 8 for tube in study["tubes"])
+    assert done["progress"]["fraction"] > 0.5
+    again = client.post("/api/jobs", json={"kind": "study", "request": asked}).json()
+    assert again["id"] == job["id"]
+
+
+@pytest.mark.parametrize(
+    ("asked", "words"),
+    [
+        ({"state_nd": [1.0, 0.0, 0.0], "period_nd": 3.0}, "state_nd"),
+        (halo_request(period_nd=-2.0), "period_nd"),
+        (halo_request(tube_days=1000.0), "Tubes are flown for"),
+        (halo_request(colour="red"), "colour"),
+    ],
+)
+def test_bad_studies_are_422_with_a_reason(client: TestClient, asked: dict, words: str) -> None:
+    response = client.post("/api/jobs", json={"kind": "study", "request": asked})
+    assert response.status_code == 422
+    assert words in response.json()["error"]["message"]
+
+
+def test_a_study_off_any_orbit_fails_in_plain_words(client: TestClient) -> None:
+    asked = halo_request()
+    asked["state_nd"][4] += 0.05
+    job = client.post("/api/jobs", json={"kind": "study", "request": asked}).json()
+    failed = wait_for(client, job["id"], at="jobs")
+    assert failed["status"] == "failed" and failed["error"]["code"] == "not_periodic"
+
+
+def test_the_hill_region_is_answered_at_once(client: TestClient) -> None:
+    response = client.get("/api/hill", params={"jacobi_nd": 3.1})
+    assert response.status_code == 200
+    hill = response.json()
+    assert hill["schema"] == HILL_SCHEMA and hill["exact"]
+    assert hill["open"]["L2"] and not hill["open"]["L3"]
+    assert len(hill["surface"]["triangles"]) > 1000
+
+
+def test_a_hill_region_out_of_range_is_422(client: TestClient) -> None:
+    assert client.get("/api/hill", params={"jacobi_nd": 3.1, "samples": 200}).status_code == 422
+    assert client.get("/api/hill").status_code == 422

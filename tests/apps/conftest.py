@@ -10,6 +10,8 @@ from orbitect.apps.missions import (
     browse_family,
     fly,
 )
+from orbitect.apps.study import OrbitStudy, study_orbit
+from orbitect.orbits.catalog import load_orbit
 
 
 @pytest.fixture(scope="session")
@@ -53,3 +55,18 @@ def computed_halos(follow_updates: list[Progress]) -> FamilyRibbon:
 def butterflies(computed_halos: FamilyRibbon) -> FamilyRibbon:
     """The family that leaves the halos at their last period doubling."""
     return browse_family("halo-l2-s", source="computed", branch=[2], points=61)
+
+
+@pytest.fixture(scope="session")
+def study_updates() -> list[Progress]:
+    """Progress updates from studying the session's halo, filled by ``halo_study``."""
+    return []
+
+
+@pytest.fixture(scope="session")
+def halo_study(study_updates: list[Progress]) -> OrbitStudy:
+    """The southern L2 halo from the catalog, studied with short, sparse tubes."""
+    orbit = load_orbit("halo_l2_southern")
+    return study_orbit(
+        orbit.x0, orbit.period, tube_days=40.0, starts=6, progress=study_updates.append
+    )

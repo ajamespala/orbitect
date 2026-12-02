@@ -60,6 +60,15 @@ from orbitect.apps.missions import (
     orbit_path,
     start_label,
 )
+from orbitect.apps.study import (
+    AWAY_KM,
+    CLOSES_WITHIN_KM,
+    DEFAULT_STARTS,
+    DEFAULT_TUBE_DAYS,
+    OUTCOMES,
+    HillRegion,
+    OrbitStudy,
+)
 from orbitect.core import units
 from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.systems import EARTH_MOON
@@ -71,16 +80,21 @@ from orbitect.verify.pontryagin import PontryaginReport
 __all__ = [
     "FAMILIES_SCHEMA",
     "FAMILY_SCHEMA",
+    "HILL_SCHEMA",
     "OPTIONS_SCHEMA",
     "ORBIT_SCHEMA",
     "SOLVE_SCHEMA",
+    "STUDY_SCHEMA",
     "families_document",
     "family_document",
     "family_request_document",
+    "hill_document",
     "mission_document",
     "options_document",
     "orbit_document",
     "solve_document",
+    "study_document",
+    "study_request_document",
 ]
 
 OPTIONS_SCHEMA = "orbitect.options/1"
@@ -88,6 +102,8 @@ ORBIT_SCHEMA = "orbitect.orbit/1"
 SOLVE_SCHEMA = "orbitect.solve/1"
 FAMILIES_SCHEMA = "orbitect.families/1"
 FAMILY_SCHEMA = "orbitect.family/1"
+STUDY_SCHEMA = "orbitect.study/1"
+HILL_SCHEMA = "orbitect.hill/1"
 
 _FRAME = "rotating"
 _DAY_S = 86400.0
@@ -519,3 +535,235 @@ def family_document(ribbon: FamilyRibbon) -> dict[str, Any]:
             },
         },
     }
+
+
+TUBE_LABELS = {"unstable": "Leaving the orbit", "stable": "Arriving at the orbit"}
+
+
+def _km(positions_nd: NDArray[np.float64]) -> list[list[int]]:
+    """Positions, nondimensional, as whole km."""
+    km = np.asarray(units.length_to_km(np.asarray(positions_nd)[:, :3], EARTH_MOON))
+    return [[round(v) for v in row] for row in km.tolist()]
+
+
+def _days(t_nd: NDArray[np.float64]) -> list[float]:
+    """Return times, nondimensional, in days to about ten seconds."""
+    return _rows(np.round(np.asarray(units.time_to_days(t_nd, EARTH_MOON)), 4))
+
+
+def hill_document(region: HillRegion, *, exact: bool = True) -> dict[str, Any]:
+    """Return a Hill region as an ``orbitect.hill/1`` document.
+
+    Parameters
+    ----------
+    region : HillRegion
+        From :func:`orbitect.apps.study.hill_region`.
+    exact : bool
+        False when the region stands in for a nearby Jacobi constant, as in a
+        demo that ships one region for each range between two gateways.
+
+    Returns
+    -------
+    dict
+        The Jacobi constant, the gateway values and which are open, the plain
+        labels, and the boundary of the forbidden region in the rotating frame:
+        ``surface`` as a mesh with vertices in whole km, and ``curves_km``, its
+        outline in the plane of the Moon's orbit.
+    """
+    surface = region.surface
+    return {
+        "schema": HILL_SCHEMA,
+        "version": __version__,
+        "jacobi_nd": region.jacobi,
+        "exact": exact,
+        "gateways_nd": dict(region.gateways),
+        "open": dict(region.open),
+        "labels": region.labels,
+        "frame": _FRAME,
+        "surface": {
+            "vertices_km": _km(surface.vertices),
+            "triangles": surface.triangles.tolist(),
+        },
+        "curves_km": [_km(curve) for curve in region.curves],
+    }
+
+
+def study_request_document(
+    state_nd: Sequence[float],
+    period_nd: float,
+    *,
+    label: str = "This orbit",
+    tube_days: float = DEFAULT_TUBE_DAYS,
+    starts: int = DEFAULT_STARTS,
+    family: str | None = None,
+    member: int | None = None,
+) -> dict[str, Any]:
+    """Return the request body that asks for an orbit to be studied.
+
+    ``family`` and ``member`` say where the orbit came from; a demo finds its
+    precomputed studies by them.
+    """
+    request: dict[str, Any] = {
+        "state_nd": [float(v) for v in state_nd],
+        "period_nd": float(period_nd),
+        "label": label,
+        "tube_days": float(tube_days),
+        "starts": int(starts),
+    }
+    if family is not None:
+        request["family"] = family
+        request["member"] = member
+    return request
+
+
+def study_document(
+    study: OrbitStudy, request: dict[str, Any], hill: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Return a studied orbit as an ``orbitect.study/1`` document.
+
+    Parameters
+    ----------
+    study : OrbitStudy
+        From :func:`orbitect.apps.study.study_orbit`.
+    request : dict
+        The request that asked for it, from :func:`study_request_document`.
+    hill : dict, optional
+        The ``orbitect.hill/1`` document to embed; by default the study's own.
+
+    Returns
+    -------
+    dict
+        Everything in the rotating frame, positions in whole km, times in days:
+
+        - ``orbit``: period, Jacobi constant and one period of the path.
+        - ``stability``: the engine's ``Floquet.summary()``.
+        - ``checks``: the orbit's own checks, each with a plain pass or fail.
+        - ``push``: null for a stable orbit; else, at points around the orbit,
+          the best direction to push (a unit vector) and how well a push works
+          there, as a share of the best, with the best and worst places.
+        - ``tubes``: the trajectories that leave (``unstable``) and arrive
+          (``stable``), each with how it ends, in plain words, and its path with
+          times from where it meets the orbit (negative for arriving ones).
+        - ``hill``: the forbidden region at the orbit's Jacobi constant.
+    """
+    checks = [
+        {
+            "name": "closes",
+            "label": "Comes back to its start after one period",
+            "passed": study.closes,
+            "detail": f"Ends {study.closure_km * 1e3:,.3g} m from where it began, "
+            f"moving {study.closure_ms * 1e3:,.3g} mm/s apart; the limit is "
+            f"{CLOSES_WITHIN_KM:g} km",
+            "value_km": study.closure_km,
+            "limit_km": CLOSES_WITHIN_KM,
+        },
+        {
+            "name": "clears_moon",
+            "label": "Clears the Moon's surface",
+            "passed": study.clears_moon,
+            "detail": f"Lowest point {abs(study.moon_closest_km - MOON.radius_km):,.0f} km "
+            + ("above" if study.clears_moon else "below")
+            + " the surface",
+            "value_km": study.moon_closest_km,
+            "limit_km": MOON.radius_km,
+        },
+    ]
+    if study.tubes:
+        checks.append(
+            {
+                "name": "tubes_complete",
+                "label": "Every trajectory of the tubes was flown",
+                "passed": study.complete,
+                "detail": "All flown to the end"
+                if study.complete
+                else "The time limit cut the tubes short; those flown are shown",
+                "value_km": None,
+                "limit_km": None,
+            }
+        )
+
+    push = None
+    if study.frame is not None:
+        frame = study.frame
+        rows = frame.rows()
+        gain = np.array([row["gain"] for row in rows])
+        best, worst = int(np.argmax(gain)), int(np.argmin(gain))
+        push = {
+            "frame": _FRAME,
+            "best_phase_days": rows[best]["phase_days"],
+            "best_position_km": _km(frame.states[best : best + 1])[0],
+            "worst_phase_days": rows[worst]["phase_days"],
+            "best_over_worst": float(gain[best] / gain[worst]),
+            "points": [
+                {
+                    "phase_days": round(row["phase_days"], 4),
+                    "position_km": _km(np.array([row["state"]]))[0],
+                    "push": [round(v, 4) for v in row["best_push"]],
+                    "gain": round(row["gain"], 4),
+                }
+                for row in rows
+            ],
+        }
+
+    tubes = []
+    for tube in study.tubes:
+        flown = tube.manifold
+        rows = flown.rows()
+        tubes.append(
+            {
+                "kind": tube.kind,
+                "label": TUBE_LABELS[tube.kind],
+                "duration_days": tube.duration_days,
+                "complete": flown.complete,
+                "outcomes": [
+                    {"key": key, "label": OUTCOMES[key][tube.kind], "count": count}
+                    for key, count in tube.counts().items()
+                ],
+                "trajectories": [
+                    {
+                        "phase_days": round(row["phase_days"], 4),
+                        "side": row["side"],
+                        "outcome": row["outcome"],
+                        "flight_days": round(row["flight_days"], 3),
+                        "t_days": _days(t),
+                        "position_km": _km(x),
+                    }
+                    for row, (t, x) in zip(rows, tube.paths, strict=True)
+                ],
+            }
+        )
+
+    summary = study.stability.summary()
+    return {
+        "schema": STUDY_SCHEMA,
+        "version": __version__,
+        "label": study.label,
+        "request": request,
+        "frame": _FRAME,
+        "orbit": {
+            "period_days": float(units.time_to_days(study.period, EARTH_MOON)),
+            "jacobi_nd": study.jacobi,
+            "moon_closest_km": study.moon_closest_km,
+            "state_nd": _rows(study.x0),
+            "t_days": _days(study.t),
+            "position_km": _km(study.x),
+        },
+        "stability": {key: _json_safe(value) for key, value in summary.items()},
+        "passed": all(check["passed"] for check in checks),
+        "checks": checks,
+        "push": push,
+        "tubes": tubes,
+        "away_km": AWAY_KM,
+        "hill": hill if hill is not None else hill_document(study.hill),
+    }
+
+
+def _json_safe(value: Any) -> Any:
+    """Replace NaN and infinity, which JSON lacks, with null, at any depth."""
+    if isinstance(value, float):
+        return _number(value)
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_json_safe(item) for item in value]
+    return value
