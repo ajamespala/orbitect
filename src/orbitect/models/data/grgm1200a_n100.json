@@ -1,0 +1,19 @@
+{
+ "name": "GRGM1200A",
+ "body": "Moon",
+ "degree": 100,
+ "source_degree": 1200,
+ "radius_km": 1738.0,
+ "gm_km3s2": 4902.8001224453,
+ "gm_label_km3s2": 4902.80011526323,
+ "normalization": "fully normalized (geodesy 4-pi)",
+ "frame": "lunar principal axes, as defined by DE430",
+ "tide": "k2 = 0.024133 nominal; permanent tide handling as in the product label",
+ "product": "GGGRX_1200A_SHA.TAB",
+ "producer": "GRAIL, Goddard Space Flight Center Level-2 team",
+ "source_url": "https://pds-geosciences.wustl.edu/grail/grail-l-lgrs-5-rdr-v1/grail_1001/shadr/gggrx_1200a_sha.tab",
+ "source_sha256": "fa04c3dce9376948ad243f3df74144e2602f12d183ea4d179604ed0a79da7ded",
+ "source_bytes": 88059844,
+ "fetched": "2026-12-02",
+ "citation": "Lemoine, F. G., et al. (2014), GRGM900C: A degree 900 lunar gravity model from GRAIL primary and extended mission data, Geophysical Research Letters 41, doi:10.1002/2014GL060027"
+}

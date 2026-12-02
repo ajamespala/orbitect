@@ -8,6 +8,7 @@ import pytest
 
 from orbitect.core.progress import ProgressUpdate
 from orbitect.orbits.continuation import ContinuationError, Curve, tangent, trace_curve
+from orbitect.propagate import propagate
 
 
 class Equation:
@@ -226,3 +227,71 @@ def test_walk_stops_at_its_time_limit_and_says_so() -> None:
     # The corrected start is always there, and what was reached is on the curve.
     assert 1 <= len(curve) < 20
     np.testing.assert_allclose(np.hypot(curve.points[:, 0], curve.points[:, 1]), 1.0, atol=1e-11)
+
+
+class Sluggish:
+    """A two-state model whose right-hand side takes a millisecond to evaluate."""
+
+    state_dim = 2
+
+    def rhs(self, t: float, x: np.ndarray) -> np.ndarray:
+        time.sleep(1e-3)
+        return np.array([x[1], -x[0]])
+
+    def jacobian(self, t: float, x: np.ndarray) -> np.ndarray:
+        return np.array([[0.0, 1.0], [-1.0, 0.0]])
+
+
+class FlownCircle(Circle):
+    """The circle, but every evaluation right of ``slow_beyond`` flies a slow trajectory."""
+
+    def __init__(self, slow_beyond: float) -> None:
+        self.slow_beyond = slow_beyond
+
+    def evaluate(self, unknowns: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        if unknowns[0] > self.slow_beyond:
+            # Thousands of evaluations: tens of seconds if nothing stops it.
+            propagate(Sluggish(), [1.0, 0.0], (0.0, 5000.0))
+        return super().evaluate(unknowns)
+
+
+def test_the_time_limit_reaches_inside_a_single_slow_correction() -> None:
+    began = time.monotonic()
+    curve = trace_curve(
+        FlownCircle(0.3), [0.0, 1.0], toward=("x", 1), step=0.05, max_step=0.05, max_seconds=0.5
+    )
+    # The walk is quick up to x = 0.3, then one correction alone would outlast the limit.
+    assert time.monotonic() - began < 1.0
+    assert not curve.complete
+    assert curve.reason == "the time limit of 0.5 s was reached"
+    assert 0.2 < curve.points[-1, 0] <= 0.3
+
+
+def test_the_starting_correction_obeys_the_time_limit_too() -> None:
+    began = time.monotonic()
+    with pytest.raises(ContinuationError, match="time limit"):
+        trace_curve(FlownCircle(-2.0), [0.0, 1.0], toward=("x", 1), max_seconds=0.3)
+    assert time.monotonic() - began < 0.8
+
+
+def test_a_trial_that_takes_far_too_long_is_dropped_and_the_step_shortened() -> None:
+    told: list[str] = []
+    began = time.monotonic()
+    curve = trace_curve(
+        FlownCircle(0.3),
+        [0.0, 1.0],
+        toward=("x", 1),
+        step=0.05,
+        max_step=0.05,
+        min_step=0.02,
+        progress=lambda update: told.append(update.message),
+    )
+    # No time limit at all: the walk still ends, because each slow trial is
+    # given up after a second and the step halves down to its floor.
+    assert time.monotonic() - began < 6.0
+    assert curve.complete
+    assert curve.reason == "no solution found even with a step of 0.02"
+    assert 0.2 < curve.points[-1, 0] <= 0.3
+    assert any(message.startswith("shortening the step") for message in told)
+    with pytest.raises(ValueError, match="patience"):
+        trace_curve(Circle(), [0.0, 1.0], toward=("x", 1), patience=0.0)

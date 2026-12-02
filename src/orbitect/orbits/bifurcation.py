@@ -50,7 +50,7 @@ from orbitect.orbits.shooting import (
     correct,
 )
 from orbitect.orbits.stability import stability_indices
-from orbitect.propagate.propagator import propagate
+from orbitect.propagate.propagator import propagate, time_limit
 from orbitect.verify.propagation import monodromy
 
 __all__ = ["Bifurcation", "Bifurcations", "branch_family", "find_bifurcations"]
@@ -359,12 +359,13 @@ def branch_family(
     start = x0 + (offset / direction[pivot]) * direction
     unknown = equations.names[_position(equations, pivot)]
     try:
-        first = correct(
-            equations,
-            equations.unknowns(start, multiple * period),
-            fix=unknown,
-            tol=options.get("tol", family.tol),
-        )
+        with time_limit(options.get("max_seconds")):
+            first = correct(
+                equations,
+                equations.unknowns(start, multiple * period),
+                fix=unknown,
+                tol=options.get("tol", family.tol),
+            )
     except ShootingError as error:
         raise ContinuationError(f"the step off the parent family failed: {error}") from error
     moved = first.x0 - x0

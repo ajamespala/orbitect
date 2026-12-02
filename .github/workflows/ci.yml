@@ -1,7 +1,9 @@
 name: CI
 
+# One run per change: a pull request runs once, and main runs once after each merge.
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -27,10 +29,10 @@ jobs:
 
   test:
     runs-on: ${{ matrix.os }}
-    # The suite takes thirty to forty-five minutes, most of it in the long
-    # low-energy solves. A solve that wanders should fail the job, not hold a
-    # runner for hours.
-    timeout-minutes: 60
+    # The suite takes 25 to 55 minutes on a Linux runner, longer when many runs
+    # share the runners, and about 30 on macOS. A solve that wanders should fail
+    # the job, not hold a runner for hours.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
