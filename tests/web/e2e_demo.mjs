@@ -298,6 +298,18 @@ try {
     assert.match(await text("#routes-error"), /not part of the demo/);
   });
 
+  await step("orbits between the computed ones are found live only, and the demo says so", async () => {
+    await page.click("#tab-orbits");
+    await page.selectOption("#family", "halo-l2-s");
+    await page.click("#source-computed");
+    await page.waitForFunction(() => /^Orbit 1 of \d+$/.test(document.getElementById("member-title").textContent));
+    await page.fill("#jump-period", "7");
+    await page.click("#jump-go");
+    await page.waitForSelector("#between-status:not([hidden])");
+    assert.match(await text("#between-status"), /found live/);
+    await page.click("#source-catalog");
+  });
+
   await step("free transfers are in the demo for one orbit, and others say where to look", async () => {
     await page.click("#tab-orbits");
     await page.selectOption("#family", "lyapunov-l1");

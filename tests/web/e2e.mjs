@@ -573,6 +573,26 @@ try {
     );
   });
 
+  await step("a computed family has an orbit at any period: the 7-day halo, found between the walk's", async () => {
+    await page.click("#source-computed");
+    await page.waitForFunction(() => /^Orbit 1 of 5\d$/.test(document.getElementById("member-title").textContent));
+    const before = await text("#member-title");
+    await page.fill("#jump-period", "7");
+    await page.click("#jump-go");
+    await page.waitForFunction(
+      () => /found between the walk's orbits$/.test(document.getElementById("member-title").textContent),
+      null,
+      { timeout: FAMILY_TIMEOUT_MS },
+    );
+    assert.equal(await text("#member-period"), "7.00");
+    // One more orbit in the family than before.
+    const count = (title) => Number(title.match(/of (\d+)/)[1]);
+    assert.equal(count(await text("#member-title")), count(before) + 1);
+    assert.match(await text("#member-checks"), /Comes back to its start after one period/);
+    await page.click("#source-catalog");
+    await page.waitForFunction(() => document.getElementById("member-title").textContent === "Orbit 1 of 41");
+  });
+
   await step("free transfers across the Moon: the section, its crossings and the zone's price", async () => {
     // Only a family with a partner across the Moon offers the search.
     assert.equal(await text("#transfers-show"), "Find free transfers to the L1 halo orbits, southern");
