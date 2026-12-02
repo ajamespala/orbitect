@@ -337,3 +337,24 @@ test("an orbit's tubes are a job, and the demo reads them by name", async () => 
     (error) => error.code === "not_in_demo" && /tubes are not part of the demo/.test(error.message),
   );
 });
+
+test("a trade set aside is cancelled on the server; a solve is left to finish", async () => {
+  const waiting = () =>
+    scripted([
+      { status: 202, body: { id: "j5", status: "running" } },
+      { body: { id: "j5", status: "failed", error: { code: "cancelled", message: "Set aside." } } },
+    ]);
+  const trade = waiting();
+  const control = new AbortController();
+  const api = createApi({ fetch: trade.fetch, sleep: async () => control.abort() });
+  await assert.rejects(api.trade({}, { signal: control.signal }), (error) => error.name === "AbortError");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(trade.calls.map((c) => `${c.method} ${c.url}`), ["POST api/jobs", "DELETE api/jobs/j5"]);
+
+  const solve = waiting();
+  const other = new AbortController();
+  const again = createApi({ fetch: solve.fetch, sleep: async () => other.abort() });
+  await assert.rejects(again.solve({}, { signal: other.signal }), (error) => error.name === "AbortError");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(solve.calls.map((c) => `${c.method} ${c.url}`), ["POST api/solves"]);
+});

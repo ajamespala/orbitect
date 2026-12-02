@@ -1800,9 +1800,19 @@ def compare_routes(
         remaining = left()
         return seconds if remaining is None else max(1.0, min(seconds, remaining))
 
+    said = "Starting"
+
     def tell(message: str, within: float = 0.0) -> None:
+        nonlocal said
+        said = message
         if progress is not None:
             progress(Progress("trade", message, fraction=(len(series) + within) / total))
+
+    def refined(_: Solution, __: float) -> None:
+        # Called by a solve after each mesh refinement. Saying the same thing
+        # again lets whoever is listening stop the trade between refinements.
+        if progress is not None:
+            progress(Progress("trade", said, fraction=len(series) / total))
 
     def posed(zone: bool, **settings: Any) -> Problem:
         return escape_problem(
@@ -1852,14 +1862,20 @@ def compare_routes(
                 close_corridor=DESTINATIONS[mission.destination].close_corridor,
                 **settings,
             )
-            step = solve(shrunk, last.as_guess(), max_seconds=capped(seconds), **how)
+            step = solve(
+                shrunk, last.as_guess(), max_seconds=capped(seconds), callback=refined, **how
+            )
             if step.success:
                 last, radius = step, smaller
         margin = None if last is seed else _zone_margin_km(last)
         clear = margin is not None and margin > 1.0
         if finish or not clear:
             answer = solve(
-                posed(False, **settings), last.as_guess(), max_seconds=capped(seconds), **how
+                posed(False, **settings),
+                last.as_guess(),
+                max_seconds=capped(seconds),
+                callback=refined,
+                **how,
             )
             if answer.success or not clear:
                 return answer, ""
@@ -1887,7 +1903,9 @@ def compare_routes(
             before = direct[True]
             if zone or before is None:
                 guess = burn_coast_guess(problem)
-                answer = solve(problem, guess, max_seconds=capped(_SOLVE_SECONDS))
+                answer = solve(
+                    problem, guess, max_seconds=capped(_SOLVE_SECONDS), callback=refined
+                )
             else:
                 answer, note = unzoned(
                     before, {"max_days": mission.max_days}, {}, _ZONE_STEPS, _SOLVE_SECONDS, True
@@ -1929,6 +1947,7 @@ def compare_routes(
                     posed(zone, **settings),
                     seed.as_guess(),
                     max_seconds=capped(_INSTANT_SECONDS),
+                    callback=refined,
                     **how,
                 )
             else:

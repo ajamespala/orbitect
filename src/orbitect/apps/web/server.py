@@ -21,6 +21,9 @@ Endpoints, all JSON:
     result (``orbitect.solve/1``, ``orbitect.family/1``,
     ``orbitect.manifold/1`` or ``orbitect.trade/1``), or ``failed`` with a
     reason in plain words.
+``DELETE /api/jobs/{id}``
+    Set a job aside. One that is waiting never runs; one that is running stops
+    at its next step and ends as ``failed`` with the code ``cancelled``.
 ``POST /api/solves``, ``GET /api/solves/{id}``
     The same queue for solves alone: the body is the mission itself.
 
@@ -352,6 +355,13 @@ def create_app(
     @app.get("/api/jobs/{job_id}", response_model=None)
     def get_job(job_id: str) -> dict[str, Any] | JSONResponse:
         return look_up(job_id)
+
+    @app.delete("/api/jobs/{job_id}", response_model=None)
+    def cancel_job(job_id: str) -> dict[str, Any] | JSONResponse:
+        job = queue.cancel(job_id)
+        if job is None:
+            return _error(404, "unknown_job", "There is no job with that id.")
+        return queue.document(job)
 
     @app.post("/api/solves", status_code=202, response_model=None)
     def start_solve(request: SolveRequest) -> dict[str, Any] | JSONResponse:

@@ -282,3 +282,31 @@ def test_a_trade_is_a_job_with_a_longer_time_limit(queue: JobQueue, comparer) ->
     assert trade_task(Mission(), [60.0], comparer).key != task.key
     with pytest.raises(MissionError, match="between 2 and 365 days"):
         trade_task(Mission(), [9999.0], comparer)
+
+
+def test_cancelling_frees_the_worker_for_the_next_job(
+    queue: JobQueue, stub: StubSolver, solving
+) -> None:
+    stub.gate.clear()
+    running = queue.submit(solving())
+    waiting = queue.submit(solving(max_days=60.0))
+    behind = queue.submit(solving(max_days=61.0))
+    assert stub.started.wait(timeout=10.0)
+    # A job that is waiting never runs.
+    assert queue.cancel(waiting.id) is waiting
+    assert queue.document(waiting)["status"] == "failed"
+    assert queue.document(waiting)["error"] == {
+        "code": "cancelled",
+        "message": "The work was set aside before it finished.",
+    }
+    # A running one stops at its next progress update, and the next job runs.
+    assert queue.cancel(running.id) is running
+    stub.gate.set()
+    assert wait_for(running, queue)["error"]["code"] == "cancelled"
+    assert wait_for(behind, queue)["status"] == "done"
+    assert [mission.max_days for mission in stub.calls] == [120.0, 61.0]
+    # A finished job is left alone, an unknown one is not there, and a cancelled
+    # mission asked for again is new work.
+    assert queue.cancel(behind.id) is behind and queue.document(behind)["status"] == "done"
+    assert queue.cancel("nope") is None
+    assert queue.submit(solving(max_days=60.0)) is not waiting

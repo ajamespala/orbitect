@@ -78,27 +78,36 @@ export function createApi({
   /**
    * Post a job and wait for it. Calls onUpdate with each job snapshot. Resolves
    * with the result document; rejects with an ApiError if the job fails, or with
-   * an AbortError if signal aborts (the server keeps working and remembers the
-   * answer).
+   * an AbortError if signal aborts. The server then keeps working and remembers
+   * the answer, unless cancel is set: then the job is set aside on the server too.
    */
-  async function run(path, body, { onUpdate = () => {}, signal } = {}) {
+  async function run(path, body, { onUpdate = () => {}, signal, cancel = false } = {}) {
     const aborted = () => {
       if (signal && signal.aborted) throw abortError();
     };
-    let job = await request(path, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal,
-    });
-    for (;;) {
-      aborted();
-      onUpdate(job);
-      if (job.status === "done") return job.result;
-      if (job.status === "failed") throw new ApiError(job.error.code, job.error.message);
-      await sleep(pollMs);
-      aborted();
-      job = await request(`${path}/${job.id}`, { signal });
+    let job = null;
+    try {
+      job = await request(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal,
+      });
+      for (;;) {
+        aborted();
+        onUpdate(job);
+        if (job.status === "done") return job.result;
+        if (job.status === "failed") throw new ApiError(job.error.code, job.error.message);
+        await sleep(pollMs);
+        aborted();
+        job = await request(`${path}/${job.id}`, { signal });
+      }
+    } catch (error) {
+      // Long work nobody is waiting for should not hold up the queue.
+      if (cancel && job && error.name === "AbortError") {
+        request(`jobs/${job.id}`, { method: "DELETE" }).catch(() => {});
+      }
+      throw error;
     }
   }
 
@@ -123,7 +132,7 @@ export function createApi({
      * Queue the comparison of every route for a trip and wait for its
      * orbitect.trade/1 document. This is several solves and searches: minutes.
      */
-    trade: (mission, watch) => run("jobs", { kind: "trade", request: mission }, watch),
+    trade: (mission, watch) => run("jobs", { kind: "trade", request: mission }, { ...watch, cancel: true }),
 
     /**
      * Queue an orbit's tubes and wait for their orbitect.manifold/1 document.

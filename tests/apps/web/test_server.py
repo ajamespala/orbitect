@@ -363,6 +363,18 @@ def test_family_that_fails_carries_its_reason(client: TestClient) -> None:
     assert failed["status"] == "failed" and failed["error"]["code"] == "time_limit"
 
 
+def test_a_job_can_be_cancelled(client: TestClient, stub: StubSolver) -> None:
+    stub.gate.clear()
+    job = client.post("/api/solves", json={}).json()
+    assert stub.started.wait(timeout=10.0)
+    response = client.delete(f"/api/jobs/{job['id']}")
+    assert response.status_code == 200 and response.json()["id"] == job["id"]
+    stub.gate.set()
+    ended = wait_for(client, job["id"], at="jobs")
+    assert ended["status"] == "failed" and ended["error"]["code"] == "cancelled"
+    assert client.delete("/api/jobs/nope").status_code == 404
+
+
 def test_unknown_job_is_a_404(client: TestClient) -> None:
     response = client.get("/api/jobs/nope")
     assert response.status_code == 404

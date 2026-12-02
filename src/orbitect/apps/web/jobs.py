@@ -9,8 +9,9 @@ poses it and a
 function that runs it to a JSON document. One worker thread runs tasks one at a
 time, so two never compete for the CPU. Each runs under a time limit and reports
 progress. Asking again for a request that is queued, running or done returns the
-same job, which makes a repeated request free. Finished jobs are kept up to a
-limit and the oldest are dropped first.
+same job, which makes a repeated request free. A job can be cancelled, which
+gives the worker back for the next one. Finished jobs are kept up to a limit and
+the oldest are dropped first.
 """
 
 from __future__ import annotations
@@ -275,6 +276,9 @@ def trade_task(
     return Task("trade", request, run, TRADE_TIME_FACTOR)
 
 
+_CANCELLED = {"code": "cancelled", "message": "The work was set aside before it finished."}
+
+
 class QueueFullError(RuntimeError):
     """Too many jobs are already waiting."""
 
@@ -312,6 +316,7 @@ class Job:
     created: float = field(default_factory=time.monotonic)
     started: float | None = None
     finished: float | None = None
+    cancelled: bool = False
 
     @property
     def active(self) -> bool:
@@ -393,6 +398,23 @@ class JobQueue:
         with self._lock:
             return job.document()
 
+    def cancel(self, job_id: str) -> Job | None:
+        """Set a job aside: one that is waiting never runs, one that is running stops soon.
+
+        A running job stops at its next progress update, so it can take a few
+        seconds, or as long as one solve, to give the worker back. A finished
+        job is left as it is. Returns the job, or None if there is none with
+        that id.
+        """
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is not None and job.active:
+                job.cancelled = True
+                if job.status == QUEUED:
+                    job.status, job.error = FAILED, dict(_CANCELLED)
+                    job.finished = time.monotonic()
+            return job
+
     def close(self) -> None:
         """Stop accepting work, drop queued jobs and abandon the running one.
 
@@ -409,12 +431,14 @@ class JobQueue:
 
     def _run(self, job: Job) -> None:
         def progress(update: Progress) -> None:
-            if self._closed.is_set():
+            if self._closed.is_set() or job.cancelled:
                 raise _StoppedError
             with self._lock:
                 job.progress = update
 
         with self._lock:
+            if job.cancelled:
+                return
             job.status, job.started = RUNNING, time.monotonic()
         result: dict[str, Any] | None = None
         error: dict[str, str] | None = None
@@ -423,10 +447,14 @@ class JobQueue:
         except MissionError as failure:
             error = {"code": failure.code, "message": failure.message}
         except _StoppedError:
-            error = {
-                "code": "stopped",
-                "message": "The server shut down before the work finished.",
-            }
+            error = (
+                dict(_CANCELLED)
+                if job.cancelled
+                else {
+                    "code": "stopped",
+                    "message": "The server shut down before the work finished.",
+                }
+            )
         except Exception:
             _LOG.exception("%s job %s stopped unexpectedly", job.task.kind, job.id)
             error = {
