@@ -17,13 +17,14 @@ from orbitect.optimize import (
     coast_guess,
     scan_burns,
     solve,
+    solve_on_mesh,
 )
 from orbitect.orbits.catalog import load_orbit
 from orbitect.verify.benchmarks import ESCAPE_REFERENCE, SEALED_REFERENCE, escape_problem
 from orbitect.verify.feasibility import FeasibilityReport, feasibility_report
 from orbitect.verify.pontryagin import PontryaginReport, pontryagin_report
 
-from tolerances import REFERENCE_5SIG_RTOL
+from tolerances import REFERENCE_5SIG_RTOL, REFINED_MESH_COST_RTOL, SAME_MESH_COST_RTOL
 
 DAY = float(units.days_to_nd(1.0))
 MS = 1e3 * float(units.velocity_to_kms(1.0))
@@ -644,13 +645,20 @@ def test_direct_end_the_tank_is_respected_priced_and_enforced() -> None:
     needed_kg = 1000.0 * (1.0 - free.x[-1, -1])
     assert needed_kg == pytest.approx(102.9, abs=0.2)
 
-    roomy = solve(
+    # Both tanks are solved once more on the free solve's refined mesh, from its
+    # answer, so the two programs differ only by a limit that is not reached.
+    # Comparing against the refining solve itself would mix in the mesh: two
+    # refinements of this problem have landed 1.3e-4 apart between machines.
+    on_mesh = {"mesh": free.mesh, "method": "radau"}
+    same = solve_on_mesh(plain, free.as_guess(), **on_mesh)
+    roomy = solve_on_mesh(
         escape_problem(exhaust_velocity_ms=3000.0, propellant_kg=200.0),
         free.as_guess(),
-        mesh=30,
-        method="radau",
+        **on_mesh,
     )
-    assert roomy.success and roomy.cost == pytest.approx(free.cost, rel=1e-5)
+    assert same.success and roomy.success
+    assert roomy.cost == pytest.approx(same.cost, rel=SAME_MESH_COST_RTOL)
+    assert roomy.cost == pytest.approx(free.cost, rel=REFINED_MESH_COST_RTOL)
     flown = feasibility_report(roomy)
     assert flown.passed
     assert flown["Propellant on board"].value == pytest.approx(200.0 - needed_kg, abs=0.2)
