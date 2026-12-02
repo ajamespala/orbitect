@@ -34,8 +34,9 @@ def wait_for(client: TestClient, job_id: str, timeout: float = 120.0, at: str = 
 
 
 @pytest.fixture
-def client(stub: StubSolver, stub_browser: StubBrowser) -> Iterator[TestClient]:
-    with TestClient(create_app(solver=stub, browser=stub_browser)) as client:
+def client(stub: StubSolver, stub_browser: StubBrowser, flier, comparer) -> Iterator[TestClient]:
+    stand_ins = {"solver": stub, "browser": stub_browser, "flier": flier, "comparer": comparer}
+    with TestClient(create_app(**stand_ins)) as client:
         yield client
     stub.gate.set()
 
@@ -253,10 +254,125 @@ def test_computed_family_request_reaches_the_browser(
     assert other["id"] != job["id"]
 
 
+HALO_STATE = [1.0174951904669771, 0.0, -0.17877768687660633, 0.0, -0.09318115295200154, 0.0]
+
+
+def test_tubes_are_a_job_that_ends_in_a_manifold_document(client: TestClient, flier) -> None:
+    asked = {"state_nd": HALO_STATE, "period_days": 6.43, "kind": "stable", "name": "A halo"}
+    response = client.post("/api/jobs", json={"kind": "manifold", "request": asked})
+    assert response.status_code == 202
+    job = response.json()
+    assert job["kind"] == "manifold"
+    assert job["request"] == {**asked, "days": 120.0, "starts": 24}
+    done = wait_for(client, job["id"], at="jobs")
+    assert done["status"] == "done" and done["result"]["schema"] == "orbitect.manifold/1"
+    assert flier.asked == [
+        {
+            "state": HALO_STATE,
+            "period_days": 6.43,
+            "kind": "stable",
+            "days": 120.0,
+            "starts": 24,
+            "name": "A halo",
+            "progress": flier.asked[0]["progress"],
+            "time_limit_s": 180.0,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("request_body", "code", "words"),
+    [
+        ({"period_days": 6.43}, "invalid_request", "state_nd"),
+        ({"state_nd": HALO_STATE[:5], "period_days": 6.43}, "invalid_request", "state_nd"),
+        ({"state_nd": HALO_STATE}, "invalid_request", "period_days"),
+        (
+            {"state_nd": HALO_STATE, "period_days": 6.43, "kind": "sideways"},
+            "invalid_request",
+            "kind",
+        ),
+        (
+            {"state_nd": HALO_STATE, "period_days": 6.43, "days": 1000},
+            "invalid_value",
+            "between 5 and 365 days",
+        ),
+        (
+            {"state_nd": HALO_STATE, "period_days": 6.43, "starts": 1},
+            "invalid_value",
+            "between 4 and 60",
+        ),
+        ({"state_nd": HALO_STATE, "period_days": -2}, "invalid_value", "positive"),
+    ],
+)
+def test_bad_tubes_requests_are_422_with_a_reason(
+    client: TestClient, flier, request_body: dict, code: str, words: str
+) -> None:
+    response = client.post("/api/jobs", json={"kind": "manifold", "request": request_body})
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == code and words in error["message"]
+    assert flier.asked == []
+
+
+def test_trade_is_a_job_that_ends_in_a_trade_document(client: TestClient, comparer) -> None:
+    response = client.post("/api/jobs", json={"kind": "trade"})
+    assert response.status_code == 202
+    job = response.json()
+    # Left out, the trip is the default mission, with every kind and the usual limits.
+    assert job["kind"] == "trade" and job["request"] == {
+        **mission_document(Mission()),
+        "flight_days": [60.0, 80.0, 100.0, 120.0, 150.0],
+        "kinds": ["direct", "instant", "scanned", "aimed"],
+    }
+    done = wait_for(client, job["id"], at="jobs")
+    assert done["status"] == "done" and done["result"]["schema"] == "orbitect.trade/1"
+    assert done["result"]["series"][0]["points"][0]["delta_v_ms"] == 264.6
+    assert comparer.asked[0]["mission"] == Mission()
+    body = {
+        "kind": "trade",
+        "request": {"start": "lyapunov_l1", "flight_days": [90], "kinds": ["aimed"]},
+    }
+    other = client.post("/api/jobs", json=body).json()
+    assert other["request"]["start"] == "lyapunov_l1" and other["request"]["kinds"] == ["aimed"]
+    assert other["id"] != job["id"]
+
+
+@pytest.mark.parametrize(
+    ("request_body", "code", "words"),
+    [
+        ({"flight_days": [9999]}, "invalid_value", "between 2 and 365 days"),
+        ({"flight_days": []}, "invalid_request", "flight_days"),
+        ({"kinds": ["teleport"]}, "invalid_request", "kinds"),
+        ({"start": "atlantis"}, "unknown_start", "'atlantis'"),
+        ({"start": "low_prograde_eastern"}, "start_in_keepout", "inside the 62,112 km"),
+    ],
+)
+def test_bad_trade_requests_are_422_with_a_reason(
+    client: TestClient, comparer, request_body: dict, code: str, words: str
+) -> None:
+    response = client.post("/api/jobs", json={"kind": "trade", "request": request_body})
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == code and words in error["message"]
+    assert comparer.asked == []
+
+
 def test_family_that_fails_carries_its_reason(client: TestClient) -> None:
     job = client.post("/api/jobs", json={"kind": "family", "request": {"id": "short-l5"}}).json()
     failed = wait_for(client, job["id"], at="jobs")
     assert failed["status"] == "failed" and failed["error"]["code"] == "time_limit"
+
+
+def test_a_job_can_be_cancelled(client: TestClient, stub: StubSolver) -> None:
+    stub.gate.clear()
+    job = client.post("/api/solves", json={}).json()
+    assert stub.started.wait(timeout=10.0)
+    response = client.delete(f"/api/jobs/{job['id']}")
+    assert response.status_code == 200 and response.json()["id"] == job["id"]
+    stub.gate.set()
+    ended = wait_for(client, job["id"], at="jobs")
+    assert ended["status"] == "failed" and ended["error"]["code"] == "cancelled"
+    assert client.delete("/api/jobs/nope").status_code == 404
 
 
 def test_unknown_job_is_a_404(client: TestClient) -> None:

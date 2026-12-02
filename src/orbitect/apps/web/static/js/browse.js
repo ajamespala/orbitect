@@ -16,6 +16,7 @@ import {
   staysOutside,
   viewKey,
 } from "./ribbon.js";
+import { countEndings, cssEndingColor, describePush, tubesKey } from "./tubes.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -60,6 +61,10 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     backdrop: null, // the family it left, if it left one
     chosen: 0, // index of the member on show
     pending: null, // AbortController of the family being waited for
+    tubes: null, // the orbitect.manifold/1 document on show
+    tubesKind: "unstable",
+    tubesPending: null, // AbortController of the tubes being waited for
+    tubesLoaded: new Map(), // tubes key -> orbitect.manifold/1 document
     radius: options.defaults.options.keepout_km,
   };
 
@@ -81,6 +86,7 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
 
   /** Show nothing: no family is loaded, or the one asked for is on its way. */
   function clear() {
+    hideTubes();
     state.family = null;
     state.backdrop = null;
     $("member").hidden = true;
@@ -157,7 +163,116 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     );
   }
 
+  // --- Where an orbit leads ---------------------------------------------------------------
+
+  function tubesStatus(message, fraction = null) {
+    $("tubes-status").textContent = message;
+    $("tubes-status").hidden = !message;
+    $("tubes-progress").hidden = !message || fraction === null;
+    $("tubes-progress-bar").style.width = `${Math.round(100 * (fraction ?? 0))}%`;
+  }
+
+  function tubesError(message) {
+    $("tubes-error").textContent = message;
+    $("tubes-error").hidden = !message;
+  }
+
+  /** Put the tubes away: another orbit was chosen, or the person asked. */
+  function hideTubes() {
+    if (state.tubesPending) state.tubesPending.abort();
+    state.tubesPending = null;
+    state.tubes = null;
+    $("tubes-panel").hidden = true;
+    $("tubes-show").hidden = false;
+    document.body.removeAttribute("data-tubes");
+    tubesStatus("");
+    tubesError("");
+    if (viewer) viewer.setTubes(null);
+  }
+
+  function drawTubes() {
+    const tubes = state.tubes;
+    const leaving = tubes.kind === "unstable";
+    const total = tubes.trajectories.length;
+    $("tubes-lead").textContent = leaving
+      ? `${total} trajectories that drift off this orbit on their own, each flown for up to ` +
+        `${formatNumber(tubes.days, 0)} days.`
+      : `${total} trajectories that drift onto this orbit on their own, each followed back ` +
+        `${formatNumber(tubes.days, 0)} days.`;
+    const cell = (count) => element("td", count ? "" : "none", count ? String(count) : "–");
+    $("tubes-endings")
+      .querySelector("tbody")
+      .replaceChildren(
+        ...countEndings(tubes, state.radius).map(({ id, label, withZone, without }) => {
+          const row = element("tr");
+          row.dataset.ending = id;
+          const name = element("td", "", label);
+          name.style.setProperty("--dot", cssEndingColor(id));
+          row.append(name, cell(withZone), cell(without));
+          return row;
+        }),
+      );
+    $("tubes-push").textContent = describePush(tubes);
+    $("tubes-result").hidden = false;
+    document.body.setAttribute("data-tubes", "");
+    if (viewer) viewer.setTubes(tubes, { radiusKm: $("tubes-zone").checked ? state.radius : null });
+  }
+
+  async function showTubes(kind = state.tubesKind) {
+    if (state.tubesPending) state.tubesPending.abort();
+    const pending = new AbortController();
+    state.tubesPending = pending;
+    state.tubesKind = kind;
+    state.tubes = null;
+    $("tubes-show").hidden = true;
+    $("tubes-panel").hidden = false;
+    $("tubes-result").hidden = true;
+    $("tubes-unstable").setAttribute("aria-pressed", String(kind === "unstable"));
+    $("tubes-stable").setAttribute("aria-pressed", String(kind === "stable"));
+    tubesError("");
+    if (viewer) viewer.setTubes(null);
+    const member = state.family.members[state.chosen];
+    const key = tubesKey(viewKey(state.view), state.chosen, kind);
+    try {
+      let tubes = state.tubesLoaded.get(key);
+      if (!tubes) {
+        tubesStatus(kind === "unstable" ? "Finding the ways off this orbit" : "Finding the ways onto this orbit");
+        const started = performance.now();
+        tubes = await api.tubes(
+          {
+            state_nd: member.state_nd,
+            period_days: member.period_days,
+            kind,
+            name: `${state.family.label}, orbit ${state.chosen + 1}`,
+          },
+          {
+            key,
+            signal: pending.signal,
+            onUpdate: (job) => {
+              if (!job.progress) return;
+              const seconds = formatElapsed((performance.now() - started) / 1000);
+              tubesStatus(`${job.progress.message} · ${seconds}`, job.progress.fraction);
+            },
+          },
+        );
+        state.tubesLoaded.set(key, tubes);
+      }
+      if (state.tubesPending !== pending) return;
+      state.tubesPending = null;
+      state.tubes = tubes;
+      tubesStatus("");
+      drawTubes();
+      if (viewer) viewer.fit("tubes");
+    } catch (error) {
+      if (error.name === "AbortError" || state.tubesPending !== pending) return;
+      state.tubesPending = null;
+      tubesStatus("");
+      tubesError(error.message);
+    }
+  }
+
   function choose(index, { moveSlider = true } = {}) {
+    if (index !== state.chosen || !state.family) hideTubes();
     state.chosen = index;
     if (moveSlider) $("along-slider").value = state.family.members[index].arclength_nd;
     describeMember();
@@ -251,6 +366,7 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
   }
 
   function draw(family, backdrop = null) {
+    hideTubes();
     state.family = family;
     state.backdrop = backdrop;
     showStatus("");
@@ -367,7 +483,15 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
     if (!state.family) return;
     drawStrip();
     choose(state.chosen);
+    if (state.tubes) drawTubes();
   });
+
+  $("tubes-show").addEventListener("click", () => showTubes());
+  $("tubes-unstable").addEventListener("click", () => showTubes("unstable"));
+  $("tubes-stable").addEventListener("click", () => showTubes("stable"));
+  $("tubes-hide").addEventListener("click", hideTubes);
+  $("tubes-zone").addEventListener("change", () => state.tubes && drawTubes());
+  $("fit-tubes").addEventListener("click", () => viewer && viewer.fit("tubes"));
 
   $("fit-family").addEventListener("click", () => viewer && viewer.fit("family"));
 
@@ -394,6 +518,7 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
 
     /** Put the browser away and take its orbits out of the view. */
     leave() {
+      hideTubes();
       state.active = false;
       if (state.pending) state.pending.abort();
       state.pending = null;

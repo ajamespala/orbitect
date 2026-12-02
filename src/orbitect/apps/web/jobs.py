@@ -4,12 +4,14 @@ A solve takes from a few seconds to a minute, and measuring a family of orbits a
 few seconds: too long to hold a web request open. The API hands each one to a
 :class:`JobQueue` as a :class:`Task` and lets the client poll.
 
-A task has a kind (``"solve"``, ``"family"``), the request that poses it and a
+A task has a kind (``"solve"``, ``"family"``, ``"manifold"``, ``"trade"``), the request that
+poses it and a
 function that runs it to a JSON document. One worker thread runs tasks one at a
 time, so two never compete for the CPU. Each runs under a time limit and reports
 progress. Asking again for a request that is queued, running or done returns the
-same job, which makes a repeated request free. Finished jobs are kept up to a
-limit and the oldest are dropped first.
+same job, which makes a repeated request free. A job can be cancelled, which
+gives the worker back for the next one. Finished jobs are kept up to a limit and
+the oldest are dropped first.
 """
 
 from __future__ import annotations
@@ -28,20 +30,31 @@ from typing import Any, Protocol
 from orbitect.apps.documents import (
     family_document,
     family_request_document,
+    manifold_document,
+    manifold_request_document,
     mission_document,
     solve_document,
+    trade_document,
+    trade_request_document,
 )
 from orbitect.apps.missions import (
     DEFAULT_MEMBERS,
     MAX_MEMBERS_RANGE,
+    ROUTE_KINDS,
     FamilyRibbon,
     Mission,
     MissionError,
     MissionResult,
     Progress,
+    RouteTrade,
+    Tubes,
     browse_family,
+    check_flight_days,
+    check_tubes,
+    compare_routes,
     family_infos,
     fly,
+    fly_tubes,
 )
 
 __all__ = [
@@ -52,7 +65,9 @@ __all__ = [
     "Solver",
     "Task",
     "family_task",
+    "manifold_task",
     "solve_task",
+    "trade_task",
 ]
 
 _LOG = logging.getLogger(__name__)
@@ -106,11 +121,15 @@ class Task:
         ``run(progress, time_limit_s)`` does the work and returns the result as
         a JSON document. It calls ``progress`` with a :class:`Progress` as it
         goes and gives up, raising a :class:`MissionError`, at the time limit.
+    time_factor : float
+        How many of the queue's time limits this kind of work may take. A trade
+        is several solves and searches in a row, so it gets several.
     """
 
     kind: str
     request: dict[str, Any]
     run: Callable[[Callable[[Progress], None], float], dict[str, Any]]
+    time_factor: float = 1.0
 
     @property
     def key(self) -> tuple[str, str]:
@@ -182,6 +201,84 @@ def family_task(
     return Task("family", family_request_document(family_id, source, branch, max_members), run)
 
 
+def manifold_task(
+    state: Sequence[float],
+    period_days: float,
+    *,
+    kind: str = "unstable",
+    days: float = 120.0,
+    starts: int = 24,
+    name: str = "orbit",
+    flier: Callable[..., Tubes] = fly_tubes,
+) -> Task:
+    """Return the task that flies an orbit's tubes to an ``orbitect.manifold/1`` document.
+
+    The settings are those of :func:`orbitect.apps.missions.fly_tubes`.
+    ``flier`` stands in for it in tests.
+
+    Raises
+    ------
+    MissionError
+        If a setting is out of range.
+    """
+    check_tubes(state, period_days, kind=kind, days=days, starts=starts)
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        tubes = flier(
+            state,
+            period_days,
+            kind=kind,
+            days=days,
+            starts=starts,
+            name=name,
+            progress=progress,
+            time_limit_s=time_limit_s,
+        )
+        return manifold_document(tubes)
+
+    request = manifold_request_document(state, period_days, kind, days, starts, name)
+    return Task("manifold", request, run)
+
+
+TRADE_TIME_FACTOR = 5.0
+"""A trade may run this many times the queue's time limit: fifteen minutes by default."""
+
+
+def trade_task(
+    mission: Mission,
+    flight_days: Sequence[float] = (60.0, 80.0, 100.0, 120.0, 150.0),
+    comparer: Callable[..., RouteTrade] = compare_routes,
+    *,
+    kinds: Sequence[str] = ROUTE_KINDS,
+) -> Task:
+    """Return the task that compares every route for a trip to an ``orbitect.trade/1`` document.
+
+    A trade that runs out of time still ends in a document: the kinds of answer
+    it did not reach say so in their notes.
+
+    Raises
+    ------
+    MissionError
+        If a limit on flight time is out of range.
+    """
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        trade = comparer(
+            mission,
+            flight_days=flight_days,
+            kinds=kinds,
+            progress=progress,
+            time_limit_s=time_limit_s,
+        )
+        return trade_document(trade)
+
+    request = trade_request_document(mission, check_flight_days(flight_days), kinds)
+    return Task("trade", request, run, TRADE_TIME_FACTOR)
+
+
+_CANCELLED = {"code": "cancelled", "message": "The work was set aside before it finished."}
+
+
 class QueueFullError(RuntimeError):
     """Too many jobs are already waiting."""
 
@@ -219,6 +316,7 @@ class Job:
     created: float = field(default_factory=time.monotonic)
     started: float | None = None
     finished: float | None = None
+    cancelled: bool = False
 
     @property
     def active(self) -> bool:
@@ -300,6 +398,23 @@ class JobQueue:
         with self._lock:
             return job.document()
 
+    def cancel(self, job_id: str) -> Job | None:
+        """Set a job aside: one that is waiting never runs, one that is running stops soon.
+
+        A running job stops at its next progress update, so it can take a few
+        seconds, or as long as one solve, to give the worker back. A finished
+        job is left as it is. Returns the job, or None if there is none with
+        that id.
+        """
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is not None and job.active:
+                job.cancelled = True
+                if job.status == QUEUED:
+                    job.status, job.error = FAILED, dict(_CANCELLED)
+                    job.finished = time.monotonic()
+            return job
+
     def close(self) -> None:
         """Stop accepting work, drop queued jobs and abandon the running one.
 
@@ -316,24 +431,30 @@ class JobQueue:
 
     def _run(self, job: Job) -> None:
         def progress(update: Progress) -> None:
-            if self._closed.is_set():
+            if self._closed.is_set() or job.cancelled:
                 raise _StoppedError
             with self._lock:
                 job.progress = update
 
         with self._lock:
+            if job.cancelled:
+                return
             job.status, job.started = RUNNING, time.monotonic()
         result: dict[str, Any] | None = None
         error: dict[str, str] | None = None
         try:
-            result = job.task.run(progress, self._time_limit_s)
+            result = job.task.run(progress, self._time_limit_s * job.task.time_factor)
         except MissionError as failure:
             error = {"code": failure.code, "message": failure.message}
         except _StoppedError:
-            error = {
-                "code": "stopped",
-                "message": "The server shut down before the work finished.",
-            }
+            error = (
+                dict(_CANCELLED)
+                if job.cancelled
+                else {
+                    "code": "stopped",
+                    "message": "The server shut down before the work finished.",
+                }
+            )
         except Exception:
             _LOG.exception("%s job %s stopped unexpectedly", job.task.kind, job.id)
             error = {

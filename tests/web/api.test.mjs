@@ -310,3 +310,51 @@ test("the demo keeps computed families apart from the catalog's", async () => {
   );
   await assert.rejects(api.family("dro", { source: "computed" }), (error) => error.code === "not_in_demo");
 });
+
+test("an orbit's tubes are a job, and the demo reads them by name", async () => {
+  const request = { state_nd: [1, 0, 0, 0, 0.1, 0], period_days: 6.4, kind: "unstable" };
+  const live = scripted([
+    { status: 202, body: { id: "j3", kind: "manifold", status: "running", progress: { message: "Flying trajectory 3 of 48", fraction: 0.1 } } },
+    { body: { id: "j3", status: "done", result: { schema: "orbitect.manifold/1" } } },
+  ]);
+  const api = createApi({ fetch: live.fetch, sleep: noSleep });
+  const tubes = await api.tubes(request, { key: "halo-l2-s.m32.unstable" });
+  assert.equal(tubes.schema, "orbitect.manifold/1");
+  // The demo's name for them stays in the page: the live API is sent the orbit itself.
+  assert.deepEqual(JSON.parse(live.calls[0].body), { kind: "manifold", request });
+  assert.deepEqual(live.calls.map((c) => `${c.method} ${c.url}`), ["POST api/jobs", "GET api/jobs/j3"]);
+
+  const files = scripted([
+    { body: { tubes: { "halo-l2-s.m32.unstable": { file: "tubes/halo-l2-s.m32.unstable.json" } } } },
+    { body: { schema: "orbitect.manifold/1", kind: "unstable" } },
+  ]);
+  const demo = createStaticApi({ fetch: files.fetch });
+  assert.deepEqual(await demo.tubesKeys(), ["halo-l2-s.m32.unstable"]);
+  assert.equal((await demo.tubes(request, { key: "halo-l2-s.m32.unstable" })).kind, "unstable");
+  assert.equal(files.calls[1].url, "demo/tubes/halo-l2-s.m32.unstable.json");
+  await assert.rejects(
+    demo.tubes(request, { key: "halo-l2-s.m5.unstable" }),
+    (error) => error.code === "not_in_demo" && /tubes are not part of the demo/.test(error.message),
+  );
+});
+
+test("a trade set aside is cancelled on the server; a solve is left to finish", async () => {
+  const waiting = () =>
+    scripted([
+      { status: 202, body: { id: "j5", status: "running" } },
+      { body: { id: "j5", status: "failed", error: { code: "cancelled", message: "Set aside." } } },
+    ]);
+  const trade = waiting();
+  const control = new AbortController();
+  const api = createApi({ fetch: trade.fetch, sleep: async () => control.abort() });
+  await assert.rejects(api.trade({}, { signal: control.signal }), (error) => error.name === "AbortError");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(trade.calls.map((c) => `${c.method} ${c.url}`), ["POST api/jobs", "DELETE api/jobs/j5"]);
+
+  const solve = waiting();
+  const other = new AbortController();
+  const again = createApi({ fetch: solve.fetch, sleep: async () => other.abort() });
+  await assert.rejects(again.solve({}, { signal: other.signal }), (error) => error.name === "AbortError");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(solve.calls.map((c) => `${c.method} ${c.url}`), ["POST api/solves"]);
+});

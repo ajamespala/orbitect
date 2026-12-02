@@ -16,6 +16,8 @@ The output folder holds the viewer's own files and a ``demo`` folder::
     demo/families.json                 an orbitect.families/1 document
     demo/families/<family>.json        an orbitect.family/1 document per family
     demo/computed/<key>.json           the same for a family computed from the model
+    demo/tubes/<key>.json              an orbitect.manifold/1 document per orbit and kind
+    demo/trades/<start>--<destination>.json   an orbitect.trade/1 document per trip
 
 ``index.html`` gains one line that tells the page to read these files instead of
 calling the solve API. A mission that cannot be posed or solved is recorded in
@@ -41,17 +43,25 @@ from orbitect import __version__
 from orbitect.apps.documents import (
     families_document,
     family_document,
+    manifold_document,
     options_document,
     orbit_document,
     solve_document,
+    trade_document,
 )
 from orbitect.apps.missions import (
     DESTINATIONS,
+    ROUTE_KINDS,
+    TUBE_KINDS,
     Mission,
     MissionError,
+    RouteTrade,
+    Tubes,
     browse_family,
+    compare_routes,
     family_infos,
     fly,
+    fly_tubes,
 )
 from orbitect.apps.web import STATIC_DIR
 from orbitect.apps.web.jobs import Browser, Solver
@@ -60,11 +70,14 @@ from orbitect.orbits.catalog import list_orbits
 __all__ = [
     "DEMO_COMPUTED",
     "DEMO_SCHEMA",
+    "DEMO_TRADES",
+    "DEMO_TUBES",
     "MODE_TAG",
     "computed_key",
     "export_demo",
     "main",
     "solve_key",
+    "tubes_key",
 ]
 
 DEMO_SCHEMA = "orbitect.demo/1"
@@ -82,6 +95,56 @@ Two families followed from the model with their branch points, and one family
 that leaves each: the butterflies off the southern L2 halos, and the northern
 halos off the L2 Lyapunov orbits.
 """
+
+
+DEMO_TUBES = ("halo-l2-s.m0", "halo-l2-s.m32")
+"""The orbits whose tubes a demo carries unless told otherwise, each leaving and arriving.
+
+Two members of the southern L2 halos as the catalog has them: the one beside the
+Lyapunov orbits, and a near-rectilinear halo orbit of 6.5 days.
+"""
+
+
+DEMO_TRADES = ("halo_l2_southern",)
+"""The start orbits whose trips a demo compares route by route unless told otherwise."""
+
+
+def _trade_one(
+    task: tuple[Callable[..., RouteTrade], str, str, tuple[str, ...], float],
+) -> _Outcome:
+    """Compare the routes of one trip; return the document or the error, and a log line."""
+    comparer, start, destination, kinds, time_limit_s = task
+    began = time.monotonic()
+    document: dict[str, Any] | None = None
+    error: dict[str, str] | None = None
+    try:
+        trade = comparer(
+            Mission(start=start, destination=destination), kinds=kinds, time_limit_s=time_limit_s
+        )
+    except MissionError as failure:
+        error = {"code": failure.code, "message": failure.message}
+        outcome = f"none ({failure.code})"
+    else:
+        document = trade_document(trade)
+        outcome = f"{sum(len(series.points) for series in trade.series)} answers"
+    seconds = time.monotonic() - began
+    return document, error, f"trade {start} -> {destination}: {outcome} ({seconds:.0f} s)"
+
+
+def tubes_key(family_id: str, member: int, kind: str) -> str:
+    """Return the manifest key of an orbit's tubes: its family, its place in it, the kind."""
+    return f"{family_id}.m{member}.{kind}"
+
+
+def _parse_tubes(key: str) -> tuple[str, int]:
+    """Split ``"halo-l2-s.m32"`` into a catalog family's id and a member's index."""
+    family_id, _, member = key.partition(".m")
+    if family_id not in family_infos() or not member.isdigit():
+        raise KeyError(
+            f"unknown orbit {key!r} for tubes; give a family id and a member counted "
+            "from 0, such as 'halo-l2-s.m32'"
+        )
+    return family_id, int(member)
 
 
 def solve_key(start: str, destination: str) -> str:
@@ -164,6 +227,26 @@ def _family_one(task: tuple[Browser, str, tuple[int, ...] | None, float]) -> _Ou
     return document, error, f"{name}: {outcome} ({seconds:.0f} s)"
 
 
+def _tubes_one(
+    task: tuple[Callable[..., Tubes], str, list[float], float, str, str, float],
+) -> _Outcome:
+    """Fly one orbit's tubes; return their document or their error, and a line for the log."""
+    flier, key, state, period_days, kind, name, time_limit_s = task
+    began = time.monotonic()
+    document: dict[str, Any] | None = None
+    error: dict[str, str] | None = None
+    try:
+        tubes = flier(state, period_days, kind=kind, name=name, time_limit_s=time_limit_s)
+    except MissionError as failure:
+        error = {"code": failure.code, "message": failure.message}
+        outcome = f"none ({failure.code})"
+    else:
+        document = manifold_document(tubes)
+        outcome = f"{len(tubes.manifold)} trajectories"
+    seconds = time.monotonic() - began
+    return document, error, f"tubes {key}: {outcome} ({seconds:.0f} s)"
+
+
 @contextmanager
 def _workers(jobs: int) -> Iterator[Callable[..., Iterable[_Outcome]]]:
     """Yield a ``map``: the built-in one, or one that spreads work over processes."""
@@ -181,8 +264,13 @@ def export_demo(
     starts: Sequence[str] | None = None,
     families: Sequence[str] | None = None,
     computed: Sequence[str] | None = None,
+    tubes: Sequence[str] | None = None,
+    trades: Sequence[str] | None = None,
+    trade_kinds: Sequence[str] = ROUTE_KINDS,
     solver: Solver = fly,
     browser: Browser = browse_family,
+    flier: Callable[..., Tubes] = fly_tubes,
+    comparer: Callable[..., RouteTrade] = compare_routes,
     time_limit_s: float = 300.0,
     jobs: int = 1,
     log: Callable[[str], None] = print,
@@ -205,10 +293,25 @@ def export_demo(
         id, then a branch point number for each family left, joined by dots.
         ``"halo-l2-s.2"`` is the family leaving the southern L2 halos at their
         third branch point. Defaults to :data:`DEMO_COMPUTED`.
+    tubes : sequence of str, optional
+        Orbits whose tubes to fly, leaving and arriving: each a catalog family's
+        id and a member counted from 0 along it, such as ``"halo-l2-s.m32"``.
+        The family must be among ``families``. Defaults to :data:`DEMO_TUBES`,
+        less any whose family is left out.
+    trades : sequence of str, optional
+        Start orbits whose trip to the first destination is compared route by
+        route. Defaults to :data:`DEMO_TRADES`, less any not among ``starts``.
+    trade_kinds : sequence of str
+        The kinds of answer a trade looks for. All of them by default.
     solver : Solver
         What solves a mission. Defaults to the real engine.
     browser : Browser
         What measures a family of orbits. Defaults to the real engine.
+    flier : callable
+        What flies an orbit's tubes. Defaults to the real engine.
+    comparer : callable
+        What compares the routes of a trip. Defaults to the real engine. A trade
+        may take five times ``time_limit_s``.
     time_limit_s : float
         Longest one solve or one family may take, in seconds.
     jobs : int
@@ -227,7 +330,7 @@ def export_demo(
     ------
     KeyError
         If a name in ``starts`` is not a shipped orbit, one in ``families`` is
-        not a family, or one in ``computed`` cannot be read.
+        not a family, or one in ``computed`` or ``tubes`` cannot be read.
     ValueError
         If ``jobs`` is less than one.
     """
@@ -248,6 +351,18 @@ def export_demo(
     chosen_computed = [
         _parse_computed(key) for key in (DEMO_COMPUTED if computed is None else computed)
     ]
+
+    chosen_trades = [name for name in DEMO_TRADES if name in chosen] if trades is None else trades
+    for name in chosen_trades:
+        if name not in known:
+            raise KeyError(f"unknown orbit {name!r} for a trade; choose from {sorted(known)}")
+
+    chosen_tubes = [_parse_tubes(key) for key in (DEMO_TUBES if tubes is None else tubes)]
+    if tubes is None:
+        chosen_tubes = [(name, member) for name, member in chosen_tubes if name in chosen_families]
+    for name, _ in chosen_tubes:
+        if name not in chosen_families:
+            raise KeyError(f"tubes need the family {name!r} to be in the demo as well")
 
     out_dir.mkdir(parents=True, exist_ok=True)
     shutil.copytree(STATIC_DIR, out_dir, dirs_exist_ok=True)
@@ -307,12 +422,65 @@ def export_demo(
                 listed[key] = {"file": file}
             log(line)
 
+    # Tubes start from the orbits as the family documents have them.
+    tube_tasks = []
+    flown: dict[str, dict[str, Any]] = {}
+    for name, member in chosen_tubes:
+        for kind in TUBE_KINDS:
+            key = tubes_key(name, member, kind)
+            flown[key] = {}  # keeps the manifest in the order asked
+            entry = ribbons.get(name, {})
+            if "file" not in entry:
+                flown[key] = {"error": entry.get("error")}
+                continue
+            family = json.loads((demo / entry["file"]).read_text())
+            if member >= len(family["members"]):
+                raise KeyError(f"the family {name!r} has no member {member} for tubes")
+            orbit = family["members"][member]
+            label = f"{family['label']}, orbit {member + 1}"
+            tube_tasks.append(
+                (flier, key, orbit["state_nd"], orbit["period_days"], kind, label, time_limit_s)
+            )
+    with _workers(jobs) as run:
+        for task, (document, error, line) in zip(
+            tube_tasks, run(_tubes_one, tube_tasks), strict=True
+        ):
+            key = task[1]
+            if document is None:
+                flown[key] = {"error": error}
+            else:
+                file = f"tubes/{key}.json"
+                _write(demo / file, document)
+                flown[key] = {"file": file}
+            log(line)
+
+    destination = next(iter(DESTINATIONS))
+    trade_tasks = [
+        (comparer, start, destination, tuple(trade_kinds), 5.0 * time_limit_s)
+        for start in chosen_trades
+    ]
+    compared: dict[str, dict[str, Any]] = {}
+    with _workers(jobs) as run:
+        for (_, start, _, _, _), (document, error, line) in zip(
+            trade_tasks, run(_trade_one, trade_tasks), strict=True
+        ):
+            key = solve_key(start, destination)
+            if document is None:
+                compared[key] = {"error": error}
+            else:
+                file = f"trades/{start}--{destination}.json"
+                _write(demo / file, document)
+                compared[key] = {"file": file}
+            log(line)
+
     manifest = {
         "schema": DEMO_SCHEMA,
         "version": __version__,
         "solves": solves,
         "families": ribbons,
         "computed": followed,
+        "tubes": flown,
+        "trades": compared,
     }
     _write(demo / "manifest.json", manifest)
     return manifest
@@ -357,6 +525,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"'none' (default: {' '.join(DEMO_COMPUTED)})",
     )
     parser.add_argument(
+        "--tubes",
+        action="append",
+        metavar="ORBIT",
+        help="fly the tubes of this orbit, a family id and a member counted from 0, such "
+        f"as halo-l2-s.m32; repeat for more, or give 'none' (default: {' '.join(DEMO_TUBES)})",
+    )
+    parser.add_argument(
+        "--trade",
+        action="append",
+        metavar="ORBIT",
+        help="compare every route from this start orbit; repeat for more, or give 'none' "
+        f"(default: {' '.join(DEMO_TRADES)})",
+    )
+    parser.add_argument(
+        "--trade-kind",
+        action="append",
+        choices=ROUTE_KINDS,
+        help="a kind of answer for the trades to look for; repeat for more (default: all)",
+    )
+    parser.add_argument(
         "--time-limit",
         type=float,
         default=300.0,
@@ -376,16 +564,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         starts=args.start,
         families=args.family,
         computed=None if args.computed is None else [k for k in args.computed if k != "none"],
+        tubes=None if args.tubes is None else [k for k in args.tubes if k != "none"],
+        trades=None if args.trade is None else [k for k in args.trade if k != "none"],
+        trade_kinds=args.trade_kind or ROUTE_KINDS,
         time_limit_s=args.time_limit,
         jobs=args.jobs,
     )
     solved = sum("file" in entry for entry in manifest["solves"].values())
     drawn = sum("file" in entry for entry in manifest["families"].values())
     followed = sum("file" in entry for entry in manifest["computed"].values())
+    flown = sum("file" in entry for entry in manifest["tubes"].values())
+    compared = sum("file" in entry for entry in manifest["trades"].values())
     print(
         f"Wrote {solved} of {len(manifest['solves'])} solves, {drawn} of "
-        f"{len(manifest['families'])} orbit families and {followed} of "
-        f"{len(manifest['computed'])} computed families to {args.out_dir}"
+        f"{len(manifest['families'])} orbit families, {followed} of "
+        f"{len(manifest['computed'])} computed families, {flown} of "
+        f"{len(manifest['tubes'])} sets of tubes and {compared} of "
+        f"{len(manifest['trades'])} trades to {args.out_dir}"
     )
     return 0
 
