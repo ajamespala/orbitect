@@ -42,21 +42,70 @@ Nothing is loaded from other sites: three.js is bundled with the package.
   | --- | --- | --- |
   | Spacecraft mass | 1,000 kg | At the start, propellant included; with the thrust, sets the thrust acceleration |
   | Thrust | 1 N | Available along each axis |
-  | Propellant on board | 200 kg | What the tanks hold; a flight that needs more fails, and the page says how much is left |
-  | Exhaust velocity | 3,000 m/s | Converts what the engine spends (thruster effort, or delta-v for one engine) to propellant; changes the trajectory only when the spacecraft gets lighter as it burns |
+  | Propellant on board | 200 kg | What the tanks hold. With the mass carried, a limit the solver keeps to; otherwise checked after the solve. The page says how much is left |
+  | Exhaust velocity | 3,000 m/s | Converts what the engine spends (thruster effort, or delta-v for one engine) to propellant; changes the trajectory only when the spacecraft gets lighter as it burns. Not for the electric engine, which picks its own |
+  | Electrical power | 3,000 W | Electric engine only: the power it runs at |
+  | Power that reaches the jet | 60 % | Electric engine only: the rest is lost as heat |
   | Longest flight | 120 days | Upper limit on the flight time |
   | Keep-out zone around the Moon | 62,112 km | The trajectory stays outside this sphere; at least the Moon's radius |
   | Leave the orbit | at the marked start | Or at the best point on the orbit, found by a second solve |
-  | Engine | thrusters on each axis | Or one engine that points anywhere, or instant burns |
+  | Engine | thrusters on each axis | Or one engine that points anywhere, an electric engine at constant power, or instant burns |
   | Make as small as possible | propellant | Or thrust energy, or flight time; thrusters only |
   | Check the answer again by the indirect method | off | Solve it again from its costates and say whether the two agree, or why the method does not apply |
-  | The spacecraft gets lighter as it burns | off | Carry the mass in the dynamics; not with instant burns, and minimizing propellant only |
+  | The spacecraft gets lighter as it burns | off | Carry the mass in the dynamics, which makes the tanks a limit; not with instant burns or thrust energy, always on for the electric engine |
 
 The exhaust velocity is shown as a specific impulse too, $I_{sp} = v_e / g_0$ with
 $g_0 = 9.80665$ m/s², since engines are often sold by it: 3,000 m/s is 306 s.
-After a flight the page says how much propellant is left of what is on board, or
-fails the flight plainly when it needs more. The solver does not yet take the
-tanks as a limit, so this is checked after the solve; the engine is adding it.
+After a flight the page says how much propellant is left of what is on board.
+Every vehicle number is the user's: mass, thrust, exhaust velocity or power, and
+the propellant on board.
+
+#### The tanks as a limit
+
+When the spacecraft gets lighter as it burns, the final mass is part of the
+answer, and the tanks become one more limit on it:
+$m(t_f) \ge m_0 - m_{\text{tank}}$. The solver keeps to it like the keep-out
+zone, so it never returns a flight that needs more than is on board; if none
+fits, the page says so and suggests more propellant, a longer flight or the best
+point to leave from. Like every limit it has a price, shown with the others: what
+one more kg in the tanks would buy. Minimizing propellant, the tanks either have
+room (price zero) or no flight fits, so the price matters when something else is
+minimized. The fastest flight the 200 kg allow, with the mass carried, is
+23.3 days for 531 m/s, and the tanks are its binding limit at 0.076 days per kg:
+each extra kg saves about 1.8 hours. Without the limit the fastest flight burns
+707 kg. When the mass is not carried the solver cannot see the tanks, so a
+flight that needs more fails the check after the solve, and the page says how to
+make the tanks a limit instead.
+
+#### The electric engine at constant power
+
+An electric engine is limited by its power, not its propellant. Thrust $T$ at
+exhaust velocity $v_e$ takes jet power $P = T v_e / 2$, so at a fixed power it
+can push harder by throwing propellant slower, or push gently and very
+efficiently. It burns propellant at $\dot m = T^2 / 2P$: half the thrust costs
+a quarter of the propellant per second. Its propellant is therefore the thrust
+energy, and the cheapest flight thrusts gently for a long time. One exact
+consequence makes it easy to solve: with the thrust limit out of the way, the
+best path does not depend on the mass at all, so the page first finds the
+gentlest path for one engine, then lets the spacecraft get lighter along it.
+
+The user sets the electrical power and the share of it that reaches the jet
+(Hall thrusters reach about 60 percent); the thrust still stays below the set
+thrust. There is no exhaust velocity to set, because the engine picks its own at
+every moment; the page reports the average, the one fixed exhaust velocity that
+would have burned the same propellant. One pitfall: the electric engine, like
+one engine, has its thrust limited in size, and from the marked start of the
+reference halo 1 N is not enough to clear the keep-out zone. Leaving at the best point
+with 1 N, the solver reaches about 25 kg but stops short of a converged answer
+that passes the optimality check, so the page will usually say it is not shown
+to be a local optimum. With 1.41 N, the same reach as two 1 N thrusters on a
+diagonal, it leaves at once: 70.0 kg against 102.9 kg for the 1 N thrusters at
+3,000 m/s, because where gentle thrust is enough the engine throws its
+propellant faster, on average at 3,502 m/s (357 s). Its cost barely changes
+with the flight time near the optimum, so the same 70.0 kg comes out anywhere
+from 65 to 78 days on different machines. It takes the longest to
+solve of any choice, about six minutes, since it is three solves in a row, so
+the page gives it three times the usual time limit.
 
 #### A second opinion
 
@@ -104,6 +153,8 @@ integral of the acceleration's size; the propellant follows the thruster effort,
 | Thrusters, thrust energy | 272.5 m/s | 137.0 kg | 120.0 days | pass |
 | Thrusters, flight time | 2,126.1 m/s | 707.0 kg | 14.2 days | pass |
 | Thrusters, getting lighter | 244.0 m/s | 102.9 kg | 42.6 days | pass |
+| Thrusters, flight time, getting lighter, 200 kg in the tanks | 531.1 m/s | 200.0 kg | 23.3 days | pass |
+| Electric engine, 3 kW at 60 percent, up to 1.41 N | 254.1 m/s | 70.0 kg | 65 to 78 days | pass |
 
 Leaving and staying out is harder: with instant burns no trajectory is found, and
 with the mass carried it runs past the time limit. The page says so in plain
@@ -584,7 +635,11 @@ physical quantity ends in its unit, and every block of states names its frame.
 Positions are measured from the Earth-Moon barycenter. Besides what the example
 shows, `propellant` gives what the flight burned, what was on board and what is
 left, with a pass or fail and what the propellant follows (`thruster_effort`,
-`delta_v` or `mass`); `jacobi_nd` gives the flight's energy at its `start` and
+`delta_v` or `mass`), whether the solver kept to the tanks (`enforced`, true
+whenever the mass is carried) and, with the mass carried, the
+`effective_exhaust_velocity_ms` that would burn the same propellant at a fixed
+exhaust velocity; `control.limit_type` is `per_axis` for thrusters and
+`magnitude` for one engine or the electric engine; `jacobi_nd` gives the flight's energy at its `start` and
 `end`; and a number that is infinite, such as an instant burn's thrust energy, is
 `null`.
 
@@ -595,7 +650,7 @@ left, with a pass or fail and what the propellant follows (`thruster_effort`,
     "start": "halo_l2_southern",
     "destination": "leave_earth_moon",
     "vehicle": {"mass_kg": 1000.0, "thrust_n": 1.0, "exhaust_velocity_ms": 3000.0,
-                "propellant_on_board_kg": 200.0},
+                "propellant_on_board_kg": 200.0, "power_w": 3000.0, "efficiency": 0.6},
     "options": {"keepout_km": 62112.0, "max_days": 120.0, "free_departure": false,
                 "engine": "thrusters", "track_mass": false, "minimize": "propellant"}
   },
