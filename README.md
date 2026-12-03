@@ -122,6 +122,7 @@ side and 102.55 kg at the best of the fixed levels tried. The worked example
 is on the [bigger problems page](https://ajamespala.github.io/orbitect/problems.html),
 and the same example is in a [notebook](docs/notebooks/bigger_problems.ipynb).
 
+
 **Departures and disposals.** Leaving the Earth-Moon system from any orbit,
 direct and low-energy, each ending judged by ten-year coasts with the Sun at
 eight angles and by the Sun-Earth gateway. This one takes about two minutes.
