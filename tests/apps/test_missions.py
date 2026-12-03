@@ -660,3 +660,23 @@ def test_a_real_system_solve_that_fails_says_why(result: MissionResult) -> None:
     assert document["real_system"] == {"found": False, "note": "Not solved: x."}
     assert solve_document(result)["real_system"] is None
     assert document["request"]["options"]["real_system"] is False
+
+
+@pytest.mark.slow
+@pytest.mark.network
+def test_the_escape_solved_again_in_the_real_solar_system() -> None:
+    # About ten minutes, and needs the optional extra, which CI's network job
+    # installs. On 1 Jan 2027 the one-engine escape needs 212.9 m/s in 49.3 days
+    # in the real solar system, against 229.0 m/s in 39.9 days without it.
+    pytest.importorskip("spiceypy")
+    pytest.importorskip("naif_de440")
+    mission = Mission(
+        engine="single", real_system=True, max_days=50.0, vehicle=Vehicle(thrust_n=2**0.5)
+    )
+    document = solve_document(fly(mission))
+    assert document["summary"]["delta_v_ms"] == pytest.approx(229.0, abs=0.5)
+    real = document["real_system"]
+    assert real["found"] and real["passed"]
+    assert real["delta_v_ms"] == pytest.approx(212.9, abs=2.0)
+    assert real["flight_days"] <= 50.0 + 1e-6
+    assert real["path"]["frame"] == "rotating" and len(real["path"]["position_km"]) > 50
