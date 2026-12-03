@@ -469,8 +469,6 @@ class Problem:
                 raise ValueError("start bounds must be finite, with lower not above upper")
             if np.any((x0[free] < low[free]) | (x0[free] > high[free])):
                 raise ValueError("x0 must lie within the start bounds")
-            if self.departure_window is not None:
-                raise ValueError("a departure window and free start values cannot be combined")
             object.__setattr__(self, "start_lower", low)
             object.__setattr__(self, "start_upper", high)
         whole = tuple(int(i) for i in self.whole)
