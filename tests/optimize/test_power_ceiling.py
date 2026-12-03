@@ -137,3 +137,36 @@ def test_only_a_cost_at_the_end_or_time_is_accepted() -> None:
         solve(problem.replace(cost=Cost.CONTROL_ENERGY, end_cost=None), guess)
     with pytest.raises(ValueError, match="min_thrust"):
         PowerLimitedThrust(FreeParticle(), POWER, -1.0)
+
+
+@pytest.mark.slow
+def test_the_escape_with_a_ceiling_on_exhaust_velocity() -> None:
+    # The constant-power escape (1.41 N, 1.8 W/kg, 60 days) runs at exhaust
+    # velocities up to millions of m/s where it barely thrusts. Capped at 8,000
+    # m/s it pulses there instead, and spends a little more.
+    import math
+
+    from orbitect.optimize import burn_coast_guess
+    from orbitect.verify.benchmarks import escape_problem
+
+    limits = {"a_max_ms2": math.sqrt(2.0) * 1e-3, "max_days": 60.0}
+    light = escape_problem(single_thruster=True, cost=Cost.CONTROL_ENERGY, **limits)
+    smooth = solve(light, burn_coast_guess(light))
+    heavy = escape_problem(power_w=3000.0, efficiency=0.6, **limits)
+    start = Guess(smooth.t, np.column_stack([smooth.x, np.ones(smooth.t.size)]), smooth.u)
+    free = solve(heavy, start)
+    assert free.success
+    capped_problem = escape_problem(
+        power_w=3000.0, efficiency=0.6, exhaust_velocity_range_ms=(2000.0, 8000.0), **limits
+    )
+    capped = solve(capped_problem, free.as_guess())
+    assert capped.success, capped.status
+    spent_free = 1000.0 * (1.0 - free.x[-1, -1])
+    spent_capped = 1000.0 * (1.0 - capped.x[-1, -1])
+    assert spent_free == pytest.approx(70.0, abs=0.1)
+    assert spent_capped == pytest.approx(70.68, abs=0.1) and spent_capped > spent_free
+    law = np.array([capped_problem.model.spent(u) for u in capped.u])
+    assert capped.paid == pytest.approx(law, abs=1e-6)
+    assert feasibility_report(capped).passed
+    report = pontryagin_report(capped)
+    assert report.passed, str(report)
