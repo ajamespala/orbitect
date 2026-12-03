@@ -59,6 +59,16 @@ from orbitect.optimize.problem import Constraint, Problem
 __all__ = ["beyond_barycenter", "carry_problem", "outside_body"]
 
 
+def _at(track: Any, t: Any) -> tuple[Any, Any, Any]:
+    """Return a track's position at a time: a number, a symbol, or an array of times."""
+    if track is None:
+        return (0.0, 0.0, 0.0)
+    if isinstance(t, np.ndarray) and t.ndim > 0:
+        points = np.array([track.position(float(v)) for v in t.ravel()], dtype=float)
+        return tuple(points[:, k].reshape(t.shape) for k in range(3))  # type: ignore[return-value]
+    return track.position(t)  # type: ignore[no-any-return]
+
+
 def outside_body(
     model: Any,
     body: str,
@@ -93,7 +103,7 @@ def outside_body(
     track = model.body(body).track
 
     def function(x: Sequence[Any]) -> Any:
-        where = (0.0, 0.0, 0.0) if track is None else track.position(x[-1])
+        where = _at(track, x[-1])
         d = [x[k] - where[k] for k in range(3)]
         return d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - radius * radius
 
@@ -135,11 +145,8 @@ def beyond_barycenter(
     first, second = model.body(primary), model.body(secondary)
     share = second.gm / (first.gm + second.gm)
 
-    def place(body: Any, t: Any) -> tuple[Any, Any, Any]:
-        return (0.0, 0.0, 0.0) if body.track is None else body.track.position(t)
-
     def function(x: Sequence[Any]) -> Any:
-        a, b = place(first, x[-1]), place(second, x[-1])
+        a, b = _at(first.track, x[-1]), _at(second.track, x[-1])
         center = [a[k] + share * (b[k] - a[k]) for k in range(3)]
         d = [x[k] - center[k] for k in range(3)]
         return d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - radius * radius

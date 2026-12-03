@@ -122,3 +122,14 @@ def test_on_the_circle_the_carried_escape_is_the_cr3bp_escape() -> None:
     assert feasibility_report(dated).passed
     report = pontryagin_report(dated)
     assert report.passed, str(report)
+
+
+def test_the_constraints_take_many_states_at_once() -> None:
+    # The flown check evaluates a constraint on arrays of states: the clock is then
+    # an array of times, one per state.
+    keepout = outside_body(CIRCLE, "MOON", 62112.0)
+    times = np.array([0.0, 0.5, 1.0])
+    states = np.column_stack([np.ones((3, 3)), np.zeros((3, 3)), times])
+    values = keepout.value(states)
+    single = [keepout.value(row) for row in states]
+    assert values == pytest.approx(single)
