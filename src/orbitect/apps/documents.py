@@ -361,8 +361,8 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "passed": result.passed,
             "verdict": result.verdict,
         },
-        # What the vehicle burns, and whether the tanks hold it. Checked after the
-        # solve: the solver does not yet take the propellant on board as a limit.
+        # What the vehicle burns, and whether the tanks hold it. With the mass
+        # carried the solver keeps to the tanks; otherwise this is checked after.
         "propellant": {
             "burned_kg": result.propellant_kg,
             "on_board_kg": mission.vehicle.propellant_on_board_kg,
@@ -373,6 +373,8 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             else ("delta_v" if result.spent_ms == result.delta_v_ms else "thruster_effort"),
             "thruster_effort_ms": result.solution.summary()["per_axis_effort_ms"],
             "specific_impulse_s": mission.vehicle.specific_impulse_s,
+            "enforced": mission.carries_mass,
+            "effective_exhaust_velocity_ms": result.effective_exhaust_velocity_ms,
         },
         "measures": solution.measures(),
         "cross_check": None
@@ -403,7 +405,7 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "t_days": _rows(node_days),
             "acceleration_ms2": _rows(solution.u * to_ms2),
             "limit_ms2": mission.vehicle.acceleration_ms2,
-            "limit_type": "per_axis",
+            "limit_type": "per_axis" if problem.control_norm_max is None else "magnitude",
         },
         "reports": [
             _feasibility_document(report),

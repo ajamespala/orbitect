@@ -10,6 +10,7 @@ import {
   formatUnit,
   splitUnit,
   propellantBasis,
+  tankHint,
 } from "../../src/orbitect/apps/web/static/js/format.js";
 
 test("formatNumber groups thousands and fixes the decimals", () => {
@@ -98,4 +99,17 @@ test("the propellant line says what the chosen engine spends it on", () => {
   assert.equal(propellantBasis({ engine: "single" }, measures), "One engine spends propellant on the delta-v itself.");
   assert.equal(propellantBasis({ engine: "instant" }, measures), "One engine spends propellant on the delta-v itself.");
   assert.match(propellantBasis({ engine: "thrusters", track_mass: true }, measures), /getting lighter/);
+});
+
+test("the electric engine's propellant follows its thrust energy", () => {
+  const measures = { per_axis_effort_ms: 337.0 };
+  const said = propellantBasis({ engine: "electric", track_mass: false }, measures);
+  assert.match(said, /constant power spends propellant on thrust energy/);
+  assert.match(said, /getting lighter/);
+});
+
+test("the tanks are a limit only when the mass is carried, and the hint says which", () => {
+  assert.match(tankHint(true), /limit the solver keeps to/);
+  assert.match(tankHint(false), /Checked after the solve/);
+  assert.match(tankHint(false), /get lighter as it burns/);
 });

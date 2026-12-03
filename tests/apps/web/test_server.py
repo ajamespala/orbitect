@@ -111,6 +111,8 @@ def test_full_request_reaches_the_solver(client: TestClient, stub: StubSolver) -
             "thrust_n": 2.0,
             "exhaust_velocity_ms": 2200.0,
             "propellant_on_board_kg": 80.0,
+            "power_w": 4500.0,
+            "efficiency": 0.7,
         },
         "options": {
             "keepout_km": 40000.0,
@@ -134,6 +136,12 @@ def test_full_request_reaches_the_solver(client: TestClient, stub: StubSolver) -
         ({"start": "atlantis"}, "unknown_start", "no start orbit named 'atlantis'"),
         ({"destination": "mars"}, "unknown_destination", "no destination named 'mars'"),
         ({"vehicle": {"thrust_n": 0}}, "invalid_value", "Thrust must be a positive number"),
+        ({"vehicle": {"efficiency": 1.5}}, "invalid_value", "reaches the jet"),
+        (
+            {"vehicle": {"power_w": -1}},
+            "invalid_value",
+            "Electrical power must be a positive number",
+        ),
         ({"options": {"max_days": 9999}}, "invalid_value", "between 2 and 365 days"),
         ({"start": "low_prograde_eastern"}, "start_in_keepout", "inside the 62,112 km"),
         ({"options": {"max_days": "soon"}}, "invalid_request", "options.max_days"),

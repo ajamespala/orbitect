@@ -71,6 +71,8 @@ def test_options_defaults_pose_the_default_mission() -> None:
             "thrust_n": 1.0,
             "exhaust_velocity_ms": 3000.0,
             "propellant_on_board_kg": 200.0,
+            "power_w": 3000.0,
+            "efficiency": 0.6,
         },
         "options": {
             "keepout_km": 62112.0,

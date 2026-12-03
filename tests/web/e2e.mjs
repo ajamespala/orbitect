@@ -249,6 +249,33 @@ try {
     assert.equal(await text("#badge-mark"), "PASS");
   });
 
+  await step("the electric engine asks for power, carries the mass and keeps to the tanks", async () => {
+    await page.evaluate(() => {
+      document.getElementById("advanced").open = true;
+    });
+    assert.match(await text("#tank-hint"), /Checked after the solve/);
+    assert.ok(await page.isHidden("#power-field"));
+    await page.selectOption("#engine", "electric");
+    assert.ok(await page.isVisible("#power-field"));
+    assert.ok(await page.isVisible("#efficiency-field"));
+    assert.ok(await page.isHidden("#exhaust-field"));
+    assert.equal(await page.inputValue("#power_w"), "3000");
+    assert.equal(await page.inputValue("#efficiency_pct"), "60");
+    assert.ok(await page.isChecked("#track_mass"));
+    assert.ok(await page.isDisabled("#track_mass"));
+    assert.match(await text("#tank-hint"), /limit the solver keeps to/);
+    assert.match(await text("#engine-hint"), /Runs at the set power/);
+    // The fastest flight can carry the mass and keep to the tanks; thrust energy cannot.
+    await page.selectOption("#engine", "thrusters");
+    await page.selectOption("#minimize", "time");
+    assert.ok(await page.isEnabled("#track_mass"));
+    await page.selectOption("#minimize", "energy");
+    assert.ok(await page.isDisabled("#track_mass"));
+    assert.ok(!(await page.isChecked("#track_mass")));
+    await page.click("#reset");
+    assert.ok(await page.isHidden("#power-field"));
+  });
+
   await step("instant burns are the floor for leaving at once, and say what they spend", async () => {
     await page.evaluate(() => {
       document.getElementById("advanced").open = true;

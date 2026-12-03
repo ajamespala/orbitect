@@ -12,6 +12,7 @@ import {
   formatUnit,
   propellantBasis,
   splitUnit,
+  tankHint,
 } from "./format.js";
 import { describeHill } from "./hill.js";
 import { parseView, viewKey } from "./ribbon.js";
@@ -21,7 +22,7 @@ import { burnIntervals, burnTime } from "./track.js";
 const $ = (id) => document.getElementById(id);
 const REVEAL_SECONDS = 3.2;
 const PLAY_SECONDS = 14;
-const VEHICLE_FIELDS = ["mass_kg", "thrust_n", "exhaust_velocity_ms", "propellant_on_board_kg"];
+const VEHICLE_FIELDS = ["mass_kg", "thrust_n", "exhaust_velocity_ms", "propellant_on_board_kg", "power_w"];
 const STANDARD_GRAVITY = 9.80665;
 const OPTION_FIELDS = ["keepout_km", "max_days"];
 const PLAY_ICON = "M4 2.5v11l9-5.5z";
@@ -72,6 +73,9 @@ function applyDefaults() {
   $("destination").value = defaults.destination;
   // Older documents have no propellant on board: that field then starts empty.
   for (const name of VEHICLE_FIELDS) $(name).value = defaults.vehicle[name] ?? "";
+  // The share of power that reaches the jet is a fraction in the API, a percent here.
+  const efficiency = defaults.vehicle.efficiency;
+  $("efficiency_pct").value = efficiency === undefined ? "" : String(Math.round(efficiency * 1000) / 10);
   describeImpulse();
   for (const name of OPTION_FIELDS) $(name).value = defaults.options[name];
   $("free_departure").value = String(defaults.options.free_departure);
@@ -93,12 +97,24 @@ function describeChoices() {
   $("destination-hint").textContent = destination ? destination.description : "";
 }
 
+/** The vehicle's numbers as the API takes them, the jet's share of power as a fraction. */
+function vehicleFields() {
+  const vehicle = Object.fromEntries(VEHICLE_FIELDS.map((name) => [name, Number($(name).value)]));
+  if (state.options.defaults.vehicle.efficiency !== undefined) {
+    vehicle.efficiency = Number($("efficiency_pct").value) / 100;
+  } else {
+    // An older server knows nothing of the electric engine.
+    delete vehicle.power_w;
+  }
+  return vehicle;
+}
+
 function readMission() {
   const number = (name) => Number($(name).value);
   return {
     start: $("start").value,
     destination: $("destination").value,
-    vehicle: Object.fromEntries(VEHICLE_FIELDS.map((name) => [name, number(name)])),
+    vehicle: vehicleFields(),
     options: {
       ...Object.fromEntries(OPTION_FIELDS.map((name) => [name, number(name)])),
       free_departure: $("free_departure").value === "true",
@@ -113,7 +129,7 @@ function readMission() {
 /**
  * Keep the engine choices consistent: only thrusters minimize something other than
  * propellant, and the mass is carried for any engine but instant burns, minimizing
- * propellant. Says what is chosen.
+ * propellant or flight time. Says what is chosen.
  */
 /** The exhaust velocity as a specific impulse, which is how engines are often sold. */
 function describeImpulse() {
@@ -124,11 +140,20 @@ function describeImpulse() {
 function settleEngine() {
   const thrusters = $("engine").value === "thrusters";
   const instant = $("engine").value === "instant";
+  const electric = $("engine").value === "electric";
   if (!thrusters) $("minimize").value = "propellant";
   $("minimize").disabled = !thrusters;
-  const massAllowed = !instant && $("minimize").value === "propellant";
+  // Thrust energy is not a cost for a spacecraft that gets lighter; flight time is.
+  const massAllowed = !instant && $("minimize").value !== "energy";
   if (!massAllowed) $("track_mass").checked = false;
-  $("track_mass").disabled = !massAllowed;
+  // The electric engine always carries the mass.
+  if (electric) $("track_mass").checked = true;
+  $("track_mass").disabled = !massAllowed || electric;
+  // Power is the electric engine's; it picks its own exhaust velocity.
+  $("power-field").hidden = !electric;
+  $("efficiency-field").hidden = !electric;
+  $("exhaust-field").hidden = electric;
+  $("tank-hint").textContent = tankHint($("track_mass").checked);
   const find = (list, id) => list.find((entry) => entry.id === id);
   const engine = find(state.options.engines ?? [], $("engine").value);
   const goal = find(state.options.minimize ?? [], $("minimize").value);
@@ -269,6 +294,17 @@ function reportElement(report) {
   return details;
 }
 
+/** The engine behind the propellant, in a few words ending in a full stop and a space. */
+function engineWords(request, tanks) {
+  const { vehicle, options } = request;
+  if (options.engine === "electric") {
+    const effective = tanks && tanks.effective_exhaust_velocity_ms;
+    const average = effective ? `, on average ${formatNumber(effective, 0)} m/s exhaust velocity` : "";
+    return `with an electric engine of ${formatNumber(vehicle.power_w, 0)} W${average}. `;
+  }
+  return `with ${formatNumber(vehicle.exhaust_velocity_ms, 0)} m/s exhaust velocity. `;
+}
+
 function showResult(solve, { reveal = true } = {}) {
   const { summary, reports, prices, measures, solver, request, control } = solve;
   $("badge").className = `badge ${summary.passed ? "pass" : "fail"}`;
@@ -289,7 +325,7 @@ function showResult(solve, { reveal = true } = {}) {
   $("burn-summary").textContent =
     `Thrusting for ${formatNumber(burnTime(burns), 1)} of ${formatNumber(summary.duration_days, 1)} days, ` +
     `in ${count}.${leaves} Propellant is for a ${formatNumber(request.vehicle.mass_kg, 0)} kg spacecraft ` +
-    `with ${formatNumber(request.vehicle.exhaust_velocity_ms, 0)} m/s exhaust velocity. ` +
+    engineWords(request, solve.propellant) +
     propellantBasis(request.options, measures);
   // The indirect method's second opinion, when it was asked for.
   const second = solve.cross_check;
@@ -304,7 +340,8 @@ function showResult(solve, { reveal = true } = {}) {
       ? `${formatNumber(tanks.left_kg, 1)} kg of the ${formatNumber(tanks.on_board_kg, 0)} kg on board is left at arrival.`
       : `Fail: the flight needs ${formatNumber(tanks.burned_kg, 1)} kg, ` +
         `${formatNumber(-tanks.left_kg, 1)} kg more than the ${formatNumber(tanks.on_board_kg, 0)} kg on board. ` +
-        "The solver does not yet take the tanks as a limit; this is checked after the solve.";
+        "This was checked after the solve; let the spacecraft get lighter as it burns to make the tanks a limit.";
+    if (tanks.passed && tanks.enforced) $("propellant-left").textContent += " The solver kept to the tanks.";
   }
 
   $("reports").replaceChildren(...reports.map(reportElement));

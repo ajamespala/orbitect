@@ -63,7 +63,7 @@
               <label for="thrust_n">Thrust</label>
               <div class="unit"><input id="thrust_n" name="thrust_n" type="number" inputmode="decimal" step="any" min="0" required /><span>N</span></div>
             </div>
-            <div class="field">
+            <div class="field" id="exhaust-field">
               <label for="exhaust_velocity_ms">Exhaust velocity</label>
               <div class="unit"><input id="exhaust_velocity_ms" name="exhaust_velocity_ms" type="number" inputmode="decimal" step="any" min="0" required /><span>m/s</span></div>
               <p class="hint" id="isp-hint"></p>
@@ -71,6 +71,15 @@
             <div class="field">
               <label for="propellant_on_board_kg">Propellant on board</label>
               <div class="unit"><input id="propellant_on_board_kg" name="propellant_on_board_kg" type="number" inputmode="decimal" step="any" min="0" required /><span>kg</span></div>
+              <p class="hint" id="tank-hint"></p>
+            </div>
+            <div class="field" id="power-field" hidden>
+              <label for="power_w">Electrical power</label>
+              <div class="unit"><input id="power_w" name="power_w" type="number" inputmode="decimal" step="any" min="0" required /><span>W</span></div>
+            </div>
+            <div class="field" id="efficiency-field" hidden>
+              <label for="efficiency_pct">Power that reaches the jet</label>
+              <div class="unit"><input id="efficiency_pct" name="efficiency_pct" type="number" inputmode="decimal" step="any" min="0" max="100" required /><span>%</span></div>
             </div>
             <div class="field">
               <label for="max_days">Longest flight</label>
@@ -103,7 +112,7 @@
               </select>
             </div>
           </fieldset>
-          <p class="hint">With thrusters, thrust is available along each axis. Exhaust velocity sets how much propellant the delta-v costs, and how fast the spacecraft gets lighter when that is counted. Choosing the best point to leave from, another engine or another thing to minimize each takes one more solve.</p>
+          <p class="hint">With thrusters, thrust is available along each axis. Exhaust velocity sets how much propellant the delta-v costs, and how fast the spacecraft gets lighter when that is counted; then the propellant on board is a limit the solver keeps to. The electric engine runs at the set power and picks its own exhaust velocity. Choosing the best point to leave from, another engine or another thing to minimize each takes one more solve.</p>
           <button type="button" class="link" id="reset">Reset to defaults</button>
         </details>
 
