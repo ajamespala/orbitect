@@ -40,6 +40,7 @@ earth
 transfers
 escape
 disposal
+stationkeeping
 fidelity
 viewer
 api

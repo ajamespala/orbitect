@@ -122,6 +122,8 @@ side and 102.55 kg at the best of the fixed levels tried. The worked example
 is on the [bigger problems page](https://ajamespala.github.io/orbitect/problems.html),
 and the same example is in a [notebook](docs/notebooks/bigger_problems.ipynb).
 
+
+
 **Departures and disposals.** Leaving the Earth-Moon system from any orbit,
 direct and low-energy, each ending judged by ten-year coasts with the Sun at
 eight angles and by the Sun-Earth gateway. This one takes about two minutes.
@@ -166,6 +168,24 @@ The one-engine escape that costs 229.0 m/s in the three-body model costs
 both checks passing. The worked example is on the
 [higher-fidelity page](https://ajamespala.github.io/orbitect/fidelity.html),
 and the same examples are a [notebook](docs/notebooks/higher_fidelity.ipynb).
+
+
+**Station-keeping and mission budgets.** What it costs to stay on an unstable
+orbit, as a Monte Carlo of x-axis crossing control with navigation and
+execution errors, and every leg of a mission in delta-v and kilograms.
+
+```python
+from orbitect.apps.budget import Leg, mission_budget
+
+budget = mission_budget([Leg("Transfer", 400.0), Leg("Disposal", 163.6)], mass_kg=1000.0)
+print(round(budget.summary()["propellant_kg"], 1), "kg")
+```
+
+On the Gateway's 9:2 orbit, with 1 km and 1 cm/s navigation errors, holding
+station costs about 1 m/s a year (17 mm/s a revolution on average, 25 at the 95th
+percentile); without control the orbit is lost in about ten revolutions. The worked example is the
+[station-keeping page](https://ajamespala.github.io/orbitect/stationkeeping.html),
+and the same example is a [notebook](docs/notebooks/station_keeping.ipynb).
 
 ## What's here
 
