@@ -133,3 +133,20 @@ def test_the_constraints_take_many_states_at_once() -> None:
     values = keepout.value(states)
     single = [keepout.value(row) for row in states]
     assert values == pytest.approx(single)
+
+
+def test_margins_are_distances_in_km_as_for_the_rotating_spheres() -> None:
+    keepout = outside_body(CIRCLE, "MOON", 62112.0)
+    radius = float(units.length_to_nd(62112.0))
+    away = moon_at(0.4) + np.array([0.0, 0.0, radius + float(units.length_to_nd(100.0))])
+    state = np.concatenate([away, np.zeros(3), [0.4]])
+    assert keepout.margin(state) == pytest.approx(100.0, rel=1e-9)
+    assert keepout.margin_unit == "km" and keepout.tolerance == pytest.approx(
+        1e-6 * EARTH_MOON.LU_km
+    )
+    far = beyond_barycenter(CIRCLE, 1.5e6)
+    out = MU * moon_at(1.1) + np.array([0.0, float(units.length_to_nd(1.5e6 + 50.0)), 0.0])
+    assert far.margin(np.concatenate([out, np.zeros(3), [1.1]])) == pytest.approx(50.0, rel=1e-6)
+    earth = outside_body(CIRCLE, "EARTH", 6378.0)
+    many = np.column_stack([np.full((2, 3), 0.1), np.zeros((2, 3)), [0.0, 1.0]])
+    assert earth.margin(many).shape == (2,)

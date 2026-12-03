@@ -50,6 +50,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 
 from orbitect.core import units
 from orbitect.models.extended import Extended
@@ -62,6 +63,8 @@ __all__ = ["beyond_barycenter", "carry_problem", "outside_body"]
 def _at(track: Any, t: Any) -> tuple[Any, Any, Any]:
     """Return a track's position at a time: a number, a symbol, or an array of times."""
     if track is None:
+        if isinstance(t, np.ndarray) and t.ndim > 0:
+            return (np.zeros(t.shape), np.zeros(t.shape), np.zeros(t.shape))
         return (0.0, 0.0, 0.0)
     if isinstance(t, np.ndarray) and t.ndim > 0:
         points = np.array([track.position(float(v)) for v in t.ravel()], dtype=float)
@@ -93,7 +96,8 @@ def outside_body(
     name : str, optional
         Label for reports. Defaults to "<body> keepout".
     tolerance : float
-        Allowed violation, nondimensional, when the flown flight is checked.
+        Allowed violation, nondimensional (reported in km, as the
+        rotating-frame spheres are), when the flown flight is checked.
 
     Returns
     -------
@@ -107,7 +111,19 @@ def outside_body(
         d = [x[k] - where[k] for k in range(3)]
         return d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - radius * radius
 
-    return Constraint(name or f"{body.title()} keepout", function, tolerance=tolerance)
+    def clearance(x: NDArray[np.float64]) -> NDArray[np.float64]:
+        # As the rotating-frame spheres report it: distance beyond the surface, km.
+        where = np.stack(_at(track, x[..., -1]), axis=-1)
+        gap = np.linalg.norm(x[..., :3] - where, axis=-1) - radius
+        return np.asarray(gap * model.system.LU_km)
+
+    return Constraint(
+        name or f"{body.title()} keepout",
+        function,
+        margin_function=clearance,
+        margin_unit="km",
+        tolerance=tolerance * model.system.LU_km,
+    )
 
 
 def beyond_barycenter(
@@ -151,7 +167,19 @@ def beyond_barycenter(
         d = [x[k] - center[k] for k in range(3)]
         return d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - radius * radius
 
-    return Constraint(name, function, tolerance=tolerance)
+    def clearance(x: NDArray[np.float64]) -> NDArray[np.float64]:
+        a = np.stack(_at(first.track, x[..., -1]), axis=-1)
+        b = np.stack(_at(second.track, x[..., -1]), axis=-1)
+        gap = np.linalg.norm(x[..., :3] - (a + share * (b - a)), axis=-1) - radius
+        return np.asarray(gap * model.system.LU_km)
+
+    return Constraint(
+        name,
+        function,
+        margin_function=clearance,
+        margin_unit="km",
+        tolerance=tolerance * model.system.LU_km,
+    )
 
 
 def _ballistic_swap(controlled: Any, ballistic: Any) -> Any:
