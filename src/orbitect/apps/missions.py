@@ -67,8 +67,11 @@ from numpy.typing import NDArray
 from orbitect.core import units
 from orbitect.core.bodies import MOON
 from orbitect.core.progress import ProgressUpdate, TimeLimitReachedError
+from orbitect.core.synodic import mean_sun_phase_deg
 from orbitect.core.systems import EARTH_MOON
-from orbitect.models.base import Model
+from orbitect.core.time import Epoch
+from orbitect.models.base import Model, SymbolicModel
+from orbitect.models.bcr4bp import BCR4BP
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.thrust import propellant_mass
 from orbitect.optimize import (
@@ -186,6 +189,23 @@ MINIMIZE: dict[str, tuple[str, str]] = {
     "time": ("Flight time", "The shortest flight the thrust allows, whatever the propellant."),
 }
 """What a mission can minimize: an id, a label and a sentence."""
+
+MODELS: dict[str, tuple[str, str]] = {
+    "cr3bp": (
+        "The Earth and the Moon",
+        "The Earth and the Moon on circles about their center of mass: the model every "
+        "other answer starts from. The date only labels the time axis.",
+    ),
+    "sun": (
+        "With the Sun",
+        "The same, with the Sun's pull, placed where it is on the departure date to within "
+        "a few degrees. One more solve, started from the answer without it.",
+    ),
+}
+"""The models a mission can be flown in: an id, a label and a sentence."""
+
+DEFAULT_DEPARTURE_UTC = "2027-01-01T00:00:00"
+"""The default departure date, UTC: the date at the orbit's marked start."""
 
 _COSTS: dict[str, Cost | None] = {
     "propellant": None,
@@ -445,6 +465,12 @@ class Mission:
     minimize : str
         A key of :data:`MINIMIZE`. Thrusters only: instant burns always
         minimize the delta-v.
+    model : str
+        A key of :data:`MODELS`: the Earth and the Moon alone, or with the Sun.
+    departure_utc : str
+        The date at the orbit's marked start, UTC, as ``YYYY-MM-DDTHH:MM:SS``
+        or ``YYYY-MM-DD``. With the Sun it places the Sun; it always labels the
+        time axis.
 
     Raises
     ------
@@ -463,8 +489,20 @@ class Mission:
     track_mass: bool = False
     minimize: str = "propellant"
     cross_check: bool = False
+    model: str = "cr3bp"
+    departure_utc: str = DEFAULT_DEPARTURE_UTC
 
     def __post_init__(self) -> None:
+        if self.model not in MODELS:
+            raise MissionError("invalid_value", f"There is no model named {self.model!r}.")
+        try:
+            Epoch.from_utc(self.departure_utc)
+        except ValueError as error:
+            raise MissionError(
+                "invalid_value",
+                f"The departure date {self.departure_utc!r} is not a date. "
+                "Write it as 2027-01-01 or 2027-01-01T06:30:00.",
+            ) from error
         if self.engine not in ENGINES:
             raise MissionError("invalid_value", f"There is no engine named {self.engine!r}.")
         if self.minimize not in MINIMIZE:
@@ -511,6 +549,22 @@ class Mission:
             )
 
     @property
+    def epoch(self) -> Epoch:
+        """The date at the orbit's marked start."""
+        return Epoch.from_utc(self.departure_utc)
+
+    @property
+    def sun_angle_deg(self) -> float | None:
+        """The Sun's angle in the rotating frame at the marked start, degrees; None without it."""
+        return mean_sun_phase_deg(self.epoch) if self.model == "sun" else None
+
+    def ballistic_model(self) -> SymbolicModel | None:
+        """Return the model to fly in: None for the Earth and the Moon alone, else a BCR4BP."""
+        if self.model != "sun":
+            return None
+        return BCR4BP.from_system(sun_phase_deg=float(mean_sun_phase_deg(self.epoch)))
+
+    @property
     def carries_mass(self) -> bool:
         """True if the last solve carries the mass, and so keeps to the propellant on board."""
         return self.track_mass or self.engine == "electric"
@@ -527,6 +581,7 @@ class Mission:
         free_departure: bool | None = None,
         variant: bool = True,
         tank: bool | None = None,
+        sun: bool | None = None,
     ) -> Problem:
         """Pose the mission as an optimal control problem.
 
@@ -547,6 +602,10 @@ class Mission:
             Make the propellant on board a limit the solver keeps to. Defaults
             to True whenever the problem carries the mass; it cannot be True
             when it does not.
+        sun : bool, optional
+            Fly in the mission's model, with the Sun when it asks for it.
+            Defaults to ``variant``; False poses the Earth and the Moon alone,
+            the stages that lead to it.
 
         Returns
         -------
@@ -560,6 +619,8 @@ class Mission:
         mass = electric or (self.track_mass and self.engine != "electric")
         if tank is None:
             tank = mass
+        if sun is None:
+            sun = variant
         if tank and not mass:
             raise MissionError(
                 "invalid_value", "The tanks can be a limit only when the mass is carried."
@@ -584,6 +645,7 @@ class Mission:
             efficiency=vehicle.efficiency,
             initial_mass_kg=vehicle.mass_kg,
             propellant_kg=vehicle.propellant_on_board_kg if tank else None,
+            model=self.ballistic_model() if sun else None,
         )
 
     def smooth_problem(self) -> Problem:
@@ -963,6 +1025,7 @@ def fly(
     sealing = DESTINATIONS[mission.destination].close_corridor
     stages = ["departure", *(["freed"] if mission.free_departure else [])]
     stages += [*(["sealed"] if sealing else []), *(["varied"] if mission.varied else [])]
+    stages += ["sun"] if mission.model == "sun" else []
 
     def tanked(stage: str) -> bool:
         return stage == stages[-1] and mission.carries_mass
@@ -1022,11 +1085,29 @@ def fly(
             start = Guess(smooth.t, np.column_stack([smooth.x, np.ones(smooth.t.size)]), smooth.u)
         tell(Progress("optimize", label))
         try:
-            solution = optimize(mission.problem(), start, label, **how)
+            final = mission.problem(sun=False, tank=tanked("varied"))
+            solution = optimize(final, start, label, **how)
         except NoTrajectoryError as error:
             failed = tanks_failed(error, "varied")
             if failed is error and mission.engine == "electric":
                 failed = _electric_failed(mission, error)
+            raise failed from error
+    if mission.model == "sun":
+        # The answer without the Sun starts the solve with it.
+        tell(Progress("optimize", "Adding the Sun"))
+        how = {"mesh": 30, "method": "radau"} if mission.engine == "instant" else {}
+        try:
+            solution = optimize(
+                mission.problem(tank=tanked("sun")), solution.as_guess(), "Adding the Sun", **how
+            )
+        except NoTrajectoryError as error:
+            failed = tanks_failed(error, "sun")
+            if failed is error:
+                failed = NoTrajectoryError(
+                    error.detail,
+                    "A trajectory was found without the Sun, but not with it. Try another "
+                    "departure date, a longer flight or the Earth and the Moon alone.",
+                )
             raise failed from error
     tell(Progress("verify", "Flying it through the propagator to check"))
     report = feasibility_report(solution)

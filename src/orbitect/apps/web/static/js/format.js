@@ -108,3 +108,16 @@ export function ispWords(tanks) {
     : `${formatNumber(low, 0)} to ${formatNumber(high, 0)} s`;
   return `, firing at ${span}`;
 }
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * A date some days after a UTC date and time, as a person writes it: "13 Jan 2027".
+ * startUtc is "YYYY-MM-DDTHH:MM:SS", read as UTC. Leap seconds are below a label's care.
+ */
+export function formatDate(startUtc, days) {
+  const start = Date.parse(`${startUtc}Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(days)) return "";
+  const when = new Date(start + days * 86400000);
+  return `${when.getUTCDate()} ${MONTHS[when.getUTCMonth()]} ${when.getUTCFullYear()}`;
+}

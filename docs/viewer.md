@@ -50,6 +50,8 @@ Nothing is loaded from other sites: three.js is bundled with the package.
   | Longest flight | 120 days | Upper limit on the flight time |
   | Keep-out zone around the Moon | 62,112 km | The trajectory stays outside this sphere; at least the Moon's radius |
   | Leave the orbit | at the marked start | Or at the best point on the orbit, found by a second solve |
+  | Model | the Earth and the Moon | Or with the Sun, placed by the date; one more solve |
+  | Date at the marked start | 1 Jan 2027 | Places the Sun, and labels the timeline with dates |
   | Engine | thrusters on each axis | Or one engine that points anywhere, an electric engine at constant power, or instant burns |
   | Make as small as possible | propellant | Or thrust energy, or flight time; thrusters only |
   | Check the answer again by the indirect method | off | Solve it again from its costates and say whether the two agree, or why the method does not apply |
@@ -126,6 +128,34 @@ the best point with 1 N, the solver reaches about 25 kg but stops short of a
 converged answer that passes the optimality check. An electric solve is three
 solves in a row and can take about six minutes, so the page gives it three
 times the usual time limit.
+
+#### With the Sun, on a date
+
+The Earth and the Moon alone are the circular restricted three-body problem: a
+model with no calendar, in which a flight on any date is the same flight. The
+Sun breaks that. In the rotating frame it goes round once a synodic month,
+29.5 days, backward, and its pull at the Moon's distance is about half a
+percent of the Earth's, small but steady, so over weeks it tips a flight one way
+or the other. *Model: With the Sun* flies the mission in the bicircular
+four-body model: the same Earth and Moon with the Sun on a circle around them
+(the [fidelity page](fidelity.md) explains it and its limits). The answer
+without the Sun starts the solve with it.
+
+Where the Sun is comes from the date. *Date at the marked start* is the date
+when the spacecraft is at the orbit's marked start; the Sun's angle then is the
+Moon's mean elongation, good to about six degrees, which is all this model
+warrants. On 1 Jan 2027 it is 83 degrees: the escape needs 267.5 m/s and
+108.5 kg over 51.6 days, against 264.6 m/s and 106.2 kg over 42.5 days without
+the Sun, and passes. The answers nearly repeat every half month, since the
+Sun's pull on the frame repeats every 180 degrees.
+
+While a flight plays, a ray from the center of the Earth and the Moon points to
+the Sun and turns with it, and the clock gives the date beside the day. With the
+stars held still the ray barely moves, as the Sun would. The pitfall is to read
+the date as a true ephemeris: the four-body model places the Sun, not the Moon,
+so the Moon in this view is where the circular model puts it on any date. A
+flight in the full ephemeris needs the engine to pose the escape in it, which it
+does not yet do.
 
 #### A second opinion
 
@@ -1119,10 +1149,10 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `solve_shooting` | Shown. Compare routes: *A small burn, optimized*, the scanned burn refined to a local optimum |
 | `shooting_mesh` | Shown. Compare routes: under *Advanced settings*, how finely the flight is cut, and the arcs of the optimized small burn as a strip |
 | `shooting.summary` | Shown. Compare routes: the optimized burn's numbers, arcs and first-order measure |
-| `BCR4BP.from_system` | Planned, F4. The model switch: the same flight with the Sun, at a chosen Sun angle |
-| `model.sun_position` | Planned, F4. The Sun's direction drawn in the rotating view |
-| `model.sun_angle` | Planned, F4. The Sun's angle on a dial |
-| `escape_problem` | Planned, F4. The model switch on the escape mission |
+| `BCR4BP.from_system` | Shown. Plan a flight: *Model*, with the Sun, placed by the date at the marked start |
+| `model.sun_position` | Stays out. The Sun is a hundred times farther than the scene reaches, so its direction, from `model.sun_angle`, is drawn instead |
+| `model.sun_angle` | Shown. Plan a flight: a ray toward the Sun that turns as the flight plays |
+| `escape_problem` | Shown. Plan a flight: every choice, and the model switch, pose the escape through it |
 | `coast_on` | Planned, F4. What happens after the engine is off: the long coast drawn on, with its verdict |
 | `coast_from` | Planned, F4. The same long coast from any state |
 | `DepartureMap.fly` | Planned, F4. An aimed departure re-flown with the Sun, beside the CR3BP's |
@@ -1136,12 +1166,12 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `clip` | Stays out. A building block for models |
 | `Table1D` | Stays out. A building block for models |
 | `Table2D` | Stays out. A building block for models |
-| `Epoch.from_utc` | Planned, F4. Dates on the time axis |
-| `epoch.utc` | Planned, F4. Dates on the time axis |
+| `Epoch.from_utc` | Shown. Plan a flight: *Date at the marked start* |
+| `epoch.utc` | Shown. Plan a flight: the date on the timeline as the flight plays |
 | `epoch.iso` | Planned, F4. Dates on the time axis |
 | `epoch.jd` | Planned, F4. Dates on the time axis |
 | `epoch.seconds` | Planned, F4. Dates on the time axis |
-| `mean_sun_phase_deg` | Planned, F4. A departure date turned into the Sun's angle |
+| `mean_sun_phase_deg` | Shown. Plan a flight: the date places the Sun |
 | `synodic_frame` | Planned, F4. The rotating view of a dated trajectory |
 | `frame.to_inertial` | Planned, F4. The inertial view of a trajectory |
 | `frame.to_rotating` | Planned, F4. The rotating view of a dated trajectory |

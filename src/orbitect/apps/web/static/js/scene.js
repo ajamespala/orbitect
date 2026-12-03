@@ -16,7 +16,7 @@ import { OrbitControls } from "../vendor/three/OrbitControls.js";
 import { frameAngle, pathToInertial } from "./frames.js";
 import { farthestPoint, lapsToDraw, repeatPath, stabilityColor } from "./ribbon.js";
 import { ending, endingColor, pointsToDraw, pushArrows } from "./tubes.js";
-import { bracket, interpolate, levelsAt } from "./track.js";
+import { bracket, interpolate, levelsAt, sunDirection } from "./track.js";
 
 const KM = 1e-3;
 const BURNING_ABOVE = 0.01;
@@ -35,7 +35,11 @@ const COLOR = {
   parent: 0x7d8798,
   forbidden: 0xc8b07e,
   target: 0xff9ad5,
+  sun: 0xffd27a,
 };
+
+// How far out the Sun's direction is drawn, in km: past the L2 point.
+const SUN_RAY_KM = 600000;
 
 // Looking from the -y side and above, so the Moon is to the right of the Earth.
 const VIEW_DIRECTION = new THREE.Vector3(-0.12, -0.78, 0.61).normalize();
@@ -343,9 +347,37 @@ export class Viewer {
     inertial.geometry.instanceCount = count;
   }
 
+  /**
+   * Draw the Sun's direction from a solve's model.sun block, or clear it with null.
+   * It is a ray from the Earth-Moon center of mass that turns with time.
+   */
+  setSun(sun) {
+    if (this.sun) {
+      this.removeLabel(this.sun.label);
+      dispose(this.sun.group);
+      this.sun = null;
+    }
+    if (!sun) return;
+    const group = new THREE.Group();
+    group.add(this.makeLine([0, 0, 0, SUN_RAY_KM * KM, 0, 0], { color: COLOR.sun, width: 1.6, opacity: 0.8 }));
+    const anchor = new THREE.Object3D();
+    anchor.position.set(SUN_RAY_KM * KM, 0, 0);
+    group.add(anchor);
+    this.rotating.add(group);
+    this.sun = { group, data: sun, label: this.addLabel("To the Sun", anchor, "point") };
+    this.placeSun();
+  }
+
+  placeSun() {
+    if (!this.sun) return;
+    const direction = sunDirection(this.sun.data, this.time);
+    if (direction) this.sun.group.rotation.z = Math.atan2(direction[1], direction[0]);
+  }
+
   /** Move the spacecraft to a time, in days. Returns whether it is thrusting then. */
   setTime(tDays) {
     this.time = tDays;
+    this.placeSun();
     if (!this.track) return false;
     const { times, positions, control, craft } = this.track;
     craft.position.fromArray(interpolate(times, positions, tDays).map((v) => v * KM));

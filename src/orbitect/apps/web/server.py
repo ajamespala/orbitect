@@ -158,6 +158,14 @@ class OptionsRequest(BaseModel):
     minimize: Literal["propellant", "energy", "time"] = Field(
         default="propellant", description="What to minimize. Thrusters only."
     )
+    model: Literal["cr3bp", "sun"] = Field(
+        default="cr3bp",
+        description="Fly in the Earth-Moon model alone, or with the Sun.",
+    )
+    departure_utc: str = Field(
+        default=_DEFAULT.departure_utc,
+        description="The date at the orbit's marked start, UTC, e.g. 2027-01-01T06:30:00.",
+    )
 
 
 class SolveRequest(BaseModel):
