@@ -384,7 +384,20 @@ nondimensional thrust per unit of initial mass, and
 `escape_problem(power_w=..., exhaust_velocity_range_ms=(lowest, highest))`
 poses it from the two exhaust velocities in m/s.
 
-POWERRESULTS
+**On the escape.** The constant-power escape (1.41 N on 1,000 kg, 1.8 W/kg of
+jet power, keepout sphere, 60 days), solved without a ceiling, spends 70.00 kg
+but runs at exhaust velocities up to 3.3 million m/s where it barely thrusts.
+With a ceiling:
+
+| Exhaust velocity allowed | Propellant | Pulsing | Checks | Started from |
+| --- | --- | --- | --- | --- |
+| 2,546 m/s and up (no ceiling) | 70.00 kg | | both pass | the thrust-energy answer |
+| up to 8,000 m/s | 70.68 kg | 14 of 490 nodes | both pass | the answer without a ceiling, 3 to 5 minutes |
+| up to 7,000 m/s | 70.97 kg | 14 of 490 nodes | both pass | the 8,000 m/s answer, warm on its mesh: 51 s |
+| up to 6,000 m/s | not converged in 400 s | | | the 7,000 m/s answer, warm |
+
+The ceiling costs 0.7 to 1.0 kg here. Lower ceilings, where the smallest thrust
+is near half the largest, have not converged yet; they are listed below.
 
 ### The check: `feasibility_report`
 
@@ -794,6 +807,13 @@ result has `success` False and the status `Maximum_WallTime_Exceeded`, and
 
 ## Known limits
 
+- An exhaust-velocity ceiling close to the engine's lowest (on the escape,
+  6,000 m/s against a lowest of 2,546) has not converged, even continued
+  warm from a higher ceiling. The relaxation is exact on average; the
+  difficulty is the solve.
+- A failed integration while the mesh is checked between refinements stops
+  `solve` with a `PropagationError` instead of returning an unconverged
+  answer.
 - Collocation does not converge from seeds for long, low-energy flights. Use
   `solve_shooting` for those. It refines the flight it is given and does not
   jump to a longer, cheaper one; the scan's `trade` and `map_departures` are
