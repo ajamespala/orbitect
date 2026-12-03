@@ -1049,6 +1049,9 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `phased_report.summary` | Planned, F5. The pass or fail badge for the whole flight and for each phase |
 | `whole.summary` | Planned, F5. The whole number chosen and what rounding cost |
 | `whole.rows` | Planned, F5. The branches tried, as a short table |
+| `carry_problem(problem, model, seed)` | Planned, F5. "Fly it in the real solar system": a designed flight carried to a date and solved again, side by side with the CR3BP answer |
+| `outside_body(model, body, radius_km)` | Planned, F5. The keepout and surface limits of a dated flight, drawn moving with their bodies |
+| `beyond_barycenter(model, radius_km)` | Planned, F5. The escape's end condition in a dated flight |
 | `rotating_lunar_gravity(degree)` | Planned, F5. The Moon's uneven gravity as a switch on a CR3BP design, with its degree as a setting |
 | `scaling.summary` | Stays out. The sizes a solver setting worked out for itself |
 | `circular_transfer_trade(r1_km, r2_km)` | Planned, F5. The Earth-centered trade page: Hohmann, bi-elliptic and spirals as one table and one chart of delta-v and propellant against time |
