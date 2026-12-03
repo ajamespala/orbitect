@@ -197,7 +197,7 @@ The tools people actually use, built on Phases 1 to 5.
 
 - Many-revolution low-thrust transfers: modified equinoctial elements with an angle as the independent variable, seeded by Edelbaum or Q-law guesses, so months-long continuous burns stay tractable.
 
-- [ ] Each app has a README, a worked example and a published notebook
+- [x] Each app has a README, a worked example and a published notebook (six apps: transfers between circular orbits, transfers between orbits, sizing an engine, departures and disposals, flights in the real solar system, station-keeping and mission budgets; each has its README section, a worked example on its docs page and a notebook that the docs build publishes under notebooks/)
 
 - [ ] Trade calculator reproduces a published NRHO transfer and maintenance cost
 
@@ -207,9 +207,9 @@ The tools people actually use, built on Phases 1 to 5.
 
 - [ ] A near-rectilinear halo orbit to a low lunar orbit, and a halo to a butterfly, each optimized over the departure and arrival points, both direct and low-energy, with and without the vehicle's mass, and set as one trade of propellant against flight time
 
-- [ ] One transfer solved as several phases, with a coast, two kinds of engine and a propellant budget shared between them, agreeing with the one-phase answer where the two overlap
+- [x] One transfer solved as several phases, with a coast, two kinds of engine and a propellant budget shared between them, agreeing with the one-phase answer where the two overlap (the reference escape with the vehicle's mass and the keep-out sphere: one phase 102.89 kg; a burn, a coast and a burn on one engine 102.90 kg; a chemical burn, a coast and an electric engine on one 150 kg tank 99.48 kg, 96.14 chemical and 3.34 electric, both reports passing in every phase and the roomy tank priced at zero)
 
-- [ ] One sizing trade: the thrust level chosen by the solver for the least propellant within a flight-time limit, confirmed by solving at fixed thrust levels on either side
+- [x] One sizing trade: the thrust level chosen by the solver for the least propellant within a flight-time limit, confirmed by solving at fixed thrust levels on either side (the reference escape with a constant-power engine, where the exhaust velocity sets the thrust: fixed levels of 2,700, 3,300 and 4,000 m/s give 105.65, 102.55 and 106.16 kg; the solver chooses 3,193 m/s for 102.35 kg, both reports passing; fixed solves 3% either side give 102.48 and 102.51 kg. Started cold, the free solve can climb to a dearer optimum, so the sizing app starts it warm from the best fixed answer)
 
 ### Phase 7 · Global search, robustness and learning (~105 h)
 
@@ -453,6 +453,10 @@ Candidates: multiple shooting with its step limit (`solve_shooting`), which is w
 The test suite prints where a test is once it has run five minutes. On CPython 3.12 printing that report crashes the interpreter: a second thread reads the running thread's frames while they change. Twice a slow docs test on a busy Linux runner ended a whole test job with a segmentation fault (exit code 139) after every other test had passed. It is not CasADi or any compiled extension of ours: a script that only propagates an orbit crashes the same way, 20 times in 30 single reports on 3.12.3 and never in 30 on 3.13, and the failed jobs ran 3.12.16.
 
 The watchdog is therefore off on 3.12 and on from 3.13 (`tests/conftest.py`). What remains: on 3.12 a test that hangs shows only as the job's 90-minute limit, without the name of the test, and the docs examples for the guide take three minutes on a fast machine, close enough to the watchdog's five that a slow runner passes it.
+
+### Sizing an engine on the reference escape
+
+Resolved, with a pitfall kept on record. For the reference vehicle with an engine of fixed power (1 mm/s^2 at 3,000 m/s, so thrust falls as exhaust velocity rises) and 45 days allowed, solving at fixed exhaust velocities gives 105.7 kg at 2,700 m/s, 102.6 at 3,300 and 106.2 at 4,000. A free solve started cold from the 3,300 m/s answer climbed out of that valley: on the same mesh, from a point that passes the free problem's feasibility report, the interior-point solver started with zero multipliers and a large barrier left it and converged at 107.6 kg on the top of its bracket (a cold run of the same kind, at 107.35 kg on its bracket's top, passes both reports). Started warm, with the fixed solve's multipliers, it descends to 3,193 m/s and 102.35 kg in three seconds. The sizing app (`size_constant`, on the bigger problems page) therefore starts every solve after the first levels warm on the earlier answer's mesh, brackets the free solve between the best level's neighbors, narrows the bracket if the free answer spends more than the best level, and confirms the choice with fixed solves 3% either side: 102.48 and 102.51 kg. The pitfall stands for any free solve: a converged answer that passes both reports can still be a worse valley than its own starting point, so compare it with where it started.
 
 ## Advanced topics map
 
