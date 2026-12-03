@@ -32,3 +32,23 @@ napoleon_google_docstring = False
 
 html_theme = "furo"
 html_title = "Orbitect"
+
+
+def _publish_notebooks(app, exception):  # type: ignore[no-untyped-def]
+    """Copy the worked-example notebooks into the built site, under notebooks/."""
+    import shutil
+    from pathlib import Path
+
+    if exception is not None or app.builder.format != "html":
+        return
+    source = Path(app.srcdir) / "notebooks"
+    target = Path(app.outdir) / "notebooks"
+    target.mkdir(parents=True, exist_ok=True)
+    for notebook in sorted(source.glob("*.ipynb")):
+        shutil.copy2(notebook, target / notebook.name)
+
+
+def setup(app):  # type: ignore[no-untyped-def]
+    """Publish the notebooks with every HTML build."""
+    app.connect("build-finished", _publish_notebooks)
+    return {"parallel_read_safe": True}

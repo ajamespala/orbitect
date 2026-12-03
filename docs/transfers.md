@@ -4,7 +4,7 @@ From one periodic orbit of the Earth-Moon system to another: what does it cost
 and how long does it take? `design_transfer` searches for ways across, with
 where to leave the first orbit and where to arrive on the second as part of
 the search, and lays them out by flight time. This page is also a
-[notebook](https://github.com/ajamespala/orbitect/blob/main/docs/notebooks/orbit_transfers.ipynb).
+[notebook](https://github.com/ajamespala/orbitect/blob/main/docs/notebooks/orbit_transfers.ipynb) (or [download it](https://ajamespala.github.io/orbitect/notebooks/orbit_transfers.ipynb)).
 
 Three results first. All are in the circular restricted three-body problem,
 with burns that act in an instant; propellant is for a 1,000 kg vehicle at
@@ -142,7 +142,9 @@ When the second orbit is stable, as this butterfly is, it has no manifold to
 arrive along. `manifold_seeds` then looks for the next best thing: the first
 orbit's manifold is a surface, the second orbit a closed curve, and a surface
 and a curve in space meet at isolated points. Each is a transfer with one real
-burn, on arrival.
+burn, on arrival. `design_transfer` with a section does not search a stable
+orbit's manifolds: it adds a row of kind `low-energy: not searched` that names
+the stable orbit, and the same sentence in the trade's `notes`.
 
 **Pitfalls.** A manifold route takes weeks to months, and its flight is
 sensitive: an error grows as the manifold itself does. A route found in this
@@ -230,7 +232,7 @@ Pontryagin report.
 | Call | Keys |
 | --- | --- |
 | `orbit_trade.rows()` | One per option: `kind` (`direct` or `low-energy`), `name`, `delta_v_ms`, `flight_days`, `burns`, `propellant_kg`, `flyable`, `optimal`, `seed_delta_v_ms`, `note` |
-| `orbit_trade.summary()` | `complete`, `options`, and for each kind found `direct_delta_v_ms`, `direct_flight_days`, `direct_propellant_kg`, `low_energy_delta_v_ms`, `low_energy_flight_days`, `low_energy_propellant_kg`; then `all_checks_passed` |
+| `orbit_trade.summary()` | `complete`, `options`, and for each kind found `direct_delta_v_ms`, `direct_flight_days`, `direct_propellant_kg`, `low_energy_delta_v_ms`, `low_energy_flight_days`, `low_energy_propellant_kg`; then `all_checks_passed` and `notes`, what the search left out and why |
 | `two_burn_scan.rows()` | One per coast: `flight_days`, `departure_days`, `arrival_days`, `delta_v_ms`, `first_burn_ms`, `second_burn_ms`, `closest_km` |
 
 Draw a direct route from its option's `solution` (through the feasibility

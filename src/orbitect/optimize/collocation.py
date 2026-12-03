@@ -1275,16 +1275,21 @@ def _throttle_controls(problem: Problem, N: int) -> _Controls:
 
 
 def _controls(problem: Problem, N: int) -> _Controls:
-    """Choose the control representation that makes the problem smooth.
+    r"""Choose the control representation that makes the problem smooth.
 
     A fuel cost needs the thrust it charges for as a smooth expression, and so
     does a model that carries mass, for its propellant flow. One engine pays for
     the thrust's magnitude: a throttle and a direction. A thruster per axis pays
     for each component's magnitude: positive and negative parts. An engine at
-    constant power pays for thrust energy, which is smooth as it stands.
+    constant power pays for thrust energy, which is smooth as it stands. With a
+    smallest thrust while firing it pays for :math:`a \max(a, F_{min}) / 2`
+    in the thrust's size :math:`a`, carried as an unknown of its own above both
+    pieces.
     """
     m = problem.model.control_dim
     paid = getattr(problem.model, "effort", None)
+    if paid == "pulsed":
+        return _pulsed_controls(problem, N)
     if paid == "energy":
         if problem.cost is not Cost.CONTROL_ENERGY:
             raise ValueError(
@@ -1330,6 +1335,55 @@ def _controls(problem: Problem, N: int) -> _Controls:
             np.full(N + 1, problem.control_norm_max**2),
         )
     return controls
+
+
+def _pulsed_controls(problem: Problem, N: int) -> _Controls:
+    r"""Use a throttle, a direction and the thrust energy paid for, for an engine with a floor.
+
+    The engine pays :math:`E = a \max(a, F) / 2` for a thrust of size
+    :math:`a` and a floor :math:`F`. As two smooth rows, :math:`E \ge a^2 / 2`
+    and :math:`E \ge F a / 2`, each convex in the throttle, the paid energy is
+    their upper envelope wherever propellant is worth saving.
+    """
+    floor = float(getattr(problem.model, "min_thrust", 0.0))
+    if problem.cost not in (Cost.END, Cost.TIME):
+        raise ValueError(
+            "an engine with a smallest thrust spends propellant on a pulsed flow: minimize "
+            "the propellant as a cost at the end (Cost.END on minus the final mass) or the time"
+        )
+    m = problem.model.control_dim
+    base = _throttle_controls(problem, N)
+    G = base.parts[0]
+    E = ca.MX.sym("E", 1, N + 1)
+    rows = dict(base.rows)
+    rows["energy"] = (E.T - 0.5 * (G * G).T, np.zeros(N + 1), np.full(N + 1, np.inf))
+    rows["floor"] = (E.T - 0.5 * floor * G.T, np.zeros(N + 1), np.full(N + 1, np.inf))
+    count = (N + 1) * (1 + m)
+
+    def initial(u: NDArray[np.float64]) -> list[NDArray[np.float64]]:
+        size = np.linalg.norm(u, axis=1)
+        return [*base.initial(u), 0.5 * size * np.maximum(size, floor)]
+
+    def multipliers(
+        u: NDArray[np.float64],
+        variables: NDArray[np.float64],
+        rows: dict[str, NDArray[np.float64]],
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64] | None]:
+        return base.multipliers(u, variables[:count], rows)
+
+    return _Controls(
+        U=base.U,
+        parts=[*base.parts, E],
+        variables=[*base.variables, ca.vec(E)],
+        lower=[*base.lower, np.zeros(N + 1)],
+        upper=[*base.upper, np.full(N + 1, np.inf)],
+        initial=initial,
+        decode=lambda values: base.decode(values[:count]),
+        effort=E,
+        paid=lambda values: np.asarray(values[count:]),
+        rows=rows,
+        multipliers=multipliers,
+    )
 
 
 def _rates(f: ca.Function, count: int, t: ca.MX, x: ca.MX, u: ca.MX, paid: ca.MX | None) -> ca.MX:
@@ -1958,6 +2012,8 @@ def _transcribe(
     # Prefer the shorter of two equally cheap trajectories; see Problem.time_tiebreak.
     # Only the fuel costs need it: their trajectories end in a coast.
     tiebreak = problem.time_tiebreak if fuel_cost else 0.0
+    if problem.cost is Cost.END and problem.end_cost is not None:
+        tiebreak = problem.end_cost.time_price
     objective = J + tiebreak * T
 
     rows = _Rows()
