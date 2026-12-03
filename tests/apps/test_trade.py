@@ -1,6 +1,8 @@
 """The trade for one trip: every kind of answer, with the keep-out zone and without."""
 
 import json
+import math
+from itertools import pairwise
 
 import pytest
 
@@ -16,6 +18,7 @@ from orbitect.apps.missions import (
     RouteTrade,
     Vehicle,
     check_flight_days,
+    check_shooting_growth,
     compare_routes,
 )
 from orbitect.models.thrust import propellant_mass
@@ -147,6 +150,10 @@ def test_what_cannot_be_compared_is_refused_in_plain_words() -> None:
     with pytest.raises(MissionError, match="one or more of"):
         compare_routes(zones=[])
     assert check_flight_days([150, 60.0]) == (60.0, 150.0)
+    for growth in (1.0, 1e9, math.nan):
+        with pytest.raises(MissionError, match="growth over one shooting arc"):
+            compare_routes(shooting_growth=growth)
+    assert check_shooting_growth(100.0) == 100.0
 
 
 # --- The document --------------------------------------------------------------------------
@@ -183,6 +190,7 @@ def test_trade_document_carries_every_series_with_units() -> None:
     asked = trade_request_document(trade.mission, (120.0, 150.0), ("direct", "aimed"))
     assert document["request"] == asked
     assert asked["flight_days"] == [120.0, 150.0] and asked["kinds"] == ["direct", "aimed"]
+    assert asked["shooting_growth"] == 1000.0
     assert asked["options"]["max_days"] == 90.0 and asked["start"] == "halo_l2_southern"
     assert document["start"]["label"] == "L2 halo orbit"
     assert document["destination"] == {
@@ -207,6 +215,7 @@ def test_trade_document_carries_every_series_with_units() -> None:
             "verdict": "It can be flown",
             "detail": "Thrusting, then coasting",
             "limit_days": None,
+            "arc_starts_days": None,
         }
     ]
     assert empty["points"] == [] and empty["note"] == "No answer."
@@ -247,3 +256,16 @@ def test_multiple_shooting_optimizes_the_scanned_burn_to_a_local_optimum() -> No
     assert optimized.passed and optimized.verdict.endswith("is a local optimum")
     assert "first-order measure" in optimized.detail
     assert optimized.limit_days == 60.0
+    # Where shooting_mesh cut the flight: from departure on, inside the flight.
+    starts = optimized.arc_starts_days
+    assert starts is not None and starts[0] == 0.0
+    assert all(a < b for a, b in pairwise(starts)) and starts[-1] < optimized.flight_days
+    assert f"on {len(starts)} arcs" in optimized.detail
+    # A finer cut, allowing a hundredfold growth over each arc, has more arcs.
+    finer = compare_routes(
+        kinds=["scanned", "shooting"], zones=[False], flight_days=[60.0], shooting_growth=100.0
+    )
+    (fine,) = by(finer, "shooting", False).points
+    assert fine.arc_starts_days is not None and len(fine.arc_starts_days) > len(starts)
+    assert fine.delta_v_ms == pytest.approx(optimized.delta_v_ms, abs=0.05)
+    assert trade_document(finer)["request"]["shooting_growth"] == 100.0

@@ -354,17 +354,25 @@ def test_trade_is_a_job_that_ends_in_a_trade_document(client: TestClient, compar
         **mission_document(Mission()),
         "flight_days": [60.0, 80.0, 100.0, 120.0, 150.0],
         "kinds": ["direct", "instant", "scanned", "shooting", "aimed"],
+        "shooting_growth": 1000.0,
     }
     done = wait_for(client, job["id"], at="jobs")
     assert done["status"] == "done" and done["result"]["schema"] == "orbitect.trade/1"
     assert done["result"]["series"][0]["points"][0]["delta_v_ms"] == 264.6
     assert comparer.asked[0]["mission"] == Mission()
+    assert comparer.asked[0]["shooting_growth"] == 1000.0
     body = {
         "kind": "trade",
-        "request": {"start": "lyapunov_l1", "flight_days": [90], "kinds": ["aimed"]},
+        "request": {
+            "start": "lyapunov_l1",
+            "flight_days": [90],
+            "kinds": ["aimed"],
+            "shooting_growth": 100,
+        },
     }
     other = client.post("/api/jobs", json=body).json()
     assert other["request"]["start"] == "lyapunov_l1" and other["request"]["kinds"] == ["aimed"]
+    assert other["request"]["shooting_growth"] == 100.0
     assert other["id"] != job["id"]
 
 
@@ -374,6 +382,7 @@ def test_trade_is_a_job_that_ends_in_a_trade_document(client: TestClient, compar
         ({"flight_days": [9999]}, "invalid_value", "between 2 and 365 days"),
         ({"flight_days": []}, "invalid_request", "flight_days"),
         ({"kinds": ["teleport"]}, "invalid_request", "kinds"),
+        ({"shooting_growth": 2}, "invalid_value", "growth over one shooting arc"),
         ({"start": "atlantis"}, "unknown_start", "'atlantis'"),
         ({"start": "low_prograde_eastern"}, "start_in_keepout", "inside the 62,112 km"),
     ],

@@ -603,6 +603,7 @@ async function start() {
   state.comparer = createComparer({
     api,
     readMission,
+    locked: demo,
     describeTrip: () => {
       const name = (select) => select.options[select.selectedIndex].textContent;
       return `From the ${name($("start"))}. Destination: ${name($("destination"))}.`;

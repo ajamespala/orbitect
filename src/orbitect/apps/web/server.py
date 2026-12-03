@@ -55,6 +55,7 @@ from orbitect.apps.hill import HILL_SAMPLES, hill_region
 from orbitect.apps.missions import (
     DEFAULT_FAMILY,
     DEFAULT_MEMBERS,
+    SHOOTING_GROWTH,
     Mission,
     MissionError,
     RouteTrade,
@@ -314,6 +315,13 @@ class TradeRequest(SolveRequest):
         min_length=1,
         description="Which kinds of answer to look for.",
     )
+    shooting_growth: float = Field(
+        default=SHOOTING_GROWTH,
+        description=(
+            "The most one multiple-shooting arc may multiply a change at its start. "
+            "Smaller cuts the flight into more, shorter arcs."
+        ),
+    )
 
 
 class TradeJob(BaseModel):
@@ -431,7 +439,13 @@ def create_app(
     def start_job(body: JobRequest) -> dict[str, Any] | JSONResponse:
         if isinstance(body, TradeJob):
             trip = body.request
-            task = trade_task(trip.mission(), trip.flight_days, comparer, kinds=trip.kinds)
+            task = trade_task(
+                trip.mission(),
+                trip.flight_days,
+                comparer,
+                kinds=trip.kinds,
+                shooting_growth=trip.shooting_growth,
+            )
             return start(task)
         if isinstance(body, MemberJob):
             wanted_member = body.request

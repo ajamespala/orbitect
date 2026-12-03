@@ -88,7 +88,7 @@ from orbitect.optimize import (
     solve,
     solve_indirect,
 )
-from orbitect.optimize.multishoot import solve_shooting
+from orbitect.optimize.multishoot import shooting_mesh, solve_shooting
 from orbitect.optimize.problem import Cost, Problem
 from orbitect.orbits.atlas import ATLAS_FAMILIES, compute_family
 from orbitect.orbits.bifurcation import Bifurcation, branch_family, find_bifurcations
@@ -1923,6 +1923,12 @@ def fly_tubes(
 # --- Every way to make one trip: the trade of delta-v against flight time ---------------
 
 ROUTE_KINDS = ("direct", "instant", "scanned", "shooting", "aimed")
+
+SHOOTING_GROWTH = 1000.0
+"""Default for the most one shooting arc may multiply a change at its start."""
+
+SHOOTING_GROWTH_RANGE = (10.0, 1e6)
+"""Smallest and largest growth over one shooting arc a trade accepts."""
 """The kinds of answer a trade compares, from the most thrust to the least."""
 
 _ROUTES = {
@@ -1995,6 +2001,9 @@ class RoutePoint:
     limit_days : float or None
         The flight time that was allowed when this point was looked for, where
         the point answers such a limit.
+    arc_starts_days : tuple of float or None
+        For an answer by multiple shooting, when each of its arcs starts, in days
+        after departure, the first at zero. None for every other kind.
     """
 
     flight_days: float
@@ -2004,6 +2013,7 @@ class RoutePoint:
     verdict: str
     detail: str
     limit_days: float | None = None
+    arc_starts_days: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -2048,11 +2058,14 @@ class RouteTrade:
         The limits on flight time the low-energy routes were looked for at.
     series : tuple of RouteSeries
         Two for each kind in :data:`ROUTE_KINDS`: with the zone, then without.
+    shooting_growth : float
+        The most one shooting arc was allowed to multiply a change at its start.
     """
 
     mission: Mission
     flight_days: tuple[float, ...]
     series: tuple[RouteSeries, ...]
+    shooting_growth: float = SHOOTING_GROWTH
 
     @property
     def kinds(self) -> tuple[str, ...]:
@@ -2145,6 +2158,23 @@ def check_flight_days(flight_days: Sequence[float]) -> tuple[float, ...]:
     return limits
 
 
+def check_shooting_growth(growth: float) -> float:
+    """Return a shooting arc's growth limit if a trade accepts it.
+
+    Raises
+    ------
+    MissionError
+        If it is outside :data:`SHOOTING_GROWTH_RANGE`.
+    """
+    low, high = SHOOTING_GROWTH_RANGE
+    if not (math.isfinite(growth) and low <= growth <= high):
+        raise MissionError(
+            "invalid_value",
+            f"The growth over one shooting arc must be between {low:,.0f} and {high:,.0f}.",
+        )
+    return growth
+
+
 def compare_routes(
     mission: Mission | None = None,
     *,
@@ -2153,6 +2183,7 @@ def compare_routes(
     zones: Sequence[bool] = (True, False),
     progress: Callable[[Progress], None] | None = None,
     time_limit_s: float | None = None,
+    shooting_growth: float = SHOOTING_GROWTH,
 ) -> RouteTrade:
     """Find every kind of answer for one trip, each with the keep-out zone and without.
 
@@ -2195,6 +2226,11 @@ def compare_routes(
     time_limit_s : float, optional
         Stop looking once this many seconds have passed. Series not reached by
         then say so in their notes.
+    shooting_growth : float
+        For the ``shooting`` kind: the most one arc may multiply a change at its
+        start (no unit), which sets where :func:`orbitect.optimize.shooting_mesh`
+        cuts the flight. Smaller means more, shorter arcs. Between
+        :data:`SHOOTING_GROWTH_RANGE`.
 
     Returns
     -------
@@ -2208,6 +2244,7 @@ def compare_routes(
     """
     mission = Mission() if mission is None else mission
     limits = check_flight_days(flight_days)
+    check_shooting_growth(shooting_growth)
     kinds = (
         tuple(kind for kind in ROUTE_KINDS if kind in kinds)
         if set(kinds) <= set(ROUTE_KINDS)
@@ -2479,9 +2516,12 @@ def compare_routes(
         points = ()
         try:
             burns = posed(zone, max_days=limit, impulsive=True, single_thruster=True)
+            start = scan.guess(candidate)
+            mesh = shooting_mesh(burns, start, growth=shooting_growth)
             optimized = solve_shooting(
                 burns.replace(time_tiebreak=0.0),
-                scan.guess(candidate),
+                start,
+                mesh=mesh,
                 max_seconds=capped(_SHOOTING_SECONDS),
             )
             report = feasibility_report(optimized, samples=200)
@@ -2510,6 +2550,7 @@ def compare_routes(
                         f"first-order measure {measure:.1e} (zero at a local optimum)"
                     ),
                     limit_days=limit,
+                    arc_starts_days=tuple(float(f) * days for f in mesh[:-1]),
                 ),
             )
             note = (
@@ -2557,4 +2598,4 @@ def compare_routes(
     tell("Done", 0.0)
     order = {kind: index for index, kind in enumerate(ROUTE_KINDS)}
     series.sort(key=lambda item: (order[item.kind], not item.zone))
-    return RouteTrade(mission, limits, tuple(series))
+    return RouteTrade(mission, limits, tuple(series), shooting_growth)

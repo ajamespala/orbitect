@@ -66,6 +66,7 @@ from orbitect.apps.missions import (
     MINIMIZE,
     MOON_RADIUS_KM,
     ROUTE_KINDS,
+    SHOOTING_GROWTH,
     FamilyMember,
     FamilyRibbon,
     Mission,
@@ -896,13 +897,21 @@ def manifold_document(tubes: Tubes, *, points: int = 200) -> dict[str, Any]:
 
 
 def trade_request_document(
-    mission: Mission, flight_days: Sequence[float], kinds: Sequence[str] = ROUTE_KINDS
+    mission: Mission,
+    flight_days: Sequence[float],
+    kinds: Sequence[str] = ROUTE_KINDS,
+    shooting_growth: float = SHOOTING_GROWTH,
 ) -> dict[str, Any]:
-    """Return the request body that asks for a trip's trade: the mission, the limits, the kinds."""
+    """Return the request body that asks for a trip's trade.
+
+    The mission, the limits on flight time in days, the kinds, and the most one
+    shooting arc may multiply a change at its start (no unit).
+    """
     return {
         **mission_document(mission),
         "flight_days": [float(days) for days in flight_days],
         "kinds": list(kinds),
+        "shooting_growth": float(shooting_growth),
     }
 
 
@@ -936,6 +945,9 @@ def trade_document(trade: RouteTrade) -> dict[str, Any]:
             "verdict": point.verdict,
             "detail": point.detail,
             "limit_days": point.limit_days,
+            "arc_starts_days": None
+            if point.arc_starts_days is None
+            else list(point.arc_starts_days),
         }
 
     def cheapest(zone: bool) -> dict[str, Any] | None:
@@ -950,7 +962,9 @@ def trade_document(trade: RouteTrade) -> dict[str, Any]:
     return {
         "schema": TRADE_SCHEMA,
         "version": __version__,
-        "request": trade_request_document(mission, trade.flight_days, trade.kinds),
+        "request": trade_request_document(
+            mission, trade.flight_days, trade.kinds, trade.shooting_growth
+        ),
         "start": {
             "id": mission.start,
             "label": start_label(mission.start),
