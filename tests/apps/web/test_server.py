@@ -127,6 +127,7 @@ def test_full_request_reaches_the_solver(client: TestClient, stub: StubSolver) -
             "model": "sun",
             "departure_utc": "2027-03-01T06:30:00",
             "real_system": False,
+            "hold_band": False,
         },
     }
     job = client.post("/api/solves", json=body).json()

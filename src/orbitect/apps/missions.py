@@ -103,10 +103,16 @@ from orbitect.optimize import (
     solve_indirect,
     state_limit,
 )
-from orbitect.optimize.dated import beyond_barycenter, carry_problem, outside_body
+from orbitect.optimize.dated import (
+    DepartureSweep,
+    beyond_barycenter,
+    carry_problem,
+    departure_sweep,
+    outside_body,
+)
 from orbitect.optimize.multishoot import shooting_mesh, solve_shooting
 from orbitect.optimize.phases import PhasedSolution, Phases, solve_phases
-from orbitect.optimize.problem import Cost, EndCost, Problem
+from orbitect.optimize.problem import Constraint, Cost, EndCost, Problem
 from orbitect.optimize.qlaw import qlaw
 from orbitect.optimize.whole import solve_whole
 from orbitect.orbits.atlas import ATLAS_FAMILIES, compute_family
@@ -369,6 +375,9 @@ def _positive(label: str, value: float) -> None:
 
 
 STANDARD_GRAVITY_MS2 = 9.80665
+
+BAND_START_MS = 8000.0
+"""The first ceiling on exhaust velocity, m/s: the one a solve reaches from no ceiling."""
 """Standard gravity, which turns an exhaust velocity into a specific impulse."""
 
 
@@ -447,6 +456,12 @@ class Vehicle:
     def acceleration_ms2(self) -> float:
         """Thrust acceleration at the starting mass, in m/s^2."""
         return self.thrust_n / self.mass_kg
+
+    @property
+    def band_floor_ms(self) -> float:
+        """The lowest exhaust velocity the electric engine runs at, m/s: its largest thrust."""
+        jet_w = self.efficiency * self.power_w
+        return max(self.isp_min_s * STANDARD_GRAVITY_MS2, 2.0 * jet_w / self.thrust_n)
 
     def electric_thrust_n(self, isp_s: float) -> float:
         """Return the electric engine's thrust at a specific impulse, in N: 2 eta P / (g0 Isp)."""
@@ -532,6 +547,10 @@ class Mission:
         The date at the orbit's marked start, UTC, as ``YYYY-MM-DDTHH:MM:SS``
         or ``YYYY-MM-DD``. With the Sun it places the Sun; it always labels the
         time axis.
+    hold_band : bool
+        The electric engine only: hold its exhaust velocity to the specific
+        impulse band inside the solve, reached step by step from 8,000 m/s.
+        Without it the band is checked after the solve. Minutes.
     real_system : bool
         Solve the answer again in the real solar system at that date (JPL's
         DE440), side by side with the answer without it. Needs the optional
@@ -558,6 +577,7 @@ class Mission:
     model: str = "cr3bp"
     departure_utc: str = DEFAULT_DEPARTURE_UTC
     real_system: bool = False
+    hold_band: bool = False
 
     def __post_init__(self) -> None:
         if self.model not in MODELS:
@@ -592,6 +612,10 @@ class Mission:
             )
         if self.real_system:
             _check_real_system(self)
+        if self.hold_band and self.engine != "electric":
+            raise MissionError(
+                "invalid_value", "Only the electric engine has a band of specific impulse to hold."
+            )
         if self.start not in list_orbits():
             raise MissionError("unknown_start", f"There is no start orbit named {self.start!r}.")
         if self.destination not in DESTINATIONS:
@@ -651,8 +675,13 @@ class Mission:
         variant: bool = True,
         tank: bool | None = None,
         sun: bool | None = None,
+        ceiling_ms: float | None = None,
     ) -> Problem:
         """Pose the mission as an optimal control problem.
+
+        ``ceiling_ms`` holds the electric engine's exhaust velocity between the
+        band's floor and this ceiling inside the solve; the cost is then the
+        propellant itself.
 
         Parameters
         ----------
@@ -715,7 +744,26 @@ class Mission:
             initial_mass_kg=vehicle.mass_kg,
             propellant_kg=vehicle.propellant_on_board_kg if tank else None,
             model=self.ballistic_model() if sun else None,
+            exhaust_velocity_range_ms=None
+            if ceiling_ms is None
+            else (self.vehicle.band_floor_ms, ceiling_ms),
         )
+
+    def band_ladder(self) -> tuple[float, ...]:
+        """Return the ceilings, m/s, by which the band's top is reached, one solve each.
+
+        A ceiling solve converges only from a nearby one: from the answer without
+        a ceiling, 8,000 m/s; from there, steps of at most a factor of 1.9, then
+        1.35. Below 8,000 m/s or the band's floor, the first step is just above
+        the floor.
+        """
+        top = self.vehicle.isp_max_s * STANDARD_GRAVITY_MS2
+        ceiling = max(BAND_START_MS, 1.05 * self.vehicle.band_floor_ms)
+        ladder = []
+        while ceiling < 0.999 * top:
+            ladder.append(ceiling)
+            ceiling *= 1.875 if ceiling < 9000.0 else 1.35
+        return (*ladder, top)
 
     def smooth_problem(self) -> Problem:
         """Pose the electric engine's flight without its mass: one engine, least thrust energy.
@@ -1241,6 +1289,82 @@ def solve_in_real_system(
 
 
 @dataclass(frozen=True)
+class BandHold:
+    """The electric engine held to its band inside the solve, step by step.
+
+    Attributes
+    ----------
+    top_ms : float
+        The band's top, the last ceiling wanted, m/s.
+    steps : tuple of tuple
+        Each ceiling tried, m/s, whether it converged, and its propellant in
+        kg if it did, in order. The ladder stops at the first that does not.
+    reached_ms : float or None
+        The highest ceiling that converged; None if none did.
+    note : str
+        What the answer shown holds to, in plain words.
+    """
+
+    top_ms: float
+    steps: tuple[tuple[float, bool, float | None], ...]
+    reached_ms: float | None
+    note: str
+
+    @property
+    def held(self) -> bool:
+        """True if the band's top was reached."""
+        return self.reached_ms is not None and self.reached_ms >= 0.999 * self.top_ms
+
+
+def _hold_band(
+    mission: Mission,
+    solution: Solution,
+    optimize: Callable[..., Solution],
+    tell: Callable[[Progress], None],
+    tank: bool,
+) -> tuple[Solution, BandHold]:
+    """Reach the band's top by continuation, each ceiling started from the last answer.
+
+    A step that does not converge ends the ladder: the last converged answer is
+    kept and said, never a silent fallback.
+    """
+    ladder = mission.band_ladder()
+    top = ladder[-1]
+    steps: list[tuple[float, bool, float | None]] = []
+    reached: float | None = None
+    mass = mission.vehicle.mass_kg
+    for ceiling in ladder:
+        label = f"Holding the exhaust velocity to {ceiling:,.0f} m/s"
+        tell(Progress("optimize", label))
+        try:
+            held = optimize(
+                mission.problem(sun=False, tank=tank, ceiling_ms=ceiling),
+                solution.as_guess(),
+                label,
+            )
+        except NoTrajectoryError:
+            steps.append((ceiling, False, None))
+            break
+        fraction = held.summary().get("propellant_fraction")
+        steps.append((ceiling, True, None if fraction is None else float(fraction) * mass))
+        solution, reached = held, ceiling
+    if reached is None:
+        note = (
+            f"Did not converge at {ladder[0]:,.0f} m/s, the first ceiling. The answer shown "
+            "holds to no ceiling: its band is checked after the solve."
+        )
+    elif reached >= 0.999 * top:
+        note = f"Held to the band's top, {top:,.0f} m/s, inside the solve."
+    else:
+        failed = steps[-1][0]
+        note = (
+            f"Did not converge at {failed:,.0f} m/s. The answer shown is the last that did, "
+            f"held to {reached:,.0f} m/s, below the band's top of {top:,.0f} m/s."
+        )
+    return solution, BandHold(top, tuple(steps), reached, note)
+
+
+@dataclass(frozen=True)
 class MissionResult:
     """A solved and checked mission.
 
@@ -1269,6 +1393,8 @@ class MissionResult:
         optional extra.
     real_system : RealSystem or None
         The answer solved again in the real solar system, when asked for.
+    band : BandHold or None
+        The electric engine held to its band inside the solve, when asked for.
     """
 
     mission: Mission
@@ -1280,6 +1406,7 @@ class MissionResult:
     stops: tuple[Stop, ...] = ()
     ephemeris: EphemerisCheck | None = None
     real_system: RealSystem | None = None
+    band: BandHold | None = None
 
     @property
     def delta_v_ms(self) -> float:
@@ -1597,6 +1724,9 @@ def fly(
             if failed is error and mission.engine == "electric":
                 failed = _electric_failed(mission, error)
             raise failed from error
+    band = None
+    if mission.hold_band:
+        solution, band = _hold_band(mission, solution, optimize, tell, tanked("varied"))
     if mission.model == "sun":
         # The answer without the Sun starts the solve with it.
         tell(Progress("optimize", "Adding the Sun"))
@@ -1639,7 +1769,7 @@ def fly(
         tell(Progress("optimize", "Solving it again in the real solar system"))
         real = solve_in_real_system(mission, solution, optimize)
     return MissionResult(
-        mission, solution, report, optimality, checked, coasts, stops, dated, real
+        mission, solution, report, optimality, checked, coasts, stops, dated, real, band
     )
 
 
@@ -4242,3 +4372,68 @@ def design_orbit_transfer(
         except (ValueError, RuntimeError):
             paths.append(None)
     return DesignedTransfer(pair, trade, tuple(paths), said)
+
+
+# --- When to leave: a month of departure dates in the real solar system ---------------
+
+SWEEP_DATES = tuple(f"2027-01-{day:02d}" for day in range(1, 30, 4))
+"""The departure dates swept by default: every four days across a synodic month."""
+
+SWEEP_MISSION = Mission(engine="single", max_days=50.0, vehicle=Vehicle(thrust_n=2**0.5))
+"""The flight swept by default: the one-engine escape the fidelity page sweeps."""
+
+
+@dataclass(frozen=True)
+class Sweep:
+    """The same escape solved in the real solar system for each of several departure dates.
+
+    Attributes
+    ----------
+    mission : Mission
+        The flight, solved first without the real system as the reference.
+    reference : Solution
+        That answer.
+    sweep : DepartureSweep
+        One point per date, from :func:`orbitect.optimize.dated.departure_sweep`.
+    """
+
+    mission: Mission
+    reference: Solution
+    sweep: DepartureSweep
+
+
+def sweep_departures(
+    mission: Mission | None = None,
+    dates: Sequence[str] = SWEEP_DATES,
+    *,
+    max_seconds: float | None = None,
+    progress: Callable[[Progress], None] | None = None,
+) -> Sweep:
+    """Solve an escape in DE440 for each departure date, seeded date to date.
+
+    About an hour for the default eight dates: each date takes six to twenty
+    minutes. A date that does not converge is kept, and said so.
+    """
+    mission = SWEEP_MISSION if mission is None else mission
+    _check_real_system(mission)
+    tell = progress or (lambda update: None)
+    answer = fly(replace(mission, real_system=False)).solution
+    problem = answer.problem
+    span = float(units.time_to_days(answer.t[-1], problem.scales)) * 1.5 + 2.0
+    target_km = float(units.length_to_km(math.sqrt(-problem.terminal[0].value(np.zeros(6)))))
+
+    def build(date: str) -> tuple[Any, tuple[Constraint, ...], tuple[Constraint, ...]]:
+        model = EphemerisModel.from_spice(Epoch.from_utc(date), max(span, mission.max_days + 2.0))
+        path = (
+            outside_body(model, "MOON", mission.keepout_km),
+            outside_body(model, "EARTH", EARTH_FLOOR_KM),
+        )
+        return model, path, (beyond_barycenter(model, target_km),)
+
+    def relay(update: ProgressUpdate) -> None:
+        tell(Progress("optimize", update.message, fraction=update.fraction))
+
+    swept = departure_sweep(
+        problem, answer, list(dates), build, max_seconds=max_seconds, progress=relay
+    )
+    return Sweep(mission, answer, swept)

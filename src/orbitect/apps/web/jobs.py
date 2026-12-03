@@ -41,6 +41,7 @@ from orbitect.apps.documents import (
     orbit_transfer_document,
     problem_document,
     solve_document,
+    sweep_document,
     trade_document,
     trade_request_document,
     transfers_document,
@@ -74,6 +75,7 @@ from orbitect.apps.missions import (
     fly,
     fly_tubes,
     solve_climb,
+    sweep_departures,
 )
 from orbitect.apps.transfers import FreeTransfers, check_transfer_request, find_free_transfers
 
@@ -441,6 +443,25 @@ def design_task(pair: OrbitPair) -> Task:
     request = asdict(pair)
     request["flight_days"] = list(pair.flight_days)
     return Task("design", request, run, DESIGN_TIME_FACTOR)
+
+
+SWEEP_TIME_FACTOR = 20.0
+"""A departure-date sweep may run this many times the queue's time limit: about an hour
+and a half with the default five minutes."""
+
+
+def sweep_task(mission: Mission) -> Task:
+    """Return the task that sweeps a month of departure dates in the real solar system.
+
+    About an hour: six to twenty minutes a date. Cut short by its time limit,
+    it still ends in a document, with ``complete`` false.
+    """
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        swept = sweep_departures(mission, max_seconds=time_limit_s, progress=progress)
+        return sweep_document(swept)
+
+    return Task("sweep", mission_document(mission), run, SWEEP_TIME_FACTOR)
 
 
 _CANCELLED = {"code": "cancelled", "message": "The work was set aside before it finished."}

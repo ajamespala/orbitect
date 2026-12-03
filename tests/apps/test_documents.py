@@ -94,6 +94,7 @@ def test_options_defaults_pose_the_default_mission() -> None:
             "model": "cr3bp",
             "departure_utc": "2027-01-01T00:00:00",
             "real_system": False,
+            "hold_band": False,
         },
     }
     custom = Mission(

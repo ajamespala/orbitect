@@ -25,6 +25,7 @@ import { describeHill } from "./hill.js";
 import { parseView, viewKey } from "./ribbon.js";
 import { Viewer } from "./scene.js";
 import { describeStops, stopLabel, stopRows } from "./stops.js";
+import { describeSweep, shortDate, sweepMarks } from "./sweep.js";
 import { burnIntervals, burnTime } from "./track.js";
 
 const $ = (id) => document.getElementById(id);
@@ -147,6 +148,9 @@ function readMission() {
       track_mass: $("track_mass").checked,
       minimize: $("minimize").value,
       cross_check: $("cross_check").checked,
+      ...(state.options.real_system_available !== undefined
+        ? { hold_band: $("engine").value === "electric" && !$("hold-band-field").hidden && $("hold_band").checked }
+        : {}),
       // Always sent, false where it is not offered: the demo matches answers on every option.
       ...(state.options.real_system_available !== undefined
         ? { real_system: !$("real-system-field").hidden && $("real_system").checked }
@@ -375,6 +379,67 @@ function verdictRow({ model, passed, text }) {
   return row;
 }
 
+/** When to leave: a month of departure dates in the real solar system, drawn and said. */
+function showSweep(doc) {
+  const svg = $("sweep-chart");
+  const width = 320;
+  const height = 180;
+  const { marks, gaps, reference_y: ref, cheapest, low, high } = sweepMarks(doc, width, height);
+  const NS = "http://www.w3.org/2000/svg";
+  const shape = (tag, attributes, text) => {
+    const node = document.createElementNS(NS, tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, String(value));
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const parts = [shape("line", { class: "reference", x1: 20, x2: width - 20, y1: ref, y2: ref })];
+  marks.forEach((mark, i) => {
+    const dot = shape("circle", { class: mark.passed ? "pass" : "fail", cx: mark.x, cy: mark.y, r: i === cheapest ? 6 : 4 });
+    dot.dataset.date = mark.date;
+    dot.append(shape("title", {}, `${shortDate(mark.date)}: ${Math.round(mark.value)} m/s`));
+    parts.push(dot);
+    parts.push(shape("text", { class: "axis", x: mark.x, y: height - 6, "text-anchor": "middle" }, shortDate(mark.date)));
+  });
+  if (cheapest >= 0) {
+    const best = marks[cheapest];
+    parts.push(shape("circle", { class: "best", cx: best.x, cy: best.y, r: 9 }));
+  }
+  for (const gap of gaps) {
+    const cross = shape("text", { class: "gap", x: gap.x, y: height - 22, "text-anchor": "middle" }, "×");
+    cross.dataset.date = gap.date;
+    parts.push(cross, shape("text", { class: "axis", x: gap.x, y: height - 6, "text-anchor": "middle" }, shortDate(gap.date)));
+  }
+  parts.push(
+    shape("text", { class: "axis", x: 2, y: 12 }, `${Math.round(high)} m/s`),
+    shape("text", { class: "axis", x: 2, y: height - 30 }, `${Math.round(low)} m/s`),
+  );
+  svg.replaceChildren(...parts);
+  svg.hidden = false;
+  $("sweep-said").replaceChildren(...describeSweep(doc).map((line) => element("li", "", line)));
+}
+
+async function loadSweep(job) {
+  $("sweep-error").hidden = true;
+  $("sweep-status").hidden = false;
+  $("sweep-status").textContent = job ? "Sweeping a month of dates: about an hour" : "Loading the month";
+  try {
+    const doc = job
+      ? await api.sweepJob(readMission(), {
+          onUpdate: (update) => {
+            if (update.progress) $("sweep-status").textContent = update.progress.message;
+          },
+        })
+      : await api.sweep();
+    showSweep(doc);
+  } catch (error) {
+    $("sweep-error").textContent = error.message;
+    $("sweep-error").hidden = false;
+  } finally {
+    $("sweep-status").hidden = true;
+  }
+}
+
 /** If the engine stopped early: a summary per model, a stop to choose and its coasts. */
 function showStops(stops) {
   $("stops").hidden = stops.length === 0;
@@ -423,6 +488,15 @@ function showResult(solve, { reveal = true } = {}) {
   const second = solve.cross_check;
   $("cross-check").hidden = !second;
   if (second) $("cross-check").textContent = `Indirect cross-check: ${second.note}`;
+  // The electric engine held to its band inside the solve: what it reached, in plain words.
+  const band = solve.band;
+  $("band-held").hidden = !band;
+  if (band) {
+    const steps = band.steps
+      .map((step) => `${Math.round(step.ceiling_ms).toLocaleString("en-US")} m/s ${step.converged ? "settled" : "did not settle"}`)
+      .join(", ");
+    $("band-held").textContent = `${band.held ? "PASS" : "FAIL"} · ${band.note} Steps: ${steps}.`;
+  }
   // The answer solved again in the real solar system, beside this one, and drawn on request.
   const real = realSystemView(solve.real_system, solve.summary);
   $("real-system").hidden = !real;
@@ -744,6 +818,13 @@ async function start() {
   if (options.models) fillSelect($("model"), options.models, "cr3bp");
   // Solving again in the real solar system: live only, where the extra is installed.
   $("real-system-field").hidden = !(options.real_system_available && api.mode === "live");
+  $("sweep-run").hidden = $("real-system-field").hidden;
+  // Holding the band inside the solve: live only, with an engine whose band it is.
+  const bandOffered = () => {
+    $("hold-band-field").hidden = !(api.mode === "live" && $("engine").value === "electric");
+  };
+  $("engine").addEventListener("change", bandOffered);
+  bandOffered();
   fillSelect($("minimize"), options.minimize ?? [{ id: "propellant", label: "Propellant" }], "propellant");
   $("keepout_km").min = options.limits.keepout_km.min;
   $("max_days").min = options.limits.max_days.min;
@@ -803,6 +884,8 @@ async function start() {
   $("tab-earth").addEventListener("click", () => state.mode !== "earth" && setMode("earth"));
   $("tab-problems").addEventListener("click", () => state.mode !== "problems" && setMode("problems"));
   $("tab-design").addEventListener("click", () => state.mode !== "design" && setMode("design"));
+  $("sweep-show").addEventListener("click", () => loadSweep(false));
+  $("sweep-run").addEventListener("click", () => loadSweep(true));
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
