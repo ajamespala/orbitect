@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { ephemerisView } from "../../src/orbitect/apps/web/static/js/ephemeris.js";
+import { ephemerisView, moonFieldView } from "../../src/orbitect/apps/web/static/js/ephemeris.js";
 
 test("ephemerisView gives the third coast and the Moon's field in plain words", () => {
   const view = ephemerisView({
@@ -38,4 +38,30 @@ test("realSystemView compares the answer in the real solar system with the one w
   });
   assert.deepEqual(realSystemView({ found: false, note: "Not solved." }, {}), { passed: false, text: "Not solved." });
   assert.equal(realSystemView(null, {}), null);
+});
+
+test("moonFieldView says what the Moon's measured gravity changes", () => {
+  const base = {
+    found: true,
+    degree: 4,
+    passed: true,
+    verdict: "It can be flown and is a local optimum",
+    delta_v_ms: 264.5725,
+    lowest_altitude_km: 60374.6,
+    same_route: true,
+    point_moon: { delta_v_ms: 264.5726, lowest_altitude_km: 60374.6 },
+  };
+  const view = moonFieldView(base);
+  assert.equal(view.passed, true);
+  assert.match(view.text, /^With the Moon's measured gravity \(degree 4\): 264\.6 m\/s, within 0\.1 m\/s of with the Moon as a point\. Closest pass 60,375 km/);
+  assert.doesNotMatch(view.text, /another route/);
+  const moved = moonFieldView({ ...base, delta_v_ms: 227.8, lowest_altitude_km: 44626, same_route: false, point_moon: { delta_v_ms: 39.2, lowest_altitude_km: 3262 } });
+  assert.match(moved.text, /188\.6 m\/s more than/);
+  assert.match(moved.text, /another route, passing 44,626 km above the Moon instead of 3,262 km/);
+});
+
+test("moonFieldView shows nothing when not asked, and the note when not solved", () => {
+  assert.equal(moonFieldView(null), null);
+  assert.equal(moonFieldView(undefined), null);
+  assert.deepEqual(moonFieldView({ found: false, degree: 8, note: "Not solved." }), { passed: false, text: "Not solved." });
 });

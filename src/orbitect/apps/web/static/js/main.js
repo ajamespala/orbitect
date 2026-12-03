@@ -21,7 +21,7 @@ import {
   splitUnit,
   tankHint,
 } from "./format.js";
-import { ephemerisView, realSystemView } from "./ephemeris.js";
+import { ephemerisView, moonFieldView, realSystemView } from "./ephemeris.js";
 import { describeHill } from "./hill.js";
 import { parseView, viewKey } from "./ribbon.js";
 import { Viewer } from "./scene.js";
@@ -104,6 +104,7 @@ function applyDefaults() {
     $("cross_check").checked = Boolean(defaults.options.cross_check);
     settleEngine();
   }
+  if (state.options.moon_field_degrees) $("moon_field_degree").value = String(defaults.options.moon_field_degree ?? 0);
   // Older documents have no model switch: those fields stay hidden.
   const models = state.options.models;
   $("model").closest(".field").hidden = !models;
@@ -155,6 +156,9 @@ function readMission() {
       // Always sent, false where it is not offered: the demo matches answers on every option.
       ...(state.options.real_system_available !== undefined
         ? { real_system: !$("real-system-field").hidden && $("real_system").checked }
+        : {}),
+      ...(state.options.moon_field_degrees
+        ? { moon_field_degree: $("moon-field-field").hidden ? 0 : Number($("moon_field_degree").value) }
         : {}),
       ...(state.options.models
         ? { model: $("model").value, departure_utc: `${$("departure_date").value}T00:00:00` }
@@ -517,6 +521,25 @@ function showResult(solve, { reveal = true } = {}) {
         ]
       : []),
   );
+  // The answer solved again with the Moon's measured gravity, beside this one.
+  const lumpy = moonFieldView(solve.moon_field);
+  $("field-solve").hidden = !lumpy;
+  $("field-solve-row").replaceChildren(
+    ...(lumpy
+      ? [
+          (() => {
+            const row = verdictRow({ model: "moon-field", ...lumpy });
+            if (solve.moon_field.path) {
+              const draw = element("button", "draw", "Draw");
+              draw.type = "button";
+              draw.addEventListener("click", () => viewer?.showStop(solve.moon_field.path));
+              row.append(draw);
+            }
+            return row;
+          })(),
+        ]
+      : []),
+  );
   // After the engine is off: each coast's pass or fail, in plain words, with
   // the full ephemeris as a third when the extra is installed. Each can be drawn.
   const dated = ephemerisView(solve.ephemeris);
@@ -818,6 +841,18 @@ async function start() {
   // Older documents have no engine choices: those fields stay at thrusters.
   fillSelect($("engine"), options.engines ?? [{ id: "thrusters", label: "Thrusters on each axis" }], "thrusters");
   if (options.models) fillSelect($("model"), options.models, "cr3bp");
+  // The Moon's measured gravity: a point by default, else a degree.
+  if (options.moon_field_degrees) {
+    fillSelect(
+      $("moon_field_degree"),
+      [
+        { id: "0", label: "A point (the usual model)" },
+        ...options.moon_field_degrees.map((degree) => ({ id: String(degree), label: `Measured, to degree ${degree}` })),
+      ],
+      "0",
+    );
+  }
+  $("moon-field-field").hidden = !options.moon_field_degrees;
   // Solving again in the real solar system: live only, where the extra is installed.
   $("real-system-field").hidden = !(options.real_system_available && api.mode === "live");
   $("sweep-run").hidden = $("real-system-field").hidden;

@@ -284,6 +284,47 @@ from the point-mass flight. Most of that is the orbit's own instability
 growing a small difference, which is the point: near an unstable orbit, small
 forces do not stay small. Under a second.
 
+**The Moon's measured gravity in the solve.** The check above flies the start
+orbit with the lumps; *The Moon's gravity*, under advanced settings, puts them
+into the solve itself. Choose a degree and the answer is solved again with the
+GRAIL field to that degree, started from the answer for a point Moon, and shown
+beside it with its own pass or fail and the closest pass above the surface.
+
+Here the field sits in the rotating frame, which is what makes it cheap enough
+for every solver. A Moon that keeps one face to the Earth does not turn in that
+frame, so its field is a fixed function of position:
+
+$$
+\mathbf{a}(\mathbf{r}) = \nabla U\bigl(R^{\mathsf T}(\mathbf{r} - \mathbf{r}_M)\bigr),
+\qquad
+U = \frac{\mu_M}{\rho}\sum_{n=2}^{N}\sum_{m=0}^{n}
+\Bigl(\frac{R_M}{\rho}\Bigr)^{n} \bar P_{nm}(\sin\phi)
+\bigl(\bar C_{nm}\cos m\lambda + \bar S_{nm}\sin m\lambda\bigr),
+$$
+
+with the Moon at $\mathbf{r}_M = (1-\mu, 0, 0)$ and $R$ holding its axes
+fixed: the first toward the Earth, the third along the orbit's normal. $N$ is
+the degree. Each term falls off as $(R_M/\rho)^{n+2}$, so the higher the
+degree, the faster its pull fades with distance: at 60,000 km above the
+surface the whole field is under a millionth of the point Moon's pull, and at
+100 km it changes a low orbit's lowest point by kilometres. Two pitfalls. The
+fixed axes leave out the librations, about 8 degrees each way, and the tilt of
+the Moon's equator, so this is for design; the re-check above uses the turning
+Moon. And a low degree is a shape, not the Moon: near the surface, check the
+answer at a higher degree before trusting it. The cost grows with the square
+of the degree, so the choices are 4, 8 and 16. Reference: Lemoine et al.,
+"GRGM900C", *Geophysical Research Letters* 41 (2014).
+
+For the escape at degree 4: 264.5725 m/s against 264.5726 for a point Moon,
+both checks passing, about a minute. Its closest pass is 60,000 km above the
+surface, where the lumps are nothing. A solve started from the point Moon's
+answer can settle on another route instead, most often when the keep-out zone
+is small and the flight passes low: with a 5,000 km zone the point Moon's
+answer passes 3,260 km above the surface for 39.2 m/s, and the solve with the
+field settled 44,600 km up for 227.8 m/s. The page then says it took another
+route, so that the change is not read as what the field costs. It is the
+Earth and the Moon alone, without the band held.
+
 #### When to leave
 
 The same escape costs different amounts on different days, because the Sun
@@ -1064,7 +1105,13 @@ and in the other, each with `passed`, `verdict`, `return_days` and a drawn
 early stop of the engine, each with its `day`, its `distance_km` and its two
 `coasts` in the same form; `control.limit_type` is `per_axis` for thrusters and
 `magnitude` for one engine or the electric engine; `jacobi_nd` gives the flight's energy at its `start` and
-`end`; and a number that is infinite, such as an instant burn's thrust energy, is
+`end`; `moon_field`, when the request's `moon_field_degree` is not 0, holds the
+answer solved again with the Moon's measured gravity: its `degree`,
+`delta_v_ms`, `change_ms` from the point Moon, `lowest_altitude_km`, `passed`,
+`verdict`, `same_route` (false when the solve settled on another route) and a
+rotating-frame `path`, with the point Moon's `delta_v_ms` and
+`lowest_altitude_km` under `point_moon`, or `found` false with a `note`; and a
+number that is infinite, such as an instant burn's thrust energy, is
 `null`.
 
 ```json
@@ -1468,6 +1515,11 @@ two gateways, at 21 samples: five files, 2.0 MB (0.7 MB compressed) and under a
 second of the export. The page shows the one for the range the energy falls in
 and says so.
 
+It carries the default mission solved again with the Moon's measured gravity
+to degree 4, one file of 259 kB (119 kB compressed), shipped precomputed so the
+export does not spend the minute it takes. Other degrees say they are not in
+the demo.
+
 And it carries the trade for the reference trip, one file of 6 kB that takes
 about eight minutes of the export to make. `--trade ORBIT` chooses other start
 orbits, `--trade none` leaves it out, and `--trade-kind` limits the kinds of
@@ -1588,7 +1640,7 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `to_rotating_guess(solution, model)` | Stays out. Used by the sweep to seed each date from its neighbour; nothing of its own to show |
 | `sweep.summary` | Shown. Plan a flight: *When to leave*, the cheapest and dearest dates and the spread, in words |
 | `sweep.rows` | Shown. Plan a flight: *When to leave*, one point per date on the chart, a cross where none converged |
-| `rotating_lunar_gravity(degree)` | Planned, F5. The Moon's uneven gravity as a switch on a CR3BP design, with its degree as a setting |
+| `rotating_lunar_gravity(degree)` | Shown. Plan a flight: *The Moon's gravity*, a point or the measured field to degree 4, 8 or 16; the answer solved again with it, beside the point Moon, with its own pass or fail, the closest pass and a plain note when the solve took another route |
 | `size_constant(problem, constant, levels, seed)` | Shown. Size the engine: *Size the engine for the escape*, every solve as propellant against exhaust velocity, the choice ringed and its check |
 | `escape_sizing_problem` | Shown. Size the engine: the escape it sizes |
 | `escape_sizing_seed` | Stays out. Used by the sizing to start each level; nothing of its own to show |

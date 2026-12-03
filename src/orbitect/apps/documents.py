@@ -67,6 +67,7 @@ from orbitect.apps.missions import (
     MAX_DAYS_RANGE,
     MINIMIZE,
     MODELS,
+    MOON_FIELD_DEGREES,
     MOON_RADIUS_KM,
     QUESTIONS,
     ROUTE_KINDS,
@@ -208,6 +209,7 @@ def mission_document(mission: Mission) -> dict[str, Any]:
             "departure_utc": mission.departure_utc,
             "real_system": mission.real_system,
             "hold_band": mission.hold_band,
+            "moon_field_degree": mission.moon_field_degree,
         },
     }
 
@@ -229,6 +231,8 @@ def options_document() -> dict[str, Any]:
         "version": __version__,
         # Whether a mission can be solved again in the real solar system here.
         "real_system_available": ephemeris_available(),
+        # Degrees of the Moon's measured gravity a mission can be solved again with.
+        "moon_field_degrees": list(MOON_FIELD_DEGREES),
         "system": {
             "name": system.name,
             "frame": _FRAME,
@@ -451,6 +455,66 @@ def _real_system_document(result: MissionResult) -> dict[str, Any] | None:
     }
 
 
+SAME_ROUTE_KM = 100.0
+"""Closest approaches to the Moon within this many km, or the fraction below, are one route."""
+
+SAME_ROUTE_FRACTION = 0.1
+
+
+def _moon_field_document(result: MissionResult) -> dict[str, Any] | None:
+    """Return the answer solved again with the Moon's measured gravity, or None if not asked."""
+    lumpy = result.moon_field
+    if lumpy is None:
+        return None
+    point = {
+        "delta_v_ms": float(result.solution.delta_v_ms),
+        "lowest_altitude_km": lumpy.point_lowest_km,
+    }
+    if not lumpy.found or lumpy.solution is None or lumpy.report is None:
+        return {"found": False, "degree": lumpy.degree, "note": lumpy.note, "point_moon": point}
+    solution, report, optimality = lumpy.solution, lumpy.report, lumpy.optimality
+    passed = bool(report.passed) and (optimality is None or bool(optimality.passed))
+    vehicle = result.mission.vehicle
+    delta_v = float(solution.delta_v_ms)
+    scales = solution.problem.scales
+    assert lumpy.lowest_km is not None
+    # A solve started from the answer can settle on another route; its change in
+    # delta-v is then not what the field costs.
+    same_route = abs(lumpy.lowest_km - lumpy.point_lowest_km) <= max(
+        SAME_ROUTE_KM, SAME_ROUTE_FRACTION * lumpy.point_lowest_km
+    )
+    return {
+        "found": True,
+        "degree": lumpy.degree,
+        "same_route": same_route,
+        "field": "GRGM1200A",
+        "note": lumpy.note,
+        "delta_v_ms": delta_v,
+        "change_ms": delta_v - point["delta_v_ms"],
+        "propellant_kg": propellant_mass(delta_v, vehicle.mass_kg, vehicle.exhaust_velocity_ms),
+        "lowest_altitude_km": lumpy.lowest_km,
+        "flight_days": float(units.time_to_days(solution.t[-1] - solution.t[0], scales)),
+        "passed": passed,
+        "verdict": (
+            "It can be flown and is a local optimum"
+            if passed
+            else "It can be flown, but is not shown to be a local optimum"
+            if report.passed
+            else "It cannot be flown as solved"
+        ),
+        "point_moon": point,
+        "path": {
+            "frame": _FRAME,
+            "t_days": _rows(
+                np.round(np.asarray(units.time_to_days(solution.t - solution.t[0], scales)), 4)
+            ),
+            "position_km": _rows(
+                np.round(np.asarray(units.length_to_km(np.asarray(solution.x)[:, :3], scales)), 1)
+            ),
+        },
+    }
+
+
 def _ephemeris_document(result: MissionResult) -> dict[str, Any]:
     """Return the answer flown again in the full ephemeris, or why it was not."""
     check = result.ephemeris
@@ -590,6 +654,8 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
         },
         # The answer solved again in the real solar system, when asked for.
         "real_system": _real_system_document(result),
+        # The answer solved again with the Moon's measured gravity, when asked for.
+        "moon_field": _moon_field_document(result),
         "stops": [
             {
                 "day": round(stop.day, 3),

@@ -414,6 +414,22 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
       manifest ??= await read("manifest.json");
       if (signal && signal.aborted) throw abortError();
       const { defaults } = options;
+      // The default mission solved again with the Moon's measured gravity, where shipped.
+      const lumpy = manifest.moon_field ?? {};
+      const degree = Number(mission.options?.moon_field_degree ?? 0);
+      const asLumpy =
+        degree > 0 &&
+        degree === lumpy.degree &&
+        mission.start === lumpy.start &&
+        mission.destination === lumpy.destination &&
+        same(mission.vehicle ?? {}, defaults.vehicle) &&
+        same({ ...mission.options, moon_field_degree: 0 }, defaults.options);
+      if (asLumpy) {
+        const result = await read(lumpy.file);
+        if (signal && signal.aborted) throw abortError();
+        onUpdate({ status: "done", progress: null, result });
+        return result;
+      }
       const entry = manifest.solves[`${mission.start}|${mission.destination}`];
       const asSolved =
         same(mission.vehicle ?? {}, defaults.vehicle) && same(mission.options ?? {}, defaults.options);

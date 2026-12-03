@@ -15,7 +15,7 @@ from orbitect.apps.documents import (
     options_document,
     orbit_document,
 )
-from orbitect.apps.missions import DESTINATIONS, FamilyRibbon, Mission
+from orbitect.apps.missions import DESTINATIONS, FamilyRibbon, Mission, MissionResult
 from orbitect.apps.web import STATIC_DIR
 from orbitect.apps.web.demo import (
     DEMO_COMPUTED,
@@ -578,3 +578,18 @@ def test_the_shipped_answers_match_todays_documents() -> None:
         assert design["schema"] == "orbitect.orbit-transfer/1"
         assert {"departure", "arrival", "options", "summary", "low_energy"} <= set(design)
         assert design["options"], name
+
+
+def test_the_shipped_moon_field_answer_matches_todays_document(result: MissionResult) -> None:
+    # The default mission solved again with the Moon's measured gravity, shipped
+    # because it takes about a minute; same keys as a solve document built now.
+    from orbitect.apps.documents import solve_document
+    from orbitect.apps.web.demo import MOON_FIELD_SHOWN, PRECOMPUTED_DIR
+
+    shipped = json.loads((PRECOMPUTED_DIR / "solves" / "moon-field.json").read_text())
+    fresh = solve_document(result)
+    assert shipped["schema"] == fresh["schema"] and set(shipped) == set(fresh)
+    assert shipped["request"]["options"]["moon_field_degree"] == MOON_FIELD_SHOWN
+    field = shipped["moon_field"]
+    assert field["found"] and field["passed"] and field["same_route"]
+    assert field["delta_v_ms"] == pytest.approx(fresh["summary"]["delta_v_ms"], abs=0.01)

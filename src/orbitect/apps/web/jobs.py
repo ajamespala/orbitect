@@ -176,6 +176,8 @@ def solve_task(mission: Mission, solver: Solver = fly) -> Task:
     factor = ELECTRIC_TIME_FACTOR if mission.engine == "electric" else 1.0
     # Solving again in the real solar system adds five to seven minutes.
     factor += REAL_SYSTEM_TIME_FACTOR if mission.real_system else 0.0
+    # The Moon's measured gravity adds a solve of up to a few minutes at degree 16.
+    factor += MOON_FIELD_TIME_FACTOR if mission.moon_field_degree else 0.0
     return Task("solve", mission_document(mission), run, time_factor=factor)
 
 
@@ -184,6 +186,9 @@ ELECTRIC_TIME_FACTOR = 3.0
 
 REAL_SYSTEM_TIME_FACTOR = 3.0
 """How many more of the queue's time limits solving again in the real solar system may take."""
+
+MOON_FIELD_TIME_FACTOR = 2.0
+"""How many more of the queue's time limits solving again with the Moon's field may take."""
 
 
 def family_task(
