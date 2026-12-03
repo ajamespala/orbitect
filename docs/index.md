@@ -43,5 +43,6 @@ disposal
 stationkeeping
 fidelity
 viewer
+benchmarks
 api
 ```
