@@ -1296,6 +1296,19 @@ server can host the folder. The documentation build does this on every change to
 the main branch and publishes the result beside these pages, so the demo always
 shows what the current engine computes.
 
+A few answers take minutes each: the Earth trip solved and checked, the twelve
+climb questions and the two designed transfers. Those are computed once and
+shipped with the package in `orbitect/apps/web/precomputed`, and the demo copies
+them, so the documentation build stays fast. A test checks that each still has
+the form of a document built today. After a change to the engine or to their
+documents, refresh them with
+
+```sh
+python -m orbitect.apps.web.demo site --refresh-precomputed
+```
+
+which solves them afresh (about twenty minutes) and rewrites the shipped files.
+
 In the demo the flight's advanced settings are shown but locked, because answers
 exist only for the defaults. A mission the engine cannot solve keeps its
 plain-language reason. The orbit browser works in full, keep-out radius included,

@@ -131,6 +131,11 @@ DEMO_TRADES = ("halo_l2_southern",)
 
 DEMO_EARTH_SOLVED = ("leo--geo",)
 
+PRECOMPUTED_DIR = Path(__file__).parent / "precomputed"
+"""Answers that take minutes, computed once and shipped: the solved Earth trip, the
+climb questions and the designed transfers. The demo copies them instead of solving
+again; ``--refresh-precomputed`` solves them afresh and rewrites them here."""
+
 DEMO_DESIGNS = ("halo_l2_southern--butterfly_northern", "nrho_9_2_l2_southern--low_lunar")
 """Transfers between orbits the demo designs, with the default vehicle and flight times."""
 """Earth trips whose every option the demo solves and checks: a few minutes each."""
@@ -317,6 +322,8 @@ def export_demo(
     earth_solved: Sequence[str] = (),
     climbs: bool = False,
     designs: Sequence[str] = (),
+    precomputed: Path = PRECOMPUTED_DIR,
+    refresh: bool = False,
     log: Callable[[str], None] = print,
 ) -> dict[str, Any]:
     """Write the viewer and precomputed results for every start and destination.
@@ -577,6 +584,21 @@ def export_demo(
         regions[regime] = {"file": file, "jacobi_nd": jacobi}
     log(f"hill regions: {len(regions)}")
 
+    def shipped(file: str, compute: Callable[..., dict[str, Any]], label: str) -> None:
+        """Copy a shipped answer into the demo, or compute it (and ship it, if refreshing)."""
+        stored = precomputed / file
+        if stored.exists() and not refresh:
+            (demo / file).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(stored, demo / file)
+            log(f"{label} (shipped)")
+            return
+        began = time.monotonic()
+        document = compute()
+        _write(demo / file, document)
+        if refresh:
+            _write(stored, document)
+        log(f"{label} ({time.monotonic() - began:.0f} s)")
+
     # Between Earth orbits: the closed forms of every pair of named orbits, which
     # take a fraction of a second, and the solved and checked trade for a few.
     earth: dict[str, Any] = {}
@@ -589,11 +611,14 @@ def export_demo(
         _write(demo / file, earth_document(earth_trade(trip)))
         earth[key] = {"file": file}
         if key in earth_solved:
-            began = time.monotonic()
-            solved = earth_trade(trip, solve_options=True, max_seconds=time_limit_s)
             earth[key]["solved"] = f"earth/{key}.solved.json"
-            _write(demo / earth[key]["solved"], earth_document(solved))
-            log(f"earth {key}: solved ({time.monotonic() - began:.0f} s)")
+            shipped(
+                earth[key]["solved"],
+                lambda trip=trip: earth_document(
+                    earth_trade(trip, solve_options=True, max_seconds=time_limit_s)
+                ),
+                f"earth {key}: solved",
+            )
     log(f"earth trips: {len(earth)}")
 
     # The problems page: every question at every engine power, the defaults otherwise.
@@ -602,33 +627,39 @@ def export_demo(
         for question in QUESTIONS:
             for power, (_, value) in CLIMB_POWERS.items():
                 key = f"{question}--{power}"
-                began = time.monotonic()
+                file = f"problems/{key}.json"
                 try:
-                    answered = problem_document(solve_climb(Climb(question, value)))
+                    shipped(
+                        file,
+                        lambda question=question, value=value: problem_document(
+                            solve_climb(Climb(question, value))
+                        ),
+                        f"problem {key}",
+                    )
                 except MissionError as error:
                     problems[key] = {"error": {"code": error.code, "message": str(error)}}
                     continue
-                file = f"problems/{key}.json"
-                _write(demo / file, answered)
                 problems[key] = {"file": file}
-                log(f"problem {key} ({time.monotonic() - began:.0f} s)")
     log(f"problems: {len(problems)}")
 
     # The transfer designer: a few pairs of orbits, minutes each.
     designed: dict[str, Any] = {}
     for key in designs:
         departure, arrival = key.split("--")
-        began = time.monotonic()
+        file = f"designs/{key}.json"
         try:
             pair = OrbitPair(departure=departure, arrival=arrival)
-            answer = design_orbit_transfer(pair, max_seconds=4.0 * time_limit_s)
+            shipped(
+                file,
+                lambda pair=pair: orbit_transfer_document(
+                    design_orbit_transfer(pair, max_seconds=4.0 * time_limit_s)
+                ),
+                f"design {key}",
+            )
         except MissionError as error:
             designed[key] = {"error": {"code": error.code, "message": str(error)}}
             continue
-        file = f"designs/{key}.json"
-        _write(demo / file, orbit_transfer_document(answer))
         designed[key] = {"file": file}
-        log(f"design {key}: {len(answer.trade.options)} routes ({time.monotonic() - began:.0f} s)")
     log(f"designs: {len(designed)}")
 
     manifest = {
@@ -730,6 +761,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"(default: {' '.join(DEMO_DESIGNS)})",
     )
     parser.add_argument(
+        "--refresh-precomputed",
+        action="store_true",
+        help="solve the shipped answers afresh (the solved Earth trip, the climb questions and "
+        "the designed transfers, about twenty minutes) and rewrite them in the package",
+    )
+    parser.add_argument(
         "--no-problems",
         action="store_true",
         help="leave out the problems page's precomputed answers (twelve solves, about a minute)",
@@ -765,6 +802,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         else [k for k in args.earth_solved if k != "none"],
         climbs=not args.no_problems,
         designs=DEMO_DESIGNS if args.design is None else [k for k in args.design if k != "none"],
+        refresh=args.refresh_precomputed,
     )
     solved = sum("file" in entry for entry in manifest["solves"].values())
     drawn = sum("file" in entry for entry in manifest["families"].values())

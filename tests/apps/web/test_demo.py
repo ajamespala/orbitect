@@ -350,6 +350,7 @@ def test_command_line_exports_the_chosen_starts(
         "earth_solved": ("leo--geo",),
         "climbs": True,
         "designs": ("halo_l2_southern--butterfly_northern", "nrho_9_2_l2_southern--low_lunar"),
+        "refresh": False,
     }
     wrote = "Wrote 1 of 2 solves, 1 of 1 orbit families, 0 of 1 computed families, 1 of 1"
     assert f"{wrote} sets of tubes and 0 of 0 trades to {tmp_path}" in capsys.readouterr().out
@@ -364,6 +365,8 @@ def test_command_line_exports_the_chosen_starts(
     assert asked["climbs"] is False
     main([str(tmp_path), "--design", "none"])
     assert asked["designs"] == []
+    main([str(tmp_path), "--refresh-precomputed"])
+    assert asked["refresh"] is True
     # Computed families can be chosen, or switched off.
     main([str(tmp_path), "--computed", "halo-l2-s", "--computed", "halo-l2-s.2"])
     assert asked["computed"] == ["halo-l2-s", "halo-l2-s.2"]
@@ -473,3 +476,78 @@ def test_transfers_need_a_family_with_a_partner(
             browser=stub_browser,
             log=lambda line: None,
         )
+
+
+QUESTIONS_SHIPPED = tuple(
+    f"problems/{question}--{power}.json"
+    for question in ("choose", "budget", "whole", "phases")
+    for power in ("lower", "standard", "higher")
+)
+
+
+def test_slow_answers_are_shipped_and_copied_not_solved(tmp_path: Path) -> None:
+    # The minutes-long answers come from the package's precomputed files: the
+    # demo copies them, so the docs build stays fast.
+    from orbitect.apps.web.demo import PRECOMPUTED_DIR
+
+    shipped = tmp_path / "shipped"
+    for name in QUESTIONS_SHIPPED:
+        stored = shipped / name
+        stored.parent.mkdir(parents=True, exist_ok=True)
+        stored.write_text(json.dumps({"schema": "orbitect.problem/1", "marker": name}))
+    lines: list[str] = []
+    manifest = export_demo(
+        tmp_path / "site",
+        starts=[],
+        families=[],
+        computed=[],
+        tubes=[],
+        transfers=[],
+        trades=[],
+        climbs=True,
+        precomputed=shipped,
+        log=lines.append,
+    )
+    copied = tmp_path / "site" / "demo" / QUESTIONS_SHIPPED[0]
+    assert json.loads(copied.read_text())["marker"] == QUESTIONS_SHIPPED[0]
+    assert "problem choose--lower (shipped)" in lines
+    assert len(manifest["problems"]) == 12
+    # Everything the default demo needs is shipped with the package.
+    for name in (
+        "earth/leo--geo.solved.json",
+        "designs/halo_l2_southern--butterfly_northern.json",
+        "designs/nrho_9_2_l2_southern--low_lunar.json",
+        *QUESTIONS_SHIPPED,
+    ):
+        assert (PRECOMPUTED_DIR / name).exists(), name
+
+
+def test_the_shipped_answers_match_todays_documents() -> None:
+    # A shipped answer goes stale when its document changes: same schema, same
+    # keys as one built now, or refresh them with --refresh-precomputed.
+    from orbitect.apps.documents import earth_document, problem_document
+    from orbitect.apps.missions import Climb, earth_trade, solve_climb
+    from orbitect.apps.web.demo import PRECOMPUTED_DIR
+
+    def stored(name: str) -> dict:
+        return json.loads((PRECOMPUTED_DIR / name).read_text())
+
+    fresh = problem_document(solve_climb(Climb("choose", 0.2)))
+    shipped = stored("problems/choose--standard.json")
+    assert shipped["schema"] == fresh["schema"] and set(shipped) == set(fresh)
+    assert set(shipped["answers"][0]) == set(fresh["answers"][0])
+    assert shipped["answers"][0]["propellant_kg"] == pytest.approx(
+        fresh["answers"][0]["propellant_kg"], rel=1e-3
+    )
+    earth = stored("earth/leo--geo.solved.json")
+    closed = earth_document(earth_trade())
+    assert earth["schema"] == closed["schema"] and set(earth) == set(closed)
+    assert earth["summary"]["solved"] >= 1
+    for name in (
+        "designs/halo_l2_southern--butterfly_northern.json",
+        "designs/nrho_9_2_l2_southern--low_lunar.json",
+    ):
+        design = stored(name)
+        assert design["schema"] == "orbitect.orbit-transfer/1"
+        assert {"departure", "arrival", "options", "summary", "low_energy"} <= set(design)
+        assert design["options"], name

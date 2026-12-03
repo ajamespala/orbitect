@@ -68,10 +68,6 @@ try {
   // The reference trip's trade, with two of its four kinds of answer to keep this quick:
   // the direct exits and the burns aimed by the manifold.
   chosen.push("--trade-kind", "direct", "--trade-kind", "aimed");
-  // Solving every Earth option takes four minutes; the closed forms are enough here.
-  chosen.push("--earth-solved", "none");
-  // Designing a transfer takes minutes; the live test designs one.
-  chosen.push("--design", "none");
   const exported = spawnSync(PYTHON, ["-m", "orbitect.apps.web.demo", site, ...chosen], {
     stdio: "inherit",
   });
@@ -262,16 +258,16 @@ try {
     assert.ok(await page.isHidden("#along"));
   });
 
-  await step("Earth orbits are in the demo: the named pairs as closed forms", async () => {
+  await step("Earth orbits are in the demo: the named pairs, and one solved and checked", async () => {
     await page.click("#tab-earth");
     await page.waitForSelector("#earth-result:not([hidden])", { timeout: 15_000 });
     assert.equal(await page.locator("#earth-table tbody tr").count(), 5);
     assert.match(await text("#earth-headline"), /Least delta-v: Hohmann, 3,854 m\/s/);
     assert.equal(await page.locator("#earth-porkchop rect").count(), 48 * 48);
-    // This demo was made without the solved trip, and says so.
+    // The solved and checked trade is shipped with the package and copied in.
     await page.click("#earth-solve");
-    await page.waitForSelector("#earth-error:not([hidden])");
-    assert.match(await text("#earth-error"), /Only the trip from low Earth orbit to geostationary orbit is solved/);
+    await page.waitForSelector("#earth-table .mark", { timeout: 15_000 });
+    assert.match(await text("#earth-verdict"), /Hohmann: PASS · Solved: it can be flown and it is a local optimum/);
     // A pair not in the demo says so.
     await page.click("#earth-advanced summary");
     await page.fill("#earth-to-km", "30000");
@@ -298,8 +294,15 @@ try {
     await page.click("#tab-mission");
   });
 
-  await step("Between orbits: a pair the demo did not design says so", async () => {
+  await step("Between orbits: two designs are in the demo, and another pair says it is not", async () => {
     await page.click("#tab-design");
+    await page.selectOption("#design-from", "nrho_9_2_l2_southern");
+    await page.selectOption("#design-to", "low_lunar");
+    await page.click("#design-go");
+    await page.waitForSelector("#design-result:not([hidden])", { timeout: 15_000 });
+    assert.match(await text("#design-headline"), /Cheapest direct route: 6\d\d m\/s/);
+    assert.match(await text("#design-low-energy"), /a low lunar orbit is reached by a descent/);
+    await page.selectOption("#design-to", "distant_retrograde");
     await page.click("#design-go");
     await page.waitForSelector("#design-error:not([hidden])");
     assert.match(await text("#design-error"), /not designed in the demo/);
