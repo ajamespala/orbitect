@@ -980,6 +980,8 @@ def pontryagin_report(
     fuel_cost = problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V)
     expected = -duals.flight_time - duals.linked_time
     expected -= problem.time_tiebreak if fuel_cost else 0.0
+    if problem.cost is Cost.END and problem.end_cost is not None:
+        expected -= problem.end_cost.time_price
     jumps = solution.jumps
     if jumps is None:
         hamiltonian_drift = float(steady.max() - steady.min()) / size
