@@ -77,6 +77,7 @@ from orbitect.optimize import (
     BurnScan,
     Guess,
     GuessError,
+    IndirectError,
     ScanError,
     Solution,
     SolverError,
@@ -85,6 +86,7 @@ from orbitect.optimize import (
     map_departures,
     scan_burns,
     solve,
+    solve_indirect,
 )
 from orbitect.optimize.multishoot import solve_shooting
 from orbitect.optimize.problem import Cost, Problem
@@ -380,6 +382,9 @@ class Mission:
     track_mass : bool
         Carry the spacecraft's mass in the dynamics, so that thrust accelerates
         it more as propellant burns. Thrusters minimizing propellant only.
+    cross_check : bool
+        Solve the answer again by the indirect method and say whether the two
+        agree, or why the method does not apply.
     minimize : str
         A key of :data:`MINIMIZE`. Thrusters only: instant burns always
         minimize the delta-v.
@@ -400,6 +405,7 @@ class Mission:
     engine: str = "thrusters"
     track_mass: bool = False
     minimize: str = "propellant"
+    cross_check: bool = False
 
     def __post_init__(self) -> None:
         if self.engine not in ENGINES:
@@ -516,6 +522,66 @@ class Progress:
     fraction: float | None = None
 
 
+CROSS_CHECK_TOLERANCE = 1e-3
+"""Largest relative difference in cost for the indirect method to agree with the direct one."""
+
+
+@dataclass(frozen=True)
+class CrossCheck:
+    """The direct answer solved again by the indirect method, and whether the two agree.
+
+    Attributes
+    ----------
+    ran : bool
+        True if the indirect method applied and was run.
+    agrees : bool
+        True if it converged to the same cost, within :data:`CROSS_CHECK_TOLERANCE`.
+    direct_cost, indirect_cost : float or None
+        What was minimized, by each method, in the cost's own units.
+    note : str
+        The outcome in plain words, or why the method does not apply.
+    """
+
+    ran: bool
+    agrees: bool
+    direct_cost: float | None
+    indirect_cost: float | None
+    note: str
+
+
+def cross_check(solution: Solution) -> CrossCheck:
+    """Solve a direct answer again by the indirect method and compare the two.
+
+    The indirect method integrates the state and its costates from one end and
+    tightens a smoothed thrust law to the exact one. It does not cover a
+    trajectory that reaches a path constraint, such as the keep-out zone, a free
+    point of departure, or minimum time; then the reason is returned instead.
+    """
+    try:
+        exact = solve_indirect(solution.problem, solution)
+    except (IndirectError, ValueError) as failure:
+        return CrossCheck(False, False, solution.cost, None, f"Not applicable: {failure}.")
+    if not exact.success:
+        return CrossCheck(
+            True,
+            False,
+            solution.cost,
+            None,
+            f"The indirect method did not converge ({exact.status}).",
+        )
+    gap = abs(exact.cost - solution.cost) / max(abs(solution.cost), 1e-12)
+    agrees = gap <= CROSS_CHECK_TOLERANCE
+    said = "agrees" if agrees else "does not agree"
+    return CrossCheck(
+        True,
+        agrees,
+        solution.cost,
+        exact.cost,
+        f"The indirect method {said} with the direct one: the costs differ by "
+        f"{100 * gap:.2g} percent.",
+    )
+
+
 @dataclass(frozen=True)
 class MissionResult:
     """A solved and checked mission.
@@ -538,6 +604,7 @@ class MissionResult:
     solution: Solution
     report: FeasibilityReport
     optimality: PontryaginReport | None = None
+    cross_check: CrossCheck | None = None
 
     @property
     def delta_v_ms(self) -> float:
@@ -734,7 +801,11 @@ def fly(
     except ValueError:
         # No multipliers to work from: the answer stands on its feasibility alone.
         optimality = None
-    return MissionResult(mission, solution, report, optimality)
+    checked = None
+    if mission.cross_check:
+        tell(Progress("verify", "Solving it again by the indirect method, to compare"))
+        checked = cross_check(solution)
+    return MissionResult(mission, solution, report, optimality, checked)
 
 
 # --- Orbit families, for a browser ----------------------------------------------------

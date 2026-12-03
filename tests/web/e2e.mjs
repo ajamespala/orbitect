@@ -258,11 +258,14 @@ try {
     assert.ok(await page.isDisabled("#minimize"));
     assert.ok(await page.isDisabled("#track_mass"));
     assert.match(await text("#engine-hint"), /burns in an instant/);
+    await page.check("#cross_check");
     await page.click("#solve");
     await page.waitForSelector("#result:not([hidden])", { timeout: SOLVE_TIMEOUT_MS });
     const deltaV = Number(await text("#delta-v"));
     assert.ok(Math.abs(deltaV - 163.6) < 0.5, `instant delta-v ${deltaV} m/s`);
     assert.match(await text("#burn-summary"), /One engine spends propellant on the delta-v itself/);
+    // The indirect method's second opinion: agreement, or why it does not apply.
+    assert.match(await text("#cross-check"), /^Indirect cross-check: (The indirect method|Not applicable)/);
     assert.equal(await text("#badge-mark"), "PASS");
     await page.click("#reset");
     assert.equal(await page.inputValue("#engine"), "thrusters");

@@ -143,3 +143,25 @@ def test_problem_checks_its_new_settings() -> None:
     # On a fixed mesh too, the chosen value is the solver's, not the nominal one.
     once = solve_on_mesh(problem, sizing_guess(problem), 40)
     assert once.success and once.x[0, 3] > 8.0
+
+
+def test_a_price_on_time_settles_a_flight_whose_time_is_free() -> None:
+    # The same trip with between 2 and 3 time units allowed. More time always
+    # saves propellant here, so with no price the flight takes all 3. A price on
+    # time above what the last moment saves makes the solver stop short of 3,
+    # and the Hamiltonian balances that price.
+    from dataclasses import replace
+
+    base = sizing_problem(0.5, 12.0, nominal=3.0).replace(tf_bounds=(2.0, 3.0))
+    unpriced = solve(base, sizing_guess(base), mesh=20)
+    assert unpriced.success and unpriced.t[-1] == pytest.approx(3.0, abs=1e-6)
+    saved_at_the_limit = abs(pontryagin_report(unpriced).hamiltonian_expected)
+    priced_cost = replace(base.end_cost, time_price=4.0 * saved_at_the_limit)
+    priced = solve(base.replace(end_cost=priced_cost), sizing_guess(base), mesh=20)
+    assert priced.success and 2.0 < priced.t[-1] < 3.0 - 1e-3
+    # The reported cost is the propellant alone, and it is more than with all the time.
+    assert priced.cost == pytest.approx(-priced.x[-1, 2])
+    assert spent(priced) > spent(unpriced)
+    report = pontryagin_report(priced)
+    assert report.passed, str(report)
+    assert report.hamiltonian_expected == pytest.approx(-priced_cost.time_price, rel=1e-6)

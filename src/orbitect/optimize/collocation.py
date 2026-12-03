@@ -1958,6 +1958,8 @@ def _transcribe(
     # Prefer the shorter of two equally cheap trajectories; see Problem.time_tiebreak.
     # Only the fuel costs need it: their trajectories end in a coast.
     tiebreak = problem.time_tiebreak if fuel_cost else 0.0
+    if problem.cost is Cost.END and problem.end_cost is not None:
+        tiebreak = problem.end_cost.time_price
     objective = J + tiebreak * T
 
     rows = _Rows()

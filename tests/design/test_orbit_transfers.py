@@ -272,3 +272,22 @@ def test_manifold_seeds_leave_for_almost_nothing() -> None:
     # A stable orbit has nothing to leave along.
     with pytest.raises(ValueError):
         manifold_seeds(CR, butterfly, halo, duration=10.0 * DAY, starts=4)
+
+
+def test_a_stable_orbit_is_not_searched_for_manifolds_and_says_so() -> None:
+    # The butterfly is stable: no manifold to arrive along. The search skips it,
+    # keeps the direct routes and says why in a row and in the trade's notes.
+    halo, butterfly = load_orbit("halo_l2_southern"), load_orbit("butterfly_northern")
+    trade = design_transfer(
+        halo, butterfly, flight_days=(3.0,), points=3, section=THROUGH_MOON, refine=False
+    )
+    (skipped,) = trade.of_kind("low-energy: not searched")
+    assert "butterfly_northern is stable" in skipped.note
+    assert np.isnan(skipped.delta_v_ms) and np.isnan(skipped.flight_days)
+    assert trade.notes and "not searched" in trade.notes[0]
+    assert trade.summary()["notes"] == list(trade.notes)
+    assert not trade.of_kind("low-energy")
+    # The skipped row is last and never the cheapest.
+    assert trade.options[-1] is skipped
+    assert np.isfinite(trade.cheapest().delta_v_ms)
+    assert trade.rows()[-1]["kind"] == "low-energy: not searched"

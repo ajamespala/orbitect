@@ -79,6 +79,7 @@ function applyDefaults() {
     $("engine").value = defaults.options.engine;
     $("minimize").value = defaults.options.minimize;
     $("track_mass").checked = Boolean(defaults.options.track_mass);
+    $("cross_check").checked = Boolean(defaults.options.cross_check);
     settleEngine();
   }
 }
@@ -104,6 +105,7 @@ function readMission() {
       engine: $("engine").value,
       track_mass: $("track_mass").checked,
       minimize: $("minimize").value,
+      cross_check: $("cross_check").checked,
     },
   };
 }
@@ -289,6 +291,10 @@ function showResult(solve, { reveal = true } = {}) {
     `in ${count}.${leaves} Propellant is for a ${formatNumber(request.vehicle.mass_kg, 0)} kg spacecraft ` +
     `with ${formatNumber(request.vehicle.exhaust_velocity_ms, 0)} m/s exhaust velocity. ` +
     propellantBasis(request.options, measures);
+  // The indirect method's second opinion, when it was asked for.
+  const second = solve.cross_check;
+  $("cross-check").hidden = !second;
+  if (second) $("cross-check").textContent = `Indirect cross-check: ${second.note}`;
   // The tanks: what is left at arrival, or a plain fail when there is too little.
   const tanks = solve.propellant;
   $("propellant-left").hidden = !tanks;
