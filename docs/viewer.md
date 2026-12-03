@@ -1495,12 +1495,24 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `carry_problem(problem, model, seed)` | Shown. Plan a flight: *Solve it again in the real solar system*, beside the answer without it, with its own pass or fail |
 | `outside_body(model, body, radius_km)` | Shown. Plan a flight: the keep-out zone and the Earth's floor of the real-system solve, moving with their bodies |
 | `beyond_barycenter(model, radius_km)` | Shown. Plan a flight: the real-system solve's end, the same distance from the moving center of mass |
+| `departure_sweep(problem, seed, dates, build)` | Planned, F5. "When to leave": delta-v and flight time against departure date for a designed flight in the real solar system, as a line chart and a table |
+| `to_rotating_guess(solution, model)` | Planned, F5. Used by the sweep, not shown |
+| `sweep.summary` | Planned, F5. The cheapest date, its delta-v and the spread over the dates |
+| `sweep.rows` | Planned, F5. One point per date on the chart, one row per date in the table |
 | `rotating_lunar_gravity(degree)` | Planned, F5. The Moon's uneven gravity as a switch on a CR3BP design, with its degree as a setting |
 | `size_constant(problem, constant, levels, seed)` | Planned, F5. The engine sizing page: propellant against exhaust velocity or thrust level, the fixed levels as points, the choice marked, and a pass or fail badge for the check on both sides |
 | `escape_sizing_problem` | Planned, F5. The sizing page's worked example: the reference escape with an engine at fixed power |
 | `escape_sizing_seed` | Planned, F5. Used by the sizing page, not shown |
 | `trade.summary` | Planned, F5. The chosen value, its propellant and the check badge |
 | `trade.rows` | Planned, F5. Every solve, as points on the chart and a short table |
+| `sun_earth_jacobi(model, t, x)` | Planned, F5. The Sun-Earth Jacobi constant along a flight, against the gateway line |
+| `sun_earth_gateway(model)` | Planned, F5. The gateway line and the Sun-Earth L1 and L2 points on the disposal page |
+| `judge_disposal(t, x)` | Planned, F5. The disposal check: one coast per Sun angle drawn, a pass or fail badge, and the gateway open or closed |
+| `plan_departure()` | Planned, F5. The departure and disposal planner page: pick an orbit and engines, see each way out with its cost, flight time and verdict, the low-energy way beside them |
+| `verdict.summary` | Planned, F5. The disposal badge and the gateway margin |
+| `verdict.rows` | Planned, F5. One row per Sun angle |
+| `departure.summary` | Planned, F5. The cheapest way out that passes |
+| `departure.rows` | Planned, F5. The trade table: delta-v, kg, days and verdict per way out |
 | `scaling.summary` | Stays out. The sizes a solver setting worked out for itself |
 | `circular_transfer_trade(r1_km, r2_km)` | Shown. Earth orbits: the options table, its headline, and *Solve and check each option* as a job |
 | `hohmann(r1, r2, mu)` | Shown. Earth orbits: the Hohmann row, its ellipse drawn, and the porkchop's time scale |

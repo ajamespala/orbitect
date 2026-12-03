@@ -1152,6 +1152,31 @@ Each solve takes five to seven minutes. The real system asks about 24 m/s more
 than the CR3BP on both dates. The flight-time window is the same 50 days, and
 on the first date the answer uses nearly all of it.
 
+**When to leave.** `departure_sweep` solves the same problem for a range of
+departure dates: each date's model from `build(date)`, each solve seeded
+from its neighbour's answer (brought back to rotating coordinates with
+`to_rotating_guess` and carried to the new date), and from the CR3BP answer
+if that fails. The one-engine escape across one synodic month, every four
+days, in DE440:
+
+| Departure | Delta-v | Against the CR3BP | Flight | Checks | Started from |
+| --- | --- | --- | --- | --- | --- |
+| 1 January 2027 | 212.9 m/s | -16.1 m/s | 49.3 days | both pass | the CR3BP answer |
+| 5 January | 203.8 m/s | -25.1 m/s | 37.9 days | both pass | 1 January |
+| 9 January | 208.1 m/s | -20.8 m/s | 35.3 days | both pass | the CR3BP answer |
+| 13 January | 229.4 m/s | +0.5 m/s | 38.4 days | both pass | 9 January |
+| 17 January | 287.6 m/s | +58.7 m/s | 37.5 days | both pass | 13 January |
+| 21 January | not converged | | | | neither |
+| 25 January | 257.8 m/s | +28.8 m/s | 41.4 days | both pass | 17 January |
+| 29 January | 226.2 m/s | -2.8 m/s | 49.8 days | both pass | 25 January |
+
+The date moves the cost by 84 m/s in a month, more than the change of model:
+the cheapest date is 25 m/s below the CR3BP's 229.0 m/s and the dearest 59
+above, so leaving on the right day saves more than a third of the dearest
+day's cost. The pattern follows where the Sun is as the vehicle climbs out.
+Each date takes six to twenty minutes; the sweep took 73. On 21 January
+neither start converged in ten minutes, and the sweep says so.
+
 **Pitfalls.** The rotating-frame constraints are not rewritten for you: build
 the dated ones with `outside_body` and `beyond_barycenter`, or write your own
 on the state and the clock (the last state). Thrust limits per axis apply
@@ -1216,6 +1241,8 @@ Everything on this page is a plain call that returns plain data.
 | `carry_problem(problem, model, seed)` | A dated `Problem` with a clock, and the seed carried as a `Guess` | Instant to build; the solve is the slow part, seconds to minutes |
 | `outside_body(model, body, radius_km)` | A `Constraint` on the state and the clock | Instant |
 | `beyond_barycenter(model, radius_km)` | A `Constraint` on the state and the clock | Instant |
+| `departure_sweep(problem, seed, dates, build)` | A `DepartureSweep`: `points`, `summary()`, `rows()` | Six to twenty minutes a date in DE440. Takes `max_seconds`, `solve_seconds` and `progress` |
+| `to_rotating_guess(solution, model)` | A dated answer back in rotating coordinates, as a `Guess` | Instant |
 | `rotating_lunar_gravity(degree)` | A `FieldHarmonics` term for `Perturbed` around the CR3BP | Instant to build; 0.06 ms a call at degree 4 |
 | `BCR4BP.from_system(sun_phase_deg=...)` | A model, accepted wherever the CR3BP is: `propagate`, `escape_problem(model=...)`, `scan_burns`, `solve`, `solve_shooting` and both reports | Instant |
 | `model.sun_position(t)`, `model.sun_angle(t)` | The Sun's position (rotating frame, nondimensional) and angle (radians) at any time, for drawing its direction | Instant |
@@ -1244,6 +1271,8 @@ Everything on this page is a plain call that returns plain data.
 | Call | Keys |
 | --- | --- |
 | `coast.summary()` | `passed`, `verdict`, `returned`, `complete`, `duration_days`, `return_radius_km`, `closest_km`, `closest_days`, `return_days` (None if it stays away), `farthest_km`; for a model with a Jacobi constant `jacobi_start`, `jacobi_min`, `jacobi_max` |
+| `sweep.summary()` | `dates`, `converged`, `cheapest_date`, `cheapest_delta_v_ms`, `dearest_delta_v_ms`, `spread_ms`, `reference_delta_v_ms` (the CR3BP answer), `complete`, `check` ("pass" if every date converged and passed both reports) |
+| `sweep.rows()` | One per date: `date`, `converged`, `delta_v_ms`, `flight_days`, `change_ms` (against the CR3BP), `flown`, `optimal`, `seeded_from` (`neighbour` or `CR3BP`) |
 | `coast.rows()` | One per stored state: `t_days`, `position_km`, `distance_km`, `jacobi` |
 
 For dates on the time axis, hold one `Epoch` for the start of a flight and

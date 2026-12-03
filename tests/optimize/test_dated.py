@@ -178,3 +178,49 @@ def test_the_escape_carried_into_de440_passes_both_reports() -> None:
     assert feasibility_report(dated).passed
     report = pontryagin_report(dated)
     assert report.passed, str(report)
+
+
+def test_a_dated_answer_comes_back_to_the_rotating_frame_as_it_went() -> None:
+    from orbitect.optimize.dated import to_rotating_guess
+
+    problem = escape_problem(single_thruster=True, a_max_ms2=math.sqrt(2.0) * 1e-3, max_days=50.0)
+    t = np.linspace(0.0, 2.0, 7)
+    rotating = np.tile(problem.x0, (7, 1)) + 1e-3 * np.arange(7)[:, None]
+    thrust = np.tile([1e-4, -2e-4, 5e-5], (7, 1))
+    _, carried = carry_problem(
+        problem, CIRCLE, Guess(t, rotating, thrust), units_convention="fixed"
+    )
+    back = to_rotating_guess(carried, CIRCLE, units_convention="fixed")
+    assert back.t == pytest.approx(t)
+    np.testing.assert_allclose(back.x, rotating, atol=1e-12)
+    np.testing.assert_allclose(back.u, thrust, atol=1e-16)
+
+
+@pytest.mark.slow
+def test_a_sweep_over_dates_seeds_each_from_its_neighbour() -> None:
+    # On the circle every date is the same problem: the sweep must give the
+    # same answer each time, the later ones started from their neighbour.
+    from orbitect.optimize import burn_coast_guess, solve
+    from orbitect.optimize.dated import departure_sweep
+
+    rotating = escape_problem(single_thruster=True, a_max_ms2=math.sqrt(2.0) * 1e-3, max_days=50.0)
+    per_axis = escape_problem(max_days=50.0)
+    cr3bp = solve(rotating, solve(per_axis, burn_coast_guess(per_axis)).as_guess())
+
+    def build(date: str):  # type: ignore[no-untyped-def]
+        path = (outside_body(CIRCLE, "MOON", 62112.0), outside_body(CIRCLE, "EARTH", 6478.0))
+        return CIRCLE, path, (beyond_barycenter(CIRCLE, 1.5e6),)
+
+    told = []
+    sweep = departure_sweep(
+        rotating, cr3bp, ["first", "second"], build, units_convention="fixed", progress=told.append
+    )
+    rows = sweep.rows()
+    assert [row["seeded_from"] for row in rows] == ["CR3BP", "neighbour"]
+    for row in rows:
+        assert row["converged"] and row["flown"] and row["optimal"]
+        assert row["delta_v_ms"] == pytest.approx(cr3bp.delta_v_ms, abs=0.1)
+        assert abs(row["change_ms"]) < 0.1
+    summary = sweep.summary()
+    assert summary["check"] == "pass" and summary["spread_ms"] < 0.1
+    assert [update.done for update in told] == [1, 2]
