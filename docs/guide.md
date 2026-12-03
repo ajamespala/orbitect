@@ -395,17 +395,25 @@ With a ceiling:
 | up to 8,000 m/s | 70.68 kg | 14 of 490 nodes | both pass | the answer without a ceiling, 3 to 5 minutes |
 | up to 7,000 m/s | 70.97 kg | 14 of 490 nodes | both pass | the 8,000 m/s answer, warm on its mesh: 51 s |
 | up to 6,000 m/s | not converged in 400 s | | | the 7,000 m/s answer, warm |
+| up to 11,000 m/s | not converged in 300 s | | | the 8,000 m/s answer, warm |
+| up to 15,000 m/s | 70.14 kg | | | the 8,000 m/s answer, warm: 98 s |
+| up to 20,000 m/s | 70.08 kg | | | the 15,000 m/s answer, warm: 56 s |
+| up to 29,400 m/s | 70.05 kg | | | the 20,000 m/s answer, warm: 63 s |
+| up to 12,000 or 20,000 m/s | diverged, over 1,000 kg | | | the answer without a ceiling, cold: 400 s |
 
-The ceiling costs 0.7 to 1.0 kg here. Lower ceilings, where the smallest thrust
-is near half the largest, have not converged yet; they are listed below.
+The ceiling costs 0.05 to 1.0 kg here. These solves are not robust. Started
+cold from the answer without a ceiling, only 8,000 m/s converged: 12,000 and
+20,000 m/s diverged. From the 8,000 m/s answer, warm on its mesh, 15,000,
+20,000 and 29,400 m/s converge in a minute or two, but 11,000 m/s did not. On
+a CI runner even the 8,000 m/s solve has run on without settling. Treat a
+ceiling as a continuation from a converged one, and check the answer.
 
 An electric engine at constant power with no ceiling is not a real engine. Its
 optimum always wants an endless exhaust velocity where it thrusts little, as
 here, millions of m/s, and no thruster does that. Give it the band its
 thrusters work in. A specific impulse of 1,500 to 3,000 s (the front end's
-default) is 14,700 to 29,400 m/s, well above the lowest ceiling these
-solves reach, 7,000 m/s. A higher ceiling leaves less of the flight pulsing,
-so it should be easier still, though only 7,000 and 8,000 m/s have been run.
+default) is 14,700 to 29,400 m/s. On the escape that band is reached by
+continuation from 8,000 m/s (table above), not directly.
 
 ### The check: `feasibility_report`
 
@@ -815,10 +823,11 @@ result has `success` False and the status `Maximum_WallTime_Exceeded`, and
 
 ## Known limits
 
-- An exhaust-velocity ceiling close to the engine's lowest (on the escape,
-  6,000 m/s against a lowest of 2,546) has not converged, even continued
-  warm from a higher ceiling. The relaxation is exact on average; the
-  difficulty is the solve.
+- Solves with an exhaust-velocity ceiling are not robust. On the escape, a
+  ceiling near the engine's lowest (6,000 m/s against 2,546) has not
+  converged at all. Others converge only from a neighboring converged
+  ceiling, warm on its mesh, and not every neighbor works. The relaxation is
+  exact on average; the difficulty is the solve.
 - A failed integration while the mesh is checked between refinements stops
   `solve` with a `PropagationError` instead of returning an unconverged
   answer.
