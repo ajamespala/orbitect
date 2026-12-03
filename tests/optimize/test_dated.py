@@ -153,6 +153,7 @@ def test_margins_are_distances_in_km_as_for_the_rotating_spheres() -> None:
 
 
 @pytest.mark.slow
+@pytest.mark.network
 def test_the_escape_carried_into_de440_passes_both_reports() -> None:
     # The CR3BP's one-engine escape, carried to 15 January 2027 in the real
     # Earth, Moon and Sun, seeded from its CR3BP answer. The Sun and the Moon's
