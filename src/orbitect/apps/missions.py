@@ -957,7 +957,7 @@ class MoonFieldCheck:
         The outcome in plain words.
     days : float
         How long it was flown, in days.
-    degree : int
+    field_degree : int
         Degree and order of the field.
     lowest_altitude_km : float
         Lowest height above the Moon's mean radius, in km, at the sampled points.
@@ -973,7 +973,7 @@ class MoonFieldCheck:
     passed: bool
     verdict: str
     days: float
-    degree: int
+    field_degree: int
     lowest_altitude_km: float
     drift_km: float
     orientation: str
@@ -1097,7 +1097,7 @@ def moon_field_check(mission: Mission) -> MoonFieldCheck | None:
         passed=passed,
         verdict=verdict,
         days=days,
-        degree=MOON_FIELD_DEGREE,
+        field_degree=MOON_FIELD_DEGREE,
         lowest_altitude_km=lowest,
         drift_km=drift,
         orientation="the IAU rotation model, offline, within about 100 m at the surface "
