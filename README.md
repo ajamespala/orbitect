@@ -141,6 +141,32 @@ comes back at two Sun angles in eight. The worked example is the
 [disposal page](https://ajamespala.github.io/orbitect/disposal.html), and the
 same example is a [notebook](docs/notebooks/disposal.ipynb).
 
+**Flights in the real solar system.** A flight designed in the three-body
+model, carried to a date in JPL's DE440 ephemeris (the real Earth, Moon and
+Sun) and solved again from the design, with its keepout sphere and end
+condition moving with the bodies. It needs the optional ephemeris extra,
+`pip install "orbitect[ephemeris]"`, and takes minutes.
+
+```py
+from orbitect.core.time import Epoch
+from orbitect.models.ephemeris import EphemerisModel
+from orbitect.optimize import solve
+from orbitect.optimize.dated import beyond_barycenter, carry_problem, outside_body
+
+model = EphemerisModel.from_spice(Epoch.from_utc("2027-01-15"), days=70.0)
+keep_clear = (outside_body(model, "MOON", 62112.0), outside_body(model, "EARTH", 6478.0))
+gone = (beyond_barycenter(model, 1.5e6),)
+# `problem` and `answer`: a three-body problem and its solution, such as the escape.
+dated, start = carry_problem(problem, model, answer, path=keep_clear, terminal=gone)
+print(solve(dated, start).delta_v_ms)
+```
+
+The one-engine escape that costs 229.0 m/s in the three-body model costs
+252.2 m/s departing 15 January 2027 and 253.5 m/s departing 1 December 2026,
+both checks passing. The worked example is on the
+[higher-fidelity page](https://ajamespala.github.io/orbitect/fidelity.html),
+and the same examples are a [notebook](docs/notebooks/higher_fidelity.ipynb).
+
 ## What's here
 
 - `orbitect.core.systems`: the CR3BP mass ratio and characteristic units, with
