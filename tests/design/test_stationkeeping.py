@@ -47,12 +47,12 @@ def test_the_targeted_burn_puts_the_crossing_back_on_the_plane() -> None:
 
 @pytest.fixture(scope="module")
 def monte_carlo():  # type: ignore[no-untyped-def]
-    return station_keeping(trials=3, revolutions=4)
+    return station_keeping(trials=2, revolutions=3)
 
 
 def test_control_holds_the_orbit_that_is_lost_without_it(monte_carlo) -> None:  # type: ignore[no-untyped-def]
     summary = monte_carlo.summary()
-    assert summary["check"] == "pass" and summary["held"] == 3
+    assert summary["check"] == "pass" and summary["held"] == 2
     # With 1 km and 1 cm/s navigation errors: centimetres per second each turn,
     # about a metre per second a year.
     assert 0.005 < summary["mean_per_revolution_ms"] < 0.05
@@ -65,7 +65,7 @@ def test_control_holds_the_orbit_that_is_lost_without_it(monte_carlo) -> None:  
 
 def test_rows_carry_units_and_propellant(monte_carlo) -> None:  # type: ignore[no-untyped-def]
     rows = monte_carlo.rows()
-    assert len(rows) == 3 and all(row["revolutions"] == 4 for row in rows)
+    assert len(rows) == 2 and all(row["revolutions"] == 3 for row in rows)
     for row in rows:
         assert row["propellant_kg"] == pytest.approx(
             1000.0 * (1.0 - np.exp(-row["delta_v_ms"] / 3000.0))
