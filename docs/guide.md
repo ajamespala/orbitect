@@ -403,8 +403,9 @@ An electric engine at constant power with no ceiling is not a real engine. Its
 optimum always wants an endless exhaust velocity where it thrusts little, as
 here, millions of m/s, and no thruster does that. Give it the band its
 thrusters work in. A specific impulse of 1,500 to 3,000 s (the front end's
-default) is 14,700 to 29,400 m/s, well above the 7,000 m/s floor these
-solves reach, so a ceiling there is easy.
+default) is 14,700 to 29,400 m/s, well above the lowest ceiling these
+solves reach, 7,000 m/s. A higher ceiling leaves less of the flight pulsing,
+so it should be easier still, though only 7,000 and 8,000 m/s have been run.
 
 ### The check: `feasibility_report`
 
