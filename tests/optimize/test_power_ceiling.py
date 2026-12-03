@@ -151,16 +151,22 @@ def test_the_escape_with_a_ceiling_on_exhaust_velocity() -> None:
 
     limits = {"a_max_ms2": math.sqrt(2.0) * 1e-3, "max_days": 60.0}
     light = escape_problem(single_thruster=True, cost=Cost.CONTROL_ENERGY, **limits)
-    smooth = solve(light, burn_coast_guess(light))
+    # Every solve has a time limit, so a runner where it does not settle fails
+    # with a plain message instead of hanging the job.
+    smooth = solve(light, burn_coast_guess(light), max_seconds=120)
+    assert smooth.success, smooth.status
     heavy = escape_problem(power_w=3000.0, efficiency=0.6, **limits)
     start = Guess(smooth.t, np.column_stack([smooth.x, np.ones(smooth.t.size)]), smooth.u)
-    free = solve(heavy, start)
-    assert free.success
+    free = solve(heavy, start, max_seconds=180)
+    assert free.success, free.status
     capped_problem = escape_problem(
         power_w=3000.0, efficiency=0.6, exhaust_velocity_range_ms=(2000.0, 8000.0), **limits
     )
-    capped = solve(capped_problem, free.as_guess())
-    assert capped.success, capped.status
+    capped = solve(capped_problem, free.as_guess(), max_seconds=360)
+    assert capped.success, (
+        f"the 8,000 m/s ceiling did not settle in 6 minutes ({capped.status}); "
+        "see the guide's known limits on exhaust-velocity ceilings"
+    )
     spent_free = 1000.0 * (1.0 - free.x[-1, -1])
     spent_capped = 1000.0 * (1.0 - capped.x[-1, -1])
     assert spent_free == pytest.approx(70.0, abs=0.1)
