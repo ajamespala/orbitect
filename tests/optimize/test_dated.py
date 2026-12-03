@@ -1,0 +1,124 @@
+"""Carrying a rotating-frame problem into a dated model, with constraints that read the clock."""
+
+import math
+
+import numpy as np
+import pytest
+
+from orbitect.core import units
+from orbitect.core.systems import EARTH_MOON
+from orbitect.models.cr3bp import CR3BP
+from orbitect.models.ephemeris import CircularTrack, EphemerisModel, PointMass
+from orbitect.models.extended import Extended
+from orbitect.models.thrust import AccelerationControl
+from orbitect.optimize import Cost, Guess, Problem
+from orbitect.optimize.dated import beyond_barycenter, carry_problem, outside_body
+from orbitect.verify.benchmarks import escape_problem
+
+MU = EARTH_MOON.mu
+# The Earth at the center and the Moon on a circle: the CR3BP in inertial dress.
+CIRCLE = EphemerisModel(
+    center=PointMass("EARTH", 1.0 - MU),
+    others=(PointMass("MOON", MU, CircularTrack(radius=1.0, rate=1.0)),),
+)
+
+
+def moon_at(t: float) -> np.ndarray:
+    return np.array([math.cos(t), math.sin(t), 0.0])
+
+
+def test_a_keepout_follows_the_moon_along_its_track() -> None:
+    keepout = outside_body(CIRCLE, "MOON", 62112.0)
+    radius = float(units.length_to_nd(62112.0))
+    for t in (0.0, 0.7, 2.0):
+        on_edge = moon_at(t) + np.array([0.0, 0.0, radius])
+        state = np.concatenate([on_edge, np.zeros(3), [t]])
+        assert keepout.value(state) == pytest.approx(0.0, abs=1e-12)
+        inside = np.concatenate([moon_at(t), np.zeros(3), [t]])
+        assert keepout.value(inside) < 0.0
+    # The same place is clear once the Moon has moved on.
+    state = np.concatenate([moon_at(0.0), np.zeros(3), [1.0]])
+    assert keepout.value(state) > 0.0
+    # The central body does not move.
+    earth = outside_body(CIRCLE, "EARTH", 6378.0)
+    assert earth.value(np.concatenate([[1.0, 0.0, 0.0], np.zeros(3), [5.0]])) > 0.0
+
+
+def test_the_barycenter_moves_with_the_moon() -> None:
+    far = beyond_barycenter(CIRCLE, 1.5e6)
+    radius = float(units.length_to_nd(1.5e6))
+    for t in (0.0, 1.3):
+        center = MU * moon_at(t)
+        edge = center + np.array([radius, 0.0, 0.0])
+        state = np.concatenate([edge, np.zeros(3), [t]])
+        assert far.value(state) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_the_start_and_the_guess_carry_over_exactly_on_the_circle() -> None:
+    problem = escape_problem(single_thruster=True, a_max_ms2=math.sqrt(2.0) * 1e-3, max_days=50.0)
+    t = np.linspace(0.0, 2.0, 9)
+    rotating = np.tile(problem.x0, (9, 1))
+    thrust = np.tile([1e-4, -2e-4, 5e-5], (9, 1))
+    carried, guess = carry_problem(
+        problem, CIRCLE, Guess(t, rotating, thrust), units_convention="fixed"
+    )
+    assert isinstance(carried.model, Extended) and carried.model.clock
+    assert carried.model.state_dim == 7
+    # The start: the rotating state seen from the Earth, inertial axes.
+    expected = CIRCLE.from_rotating(problem.x0, 0.0, units="fixed")
+    assert carried.x0[:6] == pytest.approx(expected, abs=1e-12)
+    assert carried.x0[6] == 0.0
+    # On the circle the frame turns at one: the thrust turns with it, same size.
+    for k, time in enumerate(t):
+        c, s = math.cos(time), math.sin(time)
+        turned = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]) @ thrust[k]
+        assert guess.u[k] == pytest.approx(turned, abs=1e-15)
+    assert guess.x[:, 6] == pytest.approx(t)
+    # The thrust limits and the flight-time window carry over unchanged on a circle.
+    assert carried.control_norm_max == problem.control_norm_max
+    assert carried.tf_bounds == pytest.approx(problem.tf_bounds)
+
+
+def test_what_does_not_carry_is_refused() -> None:
+    problem = escape_problem(single_thruster=True, a_max_ms2=math.sqrt(2.0) * 1e-3)
+    guess = Guess(np.array([0.0, 1.0]), np.tile(problem.x0, (2, 1)), np.zeros((2, 3)))
+    with pytest.raises(ValueError, match="departure"):
+        carry_problem(escape_problem(free_departure=True), CIRCLE, guess)
+    fixed_end = Problem(
+        model=AccelerationControl(CR3BP(MU)),
+        x0=problem.x0,
+        xf=problem.x0,
+        cost=Cost.CONTROL_ENERGY,
+        control_lower=-np.ones(3),
+        control_upper=np.ones(3),
+        tf_bounds=(1.0, 1.0),
+    )
+    with pytest.raises(ValueError, match="final state"):
+        carry_problem(fixed_end, CIRCLE, guess)
+
+
+@pytest.mark.slow
+def test_on_the_circle_the_carried_escape_is_the_cr3bp_escape() -> None:
+    # One engine, 1.41 mm/s^2, keepout sphere, 50 days: 229.0 m/s in the CR3BP.
+    # Carried into the Earth-centered model with the Moon on a circle, with the
+    # keepout and the end condition rebuilt on the clock, it is the same flight.
+    from orbitect.optimize import burn_coast_guess, solve
+    from orbitect.verify.feasibility import feasibility_report
+    from orbitect.verify.pontryagin import pontryagin_report
+
+    rotating = escape_problem(single_thruster=True, a_max_ms2=math.sqrt(2.0) * 1e-3, max_days=50.0)
+    per_axis = escape_problem(max_days=50.0)
+    cr3bp = solve(rotating, solve(per_axis, burn_coast_guess(per_axis)).as_guess())
+    assert cr3bp.success
+    path = (outside_body(CIRCLE, "MOON", 62112.0), outside_body(CIRCLE, "EARTH", 6478.0))
+    terminal = (beyond_barycenter(CIRCLE, 1.5e6),)
+    problem, guess = carry_problem(
+        rotating, CIRCLE, cr3bp, path=path, terminal=terminal, units_convention="fixed"
+    )
+    dated = solve(problem, guess)
+    assert dated.success, dated.status
+    assert dated.delta_v_ms == pytest.approx(cr3bp.delta_v_ms, abs=0.1)
+    assert dated.duration_days == pytest.approx(cr3bp.duration_days, abs=0.1)
+    assert feasibility_report(dated).passed
+    report = pontryagin_report(dated)
+    assert report.passed, str(report)
