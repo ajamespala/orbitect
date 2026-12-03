@@ -895,6 +895,43 @@ GRAIL primary and extended mission data", *Geophysical Research Letters* 41
 (2014), doi:10.1002/2014GL060027; Park et al. (2021), cited above, for the
 orientation.
 
+### In the rotating frame, for the solver
+
+`rotating_lunar_gravity(degree)` puts the same field into the CR3BP's
+rotating frame, where a tidally locked Moon does not turn: it sits at
+$(1 - \mu, 0, 0)$ with its first principal axis toward the Earth ($-x$), its
+third along the orbit's normal ($+z$) and its second completing them ($-y$).
+The term is then a plain function of position, on numbers and on symbols,
+and every solver takes it through `Perturbed`:
+
+```python
+from orbitect.core.systems import EARTH_MOON
+from orbitect.models.cr3bp import CR3BP
+from orbitect.models.lunar_orientation import rotating_lunar_gravity
+from orbitect.models.perturbations import Perturbed
+
+lumpy = Perturbed(CR3BP(EARTH_MOON.mu), [rotating_lunar_gravity(4)])
+```
+
+It leaves out the librations (about 8 degrees each way) and the tilt of the
+Moon's equator, so it is for design, not precise work; `lunar_gravity` in a
+dated model is for that. Checks: 100 km over the north pole it gives
+7.92e-7 km/s^2, against 7.90e-7 from $J_2$ alone; its Jacobian matches
+finite differences to 1e-9; a call costs 0.06 ms at degree 4.
+
+| Degree | 100 km polar orbit, lowest altitude in 14 days | Reference escape: delta-v, solve time |
+| --- | --- | --- |
+| none (CR3BP) | 99.9 km | 264.573 m/s, 7 s |
+| 4 | 87.6 km | 264.572 m/s, 33 s; both reports pass |
+| 8 | 90.1 km | 264.572 m/s, 92 s; both reports pass |
+| 16 | 83.6 km | |
+
+Near the surface the degree matters, and a low degree is a shape, not the
+Moon: the lowest altitude moves by kilometres between degrees. Far from the
+Moon it hardly matters at all: the escape, which stays 62,000 km away, moves
+by a tenth of a millimetre per second. Use it where a design passes close to
+the Moon, and check the result at a higher degree.
+
 ## Close approaches: propagation in a stretched time
 
 Near a body the motion is fast: the acceleration grows as $1/d^2$ and the
@@ -1103,6 +1140,7 @@ Everything on this page is a plain call that returns plain data.
 
 | Call | Returns | Time |
 | --- | --- | --- |
+| `rotating_lunar_gravity(degree)` | A `FieldHarmonics` term for `Perturbed` around the CR3BP | Instant to build; 0.06 ms a call at degree 4 |
 | `BCR4BP.from_system(sun_phase_deg=...)` | A model, accepted wherever the CR3BP is: `propagate`, `escape_problem(model=...)`, `scan_burns`, `solve`, `solve_shooting` and both reports | Instant |
 | `model.sun_position(t)`, `model.sun_angle(t)` | The Sun's position (rotating frame, nondimensional) and angle (radians) at any time, for drawing its direction | Instant |
 | `escape_problem(model=...)` | The same `Problem` as before, flown in that model | Instant |
@@ -1155,6 +1193,8 @@ says so. A coast far from the Earth has few stored states, so draw it from
   CR3BP's halo with the Sun. Aims from the CR3BP can be flown with the Sun
   through `fly(aim, problem=...)`.
 - A coast's verdict is one sample of a chaotic flight.
+- `rotating_lunar_gravity` holds the Moon's axes fixed in the rotating frame:
+  no librations, no tilt.
 - The ephemeris model's bodies are points. Its states are inertial and
   centered on a body, so problems posed in rotating coordinates (a keepout
   sphere at a fixed place, the escape problem) do not yet carry over to it
