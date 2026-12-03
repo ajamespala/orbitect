@@ -370,7 +370,7 @@ points carries its own propellant in the list. The delta-v axis is logarithmic, 
 answers span six orders of magnitude. The trip, the spacecraft and the keep-out
 zone are the ones set under Plan a flight.
 
-Four kinds of answer, each looked for with the zone (filled points) and without
+Five kinds of answer, each looked for with the zone (filled points) and without
 it (hollow points):
 
 | Kind | What it is | Checked by |
@@ -378,6 +378,7 @@ it (hollow points):
 | Direct, thrusting | Leave at once under the spacecraft's own thrust, optimized | Flying it, and Pontryagin's conditions |
 | Direct, one instant burn | The same for an engine that burns in an instant: the least that leaving at once can cost | Flying it, and Pontryagin's conditions |
 | A small burn, then a long coast | One small burn found by a scan and shrunk for each limit on flight time, then weeks of coasting on the orbit's instability | Flying it. Not optimized |
+| A small burn, optimized | The scanned burn for the shortest limit, made as small as it can be by multiple shooting | Flying it, and its own first-order measure of optimality |
 | A small burn, aimed | The same route with the burn worked out from the orbit's unstable manifold | Flying it. Not optimized |
 
 Every point has a pass or fail and says what was checked. Pressing a point, on
@@ -392,7 +393,16 @@ For the reference trip, leaving the L2 halo with a 1 N, 1,000 kg spacecraft:
 | Direct, thrusting | 264.6 m/s, 106.2 kg, 42.5 days | 227.8 m/s, 78.6 kg, 57.6 days |
 | Direct, one instant burn | 163.6 m/s, 53.1 kg, 37.5 days | 149.2 m/s, 48.5 kg, 49.0 days |
 | A small burn, then a long coast | none: all 224 burns tried end in the zone | 5.0 m/s in 56 days, 2.0 in 79, 0.5 in 94, 0.08 in 138 |
+| A small burn, optimized | none: no scanned burn to start from | 3.23 m/s in 55.8 days, a local optimum |
 | A small burn, aimed | none: all 60 trajectories that leave the orbit enter the zone | 0.095 m/s in 100 days, 0.014 in 118, 0.0007 in 150 |
+
+Multiple shooting turns the 60-day scanned burn of 5.0 m/s into 3.23 m/s for the
+same 55.8 days, cut into 7 arcs short enough for the solver to trust: one burn at
+the closest pass of the Moon, where the manifold says a burn is worth most. A
+shooting solution has no costates, so Pontryagin's report cannot check it;
+instead the chart shows the solver's own first-order measure, 7.4e-5 here, which
+is zero at a local optimum (the [guide](guide.md) explains both of its parts).
+It adds about two and a half minutes to the trade.
 
 That is the whole story of this trip on one screen. Among direct exits the zone
 costs 14 to 37 m/s. Its real price is the bottom two rows: with the zone there is
@@ -405,7 +415,7 @@ optimized, and each is a burn that works, not the least that could. With no zone
 the direct solves need a gentle start: the zone is shrunk in steps and then
 removed, and for the instant burn the answer shown is the one with the zone
 shrunk to 40,373 km, which the flight stays 10,000 km clear of, so the zone does
-not shape it. And a trade is several solves and searches in a row: about five
+not shape it. And a trade is several solves and searches in a row: about eight
 minutes for this trip, with progress on the way and up to fifteen allowed.
 
 ## From Python
@@ -499,7 +509,7 @@ for series in trade.series:
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `mission` | the reference escape | Start orbit, destination, vehicle and the zone's radius |
-| `kinds` | all four | Any of `direct`, `instant`, `scanned`, `aimed` |
+| `kinds` | all five | Any of `direct`, `instant`, `scanned`, `shooting` (which starts from `scanned`), `aimed` |
 | `zones` | both | `True` for answers with the zone, `False` for those without |
 | `flight_days` | 60, 80, 100, 120, 150 | Limits on flight time for the two low-energy kinds; the longest is how long a coast may last |
 | `time_limit_s` | none | Stop looking after this long; kinds not reached say so |
@@ -937,7 +947,7 @@ second of the export. The page shows the one for the range the energy falls in
 and says so.
 
 And it carries the trade for the reference trip, one file of 6 kB that takes
-about five minutes of the export to make. `--trade ORBIT` chooses other start
+about eight minutes of the export to make. `--trade ORBIT` chooses other start
 orbits, `--trade none` leaves it out, and `--trade-kind` limits the kinds of
 answer looked for.
 
@@ -989,9 +999,9 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `scan.rows` | Shown. Compare routes: each point's delta-v, flight time and burn |
 | `map_departures` | Shown. Compare routes: *A small burn, aimed* |
 | `solve_indirect` | Planned, F2. An indirect cross-check under advanced settings |
-| `solve_shooting` | Planned, F2. The low-energy answers on the trade chart, optimized and checked like the direct ones |
+| `solve_shooting` | Shown. Compare routes: *A small burn, optimized*, the scanned burn refined to a local optimum |
 | `shooting_mesh` | Planned, F2. Where a long flight is cut into arcs, under advanced settings |
-| `shooting.summary` | Planned, F2. The numbers and checks of a flight refined by multiple shooting |
+| `shooting.summary` | Shown. Compare routes: the optimized burn's numbers, arcs and first-order measure |
 | `BCR4BP.from_system` | Planned, F4. The model switch: the same flight with the Sun, at a chosen Sun angle |
 | `model.sun_position` | Planned, F4. The Sun's direction drawn in the rotating view |
 | `model.sun_angle` | Planned, F4. The Sun's angle on a dial |
@@ -1049,6 +1059,7 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `phased_report.summary` | Planned, F5. The pass or fail badge for the whole flight and for each phase |
 | `whole.summary` | Planned, F5. The whole number chosen and what rounding cost |
 | `whole.rows` | Planned, F5. The branches tried, as a short table |
+| `rotating_lunar_gravity(degree)` | Planned, F5. The Moon's uneven gravity as a switch on a CR3BP design, with its degree as a setting |
 | `scaling.summary` | Stays out. The sizes a solver setting worked out for itself |
 | `circular_transfer_trade(r1_km, r2_km)` | Planned, F5. The Earth-centered trade page: Hohmann, bi-elliptic and spirals as one table and one chart of delta-v and propellant against time |
 | `hohmann(r1, r2, mu)` | Planned, F5. The two burns and the transfer ellipse drawn in the Earth-centered view |

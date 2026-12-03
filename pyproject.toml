@@ -80,6 +80,8 @@ filterwarnings = ["error"]
 console_output_style = "count"
 # If one test runs this many seconds, print where it is and carry on. A solve
 # that wanders then shows up in the log by name instead of as a silent stall.
+# Off on Python 3.12, where printing the report crashes the interpreter
+# (tests/conftest.py).
 faulthandler_timeout = 300
 
 [tool.ruff]

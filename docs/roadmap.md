@@ -201,9 +201,9 @@ The tools people actually use, built on Phases 1 to 5.
 
 - [ ] Trade calculator reproduces a published NRHO transfer and maintenance cost
 
-- [ ] Low Earth orbit to geostationary: the designer reproduces the Hohmann and bi-elliptic delta-v with instant burns and Edelbaum's delta-v with low thrust, and shows the three as one trade against time
+- [x] Low Earth orbit to geostationary: the designer reproduces the Hohmann and bi-elliptic delta-v with instant burns and Edelbaum's delta-v with low thrust, and shows the three as one trade against time (from 200 km: Hohmann 3,932 m/s in 5.3 hours, bi-elliptic by way of 84,328 km 4,242 m/s in 35.4 hours, Edelbaum 4,710 m/s; the bi-elliptic transfer is flown through the propagator, not solved as an optimum, because for these two orbits it is not one)
 
-- [ ] One transfer between two libration-point orbits found both ways, direct and low-energy, with propellant and flight time for each
+- [x] One transfer between two libration-point orbits found both ways, direct and low-energy, with propellant and flight time for each (L1 to L2 Lyapunov at a Jacobi constant of 3.15: direct 300.0, 144.4 and 78.3 m/s in 4, 6 and 9 days, each a local optimum of the scan it starts from; free along the manifolds in about 28.2 days)
 
 - [ ] A near-rectilinear halo orbit to a low lunar orbit, and a halo to a butterfly, each optimized over the departure and arrival points, both direct and low-energy, with and without the vehicle's mass, and set as one trade of propellant against flight time
 
@@ -448,6 +448,11 @@ What stands in today: the viewer shrinks the zone in one step and, if the solve 
 
 Candidates: multiple shooting with its step limit (`solve_shooting`), which is what settled the long seeds above; a start from the departure map's aimed burns where the flight time allows one; and the second nonlinear programming engine of Phase 7.
 
+### The slow-test watchdog on Python 3.12
+
+The test suite prints where a test is once it has run five minutes. On CPython 3.12 printing that report crashes the interpreter: a second thread reads the running thread's frames while they change. Twice a slow docs test on a busy Linux runner ended a whole test job with a segmentation fault (exit code 139) after every other test had passed. It is not CasADi or any compiled extension of ours: a script that only propagates an orbit crashes the same way, 20 times in 30 single reports on 3.12.3 and never in 30 on 3.13, and the failed jobs ran 3.12.16.
+
+The watchdog is therefore off on 3.12 and on from 3.13 (`tests/conftest.py`). What remains: on 3.12 a test that hangs shows only as the job's 90-minute limit, without the name of the test, and the docs examples for the guide take three minutes on a fast machine, close enough to the watchdog's five that a slow runner passes it.
 ### Sizing an engine on the reference escape
 
 The solver can choose a constant such as an exhaust velocity (see the bigger problems page), and on test problems and an Earth-orbit climb the choice is confirmed by solving at fixed values on either side. On the reference escape it is not yet reliable. For the reference vehicle with an engine of fixed power (1 mm/s^2 at 3,000 m/s, so thrust falls as exhaust velocity rises) and 45 days allowed, solving at fixed exhaust velocities gives 105.7 kg at 2,700 m/s, 102.9 at 3,000, 102.6 at 3,300, 105.8 at 3,600 and 106.2 at 4,000: a minimum near 3,300 m/s. Left free, the solve settled once on a local optimum at 4,075 m/s and 106.1 kg that passes both reports, and from the 3,300 m/s answer it did not converge. Two of the fixed solves also failed from a neighboring answer. Minimizing propellant as a cost on the final state is less steady on this problem than the fuel costs are, with or without a small price on flight time.
