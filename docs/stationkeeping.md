@@ -113,6 +113,60 @@ the disposal planner it is read off their results, with `source` naming
 them. Comparing with a published NRHO transfer and maintenance cost is the
 roadmap's gate for this app and waits on the papers (see Known limits).
 
+## A mission on the Gateway's orbit
+
+**The idea.** Arrive, stay, leave, each leg from the app that answers it:
+
+- *Arrival.* A trans-lunar trajectory reaches the Moon at a speed
+  $v_\infty$ relative to it (about 0.8 to 1.0 km/s for three to five days
+  out) and passes the orbit's closest point at
+  $\sqrt{v_\infty^2 + 2 GM_{Moon} / r_p}$. One burn there, along the motion,
+  slows it to the orbit's own speed $v_p$:
+  $\Delta v = \sqrt{v_\infty^2 + 2 GM_{Moon}/r_p} - v_p$. A patched-conic
+  estimate of a direct arrival (`perilune_insertion_leg`).
+- *Staying.* The station-keeping Monte Carlo above, per year, times the years
+  (`station_keeping_leg`).
+- *Leaving.* The smallest burn that takes the vehicle out of the Earth-Moon
+  system, from a burn scan (`small_burn_departure_leg`).
+
+`nrho_mission` puts the three together. On the 9:2 orbit (it passes 1,193 km
+over the Moon at 1.80 km/s), arriving at 0.9 km/s, a year on station at the
+95th percentile, for 1,000 kg at 3,000 m/s:
+
+| Leg | Delta-v | Propellant | Where it comes from |
+| --- | --- | --- | --- |
+| Insertion at perilune | 237.6 m/s | 76.1 kg | patched conic, 0.9 km/s |
+| Station-keeping, one year | 1.4 m/s | 0.4 kg | Monte Carlo, 95th percentile |
+| Disposal | 0.5 m/s | 0.15 kg | burn scan: out of the system in about 110 days |
+| Total | 239.5 m/s | 76.7 kg | |
+
+Arriving at 0.8 or 1.0 km/s the insertion is 195.5 or 283.7 m/s: the arrival
+speed is the leg that matters, by two orders of magnitude.
+
+**Pitfalls.** The insertion is a direct estimate with one burn and no
+optimization; a low-energy arrival along the orbit's stable manifold costs
+far less and takes months, and is not computed here. The disposal burn is the
+smallest that leaves within 150 days, not a verdict that the vehicle stays
+gone: judge it with the disposal planner's coasts. Station-keeping is in the
+CR3BP.
+
+```python
+from orbitect.apps.budget import perilune_insertion_leg
+
+arrive = perilune_insertion_leg("nrho_9_2_l2_southern", v_infinity_kms=0.9)
+print(arrive.name, round(arrive.delta_v_ms, 1), "m/s")
+```
+
+**Against a published mission.** The roadmap's gate asks for this trade to
+reproduce a published NRHO transfer and maintenance cost. The comparison
+belongs here, row for row, once the papers can be read:
+
+| Leg | This trade | Published | Source |
+| --- | --- | --- | --- |
+| Transfer and insertion | 195.5 to 283.7 m/s (0.8 to 1.0 km/s) | pending | pending |
+| Maintenance, per revolution | 17.4 mm/s mean, 24.6 at the 95th percentile | pending | pending |
+| Maintenance, per year | 0.97 m/s mean, 1.37 at the 95th percentile | pending | pending |
+
 ## Settings
 
 | Where | Setting | Default | Meaning |
@@ -131,6 +185,10 @@ roadmap's gate for this app and waits on the papers (see Known limits).
 | `Leg` | `delta_v_ms`, `exhaust_velocity_ms`, `margin`, `source` | required, the budget's, 0, "given" | One leg |
 | `station_keeping_leg` | `years`, `percentile` | required, `"p95"` | Years on station and which statistic per year |
 | `mission_budget` | `mass_kg`, `exhaust_velocity_ms`, `propellant_kg` | 1,000, 3,000, none | The vehicle, the default engine and the tank to check against |
+| `perilune_insertion_leg` | `v_infinity_kms` | required | Arrival speed relative to the Moon |
+| `small_burn_departure_leg` | `burns_ms`, `points`, `days` | 0.5 to 20 m/s, 12, 150 | The scan's burns, places around the orbit and longest coast |
+| `nrho_mission` | `orbit`, `v_infinity_kms`, `years`, `percentile` | the 9:2 orbit, 0.9, 1, `"p95"` | The scenario |
+| | `station_keeping` | run 20 trials of 12 revolutions | A Monte Carlo already run |
 
 ## For the front end
 
@@ -142,6 +200,9 @@ roadmap's gate for this app and waits on the papers (see Known limits).
 | `mission_budget(legs)` | A `MissionBudget`: `summary()`, `rows()` | Instant |
 | `station_keeping_leg(result, years)` | A `Leg` | Instant |
 | `Leg(name, delta_v_ms)` | One leg | Instant |
+| `perilune_insertion_leg(orbit, v_infinity_kms)` | A `Leg` | Under a second |
+| `small_burn_departure_leg(orbit)` | A `Leg` | About 25 s. Takes `max_seconds` |
+| `nrho_mission()` | A `MissionBudget` | About 25 s with a Monte Carlo given; minutes without |
 
 **What the dictionaries hold.**
 

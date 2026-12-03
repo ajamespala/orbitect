@@ -38,7 +38,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-__all__ = ["Leg", "MissionBudget", "mission_budget", "station_keeping_leg"]
+__all__ = [
+    "Leg",
+    "MissionBudget",
+    "mission_budget",
+    "nrho_mission",
+    "perilune_insertion_leg",
+    "small_burn_departure_leg",
+    "station_keeping_leg",
+]
 
 
 @dataclass(frozen=True)
@@ -219,3 +227,212 @@ def mission_budget(
     if propellant_kg is not None and not 0.0 < propellant_kg < mass_kg:
         raise ValueError("propellant_kg must be positive and less than mass_kg")
     return MissionBudget(tuple(legs), mass_kg, exhaust_velocity_ms, propellant_kg)
+
+
+def perilune_insertion_leg(
+    orbit: str,
+    v_infinity_kms: float,
+    *,
+    exhaust_velocity_ms: float | None = None,
+    margin: float = 0.0,
+    system: Any = None,
+) -> Leg:
+    r"""Make an insertion leg: arrival on a hyperbola at the orbit's perilune, one burn.
+
+    A patched-conic estimate. A trans-lunar trajectory arrives at the Moon with
+    a speed :math:`v_\infty` relative to it, and passes the orbit's closest
+    point to the Moon at :math:`\sqrt{v_\infty^2 + 2 GM / r_p}`. One burn
+    there, along the motion, brings it to the orbit's own speed relative to the
+    Moon at that point:
+
+    .. math::
+
+        \Delta v = \sqrt{v_\infty^2 + 2 GM_{Moon} / r_p} - v_p .
+
+    It is a direct arrival, not an optimized one, and it ignores the Earth
+    while near the Moon. A low-energy arrival along the orbit's stable
+    manifold costs far less and takes months; compare the two before choosing.
+
+    Parameters
+    ----------
+    orbit : str
+        A shipped orbit's name.
+    v_infinity_kms : float
+        Arrival speed relative to the Moon, far from it, in km/s: about 0.8 to
+        1.0 for a trans-lunar trajectory of three to five days.
+    exhaust_velocity_ms, margin
+        As for :class:`Leg`.
+    system : System, optional
+        The Earth-Moon system; the default is the package's.
+
+    Returns
+    -------
+    Leg
+    """
+    import numpy as np
+
+    from orbitect.core import units
+    from orbitect.core.bodies import MOON
+    from orbitect.core.systems import EARTH_MOON
+    from orbitect.models.cr3bp import CR3BP
+    from orbitect.orbits.catalog import load_orbit
+    from orbitect.propagate import propagate
+
+    if not v_infinity_kms >= 0.0:
+        raise ValueError("v_infinity_kms must not be negative")
+    em = system or EARTH_MOON
+    reference = load_orbit(orbit)
+    flight = propagate(
+        CR3BP(em.mu),
+        reference.x0,
+        (0.0, reference.period),
+        t_eval=np.linspace(0.0, reference.period, 20001),
+        rtol=1e-12,
+        atol=1e-13,
+    )
+    moon = np.array([1.0 - em.mu, 0.0, 0.0])
+    gaps = np.linalg.norm(flight.x[:, :3] - moon, axis=1)
+    k = int(gaps.argmin())
+    spin = np.array([0.0, 0.0, 1.0])
+    # Velocity relative to the Moon, in the inertial frame at that instant.
+    relative = flight.x[k, 3:] + np.cross(spin, flight.x[k, :3] - moon)
+    r_km = float(units.length_to_km(gaps[k], em))
+    v_kms = float(units.velocity_to_kms(np.linalg.norm(relative), em))
+    arriving = math.sqrt(v_infinity_kms**2 + 2.0 * MOON.mu_km3s2 / r_km)
+    return Leg(
+        f"Insertion at perilune ({r_km - MOON.radius_km:,.0f} km up)",
+        1e3 * (arriving - v_kms),
+        exhaust_velocity_ms,
+        margin,
+        f"patched conic, arriving at {v_infinity_kms:g} km/s",
+    )
+
+
+def small_burn_departure_leg(
+    orbit: str,
+    *,
+    burns_ms: Sequence[float] = (0.5, 1.0, 2.0, 5.0, 10.0, 20.0),
+    points: int = 12,
+    days: float = 150.0,
+    exhaust_velocity_ms: float | None = None,
+    margin: float = 0.0,
+    max_seconds: float | None = None,
+) -> Leg:
+    """Make a departure or disposal leg: the smallest burn that leaves the Earth-Moon system.
+
+    A burn scan from the orbit: one burn along or against the velocity at
+    ``points`` places around it, then a coast of up to ``days``, aiming for 1.5
+    million km from the barycenter without a keepout sphere. The cheapest
+    arrival is the leg. Whether it stays gone is a separate check (the
+    disposal planner's coasts).
+
+    Parameters
+    ----------
+    orbit : str
+        A shipped orbit's name.
+    burns_ms : sequence of float
+        Burn sizes to try, in m/s.
+    points : int
+        Places around the orbit to burn.
+    days : float
+        Longest coast, in days.
+    exhaust_velocity_ms, margin
+        As for :class:`Leg`.
+    max_seconds : float, optional
+        Time limit for the scan.
+
+    Returns
+    -------
+    Leg
+
+    Raises
+    ------
+    ValueError
+        If no burn tried leaves within ``days``.
+    """
+    import numpy as np
+
+    from orbitect.core import units
+    from orbitect.optimize import scan_burns
+    from orbitect.orbits.catalog import load_orbit
+    from orbitect.verify.benchmarks import escape_problem
+
+    problem = escape_problem(orbit=orbit, keepout_km=None, single_thruster=True, max_days=days)
+    to_nd = float(units.velocity_to_nd(1e-3))
+    period = float(load_orbit(orbit).period)
+    scan = scan_burns(
+        problem,
+        [size * to_nd for size in burns_ms],
+        np.linspace(0.0, period, points, endpoint=False),
+        max_flight_time=float(units.days_to_nd(days)),
+        max_seconds=max_seconds,
+    )
+    arrivals = scan.arrivals()
+    if not arrivals:
+        raise ValueError(f"no burn tried leaves {orbit} within {days:g} days")
+    best = arrivals[0]
+    flight_days = float(units.time_to_days(best.flight_time))
+    return Leg(
+        "Disposal, one small burn",
+        best.delta_v / to_nd,
+        exhaust_velocity_ms,
+        margin,
+        f"burn scan, out of the system in {flight_days:.0f} days",
+    )
+
+
+def nrho_mission(
+    *,
+    orbit: str = "nrho_9_2_l2_southern",
+    v_infinity_kms: float = 0.9,
+    years: float = 1.0,
+    station_keeping: Any = None,
+    percentile: str = "p95",
+    mass_kg: float = 1000.0,
+    exhaust_velocity_ms: float = 3000.0,
+    propellant_kg: float | None = None,
+    margin: float = 0.0,
+) -> MissionBudget:
+    """Build a mission on a near-rectilinear halo orbit: arrive, stay, leave.
+
+    Three legs: a direct insertion at perilune from a trans-lunar trajectory
+    (:func:`perilune_insertion_leg`), station-keeping for ``years`` from the
+    x-axis crossing Monte Carlo (:func:`station_keeping_leg`), and disposal
+    by the smallest burn that leaves the system (:func:`small_burn_departure_leg`).
+    It is the scenario a published transfer and maintenance cost is checked
+    against.
+
+    Parameters
+    ----------
+    orbit : str
+        A shipped near-rectilinear halo orbit.
+    v_infinity_kms : float
+        Arrival speed relative to the Moon, in km/s.
+    years : float
+        Years on station.
+    station_keeping : StationKeeping, optional
+        A Monte Carlo already run on ``orbit``. Without one, 20 trials of 12
+        revolutions are run with the default errors, which takes minutes.
+    percentile : str
+        ``"mean"`` or ``"p95"``, for station-keeping.
+    mass_kg, exhaust_velocity_ms, propellant_kg
+        As for :func:`mission_budget`.
+    margin : float
+        A margin on every leg's delta-v.
+
+    Returns
+    -------
+    MissionBudget
+    """
+    if station_keeping is None:
+        from orbitect.apps.stationkeeping import station_keeping as run
+
+        station_keeping = run(orbit, mass_kg=mass_kg, exhaust_velocity_ms=exhaust_velocity_ms)
+    legs = [
+        perilune_insertion_leg(orbit, v_infinity_kms, margin=margin),
+        station_keeping_leg(station_keeping, years, percentile=percentile, margin=margin),
+        small_burn_departure_leg(orbit, margin=margin),
+    ]
+    return mission_budget(
+        legs, mass_kg=mass_kg, exhaust_velocity_ms=exhaust_velocity_ms, propellant_kg=propellant_kg
+    )

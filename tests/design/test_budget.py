@@ -71,3 +71,43 @@ def test_bad_legs_are_refused() -> None:
         Leg("Departure", 1.0, exhaust_velocity_ms=0.0)
     with pytest.raises(ValueError, match="propellant_kg"):
         mission_budget([Leg("Departure", 1.0)], propellant_kg=2000.0)
+
+
+def test_insertion_at_perilune_is_the_patched_conic() -> None:
+    import math
+
+    from orbitect.apps.budget import perilune_insertion_leg
+    from orbitect.core.bodies import MOON
+
+    slow = perilune_insertion_leg("nrho_9_2_l2_southern", 0.8)
+    fast = perilune_insertion_leg("nrho_9_2_l2_southern", 1.0)
+    # The 9:2 orbit passes about 1,190 km over the Moon at 1.80 km/s relative to it.
+    assert "1,193 km up" in slow.name
+    assert slow.delta_v_ms == pytest.approx(195.5, abs=0.5)
+    assert fast.delta_v_ms == pytest.approx(283.7, abs=0.5)
+    # The difference is the hyperbola's speed alone: the orbit's speed cancels.
+    r_km = MOON.radius_km + 1193.27
+    gap = math.sqrt(1.0 + 2.0 * MOON.mu_km3s2 / r_km) - math.sqrt(
+        0.64 + 2.0 * MOON.mu_km3s2 / r_km
+    )
+    assert fast.delta_v_ms - slow.delta_v_ms == pytest.approx(1e3 * gap, rel=1e-3)
+    assert "patched conic" in slow.source
+    with pytest.raises(ValueError, match="negative"):
+        perilune_insertion_leg("nrho_9_2_l2_southern", -1.0)
+
+
+@pytest.mark.slow
+def test_the_nrho_mission_arrive_stay_and_leave() -> None:
+    from orbitect.apps.budget import nrho_mission
+
+    budget = nrho_mission(station_keeping=_FakeMonteCarlo(), v_infinity_kms=0.9, years=1.0)
+    insertion, keeping, disposal = budget.rows()
+    assert insertion["delta_v_ms"] == pytest.approx(237.6, abs=0.5)
+    assert keeping["delta_v_ms"] == pytest.approx(1.4) and "p95" in keeping["source"]
+    # Leaving the near-rectilinear halo takes the smallest burn tried.
+    assert disposal["delta_v_ms"] == pytest.approx(0.5)
+    summary = budget.summary()
+    assert summary["delta_v_ms"] == pytest.approx(239.5, abs=0.5)
+    assert summary["propellant_kg"] == pytest.approx(
+        1000.0 * (1.0 - math.exp(-summary["delta_v_ms"] / 3000.0))
+    )
