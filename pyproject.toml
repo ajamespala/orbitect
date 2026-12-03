@@ -85,6 +85,8 @@ faulthandler_timeout = 300
 [tool.ruff]
 line-length = 99
 target-version = "py312"
+# Generated from the docs pages by tools/make_notebooks.py; a test keeps them in step.
+extend-exclude = ["docs/notebooks"]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "N", "NPY", "SIM", "RUF", "D"]

@@ -64,6 +64,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orbitect.models.base import ControlledModel, SymbolicModel
+from orbitect.models.functions import is_symbolic
 
 __all__ = [
     "STANDARD_GRAVITY_MS2",
@@ -262,7 +263,10 @@ class ThrustWithMass:
                 f"model must have as many velocities as positions, "
                 f"got {self.model.state_dim} state components"
             )
-        if not (math.isfinite(self.exhaust_velocity) and self.exhaust_velocity > 0.0):
+        # A solver may choose the value, in which case it arrives as a symbol.
+        if not is_symbolic(self.exhaust_velocity) and not (
+            math.isfinite(self.exhaust_velocity) and self.exhaust_velocity > 0.0
+        ):
             raise ValueError(
                 f"exhaust_velocity must be finite and positive, got {self.exhaust_velocity!r}"
             )
@@ -425,7 +429,9 @@ class PowerLimitedThrust:
                 f"model must have as many velocities as positions, "
                 f"got {self.model.state_dim} state components"
             )
-        if not (math.isfinite(self.specific_power) and self.specific_power > 0.0):
+        if not is_symbolic(self.specific_power) and not (
+            math.isfinite(self.specific_power) and self.specific_power > 0.0
+        ):
             raise ValueError(
                 f"specific_power must be finite and positive, got {self.specific_power!r}"
             )
