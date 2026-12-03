@@ -29,18 +29,26 @@ jobs:
 
   test:
     runs-on: ${{ matrix.os }}
-    # The suite takes 25 to 55 minutes on a Linux runner, longer when many runs
-    # share the runners, and about 30 on macOS. A solve that wanders should fail
-    # the job, not hold a runner for hours.
-    timeout-minutes: 90
+    # The whole suite, slow solves included, runs once, on Linux with Python 3.13
+    # and coverage. It passed 90 minutes on busy runners in December 2026, so
+    # the other versions and macOS run everything but the tests marked slow.
+    # A solve that wanders should still fail the job, not hold a runner for hours.
+    timeout-minutes: ${{ matrix.full && 120 || 75 }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
         python-version: ["3.12", "3.13", "3.14"]
+        full: [false]
+        exclude:
+          - python-version: "3.13"
         include:
+          - os: ubuntu-latest
+            python-version: "3.13"
+            full: true
           - os: macos-latest
             python-version: "3.13"
+            full: false
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -48,7 +56,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - run: pip install -e ".[dev,web]"
-      - run: pytest --cov=orbitect --cov-report=term-missing
+      - if: matrix.full
+        run: pytest --cov=orbitect --cov-report=term-missing
+      - if: ${{ !matrix.full }}
+        run: pytest -m "not slow"
 
   catalog:
     # Tests that download from JPL's live orbit catalog, and tests that need the
