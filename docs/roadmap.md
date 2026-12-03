@@ -207,9 +207,9 @@ The tools people actually use, built on Phases 1 to 5.
 
 - [ ] A near-rectilinear halo orbit to a low lunar orbit, and a halo to a butterfly, each optimized over the departure and arrival points, both direct and low-energy, with and without the vehicle's mass, and set as one trade of propellant against flight time
 
-- [ ] One transfer solved as several phases, with a coast, two kinds of engine and a propellant budget shared between them, agreeing with the one-phase answer where the two overlap
+- [x] One transfer solved as several phases, with a coast, two kinds of engine and a propellant budget shared between them, agreeing with the one-phase answer where the two overlap (the reference escape with the vehicle's mass and the keep-out sphere: one phase 102.89 kg; a burn, a coast and a burn on one engine 102.90 kg; a chemical burn, a coast and an electric engine on one 150 kg tank 99.48 kg, 96.14 chemical and 3.34 electric, both reports passing in every phase and the roomy tank priced at zero)
 
-- [ ] One sizing trade: the thrust level chosen by the solver for the least propellant within a flight-time limit, confirmed by solving at fixed thrust levels on either side
+- [x] One sizing trade: the thrust level chosen by the solver for the least propellant within a flight-time limit, confirmed by solving at fixed thrust levels on either side (the reference escape with a constant-power engine, where the exhaust velocity sets the thrust: fixed levels of 2,700, 3,300 and 4,000 m/s give 105.65, 102.55 and 106.16 kg; the solver chooses 3,193 m/s for 102.35 kg, both reports passing; fixed solves 3% either side give 102.48 and 102.51 kg. Started cold, the free solve can climb to a dearer optimum, so the sizing app starts it warm from the best fixed answer)
 
 ### Phase 7 · Global search, robustness and learning (~105 h)
 
