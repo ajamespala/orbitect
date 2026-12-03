@@ -130,7 +130,7 @@ def test_scanned_burns_are_shrunk_for_each_limit(monkeypatch: pytest.MonkeyPatch
 
 def test_a_trade_out_of_time_says_what_it_did_not_reach() -> None:
     trade = compare_routes(time_limit_s=0.0)
-    assert trade.kinds == ROUTE_KINDS and len(trade.series) == 8
+    assert trade.kinds == ROUTE_KINDS and len(trade.series) == 10
     for series in trade.series:
         assert series.points == ()
         assert series.note == "Not looked for: the time allowed ran out first."
@@ -225,3 +225,25 @@ def test_trade_document_carries_every_series_with_units() -> None:
     assert cheapest["with_zone"]["delta_v_ms"] == 264.6
     assert cheapest["without_zone"]["kind"] == "aimed"
     assert cheapest["without_zone"]["delta_v_ms"] == 0.0136
+
+
+def test_multiple_shooting_needs_a_scanned_burn_to_start_from() -> None:
+    trade = compare_routes(kinds=["shooting"], flight_days=[60.0])
+    for zone in (True, False):
+        series = by(trade, "shooting", zone)
+        assert series.points == ()
+        assert "Needs a scanned burn to start from" in series.note
+
+
+def test_multiple_shooting_optimizes_the_scanned_burn_to_a_local_optimum() -> None:
+    # The 60-day scanned burn of 5.0 m/s becomes 3.23 m/s for the same 55.8 days
+    # (the guide's multiple-shooting example), checked by its own measure.
+    trade = compare_routes(kinds=["scanned", "shooting"], zones=[False], flight_days=[60.0])
+    (scanned,) = by(trade, "scanned", False).points
+    (optimized,) = by(trade, "shooting", False).points
+    assert optimized.delta_v_ms == pytest.approx(3.23, abs=0.02)
+    assert optimized.delta_v_ms < scanned.delta_v_ms
+    assert optimized.flight_days == pytest.approx(55.8, abs=0.3)
+    assert optimized.passed and optimized.verdict.endswith("is a local optimum")
+    assert "first-order measure" in optimized.detail
+    assert optimized.limit_days == 60.0

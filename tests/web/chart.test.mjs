@@ -127,5 +127,6 @@ test("a point is described in a sentence", () => {
   );
   const failing = { series: trade.series[3], point: point(120, 0.0136, false) };
   assert.match(describeMark(failing), /without the keep-out zone: 0\.014 m\/s and 4\.5 g in 120\.0 days\. Fail\./);
-  assert.equal(Object.keys(ROUTE_COLORS).length, 4);
+  // One color for each kind of answer the engine's trade gives.
+  assert.deepEqual(Object.keys(ROUTE_COLORS), ["direct", "instant", "scanned", "shooting", "aimed"]);
 });
