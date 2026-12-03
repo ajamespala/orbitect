@@ -150,3 +150,30 @@ def test_margins_are_distances_in_km_as_for_the_rotating_spheres() -> None:
     earth = outside_body(CIRCLE, "EARTH", 6378.0)
     many = np.column_stack([np.full((2, 3), 0.1), np.zeros((2, 3)), [0.0, 1.0]])
     assert earth.margin(many).shape == (2,)
+
+
+@pytest.mark.slow
+def test_the_escape_carried_into_de440_passes_both_reports() -> None:
+    # The CR3BP's one-engine escape, carried to 15 January 2027 in the real
+    # Earth, Moon and Sun, seeded from its CR3BP answer. The Sun and the Moon's
+    # real orbit cost about 23 m/s more here.
+    pytest.importorskip("spiceypy")
+    from orbitect.core.time import Epoch
+    from orbitect.optimize import burn_coast_guess, solve
+    from orbitect.verify.feasibility import feasibility_report
+    from orbitect.verify.pontryagin import pontryagin_report
+
+    rotating = escape_problem(single_thruster=True, a_max_ms2=math.sqrt(2.0) * 1e-3, max_days=50.0)
+    per_axis = escape_problem(max_days=50.0)
+    cr3bp = solve(rotating, solve(per_axis, burn_coast_guess(per_axis)).as_guess())
+    model = EphemerisModel.from_spice(Epoch.from_utc("2027-01-15"), days=70.0)
+    path = (outside_body(model, "MOON", 62112.0), outside_body(model, "EARTH", 6478.0))
+    problem, guess = carry_problem(
+        rotating, model, cr3bp, path=path, terminal=(beyond_barycenter(model, 1.5e6),)
+    )
+    dated = solve(problem, guess)
+    assert dated.success, dated.status
+    assert dated.delta_v_ms == pytest.approx(252.2, abs=1.0)
+    assert feasibility_report(dated).passed
+    report = pontryagin_report(dated)
+    assert report.passed, str(report)
