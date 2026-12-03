@@ -150,6 +150,16 @@
         <p class="error" id="error" role="alert" hidden></p>
       </form>
 
+      <details class="when-to-leave" id="when-to-leave">
+        <summary>When to leave</summary>
+        <p class="hint">The one-engine escape solved again in the real solar system for each of eight departure dates across a month, every four days. Lighter points pass both checks; a gap is a date the solver did not settle on. The dashed line is the answer without the real system.</p>
+        <button type="button" id="sweep-show">Show the month</button>
+        <button type="button" id="sweep-run" hidden>Sweep this flight instead (about an hour)</button>
+        <p class="status" id="sweep-status" role="status" aria-live="polite" hidden></p>
+        <p class="error" id="sweep-error" role="alert" hidden></p>
+        <svg id="sweep-chart" role="img" aria-label="Delta-v against departure date in the real solar system" hidden></svg>
+        <ul class="earth-headline" id="sweep-said"></ul>
+      </details>
       <section class="result" id="result" aria-labelledby="result-title" hidden>
         <h2 id="result-title">Result</h2>
         <div class="badge" id="badge">
@@ -177,16 +187,6 @@
         <div class="real-system" id="real-system" hidden>
           <ul id="real-system-row"></ul>
         </div>
-        <details class="when-to-leave" id="when-to-leave">
-          <summary>When to leave</summary>
-          <p class="hint">The one-engine escape solved again in the real solar system for each of eight departure dates across a month, every four days. Lighter points pass both checks; a gap is a date the solver did not settle on. The dashed line is the answer without the real system.</p>
-          <button type="button" id="sweep-show">Show the month</button>
-          <button type="button" id="sweep-run" hidden>Sweep this flight instead (about an hour)</button>
-          <p class="status" id="sweep-status" role="status" aria-live="polite" hidden></p>
-          <p class="error" id="sweep-error" role="alert" hidden></p>
-          <svg id="sweep-chart" role="img" aria-label="Delta-v against departure date in the real solar system" hidden></svg>
-          <ul class="earth-headline" id="sweep-said"></ul>
-        </details>
         <div class="coasts" id="coasts" hidden>
           <h3>After the engine is off</h3>
           <p class="hint">The flight coasted on for ten years from its last burn, in the model it was solved in, in the other one and, where installed, in the full ephemeris. Pass means it stays away.</p>
