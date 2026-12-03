@@ -68,6 +68,7 @@ from orbitect.apps.missions import (
     MOON_RADIUS_KM,
     ROUTE_KINDS,
     SHOOTING_GROWTH,
+    Coast,
     FamilyMember,
     FamilyRibbon,
     Mission,
@@ -331,6 +332,49 @@ def _optimality_document(report: PontryaginReport) -> dict[str, Any]:
     }
 
 
+COAST_DRAW_KM = 3.0e6
+"""How far out a coast is drawn, in km: past that it is only the Sun's business."""
+
+COAST_DRAW_POINTS = 300
+"""Most points of a coast's drawn path, kept to 0.1 km and a thousandth of a day."""
+
+
+def _coast_document(coast: Coast, flight_days: float) -> dict[str, Any]:
+    """Return one coast after the engine is off, with its path out to COAST_DRAW_KM."""
+    report = coast.report
+    summary = report.summary()
+    rows = report.rows()
+    t = np.array([float(row["t_days"]) for row in rows])
+    position = np.array([row["position_km"] for row in rows], dtype=np.float64)
+    distance = np.array([float(row["distance_km"]) for row in rows])
+    near = np.flatnonzero(distance <= COAST_DRAW_KM)
+    # Up to where it first goes past the drawing's edge, thinned evenly.
+    end = int(near[-1]) + 1 if near.size else 1
+    if near.size and np.any(distance[:end] > COAST_DRAW_KM):
+        end = int(np.argmax(distance > COAST_DRAW_KM))
+    keep = np.unique(np.linspace(0, max(end - 1, 0), min(end, COAST_DRAW_POINTS)).astype(int))
+    return {
+        "model": coast.model,
+        "label": coast.label,
+        "passed": bool(report.passed),
+        "verdict": str(report.verdict),
+        "returned": bool(summary["returned"]),
+        "complete": bool(summary["complete"]),
+        "duration_days": float(summary["duration_days"]),
+        "return_days": None if summary["return_days"] is None else float(summary["return_days"]),
+        "closest_km": float(summary["closest_km"]),
+        "farthest_km": float(summary["farthest_km"]),
+        "return_radius_km": float(summary["return_radius_km"]),
+        # Days count from departure, so the coast follows the flight on the time axis.
+        "path": {
+            "frame": _FRAME,
+            "drawn_to_km": COAST_DRAW_KM,
+            "t_days": _rows(np.round(t[keep] + flight_days, 3)),
+            "position_km": _rows(np.round(position[keep], 1)),
+        },
+    }
+
+
 def _model_document(result: MissionResult, node_days: NDArray[np.float64]) -> dict[str, Any]:
     """Return the model a solve was flown in, with the Sun's direction at each node if present."""
     mission = result.mission
@@ -412,6 +456,8 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "isp_in_band": result.isp_in_band,
         },
         "measures": solution.measures(),
+        # After the engine is off: the flight coasted on, in its model and the other.
+        "coasts": [_coast_document(coast, result.duration_days) for coast in result.coasts],
         # The model it was flown in, and the dates: the time axis counts days from
         # the departure, which is the marked start's date plus departure_days.
         "model": _model_document(result, node_days),

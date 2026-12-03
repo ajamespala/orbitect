@@ -138,6 +138,15 @@ try {
     assert.ok(await page.isEnabled("#solve"));
   });
 
+  await step("after the engine is off: ten years on, back without the Sun, away with it", async () => {
+    assert.ok(await page.isVisible("#coasts"));
+    assert.equal(await page.locator("#coast-rows li").count(), 2);
+    const solved = page.locator('#coast-rows li[data-model="cr3bp"]');
+    assert.match(await solved.textContent(), /FAIL.*as solved: Returns after 491 days/);
+    const sun = page.locator('#coast-rows li[data-model="sun"]');
+    assert.match(await sun.textContent(), /PASS.*With the Sun: Stays away for 10\.0 years/);
+  });
+
   await step("two reports sit behind the badge, each with its checks, all passed", async () => {
     assert.equal(await page.locator("#reports .report").count(), 2);
     const flown = page.locator('#reports .report[data-report="feasibility"]');
