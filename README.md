@@ -123,6 +123,7 @@ is on the [bigger problems page](https://ajamespala.github.io/orbitect/problems.
 and the same example is in a [notebook](docs/notebooks/bigger_problems.ipynb).
 
 
+
 **Departures and disposals.** Leaving the Earth-Moon system from any orbit,
 direct and low-energy, each ending judged by ten-year coasts with the Sun at
 eight angles and by the Sun-Earth gateway. This one takes about two minutes.
@@ -141,6 +142,7 @@ at every Sun angle. Without the sphere a 0.5 m/s burn leaves for 0.17 kg but
 comes back at two Sun angles in eight. The worked example is the
 [disposal page](https://ajamespala.github.io/orbitect/disposal.html), and the
 same example is a [notebook](docs/notebooks/disposal.ipynb).
+
 
 **Station-keeping and mission budgets.** What it costs to stay on an unstable
 orbit, as a Monte Carlo of x-axis crossing control with navigation and
