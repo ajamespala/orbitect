@@ -289,3 +289,24 @@ def test_solve_returns_a_failed_solve_without_refining() -> None:
     )
     assert not sol.success
     assert calls == []
+
+
+def test_an_answer_the_propagator_cannot_fly_is_returned_as_no_answer(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # A converged answer whose flight breaks down between its nodes, as a solve
+    # far from its true answer can give: the integrator stops with "required
+    # step size is less than spacing between numbers". Refinement stops there
+    # and the answer comes back marked, instead of the error taking the call down.
+    import orbitect.optimize.refine as refine
+    from orbitect.propagate.propagator import PropagationError
+
+    def broken(*args: object, **kwargs: object) -> object:
+        raise PropagationError("integration failed: required step size too small")
+
+    problem = rest_to_rest(Cost.CONTROL_ENERGY, (3.0, 3.0))
+    monkeypatch.setattr(refine, "propagate_pieces", broken)
+    answer = solve(problem, Guess(*rest_to_rest_guess(3.0)), mesh=10)
+    assert not answer.success and answer.status == refine.UNFLOWN
+    # The solver's own answer is still there, for a look or a new start.
+    assert answer.x.shape[1] == 2 and np.isfinite(answer.cost)
+    # With several starts an unflyable run is not counted as one that flies.
+    assert refine._flies(answer) is False

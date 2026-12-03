@@ -1089,6 +1089,79 @@ eccentricity enter with it.
 Reference: Dei Tos and Topputo, "Trajectory refinement of three-body orbits in
 the real solar system model", *Advances in Space Research* 59 (2017).
 
+### Problems in a dated model
+
+**The idea.** A problem posed in the CR3BP lives in the rotating frame, where
+the Earth and the Moon stand still. In the ephemeris they move, so three
+things carry over with care. *The vehicle* is the same, wrapped around the
+dated model; its thrust is a vector along the model's inertial axes. *The
+constraints* move: a keepout sphere around the Moon is a fixed point in the
+rotating frame and a moving one here. A problem's constraints are functions of
+the state, so the time is carried as one more state, a clock, and a
+constraint reads it:
+
+$$
+g(x) = |r - r_{Moon}(x_{clock})|^2 - R^2 \ge 0,
+$$
+
+with the Moon's fitted track, which evaluates on the optimizer's symbols.
+*The start and the guess* go node by node through `carry_into`, the same
+frame and pulsating clock as the orbits above, and each node's thrust is
+turned onto the inertial axes and scaled by the frame's units. The CR3BP
+answer is the seed: as with the Sun, a cold start in the ephemeris is not
+tried.
+
+```python
+import math
+
+from orbitect.models.ephemeris import CircularTrack, EphemerisModel, PointMass
+from orbitect.optimize.dated import beyond_barycenter, carry_problem, outside_body
+from orbitect.verify.benchmarks import escape_problem
+
+mu = 1.215058560962404e-2
+circle = EphemerisModel(
+    center=PointMass("EARTH", 1 - mu),
+    others=(PointMass("MOON", mu, CircularTrack(radius=1.0, rate=1.0)),),
+)
+one_engine = escape_problem(single_thruster=True, a_max_ms2=math.sqrt(2) * 1e-3, max_days=50.0)
+keep_clear = (outside_body(circle, "MOON", 62112.0), outside_body(circle, "EARTH", 6478.0))
+gone = (beyond_barycenter(circle, 1.5e6),)
+# With a CR3BP answer `answer` to one_engine:
+#   dated, start = carry_problem(one_engine, circle, answer, path=keep_clear, terminal=gone)
+#   in_the_ephemeris = solve(dated, start)
+```
+
+**Checks.** With the Moon on a circle the dated model is the CR3BP seen from
+the Earth, so the carried problem must give the same flight: the one-engine
+escape (1.41 mm/s^2, keepout sphere, 50 days) gives 228.94 m/s in 39.96 days
+against the CR3BP's 228.95 m/s in 39.94, and both reports pass. The keepout
+follows the Moon along its track, and the barycenter with it.
+
+**In DE440.** The same problem carried to two dates in the real Earth, Moon
+and Sun (pulsating units), each seeded from the CR3BP answer, with the
+keepout around the Moon's real track and the end 1.5 million km from the
+moving barycenter:
+
+| Departure | Delta-v | Flight | Checks |
+| --- | --- | --- | --- |
+| CR3BP | 228.95 m/s | 39.9 days | both pass |
+| 1 December 2026 | 253.51 m/s | 49.6 days | both pass |
+| 15 January 2027 | 252.18 m/s | 40.2 days | both pass |
+
+Each solve takes five to seven minutes. The real system asks about 24 m/s more
+than the CR3BP on both dates. The flight-time window is the same 50 days, and
+on the first date the answer uses nearly all of it.
+
+**Pitfalls.** The rotating-frame constraints are not rewritten for you: build
+the dated ones with `outside_body` and `beyond_barycenter`, or write your own
+on the state and the clock (the last state). Thrust limits per axis apply
+along the model's inertial axes, so a per-axis vehicle is a different vehicle
+here; prefer one engine with a limit on its size. A free departure point and a
+fixed final state are rotating-frame conditions and are refused.
+
+Reference: Parker and Anderson, *Low-Energy Lunar Trajectory Design* (2014),
+chapter 2.
+
 ## Checked against GMAT
 
 NASA's GMAT is flight-proven and independent of this package, so a
@@ -1140,6 +1213,9 @@ Everything on this page is a plain call that returns plain data.
 
 | Call | Returns | Time |
 | --- | --- | --- |
+| `carry_problem(problem, model, seed)` | A dated `Problem` with a clock, and the seed carried as a `Guess` | Instant to build; the solve is the slow part, seconds to minutes |
+| `outside_body(model, body, radius_km)` | A `Constraint` on the state and the clock | Instant |
+| `beyond_barycenter(model, radius_km)` | A `Constraint` on the state and the clock | Instant |
 | `rotating_lunar_gravity(degree)` | A `FieldHarmonics` term for `Perturbed` around the CR3BP | Instant to build; 0.06 ms a call at degree 4 |
 | `BCR4BP.from_system(sun_phase_deg=...)` | A model, accepted wherever the CR3BP is: `propagate`, `escape_problem(model=...)`, `scan_burns`, `solve`, `solve_shooting` and both reports | Instant |
 | `model.sun_position(t)`, `model.sun_angle(t)` | The Sun's position (rotating frame, nondimensional) and angle (radians) at any time, for drawing its direction | Instant |
@@ -1195,10 +1271,10 @@ says so. A coast far from the Earth has few stored states, so draw it from
 - A coast's verdict is one sample of a chaotic flight.
 - `rotating_lunar_gravity` holds the Moon's axes fixed in the rotating frame:
   no librations, no tilt.
-- The ephemeris model's bodies are points. Its states are inertial and
-  centered on a body, so problems posed in rotating coordinates (a keepout
-  sphere at a fixed place, the escape problem) do not yet carry over to it
-  unchanged.
+- The ephemeris model's bodies are points. A problem posed in rotating
+  coordinates carries over with `carry_problem`, but its constraints are
+  rebuilt by hand on the clock, and a free departure point, a fixed final
+  state, constants and totals are not carried.
 - A table costs every one of its intervals when it is evaluated on symbols, so
   tables inside an optimizer should stay at tens of points an axis.
 - The sealed escape's flight-time window, 45 to 51 days, was chosen for the
