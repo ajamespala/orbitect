@@ -624,3 +624,39 @@ def test_a_start_far_from_the_moon_has_no_field_check() -> None:
     from orbitect.apps.missions import moon_field_check
 
     assert moon_field_check(Mission(start="distant_retrograde")) is None
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"engine": "thrusters"}, "one engine that points anywhere"),
+        ({"engine": "single", "destination": "leave_and_stay_out"}, "plain escape"),
+        ({"engine": "single", "free_departure": True}, "plain escape"),
+        ({"engine": "single", "model": "sun"}, "starts from the answer for the Earth"),
+    ],
+)
+def test_solving_in_the_real_solar_system_is_refused_where_it_cannot_carry(
+    settings: dict, message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import orbitect.apps.missions as missions
+
+    monkeypatch.setattr(missions, "ephemeris_available", lambda: True)
+    with pytest.raises(MissionError, match=message):
+        Mission(real_system=True, **settings)
+
+
+def test_solving_in_the_real_solar_system_needs_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    import orbitect.apps.missions as missions
+
+    monkeypatch.setattr(missions, "ephemeris_available", lambda: False)
+    with pytest.raises(MissionError, match='pip install "orbitect\\[ephemeris\\]"'):
+        Mission(engine="single", real_system=True)
+
+
+def test_a_real_system_solve_that_fails_says_why(result: MissionResult) -> None:
+    from orbitect.apps.missions import RealSystem
+
+    document = solve_document(replace(result, real_system=RealSystem(False, "Not solved: x.")))
+    assert document["real_system"] == {"found": False, "note": "Not solved: x."}
+    assert solve_document(result)["real_system"] is None
+    assert document["request"]["options"]["real_system"] is False

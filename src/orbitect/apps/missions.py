@@ -103,6 +103,7 @@ from orbitect.optimize import (
     solve_indirect,
     state_limit,
 )
+from orbitect.optimize.dated import beyond_barycenter, carry_problem, outside_body
 from orbitect.optimize.multishoot import shooting_mesh, solve_shooting
 from orbitect.optimize.phases import PhasedSolution, Phases, solve_phases
 from orbitect.optimize.problem import Cost, EndCost, Problem
@@ -158,6 +159,7 @@ __all__ = [
     "MoonFieldCheck",
     "NoTrajectoryError",
     "Progress",
+    "RealSystem",
     "RoutePoint",
     "RouteSeries",
     "RouteTrade",
@@ -461,6 +463,32 @@ class Vehicle:
         return self.electric_thrust_n(self.isp_max_s)
 
 
+def _check_real_system(mission: Any) -> None:
+    """Refuse, in plain words, a mission that cannot be solved again in the real solar system."""
+    if not ephemeris_available():
+        raise MissionError(
+            "invalid_value",
+            f"Solving in the real solar system needs the optional extra: {EPHEMERIS_EXTRA}.",
+        )
+    if mission.engine != "single":
+        raise MissionError(
+            "invalid_value",
+            "Solving in the real solar system needs one engine that points anywhere: "
+            "thrust limits on each axis would turn with the stars, not with the Moon.",
+        )
+    if DESTINATIONS[mission.destination].close_corridor or mission.free_departure:
+        raise MissionError(
+            "invalid_value",
+            "Solving in the real solar system takes the plain escape from the marked start; "
+            "sealing the way back and a free point of departure are not carried yet.",
+        )
+    if mission.model != "cr3bp":
+        raise MissionError(
+            "invalid_value",
+            "Solving in the real solar system starts from the answer for the Earth and the Moon.",
+        )
+
+
 @dataclass(frozen=True)
 class Mission:
     """What a person chooses: a start, a destination, a vehicle and two limits.
@@ -504,6 +532,11 @@ class Mission:
         The date at the orbit's marked start, UTC, as ``YYYY-MM-DDTHH:MM:SS``
         or ``YYYY-MM-DD``. With the Sun it places the Sun; it always labels the
         time axis.
+    real_system : bool
+        Solve the answer again in the real solar system at that date (JPL's
+        DE440), side by side with the answer without it. Needs the optional
+        ephemeris extra, one engine that points anywhere, the plain escape and
+        a fixed point of departure. Minutes.
 
     Raises
     ------
@@ -524,6 +557,7 @@ class Mission:
     cross_check: bool = False
     model: str = "cr3bp"
     departure_utc: str = DEFAULT_DEPARTURE_UTC
+    real_system: bool = False
 
     def __post_init__(self) -> None:
         if self.model not in MODELS:
@@ -556,6 +590,8 @@ class Mission:
                 "The mass can be tracked for thrusters or one engine, minimizing propellant "
                 "or flight time.",
             )
+        if self.real_system:
+            _check_real_system(self)
         if self.start not in list_orbits():
             raise MissionError("unknown_start", f"There is no start orbit named {self.start!r}.")
         if self.destination not in DESTINATIONS:
@@ -1115,6 +1151,95 @@ def ephemeris_check(mission: Mission, solution: Solution) -> EphemerisCheck | No
     return EphemerisCheck(ephemeris_coast(mission, solution), moon_field_check(mission))
 
 
+EARTH_FLOOR_KM = 6478.0
+"""Closest a flight in the real solar system may pass the Earth's center, km: 100 km up."""
+
+
+@dataclass(frozen=True)
+class RealSystem:
+    """The answer solved again in the real solar system, on its date.
+
+    Attributes
+    ----------
+    found : bool
+        True if the solve in the dated model settled.
+    note : str
+        What was done, or why it failed, in plain words.
+    solution : Solution or None
+        The dated solution: inertial states along J2000 axes with a clock.
+    report, optimality : FeasibilityReport or None, PontryaginReport or None
+        Its two checks.
+    rotating_km : numpy.ndarray or None
+        Its nodes turned into the rotating frame of each date, km, for drawing.
+    t_days : numpy.ndarray or None
+        Days from departure of those nodes.
+    """
+
+    found: bool
+    note: str
+    solution: Solution | None = None
+    report: FeasibilityReport | None = None
+    optimality: PontryaginReport | None = None
+    rotating_km: NDArray[np.float64] | None = None
+    t_days: NDArray[np.float64] | None = None
+
+
+def solve_in_real_system(
+    mission: Mission, answer: Solution, optimize: Callable[..., Solution]
+) -> RealSystem:
+    """Carry the answer to its date in DE440 with :func:`carry_problem` and solve it again.
+
+    The keep-out zone moves with the Moon, the Earth keeps a floor of 100 km,
+    and the end is the same distance from the moving barycenter. Started from
+    the answer without the real system; five to seven minutes for the escape.
+    """
+    problem = answer.problem
+    scales = problem.scales
+    span = float(units.time_to_days(answer.t[-1], scales)) * 1.5 + 2.0
+    model = EphemerisModel.from_spice(mission.epoch, max(span, mission.max_days + 2.0))
+    target_km = float(units.length_to_km(math.sqrt(-problem.terminal[0].value(np.zeros(6)))))
+    try:
+        dated, start = carry_problem(
+            problem,
+            model,
+            answer,
+            path=(
+                outside_body(model, "MOON", mission.keepout_km),
+                outside_body(model, "EARTH", EARTH_FLOOR_KM),
+            ),
+            terminal=(beyond_barycenter(model, target_km),),
+        )
+        solution = optimize(dated, start, "Solving it again in the real solar system")
+    except (NoTrajectoryError, ValueError) as error:
+        return RealSystem(
+            False,
+            f"Not solved in the real solar system: {getattr(error, 'detail', None) or error}.",
+        )
+    report = feasibility_report(solution)
+    try:
+        optimality = pontryagin_report(solution)
+    except ValueError:
+        optimality = None
+    clock = np.asarray(solution.x, dtype=np.float64)[:, -1]
+    rotating = np.array(
+        [
+            model.to_rotating(np.asarray(x, dtype=np.float64)[:6], float(t))[:3]
+            for x, t in zip(solution.x, clock, strict=True)
+        ]
+    )
+    days = np.asarray(units.time_to_days(solution.t - solution.t[0], scales))
+    return RealSystem(
+        True,
+        "Solved again with the Earth, the Moon and the Sun where JPL's DE440 puts them on "
+        "the date, started from the answer without them.",
+        solution,
+        report,
+        optimality,
+        np.asarray(units.length_to_km(rotating, scales), dtype=np.float64),
+        days,
+    )
+
+
 @dataclass(frozen=True)
 class MissionResult:
     """A solved and checked mission.
@@ -1142,6 +1267,8 @@ class MissionResult:
     ephemeris : EphemerisCheck or None
         The answer flown again in the full ephemeris; None without the
         optional extra.
+    real_system : RealSystem or None
+        The answer solved again in the real solar system, when asked for.
     """
 
     mission: Mission
@@ -1152,6 +1279,7 @@ class MissionResult:
     coasts: tuple[Coast, ...] = ()
     stops: tuple[Stop, ...] = ()
     ephemeris: EphemerisCheck | None = None
+    real_system: RealSystem | None = None
 
     @property
     def delta_v_ms(self) -> float:
@@ -1506,7 +1634,13 @@ def fly(
     if ephemeris_available():
         tell(Progress("verify", "Flying it again in the full ephemeris"))
         dated = ephemeris_check(mission, solution)
-    return MissionResult(mission, solution, report, optimality, checked, coasts, stops, dated)
+    real = None
+    if mission.real_system:
+        tell(Progress("optimize", "Solving it again in the real solar system"))
+        real = solve_in_real_system(mission, solution, optimize)
+    return MissionResult(
+        mission, solution, report, optimality, checked, coasts, stops, dated, real
+    )
 
 
 # --- Orbit families, for a browser ----------------------------------------------------

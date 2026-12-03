@@ -20,7 +20,7 @@ import {
   splitUnit,
   tankHint,
 } from "./format.js";
-import { ephemerisView } from "./ephemeris.js";
+import { ephemerisView, realSystemView } from "./ephemeris.js";
 import { describeHill } from "./hill.js";
 import { parseView, viewKey } from "./ribbon.js";
 import { Viewer } from "./scene.js";
@@ -147,6 +147,7 @@ function readMission() {
       track_mass: $("track_mass").checked,
       minimize: $("minimize").value,
       cross_check: $("cross_check").checked,
+      ...(!$("real-system-field").hidden ? { real_system: $("real_system").checked } : {}),
       ...(state.options.models
         ? { model: $("model").value, departure_utc: `${$("departure_date").value}T00:00:00` }
         : {}),
@@ -419,6 +420,25 @@ function showResult(solve, { reveal = true } = {}) {
   const second = solve.cross_check;
   $("cross-check").hidden = !second;
   if (second) $("cross-check").textContent = `Indirect cross-check: ${second.note}`;
+  // The answer solved again in the real solar system, beside this one, and drawn on request.
+  const real = realSystemView(solve.real_system, solve.summary);
+  $("real-system").hidden = !real;
+  $("real-system-row").replaceChildren(
+    ...(real
+      ? [
+          (() => {
+            const row = verdictRow({ model: "real", ...real });
+            if (solve.real_system.path) {
+              const draw = element("button", "draw", "Draw");
+              draw.type = "button";
+              draw.addEventListener("click", () => viewer?.showStop(solve.real_system.path));
+              row.append(draw);
+            }
+            return row;
+          })(),
+        ]
+      : []),
+  );
   // After the engine is off: each coast's pass or fail, in plain words, with
   // the full ephemeris as a third when the extra is installed. Each can be drawn.
   const dated = ephemerisView(solve.ephemeris);
@@ -719,6 +739,8 @@ async function start() {
   // Older documents have no engine choices: those fields stay at thrusters.
   fillSelect($("engine"), options.engines ?? [{ id: "thrusters", label: "Thrusters on each axis" }], "thrusters");
   if (options.models) fillSelect($("model"), options.models, "cr3bp");
+  // Solving again in the real solar system: live only, where the extra is installed.
+  $("real-system-field").hidden = !(options.real_system_available && api.mode === "live");
   fillSelect($("minimize"), options.minimize ?? [{ id: "propellant", label: "Propellant" }], "propellant");
   $("keepout_km").min = options.limits.keepout_km.min;
   $("max_days").min = options.limits.max_days.min;
