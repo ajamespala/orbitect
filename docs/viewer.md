@@ -1077,6 +1077,10 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `carry_problem(problem, model, seed)` | Planned, F5. "Fly it in the real solar system": a designed flight carried to a date and solved again, side by side with the CR3BP answer |
 | `outside_body(model, body, radius_km)` | Planned, F5. The keepout and surface limits of a dated flight, drawn moving with their bodies |
 | `beyond_barycenter(model, radius_km)` | Planned, F5. The escape's end condition in a dated flight |
+| `departure_sweep(problem, seed, dates, build)` | Planned, F5. "When to leave": delta-v and flight time against departure date for a designed flight in the real solar system, as a line chart and a table |
+| `to_rotating_guess(solution, model)` | Planned, F5. Used by the sweep, not shown |
+| `sweep.summary` | Planned, F5. The cheapest date, its delta-v and the spread over the dates |
+| `sweep.rows` | Planned, F5. One point per date on the chart, one row per date in the table |
 | `rotating_lunar_gravity(degree)` | Planned, F5. The Moon's uneven gravity as a switch on a CR3BP design, with its degree as a setting |
 | `size_constant(problem, constant, levels, seed)` | Planned, F5. The engine sizing page: propellant against exhaust velocity or thrust level, the fixed levels as points, the choice marked, and a pass or fail badge for the check on both sides |
 | `escape_sizing_problem` | Planned, F5. The sizing page's worked example: the reference escape with an engine at fixed power |
