@@ -1137,7 +1137,20 @@ escape (1.41 mm/s^2, keepout sphere, 50 days) gives 228.94 m/s in 39.96 days
 against the CR3BP's 228.95 m/s in 39.94, and both reports pass. The keepout
 follows the Moon along its track, and the barycenter with it.
 
-DE440RESULTS
+**In DE440.** The same problem carried to two dates in the real Earth, Moon
+and Sun (pulsating units), each seeded from the CR3BP answer, with the
+keepout around the Moon's real track and the end 1.5 million km from the
+moving barycenter:
+
+| Departure | Delta-v | Flight | Checks |
+| --- | --- | --- | --- |
+| CR3BP | 228.95 m/s | 39.9 days | both pass |
+| 1 December 2026 | 253.51 m/s | 49.6 days | both pass |
+| 15 January 2027 | 252.18 m/s | 40.2 days | both pass |
+
+Each solve takes five to seven minutes. The real system asks about 24 m/s more
+than the CR3BP on both dates. The flight-time window is the same 50 days, and
+on the first date the answer uses nearly all of it.
 
 **Pitfalls.** The rotating-frame constraints are not rewritten for you: build
 the dated ones with `outside_body` and `beyond_barycenter`, or write your own
