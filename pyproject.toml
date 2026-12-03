@@ -80,11 +80,15 @@ filterwarnings = ["error"]
 console_output_style = "count"
 # If one test runs this many seconds, print where it is and carry on. A solve
 # that wanders then shows up in the log by name instead of as a silent stall.
+# Off on Python 3.12, where printing the report crashes the interpreter
+# (tests/conftest.py).
 faulthandler_timeout = 300
 
 [tool.ruff]
 line-length = 99
 target-version = "py312"
+# Generated from the docs pages by tools/make_notebooks.py; a test keeps them in step.
+extend-exclude = ["docs/notebooks"]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "N", "NPY", "SIM", "RUF", "D"]

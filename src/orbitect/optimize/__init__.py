@@ -11,23 +11,35 @@ from orbitect.optimize.collocation import (
     TIMED_OUT,
     Duals,
     Guess,
+    Scaling,
     Solution,
     SolverError,
+    auto_scaling,
     solve_on_mesh,
 )
 from orbitect.optimize.departure import Aim, DepartureMap, map_departures
 from orbitect.optimize.guess import GuessError, burn_coast_guess, coast_guess
 from orbitect.optimize.indirect import IndirectError, solve_indirect
 from orbitect.optimize.multishoot import ShootingSolution, shooting_mesh, solve_shooting
+from orbitect.optimize.phases import (
+    Link,
+    PhasedSolution,
+    Phases,
+    solve_phases,
+    solve_phases_on_mesh,
+)
 from orbitect.optimize.problem import (
     Constraint,
     Cost,
+    EndCost,
     Problem,
     outside_sphere,
+    state_limit,
     surface_floors,
 )
 from orbitect.optimize.refine import solve
 from orbitect.optimize.scan import BurnCandidate, BurnScan, ScanError, scan_burns
+from orbitect.optimize.whole import WholeSolution, solve_whole
 
 __all__ = [
     "TIMED_OUT",
@@ -38,14 +50,21 @@ __all__ = [
     "Cost",
     "DepartureMap",
     "Duals",
+    "EndCost",
     "Guess",
     "GuessError",
     "IndirectError",
+    "Link",
+    "PhasedSolution",
+    "Phases",
     "Problem",
+    "Scaling",
     "ScanError",
     "ShootingSolution",
     "Solution",
     "SolverError",
+    "WholeSolution",
+    "auto_scaling",
     "burn_coast_guess",
     "coast_guess",
     "map_departures",
@@ -55,6 +74,10 @@ __all__ = [
     "solve",
     "solve_indirect",
     "solve_on_mesh",
+    "solve_phases",
+    "solve_phases_on_mesh",
     "solve_shooting",
+    "solve_whole",
+    "state_limit",
     "surface_floors",
 ]
