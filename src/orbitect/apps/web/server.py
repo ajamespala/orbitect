@@ -58,6 +58,7 @@ from orbitect.apps.missions import (
     CLIMB_POWERS,
     DEFAULT_FAMILY,
     DEFAULT_MEMBERS,
+    MOON_RADIUS_KM,
     SHOOTING_GROWTH,
     SIZING_LEVELS_MS,
     SIZING_RANGE_MS,
@@ -85,6 +86,7 @@ from orbitect.apps.web.jobs import (
     Solver,
     Task,
     design_task,
+    disposal_task,
     earth_task,
     family_task,
     manifold_task,
@@ -96,6 +98,7 @@ from orbitect.apps.web.jobs import (
     trade_task,
     transfers_task,
 )
+from orbitect.orbits.catalog import list_orbits
 
 __all__ = ["STATIC_DIR", "FamilyRequest", "SolveRequest", "create_app"]
 
@@ -501,6 +504,27 @@ class SizingJob(BaseModel):
     request: SizingRequest = SizingRequest()
 
 
+class DisposalRequest(BaseModel):
+    """An orbit to leave for good; anything left out takes its default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    orbit: str = Field(default="halo_l2_southern", description="A shipped orbit's name.")
+    keepout_km: float | None = Field(
+        default=62112.0, description="Keep-out zone around the Moon, km; null for none."
+    )
+    mass_kg: float = Field(default=1000.0, description="The vehicle's mass, kg.")
+
+
+class DisposalJob(BaseModel):
+    """Every way out from an orbit, each ending judged, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["disposal"]
+    request: DisposalRequest = DisposalRequest()
+
+
 JobRequest = Annotated[
     SolveJob
     | FamilyJob
@@ -512,7 +536,8 @@ JobRequest = Annotated[
     | ProblemJob
     | DesignJob
     | SweepJob
-    | SizingJob,
+    | SizingJob
+    | DisposalJob,
     Field(discriminator="kind"),
 ]
 
@@ -625,6 +650,19 @@ def create_app(
                 shooting_growth=trip.shooting_growth,
             )
             return start(task)
+        if isinstance(body, DisposalJob):
+            leaving = body.request
+            if leaving.orbit not in list_orbits():
+                raise MissionError("unknown_start", f"There is no orbit named {leaving.orbit!r}.")
+            if leaving.keepout_km is not None and leaving.keepout_km < MOON_RADIUS_KM:
+                raise MissionError(
+                    "invalid_value",
+                    "The keep-out zone must be at least the Moon's radius, "
+                    f"{MOON_RADIUS_KM:,.1f} km.",
+                )
+            if not leaving.mass_kg > 0.0:
+                raise MissionError("invalid_value", "The mass must be positive.")
+            return start(disposal_task(leaving.orbit, leaving.keepout_km, leaving.mass_kg))
         if isinstance(body, SizingJob):
             levels = body.request.levels_ms
             low, high = SIZING_RANGE_MS

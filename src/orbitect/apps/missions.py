@@ -66,6 +66,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orbitect.apps.circular import CanonicalUnits, CircularTrade, circular_transfer_trade
+from orbitect.apps.disposal import DepartureTrade, plan_departure
 from orbitect.apps.orbit_transfers import CircularOrbit, OrbitTransferTrade, design_transfer
 from orbitect.apps.sizing import (
     SizingTrade,
@@ -4519,3 +4520,71 @@ def size_escape_engine(
         max_seconds=max_seconds,
         progress=relay,
     )
+
+
+# --- Leaving for good: the departure and disposal planner ---------------------------
+
+
+@dataclass(frozen=True)
+class DisposalPlan:
+    """Every way out of the Earth-Moon system from one orbit, each ending judged.
+
+    Attributes
+    ----------
+    trade : DepartureTrade
+        The engine's options and their verdicts.
+    paths : tuple of NDArray or None
+        Each option's flown path, rotating frame, nondimensional; None where
+        there is none to draw.
+    """
+
+    trade: DepartureTrade
+    paths: tuple[NDArray[np.float64] | None, ...]
+
+
+def plan_disposal(
+    orbit: str = "halo_l2_southern",
+    *,
+    keepout_km: float | None = 62112.0,
+    mass_kg: float = 1000.0,
+    max_seconds: float | None = None,
+    progress: Callable[[Progress], None] | None = None,
+) -> DisposalPlan:
+    """Plan the departure and disposal from an orbit with :func:`plan_departure`.
+
+    The direct exit for each default engine, the low-energy way out beside them,
+    and every ending coasted ten years with the real Sun at eight angles and
+    measured against the Sun-Earth gateway. A few minutes.
+    """
+    if orbit not in list_orbits():
+        raise MissionError("unknown_start", f"There is no orbit named {orbit!r}.")
+    if keepout_km is not None and not (math.isfinite(keepout_km) and keepout_km >= MOON_RADIUS_KM):
+        raise MissionError(
+            "invalid_value",
+            f"The keep-out zone must be at least the Moon's radius, {MOON_RADIUS_KM:,.1f} km.",
+        )
+    if not (math.isfinite(mass_kg) and mass_kg > 0.0):
+        raise MissionError("invalid_value", "The mass must be positive.")
+    tell = progress or (lambda update: None)
+
+    def relay(update: ProgressUpdate) -> None:
+        tell(Progress("optimize", update.message, fraction=update.fraction))
+
+    trade = plan_departure(
+        orbit=orbit,
+        keepout_km=keepout_km,
+        mass_kg=mass_kg,
+        max_seconds=max_seconds,
+        progress=relay,
+    )
+    paths: list[NDArray[np.float64] | None] = []
+    for option in trade.options:
+        solution = option.solution
+        if isinstance(solution, Solution) and option.found:
+            try:
+                paths.append(np.asarray(feasibility_report(solution).x[:, :3], dtype=np.float64))
+            except (ValueError, RuntimeError):
+                paths.append(None)
+        else:
+            paths.append(None)
+    return DisposalPlan(trade, tuple(paths))

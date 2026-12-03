@@ -30,6 +30,7 @@ from typing import Any, Protocol
 import numpy as np
 
 from orbitect.apps.documents import (
+    disposal_document,
     earth_document,
     family_document,
     family_request_document,
@@ -75,6 +76,7 @@ from orbitect.apps.missions import (
     family_orbits,
     fly,
     fly_tubes,
+    plan_disposal,
     size_escape_engine,
     solve_climb,
     sweep_departures,
@@ -474,6 +476,23 @@ def sizing_task(levels_ms: Sequence[float]) -> Task:
         return sizing_document(trade)
 
     return Task("sizing", {"levels_ms": [float(v) for v in levels_ms]}, run, 2.0)
+
+
+def disposal_task(orbit: str, keepout_km: float | None, mass_kg: float) -> Task:
+    """Return the task that plans every way out from an orbit, each ending judged: minutes."""
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        plan = plan_disposal(
+            orbit,
+            keepout_km=keepout_km,
+            mass_kg=mass_kg,
+            max_seconds=time_limit_s,
+            progress=progress,
+        )
+        return disposal_document(plan)
+
+    request = {"orbit": orbit, "keepout_km": keepout_km, "mass_kg": mass_kg}
+    return Task("disposal", request, run, 4.0)
 
 
 _CANCELLED = {"code": "cancelled", "message": "The work was set aside before it finished."}

@@ -214,6 +214,7 @@ body[data-mode="routes"] .mission-only,
 body[data-mode="earth"] .mission-only,
 body[data-mode="problems"] .mission-only,
 body[data-mode="design"] .mission-only,
+body[data-mode="leave"] .mission-only,
 body:not([data-mode="orbits"]) .orbits-only {
   display: none !important;
 }
@@ -2075,4 +2076,32 @@ input[type="range"]::-moz-range-thumb {
 #sizing-chart .axis {
   fill: var(--muted);
   font-size: 9px;
+}
+
+/* Leave for good: the ways out and each Sun angle's coast. */
+
+.leave-options,
+.leave-angles {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+  font-size: 13px;
+}
+
+.leave-options li {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.leave-options li[aria-selected="true"] {
+  background: rgba(255, 179, 71, 0.12);
+}
+
+.leave-options li.none {
+  color: var(--muted);
+}
+
+.leave-angles li.back {
+  color: var(--fail);
 }

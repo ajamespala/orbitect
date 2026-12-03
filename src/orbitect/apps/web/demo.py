@@ -45,6 +45,7 @@ from typing import Any
 
 from orbitect import __version__
 from orbitect.apps.documents import (
+    disposal_document,
     earth_document,
     families_document,
     family_document,
@@ -83,6 +84,7 @@ from orbitect.apps.missions import (
     family_infos,
     fly,
     fly_tubes,
+    plan_disposal,
     size_escape_engine,
     solve_climb,
     sweep_departures,
@@ -686,6 +688,17 @@ def export_demo(
         sizings["escape"] = {"file": "sizing/escape.json"}
     log(f"sizings: {len(sizings)}")
 
+    # Leaving for good: the plan from the reference halo, a few minutes, shipped.
+    disposals: dict[str, Any] = {}
+    if climbs:
+        shipped(
+            "disposal/halo_l2_southern.json",
+            lambda: disposal_document(plan_disposal()),
+            "disposal halo_l2_southern",
+        )
+        disposals["halo_l2_southern"] = {"file": "disposal/halo_l2_southern.json"}
+    log(f"disposals: {len(disposals)}")
+
     manifest = {
         "schema": DEMO_SCHEMA,
         "version": __version__,
@@ -700,6 +713,7 @@ def export_demo(
         "designs": designed,
         "sweeps": sweeps,
         "sizings": sizings,
+        "disposals": disposals,
         "hill": {"gateways_nd": hill_region(3.0, samples=9).gateways, "regimes": regions},
     }
     _write(demo / "manifest.json", manifest)
