@@ -309,6 +309,15 @@ try {
     await page.click("#tab-mission");
   });
 
+  await step("when to leave is in the demo: the shipped month of departure dates", async () => {
+    await page.click("#tab-mission");
+    await page.click("#when-to-leave summary");
+    await page.click("#sweep-show");
+    await page.waitForSelector("#sweep-chart:not([hidden])", { timeout: 15_000 });
+    assert.ok((await page.locator("#sweep-chart circle").count()) >= 5);
+    assert.ok(await page.isHidden("#sweep-run"));
+  });
+
   await step("the trade chart puts every answer for the reference trip side by side", async () => {
     await page.click("#tab-mission");
     await page.selectOption("#start", "halo_l2_southern");
