@@ -589,3 +589,13 @@ def test_a_transfer_between_orbits_is_a_job(client: TestClient) -> None:
     )
     assert refused.status_code == 422
     assert "two different orbits" in refused.json()["error"]["message"]
+
+
+def test_sizing_the_escapes_engine_is_a_job(client: TestClient) -> None:
+    refused = client.post(
+        "/api/jobs", json={"kind": "sizing", "request": {"levels_ms": [1000.0, 3000.0]}}
+    )
+    assert refused.status_code == 422
+    assert "between 2,000 and 6,000 m/s" in refused.json()["error"]["message"]
+    too_few = client.post("/api/jobs", json={"kind": "sizing", "request": {"levels_ms": [3000.0]}})
+    assert too_few.status_code == 422

@@ -896,6 +896,15 @@ try {
     assert.match(await text("#problem-lines"), /Each extra hour of engine time would save/);
   });
 
+  await step("Size the engine for the escape: a level out of range is refused in plain words", async () => {
+    await page.click("#tab-problems");
+    await page.fill("#sizing-levels", "1000, 3000");
+    await page.click("#sizing-go");
+    await page.waitForSelector("#sizing-error:not([hidden])");
+    assert.match(await text("#sizing-error"), /between 2,000 and 6,000 m\/s/);
+    await page.fill("#sizing-levels", "2700, 3300, 4000");
+  });
+
   await step("Size the engine: three phases on one tank, drawn in turn", async () => {
     await page.selectOption("#problem-question", "phases");
     await page.click("#problem-go");

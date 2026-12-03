@@ -91,6 +91,7 @@ from orbitect.apps.missions import (
     orbit_path,
     start_label,
 )
+from orbitect.apps.sizing import SizingTrade
 from orbitect.apps.transfers import FreeTransfers
 from orbitect.core import units
 from orbitect.core.bodies import EARTH, MOON
@@ -113,6 +114,7 @@ __all__ = [
     "ORBIT_SCHEMA",
     "ORBIT_TRANSFER_SCHEMA",
     "PROBLEM_SCHEMA",
+    "SIZING_SCHEMA",
     "SOLVE_SCHEMA",
     "SWEEP_SCHEMA",
     "TRADE_SCHEMA",
@@ -131,6 +133,7 @@ __all__ = [
     "orbit_document",
     "orbit_transfer_document",
     "problem_document",
+    "sizing_document",
     "solve_document",
     "sweep_document",
     "trade_document",
@@ -1742,4 +1745,54 @@ def sweep_document(result: Sweep) -> dict[str, Any]:
             for key, value in summary.items()
         },
         "complete": bool(swept.complete),
+    }
+
+
+SIZING_SCHEMA = "orbitect.sizing/1"
+"""Schema tag of an engine sizing trade."""
+
+
+def sizing_document(trade: SizingTrade) -> dict[str, Any]:
+    """Return an engine sizing trade as an ``orbitect.sizing/1`` document.
+
+    ``solves`` has every solve in the order made: its ``role`` (a fixed
+    ``level``, the ``free`` choice, or the confirming solves ``below`` and
+    ``above``), the exhaust velocity in m/s, whether it converged, and its
+    propellant in kg and flight in days (null where it did not converge).
+    ``summary`` gives the choice, its propellant and a pass or fail: confirmed
+    on both sides.
+    """
+
+    def number(value: Any) -> float | None:
+        return None if value is None or not math.isfinite(float(value)) else float(value)
+
+    summary = trade.summary()
+    return {
+        "schema": SIZING_SCHEMA,
+        "version": __version__,
+        "problem": "The reference escape from the L2 halo with the keep-out zone, 45 days, "
+        "1,000 kg, an engine of fixed jet power: 1 mm/s^2 on each axis at 3,000 m/s.",
+        "summary": {
+            "chosen_ms": number(summary["chosen"]),
+            "propellant_kg": number(summary.get("propellant_kg")),
+            "bracket_low_ms": number(summary["bracket_low"]),
+            "bracket_high_ms": number(summary["bracket_high"]),
+            "best_fixed_ms": number(summary["best_fixed"]),
+            "best_fixed_propellant_kg": number(summary.get("best_fixed_propellant_kg")),
+            "confirmed": bool(summary["confirmed"]),
+            "on_edge": bool(summary["on_edge"]),
+            "complete": bool(summary["complete"]),
+            "passed": summary["check"] == "pass",
+        },
+        "solves": [
+            {
+                "role": row["role"],
+                "exhaust_velocity_ms": number(row["value"]),
+                "converged": bool(row["converged"]),
+                "propellant_kg": number(row.get("propellant_kg")) if row["converged"] else None,
+                "flight_days": number(row["flight_days"]),
+                "seeded_from": row["seeded_from"],
+            }
+            for row in trade.rows()
+        ],
     }

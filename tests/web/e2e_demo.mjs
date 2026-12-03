@@ -277,6 +277,15 @@ try {
     await page.click("#tab-mission");
   });
 
+  await step("the escape's engine sized is in the demo, confirmed on both sides", async () => {
+    await page.click("#tab-problems");
+    await page.click("#sizing-go");
+    await page.waitForSelector("#sizing-result:not([hidden])", { timeout: 15_000 });
+    assert.match(await text("#sizing-verdict"), /3,193 m\/s, 102\.35 kg\. Confirmed/);
+    assert.equal(await page.locator("#sizing-table tbody tr").count(), 6);
+    await page.click("#tab-mission");
+  });
+
   await step("Size the engine is in the demo: every question at every power", async () => {
     await page.click("#tab-problems");
     await page.waitForSelector("#problem-result:not([hidden])", { timeout: 15_000 });

@@ -363,6 +363,25 @@
           <div id="problem-answers"></div>
           <ul class="problem-lines" id="problem-lines"></ul>
         </section>
+        <section class="sizing" id="sizing" aria-labelledby="sizing-title">
+          <h2 id="sizing-title">Size the engine for the escape</h2>
+          <p class="hint">The escape from the L2 halo with the keep-out zone, for a 1,000 kg spacecraft whose engine has fixed jet power: a faster exhaust gives less thrust. The solver tries a few exhaust velocities, then lets it be chosen freely near the best, then checks 3% either side.</p>
+          <div class="field">
+            <label for="sizing-levels">Exhaust velocities to try first</label>
+            <div class="unit"><input type="text" id="sizing-levels" value="2700, 3300, 4000" /><span>m/s</span></div>
+          </div>
+          <button type="button" id="sizing-go">Size the engine (about a minute)</button>
+          <p class="status" id="sizing-status" role="status" aria-live="polite" hidden></p>
+          <p class="error" id="sizing-error" role="alert" hidden></p>
+          <div id="sizing-result" hidden>
+            <div class="badge" id="sizing-badge"><span class="mark" id="sizing-mark"></span><span class="verdict" id="sizing-verdict"></span></div>
+            <svg id="sizing-chart" role="img" aria-label="Propellant against exhaust velocity for every solve"></svg>
+            <table class="earth-table" id="sizing-table">
+              <thead><tr><th scope="col">Solve</th><th scope="col">Exhaust velocity</th><th scope="col">Propellant</th><th scope="col">Flight</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
       </div>
 
       <div id="design-pane" role="tabpanel" aria-labelledby="tab-design" hidden>

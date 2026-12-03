@@ -67,6 +67,12 @@ from numpy.typing import NDArray
 
 from orbitect.apps.circular import CanonicalUnits, CircularTrade, circular_transfer_trade
 from orbitect.apps.orbit_transfers import CircularOrbit, OrbitTransferTrade, design_transfer
+from orbitect.apps.sizing import (
+    SizingTrade,
+    escape_sizing_problem,
+    escape_sizing_seed,
+    size_constant,
+)
 from orbitect.core import units
 from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.progress import ProgressUpdate, TimeLimitReachedError
@@ -4464,3 +4470,52 @@ def sweep_departures(
         problem, answer, list(dates), build, max_seconds=max_seconds, progress=relay
     )
     return Sweep(mission, answer, swept)
+
+
+# --- Sizing an engine for the reference escape -------------------------------------
+
+SIZING_LEVELS_MS = (2700.0, 3300.0, 4000.0)
+"""Exhaust velocities tried first when sizing the escape's engine, m/s."""
+
+SIZING_RANGE_MS = (2000.0, 6000.0)
+"""The widest range of exhaust velocity the sizing may choose from, m/s."""
+
+
+def size_escape_engine(
+    levels_ms: Sequence[float] = SIZING_LEVELS_MS,
+    *,
+    max_seconds: float | None = None,
+    progress: Callable[[Progress], None] | None = None,
+) -> SizingTrade:
+    """Choose the exhaust velocity for the least propellant on the reference escape.
+
+    The engine has fixed jet power, so its thrust falls as its exhaust
+    velocity rises. :func:`orbitect.apps.sizing.size_constant` solves at fixed
+    levels, then with the exhaust velocity free in a bracket about the best,
+    then 3% either side to confirm. About a minute.
+    """
+    low, high = SIZING_RANGE_MS
+    levels = sorted(float(v) for v in levels_ms)
+    if len(levels) < 2 or not all(math.isfinite(v) and low <= v <= high for v in levels):
+        raise MissionError(
+            "invalid_value",
+            f"Give two or more exhaust velocities between {low:,.0f} and {high:,.0f} m/s.",
+        )
+    tell = progress or (lambda update: None)
+
+    def relay(update: ProgressUpdate) -> None:
+        tell(Progress("optimize", update.message, fraction=update.fraction))
+
+    to_nd = float(units.velocity_to_nd(1e-3))
+    problem = escape_sizing_problem(exhaust_velocity_range_ms=SIZING_RANGE_MS)
+    return size_constant(
+        problem,
+        "Exhaust velocity",
+        [v * to_nd for v in levels],
+        escape_sizing_seed(problem),
+        unit="m/s",
+        factor=1.0 / to_nd,
+        initial_mass_kg=1000.0,
+        max_seconds=max_seconds,
+        progress=relay,
+    )

@@ -59,6 +59,8 @@ from orbitect.apps.missions import (
     DEFAULT_FAMILY,
     DEFAULT_MEMBERS,
     SHOOTING_GROWTH,
+    SIZING_LEVELS_MS,
+    SIZING_RANGE_MS,
     Climb,
     EarthTrip,
     Mission,
@@ -88,6 +90,7 @@ from orbitect.apps.web.jobs import (
     manifold_task,
     member_task,
     problem_task,
+    sizing_task,
     solve_task,
     sweep_task,
     trade_task,
@@ -476,6 +479,28 @@ class SweepJob(BaseModel):
     request: SolveRequest = SolveRequest()
 
 
+class SizingRequest(BaseModel):
+    """The exhaust velocities to try first when sizing the escape's engine."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    levels_ms: list[float] = Field(
+        default_factory=lambda: list(SIZING_LEVELS_MS),
+        min_length=2,
+        max_length=6,
+        description="Exhaust velocities tried first, m/s, between 2,000 and 6,000.",
+    )
+
+
+class SizingJob(BaseModel):
+    """The reference escape's engine sized for the least propellant, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["sizing"]
+    request: SizingRequest = SizingRequest()
+
+
 JobRequest = Annotated[
     SolveJob
     | FamilyJob
@@ -486,7 +511,8 @@ JobRequest = Annotated[
     | EarthJob
     | ProblemJob
     | DesignJob
-    | SweepJob,
+    | SweepJob
+    | SizingJob,
     Field(discriminator="kind"),
 ]
 
@@ -599,6 +625,15 @@ def create_app(
                 shooting_growth=trip.shooting_growth,
             )
             return start(task)
+        if isinstance(body, SizingJob):
+            levels = body.request.levels_ms
+            low, high = SIZING_RANGE_MS
+            if not all(low <= v <= high for v in levels):
+                raise MissionError(
+                    "invalid_value",
+                    f"Give two or more exhaust velocities between {low:,.0f} and {high:,.0f} m/s.",
+                )
+            return start(sizing_task(levels))
         if isinstance(body, SweepJob):
             return start(sweep_task(body.request.mission()))
         if isinstance(body, DesignJob):
