@@ -49,6 +49,7 @@ def test_every_cost_has_a_plain_label() -> None:
         Cost.CONTROL_ENERGY: "Thrust energy",
         Cost.DELTA_V: "Delta-v",
         Cost.TIME: "Flight time",
+        Cost.END: "Value at the end",
     }
 
 
@@ -142,7 +143,8 @@ def test_each_cost_wins_on_its_own_measure() -> None:
 def test_escape_problem_takes_any_cost_with_either_vehicle() -> None:
     assert escape_problem().cost is Cost.L1_CONTROL
     assert escape_problem(single_thruster=True).cost is Cost.DELTA_V
-    for cost in Cost:
+    # A cost on the final state needs its function too; it has tests of its own.
+    for cost in (cost for cost in Cost if cost is not Cost.END):
         assert escape_problem(cost=cost).cost is cost
         one_engine = escape_problem(single_thruster=True, cost=cost)
         assert one_engine.cost is cost and one_engine.control_norm_max is not None
