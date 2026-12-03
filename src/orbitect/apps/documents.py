@@ -578,8 +578,8 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "reached_ms": result.band.reached_ms,
             "note": result.band.note,
             "steps": [
-                {"ceiling_ms": ceiling, "converged": ok, "propellant_kg": kg}
-                for ceiling, ok, kg in result.band.steps
+                {"ceiling_ms": ceiling, "converged": ok, "propellant_kg": kg, "floor": floor}
+                for ceiling, ok, kg, floor in result.band.steps
             ],
         },
         # The answer solved again in the real solar system, when asked for.

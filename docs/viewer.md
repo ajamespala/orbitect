@@ -168,9 +168,11 @@ settings, makes the solver keep to it: above the band's top the engine pulses,
 on and off, at its smallest thrust, and the cost becomes the propellant itself.
 
 These solves are not robust, so the page reaches the band's top by steps: from
-the answer without a top, a top of 8,000 m/s (or just above the band's floor,
-if that is higher), then steps of at most a factor of 1.9 and then 1.35, each
-started from the last answer. A progress line names each step. If a step does
+the answer without a top, a top of 8,000 m/s, then steps of at most a factor
+of 1.9 and then 1.35, each started from the last answer. A top below the
+band's floor cannot be posed, so these steps run with the floor relaxed to what
+the thrust alone allows; once the top is reached, one more step applies the
+floor too. A progress line names each step and says whether the floor applied. If a step does
 not settle, the page says so in plain words and shows the last answer that
 did, with the top it holds to; it never falls back silently. For the escape
 with 1.41 N and 1.8 W/kg of jet power, the engine's own runs reach 29,400 m/s

@@ -376,6 +376,10 @@ def _positive(label: str, value: float) -> None:
 
 STANDARD_GRAVITY_MS2 = 9.80665
 
+RELAXED_FLOOR = 0.8
+"""With the band's floor relaxed, the range's floor as a share of what the thrust allows:
+below it, so the thrust limit alone holds."""
+
 BAND_START_MS = 8000.0
 """The first ceiling on exhaust velocity, m/s: the one a solve reaches from no ceiling."""
 """Standard gravity, which turns an exhaust velocity into a specific impulse."""
@@ -458,10 +462,14 @@ class Vehicle:
         return self.thrust_n / self.mass_kg
 
     @property
+    def thrust_floor_ms(self) -> float:
+        """The lowest exhaust velocity the thrust alone allows, m/s: at full thrust."""
+        return 2.0 * self.efficiency * self.power_w / self.thrust_n
+
+    @property
     def band_floor_ms(self) -> float:
-        """The lowest exhaust velocity the electric engine runs at, m/s: its largest thrust."""
-        jet_w = self.efficiency * self.power_w
-        return max(self.isp_min_s * STANDARD_GRAVITY_MS2, 2.0 * jet_w / self.thrust_n)
+        """The band's lowest exhaust velocity, m/s: from its lowest specific impulse or thrust."""
+        return max(self.isp_min_s * STANDARD_GRAVITY_MS2, self.thrust_floor_ms)
 
     def electric_thrust_n(self, isp_s: float) -> float:
         """Return the electric engine's thrust at a specific impulse, in N: 2 eta P / (g0 Isp)."""
@@ -676,12 +684,14 @@ class Mission:
         tank: bool | None = None,
         sun: bool | None = None,
         ceiling_ms: float | None = None,
+        floor: bool = True,
     ) -> Problem:
         """Pose the mission as an optimal control problem.
 
         ``ceiling_ms`` holds the electric engine's exhaust velocity between the
         band's floor and this ceiling inside the solve; the cost is then the
-        propellant itself.
+        propellant itself. With ``floor`` False the band's floor is relaxed to
+        what the engine's thrust alone allows, for the rungs below it.
 
         Parameters
         ----------
@@ -723,8 +733,11 @@ class Mission:
             raise MissionError(
                 "invalid_value", "The tanks can be a limit only when the mass is carried."
             )
+        # With a ceiling the range's floor caps the thrust, so the thrust limit is
+        # the engine's own: two limits on the same thrust would coincide.
         accel = (
-            vehicle.electric_max_thrust_n / vehicle.mass_kg
+            (vehicle.thrust_n if ceiling_ms is not None else vehicle.electric_max_thrust_n)
+            / vehicle.mass_kg
             if electric
             else vehicle.acceleration_ms2
         )
@@ -746,24 +759,33 @@ class Mission:
             model=self.ballistic_model() if sun else None,
             exhaust_velocity_range_ms=None
             if ceiling_ms is None
-            else (self.vehicle.band_floor_ms, ceiling_ms),
+            else (
+                self.vehicle.band_floor_ms
+                if floor
+                else RELAXED_FLOOR * self.vehicle.thrust_floor_ms,
+                ceiling_ms,
+            ),
         )
 
-    def band_ladder(self) -> tuple[float, ...]:
-        """Return the ceilings, m/s, by which the band's top is reached, one solve each.
+    def band_ladder(self) -> tuple[tuple[float, bool], ...]:
+        """Return the rungs by which the band is reached: (ceiling in m/s, floor applied).
 
         A ceiling solve converges only from a nearby one: from the answer without
         a ceiling, 8,000 m/s; from there, steps of at most a factor of 1.9, then
-        1.35. Below 8,000 m/s or the band's floor, the first step is just above
-        the floor.
+        1.35, to the band's top. These rungs run with the band's floor relaxed
+        to what the thrust alone allows, since a ceiling below the floor cannot
+        be posed; a last rung at the top then applies the floor too.
         """
         top = self.vehicle.isp_max_s * STANDARD_GRAVITY_MS2
-        ceiling = max(BAND_START_MS, 1.05 * self.vehicle.band_floor_ms)
-        ladder = []
+        ceiling = max(BAND_START_MS, 1.05 * self.vehicle.thrust_floor_ms)
+        rungs: list[tuple[float, bool]] = []
         while ceiling < 0.999 * top:
-            ladder.append(ceiling)
+            rungs.append((ceiling, False))
             ceiling *= 1.875 if ceiling < 9000.0 else 1.35
-        return (*ladder, top)
+        rungs.append((top, False))
+        if self.vehicle.band_floor_ms > 1.001 * self.vehicle.thrust_floor_ms:
+            rungs.append((top, True))
+        return tuple(rungs)
 
     def smooth_problem(self) -> Problem:
         """Pose the electric engine's flight without its mass: one engine, least thrust energy.
@@ -1297,23 +1319,22 @@ class BandHold:
     top_ms : float
         The band's top, the last ceiling wanted, m/s.
     steps : tuple of tuple
-        Each ceiling tried, m/s, whether it converged, and its propellant in
-        kg if it did, in order. The ladder stops at the first that does not.
+        Each rung tried: its ceiling in m/s, whether it converged, its
+        propellant in kg if it did, and whether the band's floor applied. The
+        ladder stops at the first that does not converge.
     reached_ms : float or None
         The highest ceiling that converged; None if none did.
     note : str
         What the answer shown holds to, in plain words.
+    held : bool
+        True if the whole band, floor and top, was held inside the solve.
     """
 
     top_ms: float
-    steps: tuple[tuple[float, bool, float | None], ...]
+    steps: tuple[tuple[float, bool, float | None, bool], ...]
     reached_ms: float | None
     note: str
-
-    @property
-    def held(self) -> bool:
-        """True if the band's top was reached."""
-        return self.reached_ms is not None and self.reached_ms >= 0.999 * self.top_ms
+    held: bool = False
 
 
 def _hold_band(
@@ -1328,40 +1349,46 @@ def _hold_band(
     A step that does not converge ends the ladder: the last converged answer is
     kept and said, never a silent fallback.
     """
-    ladder = mission.band_ladder()
-    top = ladder[-1]
-    steps: list[tuple[float, bool, float | None]] = []
+    rungs = mission.band_ladder()
+    top = rungs[-1][0]
+    steps: list[tuple[float, bool, float | None, bool]] = []
     reached: float | None = None
+    floored = False
     mass = mission.vehicle.mass_kg
-    for ceiling in ladder:
-        label = f"Holding the exhaust velocity to {ceiling:,.0f} m/s"
+    for ceiling, with_floor in rungs:
+        label = f"Holding the exhaust velocity to {ceiling:,.0f} m/s" + (
+            ", with the band's floor" if with_floor else ", the band's floor relaxed"
+        )
         tell(Progress("optimize", label))
         try:
-            held = optimize(
-                mission.problem(sun=False, tank=tank, ceiling_ms=ceiling),
-                solution.as_guess(),
-                label,
-            )
+            capped = mission.problem(sun=False, tank=tank, ceiling_ms=ceiling, floor=with_floor)
+            held = optimize(capped, solution.as_guess(), label)
         except NoTrajectoryError:
-            steps.append((ceiling, False, None))
+            steps.append((ceiling, False, None, with_floor))
             break
         fraction = held.summary().get("propellant_fraction")
-        steps.append((ceiling, True, None if fraction is None else float(fraction) * mass))
-        solution, reached = held, ceiling
+        steps.append(
+            (ceiling, True, None if fraction is None else float(fraction) * mass, with_floor)
+        )
+        solution, reached, floored = held, ceiling, with_floor
+    whole = rungs[-1][1] == floored and reached is not None and reached >= 0.999 * top
     if reached is None:
         note = (
-            f"Did not converge at {ladder[0]:,.0f} m/s, the first ceiling. The answer shown "
+            f"Did not converge at {rungs[0][0]:,.0f} m/s, the first ceiling. The answer shown "
             "holds to no ceiling: its band is checked after the solve."
         )
-    elif reached >= 0.999 * top:
-        note = f"Held to the band's top, {top:,.0f} m/s, inside the solve."
+    elif whole:
+        note = f"Held to the band inside the solve, up to {top:,.0f} m/s."
     else:
-        failed = steps[-1][0]
+        failed = steps[-1][0] if not steps[-1][1] else top
+        relaxed = "" if floored else " with the band's floor relaxed"
         note = (
-            f"Did not converge at {failed:,.0f} m/s. The answer shown is the last that did, "
-            f"held to {reached:,.0f} m/s, below the band's top of {top:,.0f} m/s."
+            f"Did not converge at {failed:,.0f} m/s"
+            + (" with the band's floor" if steps[-1][3] and not steps[-1][1] else "")
+            + f". The answer shown is the last that did, held to {reached:,.0f} m/s{relaxed}, "
+            f"short of the whole band up to {top:,.0f} m/s."
         )
-    return solution, BandHold(top, tuple(steps), reached, note)
+    return solution, BandHold(top, tuple(steps), reached, note, whole)
 
 
 @dataclass(frozen=True)
