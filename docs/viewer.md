@@ -49,6 +49,7 @@ Nothing is loaded from other sites: three.js is bundled with the package.
   | Leave the orbit | at the marked start | Or at the best point on the orbit, found by a second solve |
   | Engine | thrusters on each axis | Or one engine that points anywhere, or instant burns |
   | Make as small as possible | propellant | Or thrust energy, or flight time; thrusters only |
+  | Check the answer again by the indirect method | off | Solve it again from its costates and say whether the two agree, or why the method does not apply |
   | The spacecraft gets lighter as it burns | off | Carry the mass in the dynamics; not with instant burns, and minimizing propellant only |
 
 The exhaust velocity is shown as a specific impulse too, $I_{sp} = v_e / g_0$ with
@@ -56,6 +57,20 @@ $g_0 = 9.80665$ m/s², since engines are often sold by it: 3,000 m/s is 306 s.
 After a flight the page says how much propellant is left of what is on board, or
 fails the flight plainly when it needs more. The solver does not yet take the
 tanks as a limit, so this is checked after the solve; the engine is adding it.
+
+#### A second opinion
+
+*Check the answer again by the indirect method* solves the flight a second way.
+The direct method chooses the thrust at every mesh point. The indirect method
+integrates the state together with its costates, the prices of each state in the
+cost, and lets Pontryagin's principle set the thrust from them, then tightens a
+smoothed thrust law to the exact on-or-off one. Two different methods reaching
+the same cost is strong evidence the answer is right. The indirect method does
+not cover a trajectory that touches a path constraint, such as the keep-out
+zone, nor a free point of departure or minimum time, and the reference escape
+touches the zone, so there the page says plainly that it does not apply. Where
+it applies, as on a short transfer between nearby states, the two agree to a
+thousandth.
 
 #### The engine, the cost and the mass
 
@@ -998,7 +1013,7 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `scan.trade` | Shown. Compare routes: the smallest burn for each limit on flight time |
 | `scan.rows` | Shown. Compare routes: each point's delta-v, flight time and burn |
 | `map_departures` | Shown. Compare routes: *A small burn, aimed* |
-| `solve_indirect` | Planned, F2. An indirect cross-check under advanced settings |
+| `solve_indirect` | Shown. Plan a flight: *Check the answer again by the indirect method*, under advanced settings |
 | `solve_shooting` | Shown. Compare routes: *A small burn, optimized*, the scanned burn refined to a local optimum |
 | `shooting_mesh` | Planned, F2. Where a long flight is cut into arcs, under advanced settings |
 | `shooting.summary` | Shown. Compare routes: the optimized burn's numbers, arcs and first-order measure |
