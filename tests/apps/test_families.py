@@ -235,7 +235,11 @@ def test_computed_halos_carry_their_three_branch_points(computed_halos: FamilyRi
         np.testing.assert_allclose(point.x[-1], point.x[0], atol=1e-6)
 
 
-def test_following_a_family_reports_each_stage(follow_updates: list[Progress]) -> None:
+def test_following_a_family_reports_each_stage(
+    computed_halos: FamilyRibbon, follow_updates: list[Progress]
+) -> None:
+    # The updates are filled by building computed_halos; asking for it here
+    # builds it first in any run, and marks this test slow with it.
     stages = [update.stage for update in follow_updates]
     assert stages[0] == "follow" and stages[-1] == "measure" and stages.count("branch") == 1
     assert stages == sorted(stages, key=["follow", "branch", "measure"].index)
