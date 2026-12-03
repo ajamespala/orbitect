@@ -15,6 +15,7 @@ PAGES = [
     "earth.md",
     "transfers.md",
     "escape.md",
+    "disposal.md",
     "stationkeeping.md",
     "fidelity.md",
     "viewer.md",

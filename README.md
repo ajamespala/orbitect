@@ -94,6 +94,25 @@ Between the L1 and L2 Lyapunov orbits at one energy it finds 300 m/s in 4 days,
 is the [transfers page](https://ajamespala.github.io/orbitect/transfers.html),
 and the same example is a [notebook](docs/notebooks/orbit_transfers.ipynb).
 
+**Departures and disposals.** Leaving the Earth-Moon system from any orbit,
+direct and low-energy, each ending judged by ten-year coasts with the Sun at
+eight angles and by the Sun-Earth gateway. This one takes about two minutes.
+
+```py
+from orbitect.apps.disposal import plan_departure
+
+trade = plan_departure(orbit="halo_l2_southern", keepout_km=62112.0)
+for row in trade.rows():
+    print(row["name"], row["delta_v_ms"], row["propellant_kg"], row["check"])
+```
+
+From the L2 halo with the keepout sphere, instant burns leave for 163.6 m/s
+(53 kg of 1,000) and a 2 mm/s^2 engine for 192.8 m/s (64 kg); both stay away
+at every Sun angle. Without the sphere a 0.5 m/s burn leaves for 0.17 kg but
+comes back at two Sun angles in eight. The worked example is the
+[disposal page](https://ajamespala.github.io/orbitect/disposal.html), and the
+same example is a [notebook](docs/notebooks/disposal.ipynb).
+
 **Station-keeping and mission budgets.** What it costs to stay on an unstable
 orbit, as a Monte Carlo of x-axis crossing control with navigation and
 execution errors, and every leg of a mission in delta-v and kilograms.
