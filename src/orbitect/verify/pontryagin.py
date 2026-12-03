@@ -347,6 +347,33 @@ def _minimum_over_controls(
     def best(values: list[NDArray[np.float64]]) -> NDArray[np.float64]:
         return np.asarray(np.min(np.stack(values), axis=0))
 
+    if paid == "pulsed":
+        # An engine at constant power with a smallest thrust F pays
+        # a max(a, F) / 2 for a thrust of size a: a straight line in a below F
+        # and an upward parabola above. Only the thrust along -q matters, so the
+        # minimum is at zero, at F, at the largest thrust or where the parabola
+        # is flat.
+        floor = float(getattr(problem.model, "min_thrust", 0.0))
+        reach = corner if radius is None else min(radius, corner)
+        if box_matters:
+            raise NotImplementedError(
+                "an engine with a smallest thrust is checked with a limit on the thrust's "
+                "size (control_norm_max) that the component bounds do not cut into"
+            )
+        weight = c + (1.0 if cost is Cost.CONTROL_ENERGY else 0.0)
+
+        def pulsed(s: NDArray[np.float64]) -> NDArray[np.float64]:
+            return np.asarray(0.5 * weight * s * np.maximum(s, floor) - size * s)
+
+        positive = np.where(weight > 0.0, weight, 1.0)
+        candidates = [
+            pulsed(np.zeros(count)),
+            pulsed(np.full(count, min(floor, reach))),
+            pulsed(np.full(count, reach)),
+            pulsed(np.clip(size / positive, min(floor, reach), reach)),
+        ]
+        return np.asarray(constant + best(candidates))
+
     if not ball_matters and not magnitude.any():
         # Each component is on its own. On each side of zero its part is a
         # straight line or an upward parabola, so the minimum is at a bound, at
@@ -980,6 +1007,8 @@ def pontryagin_report(
     fuel_cost = problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V)
     expected = -duals.flight_time - duals.linked_time
     expected -= problem.time_tiebreak if fuel_cost else 0.0
+    if problem.cost is Cost.END and problem.end_cost is not None:
+        expected -= problem.end_cost.time_price
     jumps = solution.jumps
     if jumps is None:
         hamiltonian_drift = float(steady.max() - steady.min()) / size
