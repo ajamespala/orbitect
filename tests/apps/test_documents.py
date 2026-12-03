@@ -60,6 +60,12 @@ def test_options_list_every_start_and_destination() -> None:
     assert halo["moon_distance_km"] == pytest.approx(70_622.0, abs=1.0)
 
 
+def test_options_offer_the_models_and_a_solve_names_its_model_and_dates() -> None:
+    options = strict_json(options_document())
+    assert [m["id"] for m in options["models"]] == ["cr3bp", "sun"]
+    assert all(m["description"].endswith(".") for m in options["models"])
+
+
 def test_options_defaults_pose_the_default_mission() -> None:
     defaults = options_document()["defaults"]
     assert defaults == mission_document(Mission())
@@ -84,6 +90,8 @@ def test_options_defaults_pose_the_default_mission() -> None:
             "track_mass": False,
             "minimize": "propellant",
             "cross_check": False,
+            "model": "cr3bp",
+            "departure_utc": "2027-01-01T00:00:00",
         },
     }
     custom = Mission(
@@ -503,3 +511,17 @@ def test_a_solve_carries_its_energy_as_it_leaves_and_after_its_last_burn(
     assert energy["start"] == pytest.approx(load_orbit("halo_l2_southern").jacobi, abs=1e-6)
     # Leaving takes energy: the constant falls, and the way past L2 stays open.
     assert energy["end"] < energy["start"] < 3.1722
+
+
+def test_a_solve_without_the_sun_names_its_model_and_dates(document: dict) -> None:
+    assert document["model"] == {
+        "id": "cr3bp",
+        "label": "The Earth and the Moon",
+        "sun_angle_deg": None,
+        "sun": None,
+    }
+    assert document["dates"] == {
+        "scale": "UTC",
+        "marked_start_utc": "2027-01-01T00:00:00",
+        "departure_utc": "2027-01-01T00:00:00",
+    }

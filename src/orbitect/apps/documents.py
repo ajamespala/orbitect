@@ -64,6 +64,7 @@ from orbitect.apps.missions import (
     ENGINES,
     MAX_DAYS_RANGE,
     MINIMIZE,
+    MODELS,
     MOON_RADIUS_KM,
     ROUTE_KINDS,
     SHOOTING_GROWTH,
@@ -82,6 +83,7 @@ from orbitect.apps.transfers import FreeTransfers
 from orbitect.core import units
 from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.systems import EARTH_MOON
+from orbitect.models.bcr4bp import BCR4BP
 from orbitect.models.cr3bp import CR3BP
 from orbitect.orbits.catalog import PeriodicOrbit, list_orbits, load_orbit
 from orbitect.verify.feasibility import Check, FeasibilityReport
@@ -175,6 +177,8 @@ def mission_document(mission: Mission) -> dict[str, Any]:
             "track_mass": mission.track_mass,
             "minimize": mission.minimize,
             "cross_check": mission.cross_check,
+            "model": mission.model,
+            "departure_utc": mission.departure_utc,
         },
     }
 
@@ -239,6 +243,10 @@ def options_document() -> dict[str, Any]:
         "minimize": [
             {"id": key, "label": label, "description": text}
             for key, (label, text) in MINIMIZE.items()
+        ],
+        "models": [
+            {"id": key, "label": label, "description": text}
+            for key, (label, text) in MODELS.items()
         ],
         "defaults": mission_document(Mission()),
         "limits": {
@@ -323,6 +331,28 @@ def _optimality_document(report: PontryaginReport) -> dict[str, Any]:
     }
 
 
+def _model_document(result: MissionResult, node_days: NDArray[np.float64]) -> dict[str, Any]:
+    """Return the model a solve was flown in, with the Sun's direction at each node if present."""
+    mission = result.mission
+    label, _ = MODELS[mission.model]
+    sun: dict[str, Any] | None = None
+    ballistic = mission.ballistic_model()
+    if isinstance(ballistic, BCR4BP):
+        angles = _rows(np.degrees(ballistic.sun_angle(result.solution.t)))
+        sun = {
+            "frame": _FRAME,
+            "t_days": _rows(node_days),
+            # Measured from the rotating x axis, toward +y, in the plane of the Moon.
+            "angle_deg": angles,
+        }
+    return {
+        "id": mission.model,
+        "label": label,
+        "sun_angle_deg": mission.sun_angle_deg,
+        "sun": sun,
+    }
+
+
 def solve_document(result: MissionResult) -> dict[str, Any]:
     """Return a solved mission as an ``orbitect.solve/1`` document.
 
@@ -382,6 +412,14 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "isp_in_band": result.isp_in_band,
         },
         "measures": solution.measures(),
+        # The model it was flown in, and the dates: the time axis counts days from
+        # the departure, which is the marked start's date plus departure_days.
+        "model": _model_document(result, node_days),
+        "dates": {
+            "scale": "UTC",
+            "marked_start_utc": mission.epoch.utc(0),
+            "departure_utc": (mission.epoch + result.departure_days * _DAY_S).utc(0),
+        },
         "cross_check": None
         if result.cross_check is None
         else {
