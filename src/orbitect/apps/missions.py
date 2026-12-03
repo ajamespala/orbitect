@@ -161,6 +161,13 @@ ENGINES: dict[str, tuple[str, str]] = {
         "Thrust limited in size, not along each axis, so the propellant follows the "
         "delta-v. It often needs the freedom to leave at the best point on the orbit.",
     ),
+    "electric": (
+        "Electric engine at constant power",
+        "Runs at the set power and trades thrust against exhaust velocity: gentle, long "
+        "burns, up to the set thrust. Its propellant follows the thrust energy, and the "
+        "spacecraft gets lighter as it burns. Like one engine, it often needs the freedom "
+        "to leave at the best point on the orbit.",
+    ),
     "instant": (
         "Instant burns",
         "An engine that burns in an instant, as a chemical one nearly does: the least that "
@@ -234,10 +241,11 @@ class MissionError(ValueError):
 class NoTrajectoryError(MissionError):
     """The solver found no trajectory for a well-posed mission."""
 
-    def __init__(self, detail: str = "") -> None:
+    def __init__(self, detail: str = "", message: str | None = None) -> None:
         super().__init__(
             "no_trajectory",
-            "No trajectory was found. Try a longer flight, more thrust or a smaller "
+            message
+            or "No trajectory was found. Try a longer flight, more thrust or a smaller "
             "keep-out zone.",
         )
         self.detail = detail
@@ -324,21 +332,37 @@ class Vehicle:
         how much propellant the flight burns, and with the mass carried in the
         model, how fast the spacecraft gets lighter.
     propellant_on_board_kg : float
-        Propellant in the tanks at the start, in kg, part of ``mass_kg``. A
-        flight that needs more fails its propellant check. The solver does not
-        yet take it as a limit: it is checked after the solve.
+        Propellant in the tanks at the start, in kg, part of ``mass_kg``. When
+        the mass is carried in the model the solver takes it as a limit and
+        finds no flight that needs more; otherwise a flight that needs more
+        fails its propellant check after the solve.
+    power_w : float
+        Electrical power of the electric engine, in W. Only the electric engine
+        uses it: at constant power it trades thrust against exhaust velocity, and
+        ``exhaust_velocity_ms`` plays no part.
+    efficiency : float
+        Share of the electrical power that reaches the jet, from 0 to 1 (no unit).
+        Electric engine only.
     """
 
     mass_kg: float = 1000.0
     thrust_n: float = 1.0
     exhaust_velocity_ms: float = 3000.0
     propellant_on_board_kg: float = 200.0
+    power_w: float = 3000.0
+    efficiency: float = 0.6
 
     def __post_init__(self) -> None:
         _positive("Spacecraft mass", self.mass_kg)
         _positive("Thrust", self.thrust_n)
         _positive("Exhaust velocity", self.exhaust_velocity_ms)
         _positive("Propellant on board", self.propellant_on_board_kg)
+        _positive("Electrical power", self.power_w)
+        if not (math.isfinite(self.efficiency) and 0.0 < self.efficiency <= 1.0):
+            raise MissionError(
+                "invalid_value",
+                "The share of power that reaches the jet must be above 0 and at most 1.",
+            )
         if self.propellant_on_board_kg >= self.mass_kg:
             raise MissionError(
                 "invalid_value", "The propellant on board must be less than the spacecraft's mass."
@@ -378,10 +402,14 @@ class Mission:
         the catalog state. The choice is limited to the stretch of the orbit
         around that state that lies outside the keep-out zone.
     engine : str
-        A key of :data:`ENGINES`: thrusters on each axis, or instant burns.
+        A key of :data:`ENGINES`: thrusters on each axis, one engine that points
+        anywhere, an electric engine at constant power, or instant burns.
     track_mass : bool
         Carry the spacecraft's mass in the dynamics, so that thrust accelerates
-        it more as propellant burns. Thrusters minimizing propellant only.
+        it more as propellant burns, and the propellant on board becomes a limit
+        the solver keeps to. Thrusters or one engine, minimizing propellant or
+        flight time: the fastest flight the tanks allow. The
+        electric engine always carries the mass, whatever this says.
     cross_check : bool
         Solve the answer again by the indirect method and say whether the two
         agree, or why the method does not apply.
@@ -418,10 +446,15 @@ class Mission:
             raise MissionError(
                 "invalid_value", "Only thrusters can minimize something other than propellant."
             )
-        if self.track_mass and (self.engine == "instant" or self.minimize != "propellant"):
+        if (
+            self.track_mass
+            and self.engine != "electric"
+            and (self.engine == "instant" or self.minimize == "energy")
+        ):
             raise MissionError(
                 "invalid_value",
-                "The mass can be tracked for thrusters or one engine, minimizing propellant.",
+                "The mass can be tracked for thrusters or one engine, minimizing propellant "
+                "or flight time.",
             )
         if self.start not in list_orbits():
             raise MissionError("unknown_start", f"There is no start orbit named {self.start!r}.")
@@ -449,6 +482,11 @@ class Mission:
             )
 
     @property
+    def carries_mass(self) -> bool:
+        """True if the last solve carries the mass, and so keeps to the propellant on board."""
+        return self.track_mass or self.engine == "electric"
+
+    @property
     def varied(self) -> bool:
         """True if the last solve is posed differently from the stages that lead to it."""
         return self.engine != "thrusters" or self.minimize != "propellant"
@@ -459,6 +497,7 @@ class Mission:
         close_corridor: bool | None = None,
         free_departure: bool | None = None,
         variant: bool = True,
+        tank: bool | None = None,
     ) -> Problem:
         """Pose the mission as an optimal control problem.
 
@@ -473,7 +512,12 @@ class Mission:
         variant : bool
             Pose the chosen engine and cost. False poses thrusters on each axis
             minimizing propellant, the stages that lead to it. The mass, when
-            tracked, is carried either way.
+            tracked, is carried either way; for the electric engine only by the
+            variant.
+        tank : bool, optional
+            Make the propellant on board a limit the solver keeps to. Defaults
+            to True whenever the problem carries the mass; it cannot be True
+            when it does not.
 
         Returns
         -------
@@ -482,6 +526,15 @@ class Mission:
         """
         if close_corridor is None:
             close_corridor = DESTINATIONS[self.destination].close_corridor
+        vehicle = self.vehicle
+        electric = variant and self.engine == "electric"
+        mass = electric or (self.track_mass and self.engine != "electric")
+        if tank is None:
+            tank = mass
+        if tank and not mass:
+            raise MissionError(
+                "invalid_value", "The tanks can be a limit only when the mass is carried."
+            )
         return escape_problem(
             orbit=self.start,
             a_max_ms2=self.vehicle.acceleration_ms2,
@@ -489,10 +542,31 @@ class Mission:
             max_days=self.max_days,
             close_corridor=close_corridor,
             free_departure=self.free_departure if free_departure is None else free_departure,
-            exhaust_velocity_ms=self.vehicle.exhaust_velocity_ms if self.track_mass else None,
+            exhaust_velocity_ms=vehicle.exhaust_velocity_ms if mass and not electric else None,
             impulsive=variant and self.engine == "instant",
-            single_thruster=variant and self.engine != "thrusters",
-            cost=_COSTS[self.minimize] if variant else None,
+            single_thruster=variant and self.engine not in ("thrusters", "electric"),
+            cost=_COSTS[self.minimize] if variant and not electric else None,
+            power_w=vehicle.power_w if electric else None,
+            efficiency=vehicle.efficiency,
+            initial_mass_kg=vehicle.mass_kg,
+            propellant_kg=vehicle.propellant_on_board_kg if tank else None,
+        )
+
+    def smooth_problem(self) -> Problem:
+        """Pose the electric engine's flight without its mass: one engine, least thrust energy.
+
+        At constant power the best path barely depends on the mass, so this is
+        the electric engine's starting point. Rotating frame, nondimensional.
+        """
+        return escape_problem(
+            orbit=self.start,
+            a_max_ms2=self.vehicle.acceleration_ms2,
+            keepout_km=self.keepout_km,
+            max_days=self.max_days,
+            close_corridor=DESTINATIONS[self.destination].close_corridor,
+            free_departure=self.free_departure,
+            single_thruster=True,
+            cost=Cost.CONTROL_ENERGY,
         )
 
 
@@ -633,9 +707,25 @@ class MissionResult:
         return self.mission.vehicle.propellant_on_board_kg - self.propellant_kg
 
     @property
+    def effective_exhaust_velocity_ms(self) -> float | None:
+        """Delta-v over the log of the mass ratio, in m/s; None unless the mass is carried.
+
+        For the electric engine, whose exhaust velocity changes with its thrust,
+        this is the one fixed exhaust velocity that would burn the same propellant.
+        """
+        fraction = self.solution.summary().get("propellant_fraction")
+        if fraction is None or not 0.0 < float(fraction) < 1.0:
+            return None
+        return self.delta_v_ms / -math.log1p(-float(fraction))
+
+    @property
     def enough_propellant(self) -> bool:
-        """True if the flight needs no more propellant than is on board."""
-        return self.propellant_left_kg >= 0.0
+        """True if the flight needs no more propellant than is on board.
+
+        Within a millionth of the spacecraft's mass, the tolerance the solver
+        keeps to the tanks with: a flight that uses them up exactly passes.
+        """
+        return self.propellant_left_kg >= -1e-6 * self.mission.vehicle.mass_kg
 
     @property
     def spent_ms(self) -> float:
@@ -767,32 +857,70 @@ def fly(
 
     # Each stage is a harder problem started from the answer to the one before:
     # leave from the catalog state, then free the point of departure, then seal
-    # the way back.
+    # the way back, then the chosen engine or cost. Only the last keeps to the
+    # tanks: an early stage may need more than the chosen engine will.
+    sealing = DESTINATIONS[mission.destination].close_corridor
+    stages = ["departure", *(["freed"] if mission.free_departure else [])]
+    stages += [*(["sealed"] if sealing else []), *(["varied"] if mission.varied else [])]
+
+    def tanked(stage: str) -> bool:
+        return stage == stages[-1] and mission.carries_mass
+
+    def tanks_failed(error: NoTrajectoryError, stage: str) -> NoTrajectoryError:
+        if not tanked(stage):
+            return error
+        on_board = mission.vehicle.propellant_on_board_kg
+        return NoTrajectoryError(
+            error.detail,
+            f"No trajectory was found within the {on_board:,.1f} kg of propellant on "
+            "board. Try more propellant, a longer flight or leaving at the best point "
+            "on the orbit.",
+        )
+
     tell(Progress("guess", "Looking for a first trajectory"))
-    departure = mission.problem(close_corridor=False, free_departure=False, variant=False)
+    departure = mission.problem(
+        close_corridor=False, free_departure=False, variant=False, tank=tanked("departure")
+    )
     try:
-        guess = burn_coast_guess(departure)
+        # The first guess only needs to get out; the tanks are the optimizer's to keep to.
+        guess = burn_coast_guess(
+            mission.problem(close_corridor=False, free_departure=False, variant=False, tank=False)
+        )
     except GuessError as error:
         raise NoTrajectoryError(str(error)) from error
     tell(Progress("optimize", "Optimizing the departure"))
-    solution = optimize(departure, guess, "Optimizing the departure")
-    if mission.free_departure:
-        tell(Progress("optimize", "Choosing where on the orbit to leave from"))
-        freed = mission.problem(close_corridor=False, variant=False)
-        solution = optimize(freed, solution.as_guess(), "Choosing where to leave")
-    if DESTINATIONS[mission.destination].close_corridor:
-        tell(Progress("optimize", "Adding the burn that seals the way back"))
-        sealed = mission.problem(close_corridor=True, variant=False)
-        solution = optimize(sealed, _sealing_guess(solution, sealed), "Sealing the way back")
+    try:
+        solution = optimize(departure, guess, "Optimizing the departure")
+        if mission.free_departure:
+            tell(Progress("optimize", "Choosing where on the orbit to leave from"))
+            freed = mission.problem(close_corridor=False, variant=False, tank=tanked("freed"))
+            solution = optimize(freed, solution.as_guess(), "Choosing where to leave")
+        if sealing:
+            tell(Progress("optimize", "Adding the burn that seals the way back"))
+            sealed = mission.problem(close_corridor=True, variant=False, tank=tanked("sealed"))
+            solution = optimize(sealed, _sealing_guess(solution, sealed), "Sealing the way back")
+    except NoTrajectoryError as error:
+        raise tanks_failed(error, stages[-1]) from error
     if mission.varied:
         # The chosen engine or cost, started from the answer for thrusters.
         label = {
             "instant": "Turning it into instant burns",
             "single": "Turning it into one engine",
+            "electric": "Turning it into the electric engine",
         }.get(mission.engine, f"Minimizing {MINIMIZE[mission.minimize][0].lower()}")
-        tell(Progress("optimize", label))
         how = {"mesh": 30, "method": "radau"} if mission.engine == "instant" else {}
-        solution = optimize(mission.problem(), solution.as_guess(), label, **how)
+        start = solution.as_guess()
+        if mission.engine == "electric":
+            # At constant power the best path barely depends on the mass: find it
+            # for one engine without the mass, then let the spacecraft get lighter.
+            tell(Progress("optimize", "Smoothing the thrust for the electric engine"))
+            smooth = optimize(mission.smooth_problem(), start, "Smoothing the thrust")
+            start = Guess(smooth.t, np.column_stack([smooth.x, np.ones(smooth.t.size)]), smooth.u)
+        tell(Progress("optimize", label))
+        try:
+            solution = optimize(mission.problem(), start, label, **how)
+        except NoTrajectoryError as error:
+            raise tanks_failed(error, "varied") from error
     tell(Progress("verify", "Flying it through the propagator to check"))
     report = feasibility_report(solution)
     tell(Progress("verify", "Checking it against the conditions for a local optimum"))

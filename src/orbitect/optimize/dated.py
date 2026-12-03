@@ -46,18 +46,28 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
 from orbitect.core import units
+from orbitect.core.progress import ProgressCallback, Watch
 from orbitect.models.extended import Extended
 from orbitect.optimize.collocation import Guess, Solution
 from orbitect.optimize.problem import Constraint, Problem
 
-__all__ = ["beyond_barycenter", "carry_problem", "outside_body"]
+__all__ = [
+    "DepartureSweep",
+    "SweepPoint",
+    "beyond_barycenter",
+    "carry_problem",
+    "departure_sweep",
+    "outside_body",
+    "to_rotating_guess",
+]
 
 
 def _at(track: Any, t: Any) -> tuple[Any, Any, Any]:
@@ -281,3 +291,257 @@ def carry_problem(
         scales=model.system,
     )
     return carried, Guess(np.asarray(times, dtype=float) - times[0], x, carried_u)
+
+
+def to_rotating_guess(
+    solution: Solution | Guess,
+    model: Any,
+    *,
+    units_convention: str = "pulsating",
+    primary: str = "EARTH",
+    secondary: str = "MOON",
+) -> Guess:
+    """Bring a dated answer back to rotating coordinates, as a guess.
+
+    The inverse of the carry in :func:`carry_problem`, node by node: each
+    state through the rotating frame at its own date, the thrust turned back
+    onto the rotating axes. Times are counted from the start of the flight
+    in the dated model's clock, close to the CR3BP's for a flight of weeks.
+    Carried to another date it seeds a neighbouring solve.
+
+    Parameters
+    ----------
+    solution : Solution or Guess
+        An answer of a problem made by :func:`carry_problem`, or its guess.
+    model : EphemerisModel
+        The dated model it was solved in.
+    units_convention, primary, secondary
+        As for :func:`carry_problem`.
+
+    Returns
+    -------
+    Guess
+        In the rotating frame, with the inner state (position, velocity and
+        any mass) and no clock.
+    """
+    clock = np.asarray(solution.x[:, -1], dtype=float)
+    inner = np.asarray(solution.x[:, :-1], dtype=float)
+    unit = model.system.LU_km / model.system.TU_s**2
+    states = np.empty_like(inner)
+    thrust = np.empty_like(np.asarray(solution.u, dtype=float))
+    for k, t in enumerate(clock):
+        states[k, :6] = model.to_rotating(
+            inner[k, :6], float(t), units=units_convention, primary=primary, secondary=secondary
+        )
+        states[k, 6:] = inner[k, 6:]
+        frame = model.synodic_frame(float(t), primary, secondary)
+        length, _, time = frame._scales(units_convention)
+        thrust[k] = (
+            frame.rotation.T @ np.asarray(solution.u[k], dtype=float) * unit / (length / time**2)
+        )
+    return Guess(clock - clock[0], states, thrust)
+
+
+@dataclass(frozen=True)
+class SweepPoint:
+    """One departure date of a sweep.
+
+    Attributes
+    ----------
+    date : str
+        The departure date, UTC, as given.
+    solution : Solution or None
+        The answer in the dated model; None if the model could not be built.
+    seeded_from : str
+        ``"neighbour"`` or ``"CR3BP"``: where the solve that is kept started.
+    flown, optimal : bool or None
+        The feasibility and Pontryagin reports' verdicts, for a converged answer.
+    """
+
+    date: str
+    solution: Solution | None
+    seeded_from: str
+    flown: bool | None = None
+    optimal: bool | None = None
+
+    @property
+    def converged(self) -> bool:
+        """True if the solve converged."""
+        return self.solution is not None and bool(self.solution.success)
+
+
+@dataclass(frozen=True)
+class DepartureSweep:
+    """The same flight solved in the ephemeris for a range of departure dates.
+
+    Attributes
+    ----------
+    points : list of SweepPoint
+        One per date, in the order given.
+    reference_delta_v_ms, reference_flight_days : float
+        The CR3BP answer, for comparison.
+    complete : bool
+        False if a time limit cut the sweep short.
+    """
+
+    points: list[SweepPoint] = field(repr=False)
+    reference_delta_v_ms: float
+    reference_flight_days: float
+    complete: bool = True
+
+    def rows(self) -> list[dict[str, Any]]:
+        """One plain dictionary per date.
+
+        Returns
+        -------
+        list of dict
+            ``date``, ``converged``, ``delta_v_ms``, ``flight_days``,
+            ``change_ms`` (against the CR3BP answer), ``flown``, ``optimal``
+            and ``seeded_from``; NaN for an answer not found.
+        """
+        rows = []
+        for point in self.points:
+            ok = point.converged and point.solution is not None
+            dv = float(point.solution.delta_v_ms) if ok else math.nan  # type: ignore[union-attr]
+            days = float(point.solution.duration_days) if ok else math.nan  # type: ignore[union-attr]
+            rows.append(
+                {
+                    "date": point.date,
+                    "converged": point.converged,
+                    "delta_v_ms": dv,
+                    "flight_days": days,
+                    "change_ms": dv - self.reference_delta_v_ms,
+                    "flown": point.flown,
+                    "optimal": point.optimal,
+                    "seeded_from": point.seeded_from,
+                }
+            )
+        return rows
+
+    def summary(self) -> dict[str, Any]:
+        """Headline numbers.
+
+        Returns
+        -------
+        dict
+            ``dates``, ``converged``, ``cheapest_date``, ``cheapest_delta_v_ms``,
+            ``dearest_delta_v_ms``, ``spread_ms`` (dearest minus cheapest),
+            ``reference_delta_v_ms``, ``complete`` and ``check`` ("pass" if
+            every date converged and passed both reports).
+        """
+        good = [row for row in self.rows() if row["converged"]]
+        cheapest = min(good, key=lambda row: row["delta_v_ms"]) if good else None
+        dearest = max(good, key=lambda row: row["delta_v_ms"]) if good else None
+        passed = all(row["converged"] and row["flown"] and row["optimal"] for row in self.rows())
+        return {
+            "dates": len(self.points),
+            "converged": len(good),
+            "cheapest_date": cheapest["date"] if cheapest else None,
+            "cheapest_delta_v_ms": cheapest["delta_v_ms"] if cheapest else math.nan,
+            "dearest_delta_v_ms": dearest["delta_v_ms"] if dearest else math.nan,
+            "spread_ms": (dearest["delta_v_ms"] - cheapest["delta_v_ms"])
+            if cheapest and dearest
+            else math.nan,
+            "reference_delta_v_ms": self.reference_delta_v_ms,
+            "complete": self.complete,
+            "check": "pass" if passed and self.complete and self.points else "fail",
+        }
+
+
+def departure_sweep(
+    problem: Problem,
+    seed: Solution,
+    dates: Sequence[str],
+    build: Callable[[str], tuple[Any, Sequence[Constraint], Sequence[Constraint]]],
+    *,
+    units_convention: str = "pulsating",
+    solve_seconds: float = 900.0,
+    max_seconds: float | None = None,
+    progress: ProgressCallback | None = None,
+) -> DepartureSweep:
+    """Solve a rotating-frame problem in the ephemeris for each of several departure dates.
+
+    Each date is carried and solved as :func:`carry_problem` does. The first
+    starts from the CR3BP answer; each next one from its neighbour's answer,
+    brought back to rotating coordinates (:func:`to_rotating_guess`) and
+    carried to the new date. If that solve fails, the CR3BP answer is tried.
+
+    Parameters
+    ----------
+    problem : Problem
+        The rotating-frame problem.
+    seed : Solution
+        Its CR3BP answer.
+    dates : sequence of str
+        Departure dates, UTC, in order, such as ``"2027-01-01"``.
+    build : callable
+        ``build(date)`` returns ``(model, path, terminal)``: the dated model
+        for that date and its constraints (see :func:`outside_body` and
+        :func:`beyond_barycenter`).
+    units_convention : str
+        As for :func:`carry_problem`.
+    solve_seconds : float
+        Time limit for each solve.
+    max_seconds : float, optional
+        Time limit for the whole sweep.
+    progress : callable, optional
+        Handed a :class:`orbitect.core.progress.ProgressUpdate` after each date.
+
+    Returns
+    -------
+    DepartureSweep
+    """
+    from orbitect.optimize.refine import solve
+    from orbitect.verify.feasibility import feasibility_report
+    from orbitect.verify.pontryagin import pontryagin_report
+
+    watch = Watch(max_seconds, progress)
+    points: list[SweepPoint] = []
+    previous: tuple[Solution, Any] | None = None
+    complete = True
+
+    def limit() -> float:
+        left = watch.remaining
+        return solve_seconds if left is None else min(solve_seconds, left)
+
+    for k, date in enumerate(dates):
+        if watch.expired:
+            complete = False
+            break
+        model, path, terminal = build(date)
+        starts: list[tuple[str, Solution | Guess]] = []
+        if previous is not None:
+            starts.append(
+                ("neighbour", to_rotating_guess(*previous, units_convention=units_convention))
+            )
+        starts.append(("CR3BP", seed))
+        kept: SweepPoint | None = None
+        for origin, start in starts:
+            dated, guess = carry_problem(
+                problem,
+                model,
+                start,
+                path=path,
+                terminal=terminal,
+                units_convention=units_convention,
+            )
+            answer = solve(dated, guess, max_seconds=limit())
+            kept = SweepPoint(date, answer, origin)
+            if answer.success or watch.expired:
+                break
+        assert kept is not None
+        if kept.converged:
+            assert kept.solution is not None
+            kept = dataclasses.replace(
+                kept,
+                flown=feasibility_report(kept.solution).passed,
+                optimal=pontryagin_report(kept.solution).passed,
+            )
+            solved = kept.solution
+            assert solved is not None
+            previous = (solved, model)
+        points.append(kept)
+        watch.tell(k + 1, len(dates), f"solved departing {date}")
+    return DepartureSweep(
+        points, float(seed.delta_v_ms), float(seed.duration_days), complete and not watch.expired
+    )

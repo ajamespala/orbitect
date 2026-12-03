@@ -70,6 +70,7 @@ system from a periodic orbit.
 | `impulsive` | off | Treat every burn as an instant change of velocity; see below. `a_max_ms2` then plays no part |
 | `max_burn_ms` | 1,000 | With `impulsive`: the largest velocity change of one burn on each axis, m/s |
 | `power_w` | none | Fly an electric engine at constant power, with this much electrical power in W. The state gains the mass, `a_max_ms2` bounds the thrust per unit of initial mass in magnitude, and the cost is the thrust energy, which for this engine is the propellant; see below |
+| `exhaust_velocity_range_ms` | none | With `power_w`: the lowest and highest exhaust velocity in m/s. The lowest caps the thrust; the highest is a smallest thrust while firing, pulsed below. The cost becomes the propellant itself (`Cost.END`) |
 | `efficiency` | 1 | With `power_w`: the share of the electrical power that reaches the jet |
 | `initial_mass_kg` | 1,000 | The vehicle's starting mass, for `power_w` and `propellant_kg` |
 | `propellant_kg` | none | Propellant on board. The flight may not spend more: a lower limit on the final mass, named "Propellant on board" in both reports, with its price like any other limit. Needs `exhaust_velocity_ms` or `power_w`. `propellant_on_board(fraction)` builds the same limit for any problem that carries its mass |
@@ -344,6 +345,75 @@ print(feasibility_report(gentle).passed, pontryagin_report(gentle).passed)
 
 The instant version is two burns, one at each end, and costs less delta-v than
 the thrusters did.
+
+### A ceiling on exhaust velocity
+
+**The idea.** An engine at constant power $P$ trades thrust $F$ against
+exhaust velocity $c$: $F = 2P/c$. A real engine cannot run at any exhaust
+velocity. A ceiling $c_{max}$ is a smallest thrust while firing,
+$F_{min} = 2P / c_{max}$: the engine is off or at $F_{min}$ or above. That is a
+choice between two disjoint sets, which a smooth solver cannot make. Over a
+stretch of time it does not have to: pulsing at $F_{min}$ for a share $\sigma$
+of the time gives an average thrust $a = \sigma F_{min}$ for a flow of
+$\sigma F_{min}^2 / (2P) = a F_{min} / (2P)$. So the least flow for an average
+thrust $a$ is
+
+$$
+\dot m = \frac{a \max(a, F_{min})}{2P},
+$$
+
+a fixed exhaust velocity $c_{max}$ below $F_{min}$ and the usual energy law
+above. It is convex in $a$, and exact on average. The solver carries the paid
+energy $E$ as an unknown above both pieces, $E \ge a^2/2$ and
+$E \ge F_{min} a / 2$, and the Pontryagin report minimizes the Hamiltonian
+over the same piecewise law: zero, $F_{min}$, the largest thrust, or where the
+parabola is flat.
+
+**Pitfalls.** The flow is no longer the thrust energy, so the cost must be the
+propellant itself: `Cost.END` with minus the final mass (or the time). Where
+the answer pulses, the flight is an average: a real engine pulses on a
+timescale short next to the dynamics. The kink at $F_{min}$ is real; expect
+the thrust to sit on it.
+
+Reference: Kechichian, "Optimal low-thrust transfer using variable
+exhaust-velocity", *Journal of Guidance, Control, and Dynamics* (1997), for
+engines at constant power with a bounded exhaust velocity.
+
+`PowerLimitedThrust(model, specific_power, min_thrust)` takes the floor in
+nondimensional thrust per unit of initial mass, and
+`escape_problem(power_w=..., exhaust_velocity_range_ms=(lowest, highest))`
+poses it from the two exhaust velocities in m/s.
+
+**On the escape.** The constant-power escape (1.41 N on 1,000 kg, 1.8 W/kg of
+jet power, keepout sphere, 60 days), solved without a ceiling, spends 70.00 kg
+but runs at exhaust velocities up to 3.3 million m/s where it barely thrusts.
+With a ceiling:
+
+| Exhaust velocity allowed | Propellant | Pulsing | Checks | Started from |
+| --- | --- | --- | --- | --- |
+| 2,546 m/s and up (no ceiling) | 70.00 kg | | both pass | the thrust-energy answer |
+| up to 8,000 m/s | 70.68 kg | 14 of 490 nodes | both pass | the answer without a ceiling, 3 to 5 minutes |
+| up to 7,000 m/s | 70.97 kg | 14 of 490 nodes | both pass | the 8,000 m/s answer, warm on its mesh: 51 s |
+| up to 6,000 m/s | not converged in 400 s | | | the 7,000 m/s answer, warm |
+| up to 11,000 m/s | not converged in 300 s | | | the 8,000 m/s answer, warm |
+| up to 15,000 m/s | 70.14 kg | | | the 8,000 m/s answer, warm: 98 s |
+| up to 20,000 m/s | 70.08 kg | | | the 15,000 m/s answer, warm: 56 s |
+| up to 29,400 m/s | 70.05 kg | | | the 20,000 m/s answer, warm: 63 s |
+| up to 12,000 or 20,000 m/s | diverged, over 1,000 kg | | | the answer without a ceiling, cold: 400 s |
+
+The ceiling costs 0.05 to 1.0 kg here. These solves are not robust. Started
+cold from the answer without a ceiling, only 8,000 m/s converged: 12,000 and
+20,000 m/s diverged. From the 8,000 m/s answer, warm on its mesh, 15,000,
+20,000 and 29,400 m/s converge in a minute or two, but 11,000 m/s did not. On
+a CI runner even the 8,000 m/s solve has run on without settling. Treat a
+ceiling as a continuation from a converged one, and check the answer.
+
+An electric engine at constant power with no ceiling is not a real engine. Its
+optimum always wants an endless exhaust velocity where it thrusts little, as
+here, millions of m/s, and no thruster does that. Give it the band its
+thrusters work in. A specific impulse of 1,500 to 3,000 s (the front end's
+default) is 14,700 to 29,400 m/s. On the escape that band is reached by
+continuation from 8,000 m/s (table above), not directly.
 
 ### The check: `feasibility_report`
 
@@ -753,6 +823,14 @@ result has `success` False and the status `Maximum_WallTime_Exceeded`, and
 
 ## Known limits
 
+- Solves with an exhaust-velocity ceiling are not robust. On the escape, a
+  ceiling near the engine's lowest (6,000 m/s against 2,546) has not
+  converged at all. Others converge only from a neighboring converged
+  ceiling, warm on its mesh, and not every neighbor works. The relaxation is
+  exact on average; the difficulty is the solve.
+- A failed integration while the mesh is checked between refinements stops
+  `solve` with a `PropagationError` instead of returning an unconverged
+  answer.
 - Collocation does not converge from seeds for long, low-energy flights. Use
   `solve_shooting` for those. It refines the flight it is given and does not
   jump to a longer, cheaper one; the scan's `trade` and `map_departures` are

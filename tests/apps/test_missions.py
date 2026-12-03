@@ -163,7 +163,7 @@ def test_propellant_follows_the_vehicle(result: MissionResult) -> None:
         {"engine": "instant", "minimize": "time"},
         {"engine": "single", "minimize": "energy"},
         {"engine": "instant", "track_mass": True},
-        {"track_mass": True, "minimize": "time"},
+        {"track_mass": True, "minimize": "energy"},
     ],
 )
 def test_choices_that_do_not_go_together_are_refused(changes: dict) -> None:
@@ -183,6 +183,98 @@ def test_the_choices_reach_the_problem() -> None:
     # The stages that lead to the chosen problem are thrusters minimizing propellant.
     lead = Mission(engine="instant", minimize="propellant").problem(variant=False)
     assert lead.cost is Cost.L1_CONTROL and lead.control_norm_max is None
+
+
+def test_the_electric_engine_is_posed_at_constant_power_with_its_tanks() -> None:
+    mission = Mission(engine="electric", vehicle=Vehicle(power_w=3000.0, efficiency=0.6))
+    electric = mission.problem()
+    assert type(electric.model).__name__ == "PowerLimitedThrust"
+    # 1.8 W of jet power for each kg of the 1,000 kg spacecraft.
+    assert electric.model.specific_power == pytest.approx(
+        float(units.specific_power_to_nd(1.8)), rel=1e-14
+    )
+    assert electric.cost is Cost.CONTROL_ENERGY and electric.control_norm_max is not None
+    assert mission.carries_mass and mission.varied
+    # The 200 kg in the tanks is a lower limit on the final mass.
+    tank = electric.terminal[-1]
+    assert tank.name == "Propellant on board" and tank.lower == pytest.approx(0.8)
+    # The stages that lead to it carry no mass and no tank; the smooth one is one
+    # engine minimizing thrust energy, the electric engine's starting point.
+    lead = mission.problem(variant=False)
+    assert lead.x0.size == 6 and "Propellant on board" not in [c.name for c in lead.terminal]
+    smooth = mission.smooth_problem()
+    assert smooth.cost is Cost.CONTROL_ENERGY and smooth.x0.size == 6
+    assert smooth.control_norm_max is not None
+    # The electric engine carries the mass whatever the box says.
+    assert Mission(engine="electric", track_mass=True).problem().x0.size == 7
+
+
+def test_the_tanks_are_a_limit_whenever_the_mass_is_carried() -> None:
+    names = lambda problem: [c.name for c in problem.terminal]  # noqa: E731
+    assert "Propellant on board" in names(Mission(track_mass=True).problem())
+    assert "Propellant on board" not in names(Mission().problem())
+    assert "Propellant on board" not in names(Mission(track_mass=True).problem(tank=False))
+    small = Mission(track_mass=True, vehicle=Vehicle(propellant_on_board_kg=50.0)).problem()
+    assert small.terminal[-1].lower == pytest.approx(0.95)
+    with pytest.raises(MissionError, match="only when the mass is carried"):
+        Mission().problem(tank=True)
+
+
+def test_the_solver_keeps_to_the_tanks_and_says_so_when_none_fits() -> None:
+    # With its mass carried the reference vehicle needs 102.9 kg; 95 kg cannot do it,
+    # and the page says so instead of returning a flight that overspends.
+    with pytest.raises(NoTrajectoryError) as caught:
+        fly(Mission(track_mass=True, vehicle=Vehicle(propellant_on_board_kg=95.0)))
+    assert "within the 95.0 kg of propellant on board" in str(caught.value)
+
+
+@pytest.mark.slow
+def test_the_fastest_flight_the_tanks_allow_prices_the_tanks() -> None:
+    # Without the limit the fastest flight burns 707 kg. With the mass carried it
+    # uses the 200 kg exactly, and the tanks are its binding limit, priced in days
+    # per kg: what one more kg would save.
+    fastest = fly(Mission(track_mass=True, minimize="time"))
+    assert fastest.passed, fastest.verdict
+    assert fastest.propellant_kg == pytest.approx(200.0, abs=1e-3)
+    assert fastest.duration_days == pytest.approx(23.3, abs=0.2)
+    assert fastest.delta_v_ms == pytest.approx(531.1, abs=1.0)
+    assert fastest.optimality is not None
+    tank = fastest.optimality.price("Propellant on board")
+    assert tank.active == "at the end" and tank.unit == "days per kg"
+    assert tank.value == pytest.approx(0.0757, abs=0.002)
+    document = solve_document(fastest)
+    assert document["propellant"]["enforced"] and document["propellant"]["passed"]
+    assert document["propellant"]["effective_exhaust_velocity_ms"] < 3000.0
+
+
+@pytest.mark.slow
+def test_the_electric_engine_flies_gently_and_keeps_to_its_tanks() -> None:
+    # 3 kW at 60 percent and up to 1.41 N, from the marked start: about 70 kg
+    # against 102.9 kg for 1 N thrusters at 3,000 m/s, because the engine picks a
+    # higher exhaust velocity where gentle thrust is enough.
+    electric = fly(Mission(engine="electric", vehicle=Vehicle(thrust_n=1.4142)))
+    assert electric.passed, electric.verdict
+    assert electric.propellant_kg == pytest.approx(70.0, abs=0.5)
+    assert electric.delta_v_ms == pytest.approx(254.1, abs=2.0)
+    # The thrust energy barely changes with the flight time near its optimum, so
+    # machines land 65 to 78 days out for the same propellant and delta-v; the
+    # time only has to be within the limits.
+    assert 30.0 < electric.duration_days <= 120.0
+    document = json.loads(json.dumps(solve_document(electric), allow_nan=False))
+    tanks = document["propellant"]
+    assert tanks["follows"] == "mass" and tanks["enforced"]
+    assert tanks["effective_exhaust_velocity_ms"] == pytest.approx(3502.0, rel=0.02)
+    assert document["control"]["limit_type"] == "magnitude"
+    assert document["request"]["vehicle"]["power_w"] == 3000.0
+    assert any(price["name"] == "Propellant on board" for price in document["prices"])
+
+
+@pytest.mark.parametrize("efficiency", [0.0, -0.1, 1.2, math.nan])
+def test_the_share_of_power_reaching_the_jet_is_a_fraction(efficiency: float) -> None:
+    with pytest.raises(MissionError, match="reaches the jet"):
+        Vehicle(efficiency=efficiency)
+    with pytest.raises(MissionError, match="Electrical power"):
+        Vehicle(power_w=0.0)
 
 
 def test_instant_burns_are_the_floor_for_leaving_at_once() -> None:

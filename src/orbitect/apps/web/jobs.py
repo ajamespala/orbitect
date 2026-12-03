@@ -154,7 +154,14 @@ def solve_task(mission: Mission, solver: Solver = fly) -> Task:
     def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
         return solve_document(solver(mission, progress=progress, time_limit_s=time_limit_s))
 
-    return Task("solve", mission_document(mission), run)
+    # The electric engine is three solves in a row, the last one long, so it gets
+    # three of the queue's time limits.
+    factor = ELECTRIC_TIME_FACTOR if mission.engine == "electric" else 1.0
+    return Task("solve", mission_document(mission), run, time_factor=factor)
+
+
+ELECTRIC_TIME_FACTOR = 3.0
+"""How many of the queue's time limits a solve with the electric engine may take."""
 
 
 def family_task(

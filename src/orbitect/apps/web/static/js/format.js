@@ -65,10 +65,23 @@ export function formatSpan(days) {
 /** One plain sentence on what the propellant follows, for the chosen engine. */
 export function propellantBasis(options, measures) {
   const engine = options.engine ?? "thrusters";
+  if (engine === "electric") {
+    return (
+      "An electric engine at constant power spends propellant on thrust energy, so gentle " +
+      "thrust is cheap; this is what the flight burned, the spacecraft getting lighter as it went."
+    );
+  }
   if (options.track_mass) return "It is what the flight burned, the spacecraft getting lighter as it went.";
   if (engine !== "thrusters") return "One engine spends propellant on the delta-v itself.";
   return (
     "A thruster on each axis burns on each axis it fires, so the propellant follows the " +
     `thruster effort, ${formatNumber(measures.per_axis_effort_ms, 1)} m/s, not the path's delta-v.`
   );
+}
+
+/** Whether the solver keeps to the tanks, in one sentence, for the vehicle settings. */
+export function tankHint(massCarried) {
+  return massCarried
+    ? "A limit the solver keeps to: it finds no flight that needs more."
+    : "Checked after the solve. Let the spacecraft get lighter as it burns to make it a limit.";
 }

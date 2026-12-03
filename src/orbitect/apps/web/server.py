@@ -99,7 +99,18 @@ class VehicleRequest(BaseModel):
     )
     propellant_on_board_kg: float = Field(
         default=_DEFAULT.vehicle.propellant_on_board_kg,
-        description="Propellant in the tanks at the start, kg, part of the mass.",
+        description=(
+            "Propellant in the tanks at the start, kg, part of the mass. A limit the "
+            "solver keeps to whenever the mass is carried."
+        ),
+    )
+    power_w: float = Field(
+        default=_DEFAULT.vehicle.power_w,
+        description="Electrical power of the electric engine, W. Electric engine only.",
+    )
+    efficiency: float = Field(
+        default=_DEFAULT.vehicle.efficiency,
+        description="Share of the electrical power that reaches the jet, 0 to 1. Electric only.",
     )
 
 
@@ -116,13 +127,20 @@ class OptionsRequest(BaseModel):
         default=_DEFAULT.free_departure,
         description="Let the solver choose where on the start orbit to leave from.",
     )
-    engine: Literal["thrusters", "single", "instant"] = Field(
+    engine: Literal["thrusters", "single", "electric", "instant"] = Field(
         default="thrusters",
-        description="Thrusters on each axis, one engine that points anywhere, or instant burns.",
+        description=(
+            "Thrusters on each axis, one engine that points anywhere, an electric engine "
+            "at constant power, or instant burns."
+        ),
     )
     track_mass: bool = Field(
         default=False,
-        description="Carry the mass in the dynamics as propellant burns. Not for instant burns.",
+        description=(
+            "Carry the mass in the dynamics as propellant burns, which makes the propellant "
+            "on board a limit. Not for instant burns or thrust energy; always on for the "
+            "electric engine."
+        ),
     )
     cross_check: bool = Field(
         default=False,
