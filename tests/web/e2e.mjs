@@ -138,6 +138,15 @@ try {
     assert.ok(await page.isEnabled("#solve"));
   });
 
+  await step("after the engine is off: ten years on, back without the Sun, away with it", async () => {
+    assert.ok(await page.isVisible("#coasts"));
+    assert.equal(await page.locator("#coast-rows li").count(), 2);
+    const solved = page.locator('#coast-rows li[data-model="cr3bp"]');
+    assert.match(await solved.textContent(), /FAIL.*as solved: Returns after 491 days/);
+    const sun = page.locator('#coast-rows li[data-model="sun"]');
+    assert.match(await sun.textContent(), /PASS.*With the Sun: Stays away for 10\.0 years/);
+  });
+
   await step("two reports sit behind the badge, each with its checks, all passed", async () => {
     assert.equal(await page.locator("#reports .report").count(), 2);
     const flown = page.locator('#reports .report[data-report="feasibility"]');
@@ -280,6 +289,34 @@ try {
     assert.ok(!(await page.isChecked("#track_mass")));
     await page.click("#reset");
     assert.ok(await page.isHidden("#power-field"));
+  });
+
+  await step("with the Sun on a date: the Sun's direction is drawn and the clock gives dates", async () => {
+    await page.evaluate(() => {
+      document.getElementById("advanced").open = true;
+    });
+    assert.equal(await page.inputValue("#model"), "cr3bp");
+    assert.equal(await page.inputValue("#departure_date"), "2027-01-01");
+    await page.selectOption("#model", "sun");
+    assert.match(await text("#model-hint"), /Sun's pull/);
+    await page.click("#solve");
+    await page.waitForSelector("#result:not([hidden])", { timeout: SOLVE_TIMEOUT_MS });
+    const deltaV = Number(await text("#delta-v"));
+    assert.ok(Math.abs(deltaV - 267.5) < 1.5, `delta-v with the Sun ${deltaV} m/s`);
+    assert.equal(await text("#badge-mark"), "PASS");
+    const scrub = (days) =>
+      page.evaluate((value) => {
+        const slider = document.getElementById("time");
+        slider.value = value;
+        slider.dispatchEvent(new Event("input", { bubbles: true }));
+      }, days);
+    await scrub(0);
+    assert.match(await text("#clock"), /Day 0\.0 of .* · 1 Jan 2027 · /);
+    await scrub(31);
+    assert.match(await text("#clock"), /Day 31\.0 of .* · 1 Feb 2027 · /);
+    assert.match(await text("#labels"), /To the Sun/);
+    await page.click("#reset");
+    assert.equal(await page.inputValue("#model"), "cr3bp");
   });
 
   await step("instant burns are the floor for leaving at once, and say what they spend", async () => {

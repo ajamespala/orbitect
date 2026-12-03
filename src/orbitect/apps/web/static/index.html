@@ -113,6 +113,15 @@
             <div class="field wide">
               <label class="check"><input type="checkbox" id="cross_check" name="cross_check" /> Check the answer again by the indirect method</label>
             </div>
+            <div class="field">
+              <label for="model">Model</label>
+              <select id="model" name="model" aria-describedby="model-hint"></select>
+            </div>
+            <div class="field">
+              <label for="departure_date">Date at the marked start</label>
+              <input id="departure_date" name="departure_date" type="date" required />
+            </div>
+            <p class="hint wide" id="model-hint"></p>
             <div class="field wide">
               <label for="free_departure">Leave the orbit</label>
               <select id="free_departure" name="free_departure">
@@ -153,6 +162,11 @@
         <p class="hint" id="burn-summary"></p>
         <p class="tanks" id="propellant-left" role="status" hidden></p>
         <p class="hint" id="cross-check" hidden></p>
+        <div class="coasts" id="coasts" hidden>
+          <h3>After the engine is off</h3>
+          <p class="hint">The flight coasted on for ten years from its last burn, in the model it was solved in and in the other one. Pass means it stays away.</p>
+          <ul id="coast-rows"></ul>
+        </div>
         <div class="flight-hill" id="flight-hill">
           <span class="label-text">Where it can never go</span>
           <div class="tabs choice" role="group" aria-label="Where it can never go">

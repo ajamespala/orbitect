@@ -124,6 +124,8 @@ def test_full_request_reaches_the_solver(client: TestClient, stub: StubSolver) -
             "track_mass": True,
             "minimize": "propellant",
             "cross_check": True,
+            "model": "sun",
+            "departure_utc": "2027-03-01T06:30:00",
         },
     }
     job = client.post("/api/solves", json=body).json()
@@ -139,6 +141,8 @@ def test_full_request_reaches_the_solver(client: TestClient, stub: StubSolver) -
         ({"destination": "mars"}, "unknown_destination", "no destination named 'mars'"),
         ({"vehicle": {"thrust_n": 0}}, "invalid_value", "Thrust must be a positive number"),
         ({"vehicle": {"efficiency": 1.5}}, "invalid_value", "reaches the jet"),
+        ({"options": {"departure_utc": "soon"}}, "invalid_value", "is not a date"),
+        ({"options": {"model": "warp"}}, "invalid_request", "options.model"),
         (
             {"vehicle": {"isp_min_s": 3000, "isp_max_s": 2000}},
             "invalid_value",
