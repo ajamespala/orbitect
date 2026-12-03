@@ -141,22 +141,24 @@ multiple shooting, at the other end of the trade, against the same page. Its
 answer is a shooting solution, which carries no multipliers, so the
 Pontryagin report does not cover it.
 
-## The scores
+## The board
 
-A run on one machine, December 2026, each problem with its own transcription.
+The table below is the benchmark board: a stored run of the whole suite,
+kept in `docs/data/benchmarks.json` and turned into this table by the docs
+build, so it can be read without solving anything. `tools/refresh_benchmarks.py`
+runs the suite and writes a new one; it is refreshed when an answer or a
+problem changes, and the line under the table says when and where it ran.
+`load_board(path)` reads it back as plain data.
 
-| Problem | Published | Ours | Relative error | Feasibility | Pontryagin | Mesh | Time |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Bryson-Denham | 4 | 3.9999997 | -7.8e-8 | pass | pass | 24 | 0.1 s |
-| Brachistochrone | 1.7732125 | 1.7732510 | 2.2e-5 | pass | pass | 100 | 0.2 s |
-| Goddard rocket | 1.01283 | 1.0128369 | 6.8e-6 | pass | pass | 114 | 1.1 s |
-| Hypersensitive | 3.3620559 | 3.3620569 | 3.0e-7 | pass | not covered | 83 | 18 s |
-| Hohmann, instant burns | 3,931.9 m/s | 3,933.2 m/s | 3.3e-4 | pass | pass | 33 | 3 s |
-| Spiral, 28 mm/s^2 | 4,709.6 m/s | 4,969.9 m/s | 5.5e-2, expected | pass | pass | 766 | 23 s |
-| Escape, thruster per axis | 264.7 m/s | 264.57 m/s | -4.8e-4 | pass | pass | 305 | 8 s |
-| Escape, with mass | 102.9 kg | 102.89 kg | -8.6e-5 | pass | pass | 80 | 7 s |
-| Escape, instant burns | 163.6 m/s | 163.59 m/s | -6.1e-5 | pass | pass | 44 | 28 s |
-| Escape, low-energy, 56 days | 3.23 m/s | 3.230 m/s | -4.2e-5 | pass | not covered | 7 arcs | 115 s |
+Two things to keep in mind when reading it. The values are what the code
+gave on the day it ran, so a board older than a change to the solver says
+nothing about that change; the test suite, which solves the quick rows on
+every pull request, is what keeps the code honest. And the times are one
+machine's wall clock, useful for comparing rows with each other, not
+packages with each other.
+
+```{include} _generated/benchmark_board.md
+```
 
 Every row agrees with its published value and flies. The Pontryagin report
 covers eight rows of ten and passes all eight. The gate asks for every
@@ -180,6 +182,7 @@ report does not yet cover, and Betts's transfer, which is not posed.
 | `brachistochrone` | `x_end`, `y_end`, `gravity` | 1, 0.6, 1 | End point, `y` downward |
 | `goddard` | `thrust_ratio`, `drag_scale`, `density_scale`, `final_mass` | 3.5, 620, 500, 0.6 | COPS's constants |
 | `hypersensitive` | `final_time`, `start`, `end` | 10,000, 1, 1.5 | The flight and its ends |
+| `save_board` | `version` | empty | Package version recorded with the run |
 | `EquationModel` | `position_dim` | half the state | Leading state components that are positions, for the reports' tolerances |
 
 Any other system can be posed the same way: write its equations on scalar
@@ -194,6 +197,7 @@ hand it to a `Problem`.
 | `run_all()` | A `BenchmarkRun`: `results`, `rows()`, `summary()`, `passed`, `skipped`, `complete` | 4 minutes for all ten, 2 s with `slow=False`. Takes `max_seconds` and `progress` |
 | `benchmark_run.rows` | One dictionary per problem: `name`, `problem`, `quantity`, `unit`, `published_value`, `our_value`, `relative_error`, `expected_offset`, `tolerance`, `agrees`, `feasibility`, `pontryagin`, `pontryagin_note`, `pontryagin_settings`, `passed`, `method`, `mesh_intervals`, `time_s`, `kind`, `end`, `mass`, `source`, `status` | Instant |
 | `benchmark_run.summary` | `run`, `passed`, `agree`, `pontryagin_not_covered`, `skipped`, `complete`, `all_passed`, `time_s` | Instant |
+| `load_board(path)` | A `Board`, the stored run: `rows()` with the same keys as a run's rows less `pontryagin_settings` and `status`, and `summary()` with `run_date`, `machine`, `version`, `run`, `passed`, `agree`, `complete`, `time_s` | Instant |
 
 `feasibility` and `pontryagin` are `"pass"`, `"fail"`, `"not run"` or, for
 the Pontryagin report, `"not covered"`, with the reason in `pontryagin_note`.
