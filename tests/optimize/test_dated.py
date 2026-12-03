@@ -178,3 +178,19 @@ def test_the_escape_carried_into_de440_passes_both_reports() -> None:
     assert feasibility_report(dated).passed
     report = pontryagin_report(dated)
     assert report.passed, str(report)
+
+
+def test_a_dated_answer_comes_back_to_the_rotating_frame_as_it_went() -> None:
+    from orbitect.optimize.dated import to_rotating_guess
+
+    problem = escape_problem(single_thruster=True, a_max_ms2=math.sqrt(2.0) * 1e-3, max_days=50.0)
+    t = np.linspace(0.0, 2.0, 7)
+    rotating = np.tile(problem.x0, (7, 1)) + 1e-3 * np.arange(7)[:, None]
+    thrust = np.tile([1e-4, -2e-4, 5e-5], (7, 1))
+    _, carried = carry_problem(
+        problem, CIRCLE, Guess(t, rotating, thrust), units_convention="fixed"
+    )
+    back = to_rotating_guess(carried, CIRCLE, units_convention="fixed")
+    assert back.t == pytest.approx(t)
+    np.testing.assert_allclose(back.x, rotating, atol=1e-12)
+    np.testing.assert_allclose(back.u, thrust, atol=1e-16)
