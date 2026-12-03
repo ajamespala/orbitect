@@ -1176,7 +1176,27 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `phased_report.summary` | Planned, F5. The pass or fail badge for the whole flight and for each phase |
 | `whole.summary` | Planned, F5. The whole number chosen and what rounding cost |
 | `whole.rows` | Planned, F5. The branches tried, as a short table |
+| `carry_problem(problem, model, seed)` | Planned, F5. "Fly it in the real solar system": a designed flight carried to a date and solved again, side by side with the CR3BP answer |
+| `outside_body(model, body, radius_km)` | Planned, F5. The keepout and surface limits of a dated flight, drawn moving with their bodies |
+| `beyond_barycenter(model, radius_km)` | Planned, F5. The escape's end condition in a dated flight |
+| `departure_sweep(problem, seed, dates, build)` | Planned, F5. "When to leave": delta-v and flight time against departure date for a designed flight in the real solar system, as a line chart and a table |
+| `to_rotating_guess(solution, model)` | Planned, F5. Used by the sweep, not shown |
+| `sweep.summary` | Planned, F5. The cheapest date, its delta-v and the spread over the dates |
+| `sweep.rows` | Planned, F5. One point per date on the chart, one row per date in the table |
 | `rotating_lunar_gravity(degree)` | Planned, F5. The Moon's uneven gravity as a switch on a CR3BP design, with its degree as a setting |
+| `size_constant(problem, constant, levels, seed)` | Planned, F5. The engine sizing page: propellant against exhaust velocity or thrust level, the fixed levels as points, the choice marked, and a pass or fail badge for the check on both sides |
+| `escape_sizing_problem` | Planned, F5. The sizing page's worked example: the reference escape with an engine at fixed power |
+| `escape_sizing_seed` | Planned, F5. Used by the sizing page, not shown |
+| `trade.summary` | Planned, F5. The chosen value, its propellant and the check badge |
+| `trade.rows` | Planned, F5. Every solve, as points on the chart and a short table |
+| `sun_earth_jacobi(model, t, x)` | Planned, F5. The Sun-Earth Jacobi constant along a flight, against the gateway line |
+| `sun_earth_gateway(model)` | Planned, F5. The gateway line and the Sun-Earth L1 and L2 points on the disposal page |
+| `judge_disposal(t, x)` | Planned, F5. The disposal check: one coast per Sun angle drawn, a pass or fail badge, and the gateway open or closed |
+| `plan_departure()` | Planned, F5. The departure and disposal planner page: pick an orbit and engines, see each way out with its cost, flight time and verdict, the low-energy way beside them |
+| `verdict.summary` | Planned, F5. The disposal badge and the gateway margin |
+| `verdict.rows` | Planned, F5. One row per Sun angle |
+| `departure.summary` | Planned, F5. The cheapest way out that passes |
+| `departure.rows` | Planned, F5. The trade table: delta-v, kg, days and verdict per way out |
 | `scaling.summary` | Stays out. The sizes a solver setting worked out for itself |
 | `circular_transfer_trade(r1_km, r2_km)` | Planned, F5. The Earth-centered trade page: Hohmann, bi-elliptic and spirals as one table and one chart of delta-v and propellant against time |
 | `hohmann(r1, r2, mu)` | Planned, F5. The two burns and the transfer ellipse drawn in the Earth-centered view |

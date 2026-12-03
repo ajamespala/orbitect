@@ -114,6 +114,13 @@ def test_two_engines_share_one_tank() -> None:
     burn, _, brake = answer.solutions
     ratio = (burn.x[-1, 2] / burn.x[0, 2]) * (brake.x[-1, 2] / brake.x[0, 2])
     assert 1.0 - ratio == pytest.approx(mixed, rel=1e-9)
+    # Each phase's own fraction is of the mass it started with, so those do
+    # not add up; its share of the first mass does.
+    rows = answer.summary()["phases"]
+    shares = [row["flight_propellant_fraction"] for row in rows]
+    assert sum(shares) == pytest.approx(mixed, rel=1e-9)
+    assert rows[2]["propellant_fraction"] == pytest.approx(shares[2] / burn.x[-1, 2], rel=1e-9)
+    assert sum(row["propellant_fraction"] for row in rows) > mixed
 
 
 def test_a_shared_propellant_budget_is_respected_and_priced() -> None:
