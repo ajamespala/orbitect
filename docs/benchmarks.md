@@ -166,6 +166,25 @@ textbook problem at its published answer with both reports passed; two things
 keep it open: the hypersensitive problem's state-dependent cost, which the
 report does not yet cover, and Betts's transfer, which is not posed.
 
+## PSOPT, left out
+
+The plan was to run PSOPT, an open optimal control package, on the same
+problems as an outside check, the way GMAT checks the propagator: optional,
+never required, never forked. It is left out because it cannot be installed
+from a public package registry without building C++ by hand. Checked on
+December 3, 2026:
+
+- The name `psopt` on PyPI belongs to a different project, a particle swarm
+  optimizer (version 0.1.2), not the optimal control package.
+- conda-forge's linux-64 channel has no package named `psopt`.
+- PSOPT itself is a C++ library, built with CMake against IPOPT and an
+  automatic differentiation library. As far as could be checked from here it
+  has no Python interface published to a registry, so the plan's premise that
+  it would take the engine's symbolic dynamics from Python does not hold.
+
+If a packaged build appears, the suite is ready for it: a cross-check needs only
+a solver function per benchmark that returns the quantity the row compares.
+
 ## Settings
 
 | Call | Setting | Default | Meaning |

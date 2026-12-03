@@ -217,7 +217,7 @@ Find better answers than local solvers do, and test new ideas fairly.
 
 - Benchmark suite with published scores: halo escape variants, classic transfers, low-thrust spirals, and textbook optimal control problems with published answers (Bryson-Denham, the Goddard rocket, the hypersensitive problem, Betts's low-thrust orbit transfer), so the engine is scored on the same problems as other packages.
 
-- PSOPT as an optional outside cross-check on the benchmark problems, as GMAT is for propagation. Its Python interface takes the same symbolic dynamics the engine uses, so a difference between the two is a difference between solvers, never between models. It is never required.
+- PSOPT as an optional outside cross-check on the benchmark problems, as GMAT is for propagation. Its Python interface takes the same symbolic dynamics the engine uses, so a difference between the two is a difference between solvers, never between models. It is never required. Left out for now: it cannot be installed from a public package registry without building C++ by hand, and it has no published Python interface (see the [benchmarks page](benchmarks.md)).
 
 - Global search: multi-start, monotonic basin hopping, evolutionary hybrids.
 
