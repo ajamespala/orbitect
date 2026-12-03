@@ -12,6 +12,7 @@ export const ROUTE_COLORS = {
   direct: "#ffb347",
   instant: "#ff8fb8",
   scanned: "#6fd3ff",
+  shooting: "#e8e27a",
   aimed: "#3fd08f",
 };
 

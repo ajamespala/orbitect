@@ -344,7 +344,7 @@ def test_trade_is_a_job_that_ends_in_a_trade_document(client: TestClient, compar
     assert job["kind"] == "trade" and job["request"] == {
         **mission_document(Mission()),
         "flight_days": [60.0, 80.0, 100.0, 120.0, 150.0],
-        "kinds": ["direct", "instant", "scanned", "aimed"],
+        "kinds": ["direct", "instant", "scanned", "shooting", "aimed"],
     }
     done = wait_for(client, job["id"], at="jobs")
     assert done["status"] == "done" and done["result"]["schema"] == "orbitect.trade/1"
