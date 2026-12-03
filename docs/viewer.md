@@ -1243,6 +1243,7 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `run_all` | Planned, F8. The benchmark board, filling in row by row as each problem is solved |
 | `benchmark_run.rows` | Planned, F8. The board's table: published value, ours, the gap, both reports, mesh and time |
 | `benchmark_run.summary` | Planned, F8. The board's headline: how many problems pass |
+| `load_board` | Planned, F8. The benchmark board as published, shown without solving |
 
 ## How it is built
 
