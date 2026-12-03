@@ -415,7 +415,7 @@ def _ephemeris_document(result: MissionResult) -> dict[str, Any]:
             "passed": field.passed,
             "verdict": field.verdict,
             "days": field.days,
-            "degree": field.degree,
+            "degree": field.field_degree,
             "lowest_altitude_km": round(field.lowest_altitude_km, 1),
             "drift_km": round(field.drift_km, 1),
             "orientation": field.orientation,
