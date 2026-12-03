@@ -415,7 +415,7 @@ function showSweep(doc) {
     shape("text", { class: "axis", x: 2, y: height - 30 }, `${Math.round(low)} m/s`),
   );
   svg.replaceChildren(...parts);
-  svg.hidden = false;
+  svg.removeAttribute("hidden"); // an SVG element has no hidden property to set
   $("sweep-said").replaceChildren(...describeSweep(doc).map((line) => element("li", "", line)));
 }
 
