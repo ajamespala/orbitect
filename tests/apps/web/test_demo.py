@@ -331,7 +331,7 @@ def test_command_line_exports_the_chosen_starts(
         "tubes": None,
         "transfers": None,
         "trades": None,
-        "trade_kinds": ("direct", "instant", "scanned", "aimed"),
+        "trade_kinds": ("direct", "instant", "scanned", "shooting", "aimed"),
         "time_limit_s": 300.0,
         "jobs": 1,
     }
