@@ -598,7 +598,7 @@ def test_the_reference_escape_flown_again_in_the_full_ephemeris(result: MissionR
     # The reference halo passes 2,600 km from the Moon's center: the Moon's
     # measured gravity is checked, and it stays above the surface.
     field = check.moon_field
-    assert field is not None and field.passed and field.degree == 20
+    assert field is not None and field.passed and field.field_degree == 20
     assert field.lowest_altitude_km > 0.0 and 10.0 < field.drift_km < 5000.0
     document = solve_document(result)["ephemeris"]
     assert document["available"] and document["coast"]["model"] == "ephemeris"
