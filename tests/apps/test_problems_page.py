@@ -65,6 +65,13 @@ def test_whole_numbers_branch_where_the_free_answer_is_between_them() -> None:
     assert whole["propellant_fraction"] > free["propellant_fraction"]
     assert [row["kept"] for row in document["whole"]] == ["split", "whole", "failed"]
     assert document["whole"][2]["propellant_fraction"] is None
+    # What whole numbers cost, from whole.summary(): the extra share of the mass.
+    rounding = document["rounding"]
+    assert rounding["exhaust_velocity_kms"] == [pytest.approx(7.905, abs=0.01)]
+    assert rounding["problems_solved"] == 3
+    assert rounding["rounding_fraction"] == pytest.approx(
+        whole["propellant_fraction"] - free["propellant_fraction"], abs=1e-6
+    )
 
 
 def test_three_phases_on_one_tank() -> None:
@@ -80,6 +87,8 @@ def test_three_phases_on_one_tank() -> None:
         "Electric burn",
     ]
     hours = {phase["name"]: phase["hours"] for phase in document["phases"]}
+    # Each phase checked on its own, from each report's summary.
+    assert all(phase["flyable"] and phase["optimal"] for phase in document["phases"])
     assert hours["Electric burn"] == pytest.approx(0.44, abs=0.01)
     assert hours["Coast"] < hours["Chemical burn"] < hours["Electric burn"]
     # The pieces follow one another on the time axis.

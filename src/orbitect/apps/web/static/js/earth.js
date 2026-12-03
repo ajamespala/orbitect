@@ -134,3 +134,24 @@ export function nearest(values, target) {
   });
   return best;
 }
+
+/** The Q-law preview in a sentence, or "" without one. */
+export function previewLine(preview) {
+  if (!preview) return "";
+  const kg = Number.isFinite(preview.propellant_kg) ? `, ${grouped(preview.propellant_kg)} kg` : "";
+  const reached = preview.converged ? "" : " It stopped short of the target.";
+  return (
+    `A quick preview by the ${preview.name}: ${grouped(preview.delta_v_ms)} m/s in ` +
+    `${formatDuration(preview.flight_days)}${kg}, ${grouped(preview.revolutions)} times round. ` +
+    `A steering law, not an optimum: a starting guess for a solve.${reached}`
+  );
+}
+
+/** A closed-form transfer's burns in words, or "" for one without separate burns. */
+export function burnsText(option) {
+  const burns = option.burns_ms;
+  if (!Array.isArray(burns) || burns.length === 0) return "";
+  const listed = burns.map((b) => `${grouped(b)}`);
+  const joined = listed.length === 2 ? listed.join(" and ") : `${listed.slice(0, -1).join(", ")} and ${listed.at(-1)}`;
+  return `Burns of ${joined} m/s.`;
+}

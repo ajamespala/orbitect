@@ -6,6 +6,7 @@ import {
   limitCost,
   phaseLines,
   priceLines,
+  roundingLine,
   problemDemoKey,
   wholeLines,
 } from "../../src/orbitect/apps/web/static/js/problems.js";
@@ -49,6 +50,15 @@ test("branch and bound and the phases read as sentences", () => {
     ],
   );
   assert.deepEqual(phaseLines([{ name: "Coast", hours: 0.00934 }]), ["Coast: 0.6 minutes"]);
+  assert.deepEqual(phaseLines([{ name: "Coast", hours: 0.00934, flyable: true, optimal: true }]), [
+    "Coast: 0.6 minutes, both checks pass",
+  ]);
+  assert.equal(
+    roundingLine({ exhaust_velocity_kms: [7.905], rounding_fraction: 0.00134, problems_solved: 3 }, 1000),
+    "Whole numbers cost 1.3 kg more than the free choice: 7.9 km/s is kept, after 3 problems solved.",
+  );
+  assert.match(roundingLine({ exhaust_velocity_kms: [15.81], rounding_fraction: 5e-10, problems_solved: 1 }, 1000), /cost nothing here/);
+  assert.equal(roundingLine(null, 1000), "");
 });
 
 test("problemDemoKey names the precomputed questions only", () => {

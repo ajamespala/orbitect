@@ -1998,3 +1998,17 @@ input[type="range"]::-moz-range-thumb {
   padding-left: 18px;
   font-size: 13px;
 }
+
+/* The three-body porkchop of the transfer designer. */
+
+#design-scan {
+  display: block;
+  width: 100%;
+  max-width: 260px;
+  margin: 6px 0;
+}
+
+.design-scan h3 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+}

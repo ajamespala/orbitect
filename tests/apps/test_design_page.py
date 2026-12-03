@@ -13,7 +13,12 @@ from orbitect.apps.missions import (
     OrbitPair,
     _section_between,
 )
-from orbitect.apps.orbit_transfers import CircularOrbit, OrbitTransferTrade, TransferOption
+from orbitect.apps.orbit_transfers import (
+    CircularOrbit,
+    OrbitTransferTrade,
+    TransferOption,
+    TwoBurnScan,
+)
 from orbitect.orbits.catalog import load_orbit
 
 
@@ -24,7 +29,12 @@ def made_up(pair: OrbitPair) -> DesignedTransfer:
         TransferOption("low-energy", "Along the manifolds", 0.0, 28.2, 0, 0.0, True, None),
     )
     path = np.column_stack([np.linspace(1.0, 1.15, 500), np.zeros(500), np.zeros(500)])
-    return DesignedTransfer(pair, OrbitTransferTrade(options), (path, None), "Not sought.")
+    grid = np.full((2, 3, 4), np.nan)
+    grid[0, 1, 2] = 0.1  # one coast found, at 3 days
+    scan = TwoBurnScan(np.array([0.7, 1.4]), np.zeros(3), np.zeros(4), grid, {})
+    return DesignedTransfer(
+        pair, OrbitTransferTrade(options, scan=scan), (path, None), "Not sought."
+    )
 
 
 def test_the_document_lists_every_route_with_its_path() -> None:
@@ -45,6 +55,12 @@ def test_the_document_lists_every_route_with_its_path() -> None:
         assert len(document[end]["position_km"]) == 181
     assert document["departure"]["id"] == "halo_l2_southern"
     assert document["request"]["flight_days"] == [3.0, 6.0, 10.0]
+    # The three-body porkchop: one grid per flight time, null where no coast.
+    scan = document["scan"]
+    assert len(scan["delta_v_ms"]) == len(scan["flight_days"]) == 2
+    assert len(scan["delta_v_ms"][0]) == 3 and len(scan["delta_v_ms"][0][0]) == 4
+    assert scan["delta_v_ms"][0][1][2] == pytest.approx(101.8, abs=0.1)  # 0.1 velocity units
+    assert scan["delta_v_ms"][1][0][0] is None
     json.dumps(document, allow_nan=False)
 
 

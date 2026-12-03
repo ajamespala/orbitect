@@ -2,7 +2,7 @@
 // drawn Earth-centered.
 
 import { pathData } from "./earth.js";
-import { POWERS, QUESTIONS, answerRows, limitCost, phaseLines, priceLines, wholeLines } from "./problems.js";
+import { POWERS, QUESTIONS, answerRows, limitCost, phaseLines, priceLines, roundingLine, wholeLines } from "./problems.js";
 import { formatElapsed } from "./format.js";
 
 const $ = (id) => document.getElementById(id);
@@ -124,6 +124,8 @@ export function createProblemsPage({ api }) {
       lines.push(limitCost(doc.answers[0], doc.answers[1]), ...priceLines(doc.answers[1]));
     }
     lines.push(...wholeLines(doc.whole), ...phaseLines(doc.phases));
+    const rounded = roundingLine(doc.rounding, doc.request.mass_kg);
+    if (rounded) lines.push(rounded);
     lines.push(`Engine power: ${Math.round(doc.power_wkg / 100) / 10} kW per kilogram of spacecraft, a short climb's worth.`);
     $("problem-lines").replaceChildren(...lines.map((line) => element("li", "", line)));
     $("problem-result").hidden = false;

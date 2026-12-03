@@ -820,6 +820,12 @@ try {
     assert.equal(await page.locator("#earth-porkchop rect").count(), 48 * 48);
     assert.equal(await page.locator("#earth-porkchop circle.best").count(), 1);
     assert.match(await text("#earth-porkchop-said"), /The cheapest, ringed: 3,856 m\/s/);
+    // A quick preview by the Q-law, drawn on request; a transfer's burns in its line.
+    assert.match(await text("#earth-preview"), /A quick preview by the Q-law at 10 mm\/s\^2: 4,7\d\d m\/s in 8\.\d days/);
+    await page.click("#earth-preview-draw");
+    assert.equal(await page.getAttribute("#earth-view path.chosen", "data-name"), "Q-law at 10 mm/s^2");
+    await page.locator('#earth-table tbody tr[data-name="Hohmann"]').click();
+    assert.match(await text("#earth-verdict"), /Burns of 2,397 and 1,456 m\/s/);
   });
 
   await step("Earth orbits: another pair, a height typed in, and a refusal in plain words", async () => {
@@ -878,6 +884,10 @@ try {
     assert.ok((await page.locator('#design-table tbody tr[data-kind="direct"]').count()) >= 1);
     assert.match(await text("#design-verdict"), /PASS · It can be flown and it is a local optimum/);
     assert.match(await text("#design-low-energy"), /Not sought: one of the two orbits is stable/);
+    // The three-body porkchop behind the direct routes.
+    assert.ok(await page.isVisible("#design-scan-field"));
+    assert.ok((await page.locator("#design-scan rect").count()) > 0);
+    assert.match(await text("#design-scan-said"), /In 3\.0 days: \d+ of 64 pairs of places have a coast/);
     // Two different orbits, said plainly.
     await page.selectOption("#design-to", "halo_l2_southern");
     await page.click("#design-go");
