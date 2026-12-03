@@ -3,6 +3,9 @@
 Two apps that close a mission's books: what it costs to stay on an unstable
 orbit, and every leg of a mission in delta-v and kilograms.
 
+This page is also a
+[notebook](https://github.com/ajamespala/orbitect/blob/main/docs/notebooks/station_keeping.ipynb) (or [download it](https://ajamespala.github.io/orbitect/notebooks/station_keeping.ipynb)).
+
 ## Station-keeping: x-axis crossing control
 
 **The idea.** A halo or near-rectilinear halo orbit is symmetric about the
