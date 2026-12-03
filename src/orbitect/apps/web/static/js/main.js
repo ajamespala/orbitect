@@ -9,7 +9,9 @@ import {
   formatLimit,
   formatMeasured,
   formatNumber,
+  electricThrust,
   formatUnit,
+  ispWords,
   propellantBasis,
   splitUnit,
   tankHint,
@@ -22,7 +24,15 @@ import { burnIntervals, burnTime } from "./track.js";
 const $ = (id) => document.getElementById(id);
 const REVEAL_SECONDS = 3.2;
 const PLAY_SECONDS = 14;
-const VEHICLE_FIELDS = ["mass_kg", "thrust_n", "exhaust_velocity_ms", "propellant_on_board_kg", "power_w"];
+const VEHICLE_FIELDS = [
+  "mass_kg",
+  "thrust_n",
+  "exhaust_velocity_ms",
+  "propellant_on_board_kg",
+  "power_w",
+  "isp_min_s",
+  "isp_max_s",
+];
 const STANDARD_GRAVITY = 9.80665;
 const OPTION_FIELDS = ["keepout_km", "max_days"];
 const PLAY_ICON = "M4 2.5v11l9-5.5z";
@@ -104,7 +114,7 @@ function vehicleFields() {
     vehicle.efficiency = Number($("efficiency_pct").value) / 100;
   } else {
     // An older server knows nothing of the electric engine.
-    delete vehicle.power_w;
+    for (const name of ["power_w", "isp_min_s", "isp_max_s"]) delete vehicle[name];
   }
   return vehicle;
 }
@@ -137,6 +147,22 @@ function describeImpulse() {
   $("isp-hint").textContent = ve > 0 ? `A specific impulse of ${formatNumber(ve / STANDARD_GRAVITY, 0)} s` : "";
 }
 
+/** What the electric engine's power and band of specific impulse give in thrust. */
+function describeElectric() {
+  const number = (id) => Number($(id).value);
+  const range = electricThrust(
+    number("power_w"),
+    number("efficiency_pct") / 100,
+    number("isp_min_s"),
+    number("isp_max_s"),
+  );
+  $("electric-hint").textContent = range
+    ? `A typical Hall thruster fires at 1,500 to 3,000 s. At this power and band it pushes ` +
+      `${formatNumber(range.low_n, 3)} to ${formatNumber(range.high_n, 3)} N, ` +
+      `and never more than the thrust above.`
+    : "";
+}
+
 function settleEngine() {
   const thrusters = $("engine").value === "thrusters";
   const instant = $("engine").value === "instant";
@@ -152,6 +178,10 @@ function settleEngine() {
   // Power is the electric engine's; it picks its own exhaust velocity.
   $("power-field").hidden = !electric;
   $("efficiency-field").hidden = !electric;
+  $("isp-min-field").hidden = !electric;
+  $("isp-max-field").hidden = !electric;
+  $("electric-hint").hidden = !electric;
+  if (electric) describeElectric();
   $("exhaust-field").hidden = electric;
   $("tank-hint").textContent = tankHint($("track_mass").checked);
   const find = (list, id) => list.find((entry) => entry.id === id);
@@ -299,8 +329,11 @@ function engineWords(request, tanks) {
   const { vehicle, options } = request;
   if (options.engine === "electric") {
     const effective = tanks && tanks.effective_exhaust_velocity_ms;
-    const average = effective ? `, on average ${formatNumber(effective, 0)} m/s exhaust velocity` : "";
-    return `with an electric engine of ${formatNumber(vehicle.power_w, 0)} W${average}. `;
+    const average = effective
+      ? `, on average ${formatNumber(effective, 0)} m/s exhaust velocity ` +
+        `(${formatNumber(effective / STANDARD_GRAVITY, 0)} s specific impulse)`
+      : "";
+    return `with an electric engine of ${formatNumber(vehicle.power_w, 0)} W${average}${ispWords(tanks)}. `;
   }
   return `with ${formatNumber(vehicle.exhaust_velocity_ms, 0)} m/s exhaust velocity. `;
 }
@@ -636,6 +669,7 @@ async function start() {
     if (event.target.id === "start") drawStartOrbit({ refit: "animate" });
     if (event.target.id === "keepout_km") drawKeepout();
     if (["engine", "minimize", "track_mass"].includes(event.target.id)) settleEngine();
+    if (["power_w", "efficiency_pct", "isp_min_s", "isp_max_s"].includes(event.target.id)) describeElectric();
     if (event.target.id === "exhaust_velocity_ms") describeImpulse();
   });
   for (const when of ["off", "start", "end"]) {

@@ -113,6 +113,8 @@ def test_full_request_reaches_the_solver(client: TestClient, stub: StubSolver) -
             "propellant_on_board_kg": 80.0,
             "power_w": 4500.0,
             "efficiency": 0.7,
+            "isp_min_s": 1200.0,
+            "isp_max_s": 2500.0,
         },
         "options": {
             "keepout_km": 40000.0,
@@ -137,6 +139,11 @@ def test_full_request_reaches_the_solver(client: TestClient, stub: StubSolver) -
         ({"destination": "mars"}, "unknown_destination", "no destination named 'mars'"),
         ({"vehicle": {"thrust_n": 0}}, "invalid_value", "Thrust must be a positive number"),
         ({"vehicle": {"efficiency": 1.5}}, "invalid_value", "reaches the jet"),
+        (
+            {"vehicle": {"isp_min_s": 3000, "isp_max_s": 2000}},
+            "invalid_value",
+            "at least the lowest",
+        ),
         (
             {"vehicle": {"power_w": -1}},
             "invalid_value",

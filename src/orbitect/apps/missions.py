@@ -343,6 +343,12 @@ class Vehicle:
     efficiency : float
         Share of the electrical power that reaches the jet, from 0 to 1 (no unit).
         Electric engine only.
+    isp_min_s, isp_max_s : float
+        The electric engine's band of specific impulse, in s: 1,500 to 3,000 s,
+        a typical Hall thruster, by default. The lowest sets its largest thrust,
+        2 eta P / (g0 Isp), which ``thrust_n`` can only lower. The
+        solver cannot yet hold the highest, which is a smallest thrust while
+        firing; each answer is checked against it instead.
     """
 
     mass_kg: float = 1000.0
@@ -351,6 +357,8 @@ class Vehicle:
     propellant_on_board_kg: float = 200.0
     power_w: float = 3000.0
     efficiency: float = 0.6
+    isp_min_s: float = 1500.0
+    isp_max_s: float = 3000.0
 
     def __post_init__(self) -> None:
         _positive("Spacecraft mass", self.mass_kg)
@@ -362,6 +370,13 @@ class Vehicle:
             raise MissionError(
                 "invalid_value",
                 "The share of power that reaches the jet must be above 0 and at most 1.",
+            )
+        _positive("Lowest specific impulse", self.isp_min_s)
+        _positive("Highest specific impulse", self.isp_max_s)
+        if self.isp_max_s < self.isp_min_s:
+            raise MissionError(
+                "invalid_value",
+                "The highest specific impulse must be at least the lowest.",
             )
         if self.propellant_on_board_kg >= self.mass_kg:
             raise MissionError(
@@ -377,6 +392,20 @@ class Vehicle:
     def acceleration_ms2(self) -> float:
         """Thrust acceleration at the starting mass, in m/s^2."""
         return self.thrust_n / self.mass_kg
+
+    def electric_thrust_n(self, isp_s: float) -> float:
+        """Return the electric engine's thrust at a specific impulse, in N: 2 eta P / (g0 Isp)."""
+        return 2.0 * self.efficiency * self.power_w / (STANDARD_GRAVITY_MS2 * isp_s)
+
+    @property
+    def electric_max_thrust_n(self) -> float:
+        """The electric engine's largest thrust, in N: at the lowest Isp, below ``thrust_n``."""
+        return min(self.thrust_n, self.electric_thrust_n(self.isp_min_s))
+
+    @property
+    def electric_min_thrust_n(self) -> float:
+        """The electric engine's smallest thrust while firing, in N: at the highest Isp."""
+        return self.electric_thrust_n(self.isp_max_s)
 
 
 @dataclass(frozen=True)
@@ -535,9 +564,14 @@ class Mission:
             raise MissionError(
                 "invalid_value", "The tanks can be a limit only when the mass is carried."
             )
+        accel = (
+            vehicle.electric_max_thrust_n / vehicle.mass_kg
+            if electric
+            else vehicle.acceleration_ms2
+        )
         return escape_problem(
             orbit=self.start,
-            a_max_ms2=self.vehicle.acceleration_ms2,
+            a_max_ms2=accel,
             keepout_km=self.keepout_km,
             max_days=self.max_days,
             close_corridor=close_corridor,
@@ -560,7 +594,7 @@ class Mission:
         """
         return escape_problem(
             orbit=self.start,
-            a_max_ms2=self.vehicle.acceleration_ms2,
+            a_max_ms2=self.vehicle.electric_max_thrust_n / self.vehicle.mass_kg,
             keepout_km=self.keepout_km,
             max_days=self.max_days,
             close_corridor=DESTINATIONS[self.destination].close_corridor,
@@ -719,6 +753,48 @@ class MissionResult:
         return self.delta_v_ms / -math.log1p(-float(fraction))
 
     @property
+    def thrust_n(self) -> NDArray[np.float64]:
+        """Thrust at each of the solver's nodes, in N.
+
+        A model that carries the mass takes thrust per unit of initial mass, so
+        this is exact for it; for one that does not, it is at the starting mass.
+        """
+        to_ms2 = 1e3 * float(units.accel_to_kms2(1.0, self.solution.problem.scales))
+        size = np.linalg.norm(self.solution.u, axis=1) * to_ms2
+        return np.asarray(size * self.mission.vehicle.mass_kg)
+
+    @property
+    def isp_range_s(self) -> tuple[float, float] | None:
+        """Lowest and highest specific impulse the electric engine fires at, in s.
+
+        Over the nodes where it pushes with more than 2 percent of its largest
+        thrust. None for any other engine, or if it never fires.
+        """
+        vehicle = self.mission.vehicle
+        if self.mission.engine != "electric":
+            return None
+        thrust = self.thrust_n
+        firing = thrust[thrust > 0.02 * vehicle.electric_max_thrust_n]
+        if firing.size == 0:
+            return None
+        jet_w = vehicle.efficiency * vehicle.power_w
+        isp = 2.0 * jet_w / (STANDARD_GRAVITY_MS2 * firing)
+        return float(isp.min()), float(isp.max())
+
+    @property
+    def isp_in_band(self) -> bool:
+        """True unless the electric engine fires outside its band of specific impulse.
+
+        Within 1 percent. The lowest is enforced by the solver as the largest
+        thrust; the highest, a smallest thrust while firing, is checked here.
+        """
+        used = self.isp_range_s
+        if used is None:
+            return True
+        vehicle = self.mission.vehicle
+        return 0.99 * vehicle.isp_min_s <= used[0] and used[1] <= 1.01 * vehicle.isp_max_s
+
+    @property
     def enough_propellant(self) -> bool:
         """True if the flight needs no more propellant than is on board.
 
@@ -762,9 +838,15 @@ class MissionResult:
     def passed(self) -> bool:
         """True if every check passed.
 
-        It can be flown, it is a local optimum, and the propellant on board is enough.
+        It can be flown, it is a local optimum, the propellant on board is enough,
+        and an electric engine stays within its band of specific impulse.
         """
-        return self.feasible and self.locally_optimal is not False and self.enough_propellant
+        return (
+            self.feasible
+            and self.locally_optimal is not False
+            and self.enough_propellant
+            and self.isp_in_band
+        )
 
     @property
     def verdict(self) -> str:
@@ -775,6 +857,13 @@ class MissionResult:
             return (
                 f"The flight needs {self.propellant_kg:,.1f} kg of propellant, more than the "
                 f"{self.mission.vehicle.propellant_on_board_kg:,.1f} kg on board"
+            )
+        if not self.isp_in_band and self.isp_range_s is not None:
+            vehicle = self.mission.vehicle
+            return (
+                f"The engine would fire at up to {self.isp_range_s[1]:,.0f} s specific impulse, "
+                f"pushing less than its {vehicle.electric_min_thrust_n:.3g} N at "
+                f"{vehicle.isp_max_s:,.0f} s; it cannot throttle that low"
             )
         if self.locally_optimal is None:
             return "The trajectory can be flown"
@@ -792,6 +881,18 @@ def _sealing_guess(departure: Solution, sealed: Problem) -> Guess:
     if target - departure.tf <= 1e-6:
         return departure.as_guess()
     return coast_guess(departure, target)
+
+
+def _electric_failed(mission: Mission, error: NoTrajectoryError) -> NoTrajectoryError:
+    """Say how hard the electric engine can push, and what to try, when it found no way."""
+    vehicle = mission.vehicle
+    return NoTrajectoryError(
+        error.detail,
+        f"No trajectory was found for this electric engine: at {vehicle.power_w:,.0f} W it "
+        f"pushes at most {vehicle.electric_max_thrust_n:.3g} N "
+        f"(at {vehicle.isp_min_s:,.0f} s specific impulse). Try leaving at the best point on "
+        "the orbit, a longer flight or more power.",
+    )
 
 
 def fly(
@@ -914,13 +1015,19 @@ def fly(
             # At constant power the best path barely depends on the mass: find it
             # for one engine without the mass, then let the spacecraft get lighter.
             tell(Progress("optimize", "Smoothing the thrust for the electric engine"))
-            smooth = optimize(mission.smooth_problem(), start, "Smoothing the thrust")
+            try:
+                smooth = optimize(mission.smooth_problem(), start, "Smoothing the thrust")
+            except NoTrajectoryError as error:
+                raise _electric_failed(mission, error) from error
             start = Guess(smooth.t, np.column_stack([smooth.x, np.ones(smooth.t.size)]), smooth.u)
         tell(Progress("optimize", label))
         try:
             solution = optimize(mission.problem(), start, label, **how)
         except NoTrajectoryError as error:
-            raise tanks_failed(error, "varied") from error
+            failed = tanks_failed(error, "varied")
+            if failed is error and mission.engine == "electric":
+                failed = _electric_failed(mission, error)
+            raise failed from error
     tell(Progress("verify", "Flying it through the propagator to check"))
     report = feasibility_report(solution)
     tell(Progress("verify", "Checking it against the conditions for a local optimum"))

@@ -81,6 +81,15 @@
               <label for="efficiency_pct">Power that reaches the jet</label>
               <div class="unit"><input id="efficiency_pct" name="efficiency_pct" type="number" inputmode="decimal" step="any" min="0" max="100" required /><span>%</span></div>
             </div>
+            <div class="field" id="isp-min-field" hidden>
+              <label for="isp_min_s">Lowest specific impulse</label>
+              <div class="unit"><input id="isp_min_s" name="isp_min_s" type="number" inputmode="decimal" step="any" min="0" required /><span>s</span></div>
+            </div>
+            <div class="field" id="isp-max-field" hidden>
+              <label for="isp_max_s">Highest specific impulse</label>
+              <div class="unit"><input id="isp_max_s" name="isp_max_s" type="number" inputmode="decimal" step="any" min="0" required /><span>s</span></div>
+            </div>
+            <p class="hint wide" id="electric-hint" hidden></p>
             <div class="field">
               <label for="max_days">Longest flight</label>
               <div class="unit"><input id="max_days" name="max_days" type="number" inputmode="decimal" step="any" required /><span>days</span></div>

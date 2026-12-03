@@ -194,6 +194,17 @@ def test_the_electric_engine_is_posed_at_constant_power_with_its_tanks() -> None
         float(units.specific_power_to_nd(1.8)), rel=1e-14
     )
     assert electric.cost is Cost.CONTROL_ENERGY and electric.control_norm_max is not None
+    # Its largest thrust is at the lowest specific impulse of a typical Hall
+    # thruster: 2 x 1,800 W / (9.80665 m/s^2 x 1,500 s) = 0.245 N, for 1,000 kg.
+    vehicle = mission.vehicle
+    assert vehicle.electric_max_thrust_n == pytest.approx(0.24473, abs=1e-5)
+    assert vehicle.electric_min_thrust_n == pytest.approx(0.12237, abs=1e-5)
+    limit_ms2 = 1e3 * float(units.accel_to_kms2(electric.control_norm_max))
+    assert limit_ms2 == pytest.approx(1e-3 * vehicle.electric_max_thrust_n, rel=1e-12)
+    assert smooth_limit(mission) == pytest.approx(electric.control_norm_max, rel=1e-14)
+    # The thrust can only lower it.
+    capped = Vehicle(thrust_n=0.1).electric_max_thrust_n
+    assert capped == 0.1
     assert mission.carries_mass and mission.varied
     # The 200 kg in the tanks is a lower limit on the final mass.
     tank = electric.terminal[-1]
@@ -207,6 +218,29 @@ def test_the_electric_engine_is_posed_at_constant_power_with_its_tanks() -> None
     assert smooth.control_norm_max is not None
     # The electric engine carries the mass whatever the box says.
     assert Mission(engine="electric", track_mass=True).problem().x0.size == 7
+
+
+def smooth_limit(mission: Mission) -> float:
+    limit = mission.smooth_problem().control_norm_max
+    assert limit is not None
+    return limit
+
+
+def test_the_band_of_specific_impulse_must_make_sense() -> None:
+    with pytest.raises(MissionError, match="at least the lowest"):
+        Vehicle(isp_min_s=3000.0, isp_max_s=2000.0)
+    with pytest.raises(MissionError, match="Lowest specific impulse"):
+        Vehicle(isp_min_s=0.0)
+
+
+def test_a_typical_hall_thruster_cannot_leave_and_says_what_to_try() -> None:
+    # At 3 kW and 1,500 to 3,000 s the engine pushes at most 0.245 N: from the
+    # marked start that cannot clear the keep-out zone, an honest answer.
+    with pytest.raises(NoTrajectoryError) as caught:
+        fly(Mission(engine="electric"))
+    said = str(caught.value)
+    assert "at 3,000 W it pushes at most 0.245 N (at 1,500 s specific impulse)" in said
+    assert "leaving at the best point" in said and "more power" in said
 
 
 def test_the_tanks_are_a_limit_whenever_the_mass_is_carried() -> None:
@@ -248,11 +282,13 @@ def test_the_fastest_flight_the_tanks_allow_prices_the_tanks() -> None:
 
 
 @pytest.mark.slow
-def test_the_electric_engine_flies_gently_and_keeps_to_its_tanks() -> None:
-    # 3 kW at 60 percent and up to 1.41 N, from the marked start: about 70 kg
-    # against 102.9 kg for 1 N thrusters at 3,000 m/s, because the engine picks a
-    # higher exhaust velocity where gentle thrust is enough.
-    electric = fly(Mission(engine="electric", vehicle=Vehicle(thrust_n=1.4142)))
+def test_a_high_thrust_electric_engine_flies_gently_and_keeps_to_its_tanks() -> None:
+    # 3 kW at 60 percent, down to 250 s and up to 1.41 N, from the marked start:
+    # about 70 kg against 102.9 kg for 1 N thrusters at 3,000 m/s. It fires from
+    # 260 s to about 12,000 s, which no single real engine does, and the page
+    # prints that range beside the result.
+    wide = Vehicle(thrust_n=1.4142, isp_min_s=250.0, isp_max_s=15_000.0)
+    electric = fly(Mission(engine="electric", vehicle=wide))
     assert electric.passed, electric.verdict
     assert electric.propellant_kg == pytest.approx(70.0, abs=0.5)
     assert electric.delta_v_ms == pytest.approx(254.1, abs=2.0)
@@ -260,13 +296,27 @@ def test_the_electric_engine_flies_gently_and_keeps_to_its_tanks() -> None:
     # machines land 65 to 78 days out for the same propellant and delta-v; the
     # time only has to be within the limits.
     assert 30.0 < electric.duration_days <= 120.0
+    assert electric.isp_range_s is not None
+    low, high = electric.isp_range_s
+    # The lowest is the thrust cap's; where the gentlest arcs fall varies by
+    # machine on this nearly flat optimum (8,100 to 12,000 s seen), so the
+    # highest only has to sit inside the band, well above the lowest.
+    assert low == pytest.approx(259.6, abs=2.0)
+    assert 10.0 * low < high <= 1.01 * wide.isp_max_s
     document = json.loads(json.dumps(solve_document(electric), allow_nan=False))
     tanks = document["propellant"]
-    assert tanks["follows"] == "mass" and tanks["enforced"]
+    assert tanks["follows"] == "mass" and tanks["enforced"] and tanks["isp_in_band"]
     assert tanks["effective_exhaust_velocity_ms"] == pytest.approx(3502.0, rel=0.02)
     assert document["control"]["limit_type"] == "magnitude"
     assert document["request"]["vehicle"]["power_w"] == 3000.0
     assert any(price["name"] == "Propellant on board" for price in document["prices"])
+    # The same flight for an engine that cannot fire above 3,000 s fails plainly:
+    # it would have to throttle below its 0.122 N.
+    narrow = replace(electric.mission, vehicle=replace(wide, isp_max_s=3000.0))
+    checked = replace(electric, mission=narrow)
+    assert not checked.isp_in_band and not checked.passed
+    assert "cannot throttle that low" in checked.verdict
+    assert "0.122 N at 3,000 s" in checked.verdict
 
 
 @pytest.mark.parametrize("efficiency", [0.0, -0.1, 1.2, math.nan])

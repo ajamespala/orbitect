@@ -113,6 +113,14 @@ class VehicleRequest(BaseModel):
         default=_DEFAULT.vehicle.efficiency,
         description="Share of the electrical power that reaches the jet, 0 to 1. Electric only.",
     )
+    isp_min_s: float = Field(
+        default=_DEFAULT.vehicle.isp_min_s,
+        description="Lowest specific impulse of the electric engine, s. Sets its largest thrust.",
+    )
+    isp_max_s: float = Field(
+        default=_DEFAULT.vehicle.isp_max_s,
+        description="Highest specific impulse of the electric engine, s. Each answer is checked.",
+    )
 
 
 class OptionsRequest(BaseModel):
