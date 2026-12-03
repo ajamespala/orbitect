@@ -1102,7 +1102,7 @@ answer looked for.
 
 Everything the engine can do, the viewer should be able to show. This table has
 one row for each call in the engine's "For the front end" sections
-([families](families.md), [guide](guide.md), [problems](problems.md), [earth](earth.md), [transfers](transfers.md)). A row says where the viewer shows
+([families](families.md), [guide](guide.md), [problems](problems.md), [earth](earth.md), [transfers](transfers.md), [benchmarks](benchmarks.md)). A row says where the viewer shows
 the call, which stage will, or why it stays out. A test fails when a call has no
 row. Engine sessions add a row with the stage; the front end fills in the view.
 
@@ -1269,6 +1269,10 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `orbit_trade.rows` | Planned, F5. The transfer designer's table |
 | `orbit_trade.summary` | Planned, F5. Its headline: the cheapest direct and the cheapest low-energy route |
 | `two_burn_scan.rows` | Planned, F5. The cells behind the heat map |
+| `run_benchmark` | Planned, F8. The benchmark board: one problem solved live, with its row and both reports |
+| `run_all` | Planned, F8. The benchmark board, filling in row by row as each problem is solved |
+| `benchmark_run.rows` | Planned, F8. The board's table: published value, ours, the gap, both reports, mesh and time |
+| `benchmark_run.summary` | Planned, F8. The board's headline: how many problems pass |
 
 ## How it is built
 
