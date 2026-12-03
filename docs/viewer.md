@@ -49,6 +49,7 @@ Nothing is loaded from other sites: three.js is bundled with the package.
   | Leave the orbit | at the marked start | Or at the best point on the orbit, found by a second solve |
   | Engine | thrusters on each axis | Or one engine that points anywhere, or instant burns |
   | Make as small as possible | propellant | Or thrust energy, or flight time; thrusters only |
+  | Check the answer again by the indirect method | off | Solve it again from its costates and say whether the two agree, or why the method does not apply |
   | The spacecraft gets lighter as it burns | off | Carry the mass in the dynamics; not with instant burns, and minimizing propellant only |
 
 The exhaust velocity is shown as a specific impulse too, $I_{sp} = v_e / g_0$ with
@@ -56,6 +57,20 @@ $g_0 = 9.80665$ m/s², since engines are often sold by it: 3,000 m/s is 306 s.
 After a flight the page says how much propellant is left of what is on board, or
 fails the flight plainly when it needs more. The solver does not yet take the
 tanks as a limit, so this is checked after the solve; the engine is adding it.
+
+#### A second opinion
+
+*Check the answer again by the indirect method* solves the flight a second way.
+The direct method chooses the thrust at every mesh point. The indirect method
+integrates the state together with its costates, the prices of each state in the
+cost, and lets Pontryagin's principle set the thrust from them, then tightens a
+smoothed thrust law to the exact on-or-off one. Two different methods reaching
+the same cost is strong evidence the answer is right. The indirect method does
+not cover a trajectory that touches a path constraint, such as the keep-out
+zone, nor a free point of departure or minimum time, and the reference escape
+touches the zone, so there the page says plainly that it does not apply. Where
+it applies, as on a short transfer between nearby states, the two agree to a
+thousandth.
 
 #### The engine, the cost and the mass
 
@@ -998,7 +1013,7 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `scan.trade` | Shown. Compare routes: the smallest burn for each limit on flight time |
 | `scan.rows` | Shown. Compare routes: each point's delta-v, flight time and burn |
 | `map_departures` | Shown. Compare routes: *A small burn, aimed* |
-| `solve_indirect` | Planned, F2. An indirect cross-check under advanced settings |
+| `solve_indirect` | Shown. Plan a flight: *Check the answer again by the indirect method*, under advanced settings |
 | `solve_shooting` | Shown. Compare routes: *A small burn, optimized*, the scanned burn refined to a local optimum |
 | `shooting_mesh` | Planned, F2. Where a long flight is cut into arcs, under advanced settings |
 | `shooting.summary` | Shown. Compare routes: the optimized burn's numbers, arcs and first-order measure |
@@ -1060,6 +1075,11 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `whole.summary` | Planned, F5. The whole number chosen and what rounding cost |
 | `whole.rows` | Planned, F5. The branches tried, as a short table |
 | `rotating_lunar_gravity(degree)` | Planned, F5. The Moon's uneven gravity as a switch on a CR3BP design, with its degree as a setting |
+| `size_constant(problem, constant, levels, seed)` | Planned, F5. The engine sizing page: propellant against exhaust velocity or thrust level, the fixed levels as points, the choice marked, and a pass or fail badge for the check on both sides |
+| `escape_sizing_problem` | Planned, F5. The sizing page's worked example: the reference escape with an engine at fixed power |
+| `escape_sizing_seed` | Planned, F5. Used by the sizing page, not shown |
+| `trade.summary` | Planned, F5. The chosen value, its propellant and the check badge |
+| `trade.rows` | Planned, F5. Every solve, as points on the chart and a short table |
 | `sun_earth_jacobi(model, t, x)` | Planned, F5. The Sun-Earth Jacobi constant along a flight, against the gateway line |
 | `sun_earth_gateway(model)` | Planned, F5. The gateway line and the Sun-Earth L1 and L2 points on the disposal page |
 | `judge_disposal(t, x)` | Planned, F5. The disposal check: one coast per Sun angle drawn, a pass or fail badge, and the gateway open or closed |

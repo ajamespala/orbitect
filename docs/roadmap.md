@@ -454,6 +454,10 @@ The test suite prints where a test is once it has run five minutes. On CPython 3
 
 The watchdog is therefore off on 3.12 and on from 3.13 (`tests/conftest.py`). What remains: on 3.12 a test that hangs shows only as the job's 90-minute limit, without the name of the test, and the docs examples for the guide take three minutes on a fast machine, close enough to the watchdog's five that a slow runner passes it.
 
+### Sizing an engine on the reference escape
+
+Resolved, with a pitfall kept on record. For the reference vehicle with an engine of fixed power (1 mm/s^2 at 3,000 m/s, so thrust falls as exhaust velocity rises) and 45 days allowed, solving at fixed exhaust velocities gives 105.7 kg at 2,700 m/s, 102.6 at 3,300 and 106.2 at 4,000. A free solve started cold from the 3,300 m/s answer climbed out of that valley: on the same mesh, from a point that passes the free problem's feasibility report, the interior-point solver started with zero multipliers and a large barrier left it and converged at 107.6 kg on the top of its bracket (a cold run of the same kind, at 107.35 kg on its bracket's top, passes both reports). Started warm, with the fixed solve's multipliers, it descends to 3,193 m/s and 102.35 kg in three seconds. The sizing app (`size_constant`, on the bigger problems page) therefore starts every solve after the first levels warm on the earlier answer's mesh, brackets the free solve between the best level's neighbors, narrows the bracket if the free answer spends more than the best level, and confirms the choice with fixed solves 3% either side: 102.48 and 102.51 kg. The pitfall stands for any free solve: a converged answer that passes both reports can still be a worse valley than its own starting point, so compare it with where it started.
+
 ## Advanced topics map
 
 Each topic lands in the first phase that has the tools it depends on. Manifolds, for example, wait for Phase 4 because they need the corrector, the STM and continuation.

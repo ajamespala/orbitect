@@ -79,6 +79,7 @@ def test_options_defaults_pose_the_default_mission() -> None:
             "engine": "thrusters",
             "track_mass": False,
             "minimize": "propellant",
+            "cross_check": False,
         },
     }
     custom = Mission(

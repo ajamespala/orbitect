@@ -93,6 +93,9 @@
             </div>
             <p class="hint wide" id="engine-hint"></p>
             <div class="field wide">
+              <label class="check"><input type="checkbox" id="cross_check" name="cross_check" /> Check the answer again by the indirect method</label>
+            </div>
+            <div class="field wide">
               <label for="free_departure">Leave the orbit</label>
               <select id="free_departure" name="free_departure">
                 <option value="false">At the marked start</option>
@@ -131,6 +134,7 @@
         </dl>
         <p class="hint" id="burn-summary"></p>
         <p class="tanks" id="propellant-left" role="status" hidden></p>
+        <p class="hint" id="cross-check" hidden></p>
         <div class="flight-hill" id="flight-hill">
           <span class="label-text">Where it can never go</span>
           <div class="tabs choice" role="group" aria-label="Where it can never go">
