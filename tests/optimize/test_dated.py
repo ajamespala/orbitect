@@ -130,9 +130,9 @@ def test_the_constraints_take_many_states_at_once() -> None:
     keepout = outside_body(CIRCLE, "MOON", 62112.0)
     times = np.array([0.0, 0.5, 1.0])
     states = np.column_stack([np.ones((3, 3)), np.zeros((3, 3)), times])
-    values = keepout.value(states)
-    single = [keepout.value(row) for row in states]
-    assert values == pytest.approx(single)
+    values = np.asarray(keepout.value(states), dtype=float)
+    single = np.array([float(keepout.value(row)) for row in states])
+    np.testing.assert_allclose(values, single, rtol=1e-12)
 
 
 def test_margins_are_distances_in_km_as_for_the_rotating_spheres() -> None:
