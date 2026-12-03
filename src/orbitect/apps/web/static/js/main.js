@@ -147,7 +147,10 @@ function readMission() {
       track_mass: $("track_mass").checked,
       minimize: $("minimize").value,
       cross_check: $("cross_check").checked,
-      ...(!$("real-system-field").hidden ? { real_system: $("real_system").checked } : {}),
+      // Always sent, false where it is not offered: the demo matches answers on every option.
+      ...(state.options.real_system_available !== undefined
+        ? { real_system: !$("real-system-field").hidden && $("real_system").checked }
+        : {}),
       ...(state.options.models
         ? { model: $("model").value, departure_utc: `${$("departure_date").value}T00:00:00` }
         : {}),
