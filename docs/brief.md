@@ -1,6 +1,6 @@
 # Project brief
 
-The source of truth for what this project is, the decisions behind it and where it stands. Architecture and phase details are in the [roadmap](roadmap.md). As of Dec 1, 2026.
+The source of truth for what this project is, the decisions behind it and where it stands. Architecture and phase details are in the [roadmap](roadmap.md). As of Dec 2, 2026.
 
 ## Mission
 
@@ -92,9 +92,22 @@ The optimal control engine is proven when open solvers reproduce the reference a
 
 ## Status
 
-As of Dec 1, 2026. Phases 0, 1, 2, 3 and 4 are done: the Phase 2 engine with all
+As of Dec 2, 2026. Phases 0, 1, 2, 3 and 4 are done: the Phase 2 engine with all
 three of its gates closed, the first visual front end, and Phase 3 with all three
 of its gates closed. Phase 4 is complete: all three of its gates are closed and every item of its roadmap entry is built. Phase 5's three gates are settled: the first and third are closed, and the second's answer is no. Its pull requests are open and not all merged yet.
+
+Phase 6, mission design applications, has started. Built so far, with details on the [bigger problems page](problems.md):
+
+- Several phases in one problem, joined by linkage conditions on state and time: a burn, a coast and another engine, a dropped stage, a condition at a junction. All three transcriptions solve them, the feasibility report flies the phases as one flight, and the Pontryagin report checks each phase and the Hamiltonian across each junction. On a test flight three phases reproduce the one-phase answer to a part in a million, and two engines draw on one tank with one price for it.
+- Constants the solver chooses once for a flight, carried as states that do not change and start free: a thrust level, an exhaust velocity, a power, and with a clock state the date of departure. Their optimality condition is checked like any other, and a bound that binds is priced. Whole-number constants are found by branch and bound.
+- A cost on the final state, so propellant itself can be minimized whatever the engine, and limits on totals over a flight such as engine-on time, each with its price.
+- Automatic scaling of unknowns, constraints and cost from the bounds and the starting guess. The same transfer posed in canonical units, in kilometres and seconds and in Earth-Moon units gives the same answer to nine digits, and problems already near unit size are solved exactly as before.
+- Two-body tools for Earth-centered work, on the [circular transfers page](earth.md): Hohmann, bi-elliptic and Edelbaum transfers in closed form, each with a plane change shared among its burns; two-body motion under thrust in modified equinoctial elements, clocked by an angle so that many revolutions stay tractable; the Q-law, a feedback law that flies a low-thrust transfer for a starting guess; and porkchop plots.
+- Low Earth orbit to geostationary as one trade against time. Hohmann: 3,932 m/s in 5.3 hours, and the solver with instant burns finds 3,933 m/s and passes both reports. Bi-elliptic by way of twice the radius: 4,242 m/s in 35 hours, its burns flown to the target orbit; it is not an optimum for orbits this close, so it is flown and not solved. A spiral: 4,710 m/s by Edelbaum, and the fastest transfer solved over 13 and 39 revolutions is 5.5% and 1.2% above that at 28 and 9 mm/s^2, a gap in proportion to the thrust. For 1,000 kg the spiral at 1,800 s needs 234 kg against Hohmann's 714 kg at 320 s. A spiral at real electric thrust, thousands of revolutions, is the formula and not a solve.
+- An orbit-to-orbit transfer designer, on the [transfers page](transfers.md): a scan of two-burn coasts between any two periodic orbits (Lambert's problem with three-body dynamics), each flight time's best refined into a local optimum over where to leave and where to arrive, and routes along the manifolds beside them. Between the L1 and L2 Lyapunov orbits at a Jacobi constant of 3.15: 300 m/s in 4 days, 144 in 6, 64 in 9, each passing both reports, and nothing in 28 days along the manifolds. From an L2 halo to a butterfly orbit: 476, 412 and 376 m/s in 2, 3 and 5 days, each passing both reports. From the 9:2 near-rectilinear halo orbit to a 100 km lunar orbit: 668 to 719 m/s over 0.9 to 4.8 days, two burns found by shooting; the second burn, about 650 m/s, is set by the energy difference and is the same whenever the vehicle leaves.
+- Not found: a low-energy route into the butterfly, which is stable and has no manifold to arrive along; passes of the halo's manifold cost about 700 m/s. Not built: the same routes with an engine of limited thrust. Both are recorded on the transfers page.
+- The first notebooks, written from the docs pages' worked examples by a script and held in step with them by a test.
+- Found on the way: test jobs on Python 3.12 crashed because printing where a slow test is, which pytest does after five minutes, crashes that version of Python. It is turned off there.
 
 Phase 5:
 
