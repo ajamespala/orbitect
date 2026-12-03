@@ -827,7 +827,13 @@ result has `success` False and the status `Maximum_WallTime_Exceeded`, and
   ceiling near the engine's lowest (6,000 m/s against 2,546) has not
   converged at all. Others converge only from a neighboring converged
   ceiling, warm on its mesh, and not every neighbor works. The relaxation is
-  exact on average; the difficulty is the solve.
+  exact on average; the difficulty is the solve. Even the 8,000 m/s ceiling,
+  solved cold from the answer without one, converges in three to five minutes
+  on one machine and does not settle within six on a loaded CI runner. So the
+  test suite starts from a stored 8,000 m/s answer and checks one
+  continuation step; the cold solve is an opt-in benchmark
+  (`ORBITECT_BENCHMARKS=1`, and `ORBITECT_STORE=1` to rewrite the stored
+  answer).
 - A failed integration while the mesh is checked between refinements stops
   `solve` with a `PropagationError` instead of returning an unconverged
   answer.
