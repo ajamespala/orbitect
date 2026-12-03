@@ -1065,7 +1065,7 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `station_keeping_leg(result, years)` | Planned, F5. A station-keeping row filled from the Monte Carlo |
 | `Leg(name, delta_v_ms)` | Planned, F5. One editable row of the trade calculator |
 | `perilune_insertion_leg(orbit, v_infinity_kms)` | Planned, F5. An arrival row of the trade calculator, from the arrival speed |
-| `small_burn_departure_leg(orbit)` | Planned, F5. A disposal row of the trade calculator, from a burn scan |
+| `disposal_leg(orbit)` | Planned, F5. A disposal row of the trade calculator, from a burn scan judged by the disposal planner, with its verdict |
 | `nrho_mission()` | Planned, F5. The Gateway-orbit mission as a ready trade: arrive, stay, leave |
 | `keeping.summary` | Planned, F5. The budget's headline numbers and the pass badge |
 | `keeping.rows` | Planned, F5. One row per trial |

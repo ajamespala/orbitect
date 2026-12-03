@@ -104,10 +104,23 @@ def test_the_nrho_mission_arrive_stay_and_leave() -> None:
     insertion, keeping, disposal = budget.rows()
     assert insertion["delta_v_ms"] == pytest.approx(237.6, abs=0.5)
     assert keeping["delta_v_ms"] == pytest.approx(1.4) and "p95" in keeping["source"]
-    # Leaving the near-rectilinear halo takes the smallest burn tried.
+    # Leaving takes the smallest burn tried, from a place on the orbit where the
+    # exit stays gone: the very cheapest exit comes back at two Sun angles.
     assert disposal["delta_v_ms"] == pytest.approx(0.5)
+    assert disposal["check"] == "pass"
+    assert "came back in 0 of 8" in disposal["note"] and "fails" in disposal["note"]
     summary = budget.summary()
     assert summary["delta_v_ms"] == pytest.approx(239.5, abs=0.5)
     assert summary["propellant_kg"] == pytest.approx(
         1000.0 * (1.0 - math.exp(-summary["delta_v_ms"] / 3000.0))
     )
+    assert summary["check"] == "pass" and summary["legs_failing"] == []
+
+
+def test_a_leg_whose_own_check_fails_fails_the_budget() -> None:
+    failing = Leg("Disposal", 0.5, check="fail", note="came back in 2 of 8 coasts")
+    budget = mission_budget([Leg("Insertion", 200.0), failing])
+    summary = budget.summary()
+    assert summary["check"] == "fail" and summary["legs_failing"] == ["Disposal"]
+    assert budget.rows()[1]["note"] == "came back in 2 of 8 coasts"
+    assert budget.rows()[0]["check"] is None
