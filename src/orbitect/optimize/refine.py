@@ -34,7 +34,14 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from orbitect.optimize.collocation import TIMED_OUT, Guess, Solution, solve_on_mesh
+from orbitect.optimize.collocation import (
+    TIMED_OUT,
+    Guess,
+    Scaling,
+    Solution,
+    auto_scaling,
+    solve_on_mesh,
+)
 from orbitect.optimize.problem import Cost, Problem
 from orbitect.propagate.controlled import propagate_pieces
 from orbitect.propagate.propagator import DEFAULT_ATOL, DEFAULT_RTOL
@@ -285,6 +292,7 @@ def _solve_once(
     verbose: bool = False,
     callback: Callable[[Solution, float], None] | None = None,
     warm_start: bool = False,
+    scaling: Scaling | None = None,
 ) -> Solution:
     """Solve from one starting point, refining the mesh; see :func:`solve`."""
     started = time.monotonic()
@@ -311,6 +319,7 @@ def _solve_once(
         max_seconds=left(),
         verbose=verbose,
         warm_start=warm_start,
+        scaling=scaling,
     )
     for remaining in range(max_refinements, -1, -1):
         if not solution.success:
@@ -356,6 +365,7 @@ def _solve_once(
                 warm_start=warm,
                 method=method,
                 degree=degree,
+                scaling=scaling,
             )
             if solution.success or solution.status == TIMED_OUT:
                 break
@@ -390,6 +400,7 @@ def solve(
     callback: Callable[[Solution, float], None] | None = None,
     warm_start: bool = False,
     starts: int | None = None,
+    scaling: Scaling | str | None = "auto",
 ) -> Solution:
     """Solve a problem by collocation, refining the mesh until it is accurate.
 
@@ -444,6 +455,11 @@ def solve(
         finer meshes. The default is 3 for burns that act in an instant, where
         this matters most, and 1 otherwise. With ``warm_start`` the guess is
         taken as it stands and solved once.
+    scaling : Scaling, "auto" or None
+        Typical sizes of the unknowns, which the solver divides them by; see
+        :class:`orbitect.optimize.collocation.Scaling`. ``"auto"`` reads them
+        once from the bounds and the guess and changes nothing for a problem
+        already near unit size; None turns scaling off.
 
     Returns
     -------
@@ -479,7 +495,10 @@ def solve(
         "max_iter": max_iter,
         "verbose": verbose,
         "callback": callback,
+        "scaling": auto_scaling(problem, guess) if scaling == "auto" else scaling,
     }
+    if isinstance(settings["scaling"], str):
+        raise ValueError(f"scaling must be a Scaling, 'auto' or None, got {scaling!r}")
     if count == 1 or warm_start:
         return _solve_once(
             problem, guess, mesh, max_seconds=max_seconds, warm_start=warm_start, **settings
