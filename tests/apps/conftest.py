@@ -80,3 +80,30 @@ def l1_transfers() -> FreeTransfers:
     """The free transfers from the L1 Lyapunov orbit at C = 3.15 to its L2 partner."""
     orbit = lyapunov(1, 3.15)
     return find_free_transfers(orbit.x0, orbit.period_days, "lyapunov-l1", samples=40)
+
+
+# --- What runs only in the full suite --------------------------------------------
+#
+# CI runs everything once and `pytest -m "not slow"` elsewhere. A test is slow if
+# it, or a fixture it needs, takes more than about 30 s; marking every user of a
+# slow fixture keeps that fixture from being built at all in the quick runs.
+
+SLOW_FIXTURES = frozenset({"computed_halos", "butterflies", "direct"})
+"""Fixtures that take more than about 30 s to build."""
+
+SLOW_TESTS = frozenset(
+    {
+        "test_multiple_shooting_optimizes_the_scanned_burn_to_a_local_optimum",
+        "test_the_instant_burn_is_the_floor_for_leaving_at_once",
+        "test_free_departure_leaves_early_and_saves_delta_v",
+        "test_instant_burns_are_the_floor_for_leaving_at_once",
+    }
+)
+"""Tests that take more than about 30 s on their own."""
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    for item in items:
+        needs = set(getattr(item, "fixturenames", ()))
+        if needs & SLOW_FIXTURES or item.name in SLOW_TESTS:
+            item.add_marker(pytest.mark.slow)
