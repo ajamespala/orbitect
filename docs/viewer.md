@@ -470,6 +470,29 @@ instead the chart shows the solver's own first-order measure, 7.4e-5 here, which
 is zero at a local optimum (the [guide](guide.md) explains both of its parts).
 It adds about two and a half minutes to the trade.
 
+### Where the flight is cut into arcs
+
+Multiple shooting flies the trajectory as a chain of arcs and asks the solver to
+join their ends. Each arc is integrated from its own starting state, so a change
+at that start reaches its end multiplied by the arc's sensitivity: the largest
+singular value of its state transition matrix,
+$\sigma_{\max}\big(\Phi(t_{k+1}, t_k)\big)$. On an unstable orbit that grows
+about tenfold every few days, and by much more through a close pass of the Moon.
+An arc that is too sensitive makes the solver's linear picture of it wrong, and
+it fails to join the ends. `shooting_mesh` therefore cuts the flight wherever the
+growth since the last cut reaches a limit, a thousandfold by default, and also
+where the thrust turns on or off. The arcs come out short where the flight is
+sensitive and long where it is calm.
+
+Under *Advanced settings* in the trade view, *How finely multiple shooting cuts
+the flight* sets that limit: a hundredfold (finer, more arcs, more reliable,
+slower), a thousandfold (standard) or ten thousandfold (coarser). Pressing the
+optimized point shows a strip of its arcs along the flight, alternately shaded,
+and one sentence on how many there are and how long. The pitfall is to read
+the arcs as burns: they are only where the solver checks the path, and the burn
+is wherever the point's details say it is. The [guide](guide.md) describes
+`shooting_mesh`; Betts (2010), chapter 3, is the reference for direct shooting.
+
 That is the whole story of this trip on one screen. Among direct exits the zone
 costs 14 to 37 m/s. Its real price is the bottom two rows: with the zone there is
 no low-energy way out of this orbit at all, and without it leaving costs
@@ -602,7 +625,7 @@ each is a job: post it, then poll.
 | `GET /api/orbits/{name}` | one period of a start orbit, for drawing |
 | `GET /api/families` | the families that can be browsed, with plain names |
 | `GET /api/hill?jacobi_nd=C` | the forbidden region at a Jacobi constant, at once (about 0.05 s); `samples` (9 to 61, default 25) sets the mesh's grid |
-| `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve`, `family`, `manifold`, `trade`, `transfers` or `member`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted. A manifold's request is an orbit's `state_nd` and `period_days`, with `kind`, `days` and `starts` if wanted. A trade's request is a mission, as for a solve, with `flight_days` and `kinds` if wanted. A transfers request is below. A member request names a computed `family` as a family job does, with `arclength_nd` (a place along it) or `period_days`, and returns an `orbitect.member/1` document whose `orbits` have the form of a family's members |
+| `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve`, `family`, `manifold`, `trade`, `transfers` or `member`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted. A manifold's request is an orbit's `state_nd` and `period_days`, with `kind`, `days` and `starts` if wanted. A trade's request is a mission, as for a solve, with `flight_days`, `kinds` and `shooting_growth` (the most one shooting arc may multiply a change at its start, 10 to 1,000,000, default 1,000) if wanted; a point optimized by multiple shooting carries `arc_starts_days`, when each of its arcs starts, and every other point has it null. A transfers request is below. A member request names a computed `family` as a family job does, with `arclength_nd` (a place along it) or `period_days`, and returns an `orbitect.member/1` document whose `orbits` have the form of a family's members |
 | `GET /api/jobs/{id}` | the job: `queued`, `running` with progress, `done` with a result, or `failed` with a reason |
 | `POST /api/solves`, `GET /api/solves/{id}` | the same for a solve alone: the body is the mission itself |
 
@@ -1070,7 +1093,7 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `map_departures` | Shown. Compare routes: *A small burn, aimed* |
 | `solve_indirect` | Shown. Plan a flight: *Check the answer again by the indirect method*, under advanced settings |
 | `solve_shooting` | Shown. Compare routes: *A small burn, optimized*, the scanned burn refined to a local optimum |
-| `shooting_mesh` | Planned, F2. Where a long flight is cut into arcs, under advanced settings |
+| `shooting_mesh` | Shown. Compare routes: under *Advanced settings*, how finely the flight is cut, and the arcs of the optimized small burn as a strip |
 | `shooting.summary` | Shown. Compare routes: the optimized burn's numbers, arcs and first-order measure |
 | `BCR4BP.from_system` | Planned, F4. The model switch: the same flight with the Sun, at a chosen Sun angle |
 | `model.sun_position` | Planned, F4. The Sun's direction drawn in the rotating view |

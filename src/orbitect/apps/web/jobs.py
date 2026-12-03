@@ -47,6 +47,7 @@ from orbitect.apps.missions import (
     DEFAULT_MEMBERS,
     MAX_MEMBERS_RANGE,
     ROUTE_KINDS,
+    SHOOTING_GROWTH,
     FamilyMember,
     FamilyRibbon,
     Mission,
@@ -57,6 +58,7 @@ from orbitect.apps.missions import (
     Tubes,
     browse_family,
     check_flight_days,
+    check_shooting_growth,
     check_tubes,
     compare_routes,
     family_infos,
@@ -344,6 +346,7 @@ def trade_task(
     comparer: Callable[..., RouteTrade] = compare_routes,
     *,
     kinds: Sequence[str] = ROUTE_KINDS,
+    shooting_growth: float = SHOOTING_GROWTH,
 ) -> Task:
     """Return the task that compares every route for a trip to an ``orbitect.trade/1`` document.
 
@@ -353,7 +356,7 @@ def trade_task(
     Raises
     ------
     MissionError
-        If a limit on flight time is out of range.
+        If a limit on flight time or the shooting arcs' growth is out of range.
     """
 
     def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
@@ -363,10 +366,13 @@ def trade_task(
             kinds=kinds,
             progress=progress,
             time_limit_s=time_limit_s,
+            shooting_growth=shooting_growth,
         )
         return trade_document(trade)
 
-    request = trade_request_document(mission, check_flight_days(flight_days), kinds)
+    request = trade_request_document(
+        mission, check_flight_days(flight_days), kinds, check_shooting_growth(shooting_growth)
+    )
     return Task("trade", request, run, TRADE_TIME_FACTOR)
 
 
