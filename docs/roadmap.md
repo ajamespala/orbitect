@@ -201,9 +201,9 @@ The tools people actually use, built on Phases 1 to 5.
 
 - [ ] Trade calculator reproduces a published NRHO transfer and maintenance cost
 
-- [ ] Low Earth orbit to geostationary: the designer reproduces the Hohmann and bi-elliptic delta-v with instant burns and Edelbaum's delta-v with low thrust, and shows the three as one trade against time
+- [x] Low Earth orbit to geostationary: the designer reproduces the Hohmann and bi-elliptic delta-v with instant burns and Edelbaum's delta-v with low thrust, and shows the three as one trade against time (from 200 km: Hohmann 3,932 m/s in 5.3 hours, bi-elliptic by way of 84,328 km 4,242 m/s in 35.4 hours, Edelbaum 4,710 m/s; the bi-elliptic transfer is flown through the propagator, not solved as an optimum, because for these two orbits it is not one)
 
-- [ ] One transfer between two libration-point orbits found both ways, direct and low-energy, with propellant and flight time for each
+- [x] One transfer between two libration-point orbits found both ways, direct and low-energy, with propellant and flight time for each (L1 to L2 Lyapunov at a Jacobi constant of 3.15: direct 300.0, 144.4 and 78.3 m/s in 4, 6 and 9 days, each a local optimum of the scan it starts from; free along the manifolds in about 28.2 days)
 
 - [ ] A near-rectilinear halo orbit to a low lunar orbit, and a halo to a butterfly, each optimized over the departure and arrival points, both direct and low-energy, with and without the vehicle's mass, and set as one trade of propellant against flight time
 
@@ -447,6 +447,12 @@ The last row shows what happens: with the zone gone, the optimizer shrinks every
 What stands in today: the viewer shrinks the zone in one step and, if the solve without it does not settle, shows a stepped answer that stays clear of its smaller zone, and says so. `solve` keeps to `max_seconds` throughout, so nothing hangs.
 
 Candidates: multiple shooting with its step limit (`solve_shooting`), which is what settled the long seeds above; a start from the departure map's aimed burns where the flight time allows one; and the second nonlinear programming engine of Phase 7.
+
+### The slow-test watchdog on Python 3.12
+
+The test suite prints where a test is once it has run five minutes. On CPython 3.12 printing that report crashes the interpreter: a second thread reads the running thread's frames while they change. Twice a slow docs test on a busy Linux runner ended a whole test job with a segmentation fault (exit code 139) after every other test had passed. It is not CasADi or any compiled extension of ours: a script that only propagates an orbit crashes the same way, 20 times in 30 single reports on 3.12.3 and never in 30 on 3.13, and the failed jobs ran 3.12.16.
+
+The watchdog is therefore off on 3.12 and on from 3.13 (`tests/conftest.py`). What remains: on 3.12 a test that hangs shows only as the job's 90-minute limit, without the name of the test, and the docs examples for the guide take three minutes on a fast machine, close enough to the watchdog's five that a slow runner passes it.
 
 ### Sizing an engine on the reference escape
 
