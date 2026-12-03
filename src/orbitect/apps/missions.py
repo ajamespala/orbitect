@@ -86,6 +86,7 @@ from orbitect.optimize import (
     scan_burns,
     solve,
 )
+from orbitect.optimize.multishoot import solve_shooting
 from orbitect.optimize.problem import Cost, Problem
 from orbitect.orbits.atlas import ATLAS_FAMILIES, compute_family
 from orbitect.orbits.bifurcation import Bifurcation, branch_family, find_bifurcations
@@ -1722,7 +1723,7 @@ def fly_tubes(
 
 # --- Every way to make one trip: the trade of delta-v against flight time ---------------
 
-ROUTE_KINDS = ("direct", "instant", "scanned", "aimed")
+ROUTE_KINDS = ("direct", "instant", "scanned", "shooting", "aimed")
 """The kinds of answer a trade compares, from the most thrust to the least."""
 
 _ROUTES = {
@@ -1742,6 +1743,13 @@ _ROUTES = {
         "weeks of coasting while the orbit's own instability carries the spacecraft "
         "away. Flown to check it; not optimized.",
     ),
+    "shooting": (
+        "A small burn, optimized",
+        "The scanned burn for the shortest limit, made as small as it can be by multiple "
+        "shooting: the flight cut into arcs short enough for the solver to trust. Flown "
+        "to check it, with its own first-order measure of optimality (zero at a local "
+        "optimum).",
+    ),
     "aimed": (
         "A small burn, aimed",
         "The same kind of route, with the burn worked out from the orbit's unstable "
@@ -1752,6 +1760,10 @@ _ROUTES = {
 # The scan's grid of burn sizes, in m/s, and the points round the orbit it tries.
 _SCAN_MS = (0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0)
 _SCAN_WAITS = 16
+# Longest the multiple-shooting refinement may run, in seconds, and the size of its
+# first-order measure below which the answer counts as a local optimum.
+_SHOOTING_SECONDS = 300.0
+_OPTIMALITY_TOLERANCE = 1e-3
 # Trials for each step of shrinking a scanned burn.
 _SHRINK_TRIALS = 24
 # With the zone gone a direct solve needs a gentler start than the answer with
@@ -2195,6 +2207,7 @@ def compare_routes(
         add("instant", zone, started, [], note)
 
     # --- A small burn, then a long coast: scanned, then shrunk for each limit.
+    seeds: dict[bool, tuple[Problem, BurnScan, BurnCandidate, float]] = {}
     growth = floquet(CR3BP(scales.mu), orbit.x0, orbit.period, directions=False).growth
     shrink = 1.0 / growth if growth > 1.05 else 0.7
     for zone in zones if "scanned" in kinds else ():
@@ -2229,6 +2242,7 @@ def compare_routes(
                     np.array(reachable) * day, shrink=shrink, max_trials=_SHRINK_TRIALS
                 )
                 points = _burn_points(mission, scan, found, reachable)
+                seeds[zone] = (problem, scan, found[0], reachable[0])
                 note = (
                     f"{len(arrivals)} of {len(scan.candidates)} burns tried arrive. The search "
                     "is local: each point is a burn that works, not the least that could."
@@ -2245,6 +2259,67 @@ def compare_routes(
         except (ScanError, ValueError) as failure:
             note = f"No answer of this kind was found: {failure}."
         add("scanned", zone, started, points, note)
+
+    # --- The scanned burn for the shortest limit, optimized by multiple shooting.
+    for zone in zones if "shooting" in kinds else ():
+        started = time.monotonic()
+        tell(f"Optimizing a small burn {where[zone]}")
+        if out_of_time():
+            add("shooting", zone, started, [], late)
+            continue
+        if zone not in seeds:
+            reason = (
+                "Needs a scanned burn to start from; ask for the scanned kind too."
+                if "scanned" not in kinds
+                else "No scanned burn arrives to start from."
+            )
+            add("shooting", zone, started, [], reason)
+            continue
+        _, scan, candidate, limit = seeds[zone]
+        note = ""
+        points = ()
+        try:
+            burns = posed(zone, max_days=limit, impulsive=True, single_thruster=True)
+            optimized = solve_shooting(
+                burns.replace(time_tiebreak=0.0),
+                scan.guess(candidate),
+                max_seconds=capped(_SHOOTING_SECONDS),
+            )
+            report = feasibility_report(optimized, samples=200)
+            measure = float(optimized.summary()["optimality"])
+            optimal = measure < _OPTIMALITY_TOLERANCE
+            passed = report.passed and optimal
+            if passed:
+                verdict = "The trajectory can be flown and is a local optimum"
+            elif report.passed:
+                verdict = "The trajectory can be flown, but is not shown to be a local optimum"
+            else:
+                verdict = "The trajectory did not pass its feasibility checks"
+            days = float(optimized.summary()["flight_days"])
+            delta_v = optimized.delta_v_ms
+            points = (
+                RoutePoint(
+                    flight_days=days,
+                    delta_v_ms=delta_v,
+                    propellant_kg=propellant_mass(
+                        delta_v, mission.vehicle.mass_kg, mission.vehicle.exhaust_velocity_ms
+                    ),
+                    passed=passed,
+                    verdict=verdict,
+                    detail=(
+                        f"Optimized by multiple shooting on {optimized.summary()['arcs']} arcs; "
+                        f"first-order measure {measure:.1e} (zero at a local optimum)"
+                    ),
+                    limit_days=limit,
+                ),
+            )
+            note = (
+                f"The {limit:g}-day scanned burn, optimized. Shooting has no costates, so "
+                "its own first-order measure stands in for Pontryagin's report."
+            )
+        except (SolverError, ValueError) as failure:
+            note = f"Multiple shooting found no answer: {failure}."
+        add("shooting", zone, started, points, note)
 
     # --- A small burn, aimed by the orbit's unstable manifold.
     for zone in zones if "aimed" in kinds else ():
