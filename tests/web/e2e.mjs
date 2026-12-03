@@ -883,7 +883,7 @@ try {
     assert.match(await text("#design-headline"), /Cheapest direct route: \d{3} m\/s in 3\.0 days, \d+ kg/);
     assert.ok((await page.locator('#design-table tbody tr[data-kind="direct"]').count()) >= 1);
     assert.match(await text("#design-verdict"), /PASS · It can be flown and it is a local optimum/);
-    assert.match(await text("#design-low-energy"), /Not sought: one of the two orbits is stable/);
+    assert.match(await text("#design-low-energy"), /not searched: .* is stable/);
     // The three-body porkchop behind the direct routes.
     assert.ok(await page.isVisible("#design-scan-field"));
     assert.ok((await page.locator("#design-scan rect").count()) > 0);

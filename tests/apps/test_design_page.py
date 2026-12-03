@@ -84,9 +84,28 @@ def test_low_energy_routes_are_sought_between_orbits_on_either_side_of_the_moon(
     section = _section_between(l1, halo)
     assert section is not None and section.name == "the plane through the Moon"
     assert section.direction == 1
-    # The butterfly lies across the Moon from the halo, but it is stable: no
-    # manifold arrives at it, so no plane is passed to the search.
-    assert _section_between(halo, butterfly) is None
+    # The butterfly lies across the Moon from the halo. It is stable, so the
+    # engine skips the search itself and says why in its notes.
+    assert _section_between(halo, butterfly) is not None
+
+
+def test_a_search_the_engine_skipped_is_said_not_listed() -> None:
+    import math
+
+    skipped = TransferOption(
+        "low-energy: not searched", "Along the manifolds", math.nan, math.nan, 0, note="Stable"
+    )
+    made = made_up(OrbitPair())
+    trade = OrbitTransferTrade(
+        (*made.trade.options, skipped),
+        scan=made.trade.scan,
+        notes=("Low-energy routes not searched: the butterfly is stable.",),
+    )
+    designed = DesignedTransfer(made.pair, trade, (*made.paths, None), trade.notes[0])
+    document = orbit_transfer_document(designed)
+    assert [option["kind"] for option in document["options"]] == ["direct", "low-energy"]
+    assert document["low_energy"].startswith("Low-energy routes not searched")
+    json.dumps(document, allow_nan=False)
 
 
 @pytest.mark.parametrize(

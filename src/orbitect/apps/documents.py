@@ -1625,8 +1625,10 @@ def orbit_transfer_document(result: DesignedTransfer) -> dict[str, Any]:
         # time, the delta-v of the cheapest coast from each place on the first
         # orbit (rows) to each place on the second (columns); null where none.
         "scan": _scan_document(trade.scan),
+        # Routes found; a search the engine skipped is said in low_energy, not listed.
         "options": [
             {**option.row(), "path": route(points)}
             for option, points in zip(trade.options, result.paths, strict=True)
+            if math.isfinite(option.delta_v_ms)
         ],
     }
