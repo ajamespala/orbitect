@@ -399,6 +399,13 @@ With a ceiling:
 The ceiling costs 0.7 to 1.0 kg here. Lower ceilings, where the smallest thrust
 is near half the largest, have not converged yet; they are listed below.
 
+An electric engine at constant power with no ceiling is not a real engine. Its
+optimum always wants an endless exhaust velocity where it thrusts little, as
+here, millions of m/s, and no thruster does that. Give it the band its
+thrusters work in. A specific impulse of 1,500 to 3,000 s (the front end's
+default) is 14,700 to 29,400 m/s, well above the 7,000 m/s floor these
+solves reach, so a ceiling there is easy.
+
 ### The check: `feasibility_report`
 
 | Setting | Default | Meaning |
