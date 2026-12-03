@@ -4,7 +4,7 @@ From one periodic orbit of the Earth-Moon system to another: what does it cost
 and how long does it take? `design_transfer` searches for ways across, with
 where to leave the first orbit and where to arrive on the second as part of
 the search, and lays them out by flight time. This page is also a
-[notebook](https://github.com/ajamespala/orbitect/blob/main/docs/notebooks/orbit_transfers.ipynb).
+[notebook](https://github.com/ajamespala/orbitect/blob/main/docs/notebooks/orbit_transfers.ipynb) (or [download it](https://ajamespala.github.io/orbitect/notebooks/orbit_transfers.ipynb)).
 
 Three results first. All are in the circular restricted three-body problem,
 with burns that act in an instant; propellant is for a 1,000 kg vehicle at
