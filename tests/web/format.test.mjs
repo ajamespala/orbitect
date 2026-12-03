@@ -131,3 +131,11 @@ test("an electric result says the specific impulse it fired at", () => {
   assert.equal(ispWords({ isp_range_s: null }), "");
   assert.equal(ispWords(undefined), "");
 });
+
+test("formatDate counts days on from a UTC date, as a person writes it", async () => {
+  const { formatDate } = await import("../../src/orbitect/apps/web/static/js/format.js");
+  assert.equal(formatDate("2027-01-01T00:00:00", 0), "1 Jan 2027");
+  assert.equal(formatDate("2027-01-01T00:00:00", 42.5), "12 Feb 2027");
+  assert.equal(formatDate("2026-12-31T18:00:00", 0.5), "1 Jan 2027");
+  assert.equal(formatDate("soon", 1), "");
+});
