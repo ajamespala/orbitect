@@ -384,6 +384,20 @@ function showResult(solve, { reveal = true } = {}) {
   const second = solve.cross_check;
   $("cross-check").hidden = !second;
   if (second) $("cross-check").textContent = `Indirect cross-check: ${second.note}`;
+  // After the engine is off: each coast's pass or fail, in plain words.
+  const coasts = solve.coasts ?? [];
+  $("coasts").hidden = coasts.length === 0;
+  $("coast-rows").replaceChildren(
+    ...coasts.map((coast) => {
+      const row = element("li", coast.passed ? "pass" : "fail");
+      row.dataset.model = coast.model;
+      row.append(
+        element("span", "mark", coast.passed ? "PASS" : "FAIL"),
+        element("span", "", `${coast.label}: ${coast.verdict}.`),
+      );
+      return row;
+    }),
+  );
   // The tanks: what is left at arrival, or a plain fail when there is too little.
   const tanks = solve.propellant;
   $("propellant-left").hidden = !tanks;

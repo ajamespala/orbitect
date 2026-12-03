@@ -308,6 +308,10 @@ export class Viewer {
       dispose(this.track.rotating);
       dispose(this.track.inertial);
       dispose(this.track.craft);
+      if (this.track.coast) {
+        dispose(this.track.coast.rotating);
+        dispose(this.track.coast.inertial);
+      }
       this.track = null;
     }
     this.time = 0;
@@ -330,7 +334,19 @@ export class Viewer {
     craft.renderOrder = 11;
     this.rotating.add(craft);
     const box = new THREE.Box3().setFromBufferAttribute(rotating.geometry.attributes.instanceStart);
-    this.track = { times, positions, control, rotating, inertial, craft, box };
+    // After the engine is off: the coast in the model it was solved in, dimmer.
+    const path = solve.coasts && solve.coasts[0] ? solve.coasts[0].path : null;
+    let after = null;
+    if (path && path.t_days.length > 1) {
+      const dim = { color: COLOR.guide, width: 1.4, opacity: 0.7 };
+      after = {
+        rotating: this.makeLine(flat(path.position_km), dim),
+        inertial: this.makeLine(flat(pathToInertial(path.position_km, path.t_days, this.rate)), dim),
+      };
+      this.rotating.add(after.rotating);
+      this.scene.add(after.inertial);
+    }
+    this.track = { times, positions, control, rotating, inertial, craft, box, coast: after };
     this.applyFrame();
     this.setReveal(times[times.length - 1]);
     this.setTime(0);
@@ -345,6 +361,13 @@ export class Viewer {
     const count = tDays >= end ? segments : tDays <= 0 ? 0 : bracket(times, tDays) + 1;
     rotating.geometry.instanceCount = count;
     inertial.geometry.instanceCount = count;
+    // The coast after the engine is off appears once the flight is drawn.
+    const { coast } = this.track;
+    if (coast) {
+      for (const line of [coast.rotating, coast.inertial]) {
+        line.geometry.instanceCount = count === segments ? Infinity : 0;
+      }
+    }
   }
 
   /**
@@ -660,6 +683,10 @@ export class Viewer {
     if (this.track) {
       this.track.rotating.visible = !inertial;
       this.track.inertial.visible = inertial;
+      if (this.track.coast) {
+        this.track.coast.rotating.visible = !inertial;
+        this.track.coast.inertial.visible = inertial;
+      }
     }
     if (this.hill) this.hill.group.visible = !inertial;
     if (this.transfer) {

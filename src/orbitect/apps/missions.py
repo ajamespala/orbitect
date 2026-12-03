@@ -103,6 +103,7 @@ from orbitect.orbits.manifolds import FloquetFrame, Manifold, floquet_frame, man
 from orbitect.orbits.stability import Floquet, floquet
 from orbitect.propagate.propagator import propagate
 from orbitect.verify.benchmarks import escape_problem
+from orbitect.verify.coast import CoastReport, coast_on
 from orbitect.verify.feasibility import FeasibilityReport, feasibility_report
 from orbitect.verify.pontryagin import PontryaginReport, pontryagin_report
 
@@ -752,6 +753,52 @@ def cross_check(solution: Solution) -> CrossCheck:
     )
 
 
+COAST_YEARS = 10.0
+"""How long the coast after the engine is off is flown, in years."""
+
+
+@dataclass(frozen=True)
+class Coast:
+    """The flight coasting on after its last burn, in one model.
+
+    Attributes
+    ----------
+    model : str
+        A key of :data:`MODELS`: the model this coast was flown in.
+    label : str
+        Which model, in plain words, and whether it is the one the flight was
+        solved in.
+    report : CoastReport
+        Whether it comes back, with its path: ``passed`` means it stays away.
+    """
+
+    model: str
+    label: str
+    report: CoastReport
+
+
+def coasts_after(mission: Mission, solution: Solution) -> tuple[Coast, ...]:
+    """Coast a solved flight on for :data:`COAST_YEARS`, in its model and in the other.
+
+    A flight solved without the Sun is also coasted with it, at the mission's
+    date, and one solved with the Sun is also coasted without it: the same
+    ending, two models. About half a second.
+    """
+    days = COAST_YEARS * 365.25
+    sun = BCR4BP.from_system(sun_phase_deg=float(mean_sun_phase_deg(mission.epoch)))
+    plain = CR3BP(EARTH_MOON.mu)
+    flown_in = MODELS[mission.model][0]
+    other = "sun" if mission.model == "cr3bp" else "cr3bp"
+    return (
+        Coast(mission.model, f"{flown_in}, as solved", coast_on(solution, days)),
+        Coast(
+            other,
+            MODELS[other][0],
+            coast_on(solution, days, model=sun if other == "sun" else plain),
+        ),
+    )
+
+
 @dataclass(frozen=True)
 class MissionResult:
     """A solved and checked mission.
@@ -768,6 +815,11 @@ class MissionResult:
         The solution checked against Pontryagin's necessary conditions, with the
         price of every limit: is it a local optimum? None if that check could not
         be made.
+    cross_check : CrossCheck or None
+        The indirect method's second opinion, when it was asked for.
+    coasts : tuple of Coast
+        The flight coasting on after its last burn, in its own model and in the
+        other: does it stay away?
     """
 
     mission: Mission
@@ -775,6 +827,7 @@ class MissionResult:
     report: FeasibilityReport
     optimality: PontryaginReport | None = None
     cross_check: CrossCheck | None = None
+    coasts: tuple[Coast, ...] = ()
 
     @property
     def delta_v_ms(self) -> float:
@@ -1121,7 +1174,9 @@ def fly(
     if mission.cross_check:
         tell(Progress("verify", "Solving it again by the indirect method, to compare"))
         checked = cross_check(solution)
-    return MissionResult(mission, solution, report, optimality, checked)
+    tell(Progress("verify", "Coasting on for ten years, with the Sun and without"))
+    coasts = coasts_after(mission, solution)
+    return MissionResult(mission, solution, report, optimality, checked, coasts)
 
 
 # --- Orbit families, for a browser ----------------------------------------------------

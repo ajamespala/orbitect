@@ -466,12 +466,13 @@ def test_verdict_separates_flyable_from_optimal(result: MissionResult) -> None:
 
 def test_progress_tells_the_story_in_order(updates: list[Progress], result: MissionResult) -> None:
     stages = [update.stage for update in updates]
-    # One search, the optimization passes, then the two checks.
-    assert stages[0] == "guess" and stages[-2:] == ["verify", "verify"]
-    assert stages[1:-2] == ["optimize"] * (len(stages) - 3)
-    assert [update.message for update in updates[-2:]] == [
+    # One search, the optimization passes, then the two checks and the coasts.
+    assert stages[0] == "guess" and stages[-3:] == ["verify", "verify", "verify"]
+    assert stages[1:-3] == ["optimize"] * (len(stages) - 4)
+    assert [update.message for update in updates[-3:]] == [
         "Flying it through the propagator to check",
         "Checking it against the conditions for a local optimum",
+        "Coasting on for ten years, with the Sun and without",
     ]
     refinements = [update for update in updates if update.nodes is not None]
     assert len(refinements) >= 2

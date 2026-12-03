@@ -8,6 +8,7 @@ by the builders in :mod:`orbitect.benchmarks.textbook` on an
 :class:`EquationModel`.
 """
 
+from orbitect.benchmarks.board import Board, load_board, save_board
 from orbitect.benchmarks.equations import EquationModel
 from orbitect.benchmarks.suite import (
     BENCHMARKS,
@@ -24,8 +25,11 @@ __all__ = [
     "Benchmark",
     "BenchmarkResult",
     "BenchmarkRun",
+    "Board",
     "EquationModel",
     "benchmark",
+    "load_board",
     "run_all",
     "run_benchmark",
+    "save_board",
 ]

@@ -399,6 +399,7 @@ endpoints are described on the [viewer page](viewer.md).
 
 ```{eval-rst}
 .. automodule:: orbitect.benchmarks.suite
+.. automodule:: orbitect.benchmarks.board
 .. automodule:: orbitect.benchmarks.textbook
 .. automodule:: orbitect.benchmarks.equations
 ```
