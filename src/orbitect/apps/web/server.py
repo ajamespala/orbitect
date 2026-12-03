@@ -124,6 +124,10 @@ class OptionsRequest(BaseModel):
         default=False,
         description="Carry the mass in the dynamics as propellant burns. Not for instant burns.",
     )
+    cross_check: bool = Field(
+        default=False,
+        description="Solve the answer again by the indirect method and compare the two.",
+    )
     minimize: Literal["propellant", "energy", "time"] = Field(
         default="propellant", description="What to minimize. Thrusters only."
     )

@@ -173,6 +173,7 @@ def mission_document(mission: Mission) -> dict[str, Any]:
             "engine": mission.engine,
             "track_mass": mission.track_mass,
             "minimize": mission.minimize,
+            "cross_check": mission.cross_check,
         },
     }
 
@@ -374,6 +375,15 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "specific_impulse_s": mission.vehicle.specific_impulse_s,
         },
         "measures": solution.measures(),
+        "cross_check": None
+        if result.cross_check is None
+        else {
+            "ran": result.cross_check.ran,
+            "agrees": result.cross_check.agrees,
+            "direct_cost_nd": result.cross_check.direct_cost,
+            "indirect_cost_nd": result.cross_check.indirect_cost,
+            "note": result.cross_check.note,
+        },
         # The flight's energy as it leaves and once its last burn is done: the
         # forbidden region at the end shows whether the way back is open.
         "jacobi_nd": {
