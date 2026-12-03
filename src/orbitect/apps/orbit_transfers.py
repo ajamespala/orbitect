@@ -75,6 +75,7 @@ from orbitect.orbits.connections import Connection, find_connections
 from orbitect.orbits.kepler import KeplerError, lambert
 from orbitect.orbits.manifolds import SphereRegion, manifold
 from orbitect.orbits.poincare import Section
+from orbitect.orbits.stability import floquet
 from orbitect.propagate.propagator import PropagationError, propagate
 from orbitect.verify.feasibility import feasibility_report
 from orbitect.verify.pontryagin import pontryagin_report
@@ -915,8 +916,10 @@ class TransferOption:
     Attributes
     ----------
     kind : str
-        ``"direct"`` for a transfer found from a two-burn coast, or
-        ``"low-energy"`` for one that rides the orbits' manifolds.
+        ``"direct"`` for a transfer found from a two-burn coast,
+        ``"low-energy"`` for one that rides the orbits' manifolds, or
+        ``"low-energy: not searched"`` where an orbit is stable and has no
+        manifold to ride: a row with no delta-v that says why.
     name : str
         Plain-language label.
     delta_v_ms : float
@@ -982,11 +985,14 @@ class OrbitTransferTrade:
         The map of two-burn coasts the direct routes came from.
     complete : bool
         False if a time limit left part of the search undone.
+    notes : tuple of str
+        What the search left out and why, in plain words.
     """
 
     options: tuple[TransferOption, ...]
     scan: TwoBurnScan | None = field(default=None, repr=False)
     complete: bool = True
+    notes: tuple[str, ...] = ()
 
     def rows(self) -> list[dict[str, Any]]:
         """One plain dictionary per option; see :meth:`TransferOption.row`."""
@@ -998,7 +1004,8 @@ class OrbitTransferTrade:
 
     def cheapest(self, kind: str | None = None) -> TransferOption:
         """Return the option that spends the least delta-v, of one kind or of all."""
-        pool = self.options if kind is None else self.of_kind(kind)
+        found = tuple(option for option in self.options if math.isfinite(option.delta_v_ms))
+        pool = found if kind is None else tuple(o for o in found if o.kind == kind)
         if not pool:
             raise ValueError(f"no {kind or ''} option was found".replace("  ", " "))
         return min(pool, key=lambda option: option.delta_v_ms)
@@ -1013,7 +1020,8 @@ class OrbitTransferTrade:
             ``<kind>_delta_v_ms``, ``<kind>_flight_days`` and, with a vehicle,
             ``<kind>_propellant_kg`` of its cheapest option (kinds are
             ``direct`` and ``low_energy``); then ``all_checks_passed`` (None
-            if nothing was checked).
+            if nothing was checked) and ``notes``, what the search left out
+            and why.
         """
         summary: dict[str, Any] = {"complete": self.complete, "options": len(self.options)}
         for kind in ("direct", "low-energy"):
@@ -1032,6 +1040,7 @@ class OrbitTransferTrade:
             if verdict is not None
         ]
         summary["all_checks_passed"] = all(verdicts) if verdicts else None
+        summary["notes"] = list(self.notes)
         return summary
 
 
@@ -1233,7 +1242,26 @@ def design_transfer(
         )
         watch.tell(index + 1, len(flight_days), name)
 
-    if section is not None and not watch.expired:
+    notes: list[str] = []
+    stable = [orbit for orbit in (departure, arrival) if not _has_manifolds(model, orbit)]
+    if section is not None and stable:
+        names = " and ".join(orbit.name for orbit in stable)
+        why = (
+            f"not searched: {names} {'is' if len(stable) == 1 else 'are'} stable, "
+            "with no manifold to leave or arrive along"
+        )
+        notes.append(f"Low-energy routes {why}.")
+        options.append(
+            TransferOption(
+                "low-energy: not searched",
+                "Along the manifolds",
+                math.nan,
+                math.nan,
+                0,
+                note=why[0].upper() + why[1:],
+            )
+        )
+    elif section is not None and not watch.expired:
         found = find_connections(
             model,
             departure,
@@ -1262,5 +1290,15 @@ def design_transfer(
             )
     elif section is not None:
         complete = False
-    options.sort(key=lambda option: option.flight_days)
-    return OrbitTransferTrade(tuple(options), scan, complete)
+    # Rows with no flight time, such as a search not made, go last.
+    options.sort(key=lambda option: (math.isnan(option.flight_days), option.flight_days))
+    return OrbitTransferTrade(tuple(options), scan, complete, tuple(notes))
+
+
+def _has_manifolds(model: Any, orbit: PeriodicOrbit) -> bool:
+    """Return True if the orbit has a single growing direction to leave or arrive along."""
+    stability = floquet(
+        model, np.asarray(orbit.x0, dtype=float), orbit.period, system=orbit.system
+    )
+    dominant = stability.dominant
+    return dominant.unstable is not None and dominant.stable is not None
