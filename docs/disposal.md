@@ -5,6 +5,9 @@ sure the vehicle stays gone. The planner compares engines on the direct way
 out, sets the low-energy way out beside them, and judges every ending as a
 disposal.
 
+This page is also a
+[notebook](https://github.com/ajamespala/orbitect/blob/main/docs/notebooks/disposal.ipynb) (or [download it](https://ajamespala.github.io/orbitect/notebooks/disposal.ipynb)).
+
 ## Judging a disposal
 
 **The idea.** A disposal is judged two ways.

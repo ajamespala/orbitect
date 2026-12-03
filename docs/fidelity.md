@@ -6,6 +6,9 @@ and what each addition does to a design made without it. Every model here has
 the same interface as the CR3BP, so the propagator, every solver and every
 check take it unchanged.
 
+This page is also a
+[notebook](https://github.com/ajamespala/orbitect/blob/main/docs/notebooks/higher_fidelity.ipynb) (or [download it](https://ajamespala.github.io/orbitect/notebooks/higher_fidelity.ipynb)).
+
 ## The Sun: the bicircular four-body problem
 
 ### The model
