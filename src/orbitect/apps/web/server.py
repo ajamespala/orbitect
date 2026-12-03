@@ -274,8 +274,8 @@ class TransfersJob(BaseModel):
     request: TransfersRequest
 
 
-RouteKind = Literal["direct", "instant", "scanned", "aimed"]
-_ALL_KINDS: tuple[RouteKind, ...] = ("direct", "instant", "scanned", "aimed")
+RouteKind = Literal["direct", "instant", "scanned", "shooting", "aimed"]
+_ALL_KINDS: tuple[RouteKind, ...] = ("direct", "instant", "scanned", "shooting", "aimed")
 
 
 class TradeRequest(SolveRequest):
