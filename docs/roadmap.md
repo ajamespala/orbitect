@@ -197,7 +197,7 @@ The tools people actually use, built on Phases 1 to 5.
 
 - Many-revolution low-thrust transfers: modified equinoctial elements with an angle as the independent variable, seeded by Edelbaum or Q-law guesses, so months-long continuous burns stay tractable.
 
-- [ ] Each app has a README, a worked example and a published notebook
+- [x] Each app has a README, a worked example and a published notebook (six apps: transfers between circular orbits, transfers between orbits, sizing an engine, departures and disposals, flights in the real solar system, station-keeping and mission budgets; each has its README section, a worked example on its docs page and a notebook that the docs build publishes under notebooks/)
 
 - [ ] Trade calculator reproduces a published NRHO transfer and maintenance cost
 
