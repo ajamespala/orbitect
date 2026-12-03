@@ -1477,6 +1477,9 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `phased_report.summary` | Shown. Size the engine: each phase's own pass or fail beside the whole flight's |
 | `whole.summary` | Shown. Size the engine: the whole value kept and what rounding cost, in kg |
 | `whole.rows` | Shown. Size the engine: the branches tried, in sentences |
+| `carry_problem(problem, model, seed)` | Planned, F5. "Fly it in the real solar system": a designed flight carried to a date and solved again, side by side with the CR3BP answer |
+| `outside_body(model, body, radius_km)` | Planned, F5. The keepout and surface limits of a dated flight, drawn moving with their bodies |
+| `beyond_barycenter(model, radius_km)` | Planned, F5. The escape's end condition in a dated flight |
 | `rotating_lunar_gravity(degree)` | Planned, F5. The Moon's uneven gravity as a switch on a CR3BP design, with its degree as a setting |
 | `size_constant(problem, constant, levels, seed)` | Planned, F5. The engine sizing page: propellant against exhaust velocity or thrust level, the fixed levels as points, the choice marked, and a pass or fail badge for the check on both sides |
 | `escape_sizing_problem` | Planned, F5. The sizing page's worked example: the reference escape with an engine at fixed power |
