@@ -54,8 +54,9 @@ x$ plus the pull of any end conditions.
 **Pitfalls.** A constant with nothing to trade against runs to a bound: more
 thrust at the same exhaust velocity is never worse, so "choose the thrust"
 alone has no interior answer. A real trade ties two things together, as power
-does below. A cost at the end has no small price on flight time to stop a
-trajectory from coasting on, so bound the flight time. Near the optimum the
+does below. A flight that ends in a coast can coast on for nothing, and a
+cost at the end does not by itself say when to stop: bound the flight time, or
+give the cost a small price on time with `EndCost(time_price=...)`. Near the optimum the
 cost is flat in the constant: here one percent in exhaust velocity moves the
 propellant by a part in 100,000, so the propellant is known far better than
 the constant.
@@ -353,6 +354,28 @@ get, and the chemical burn only makes up what it cannot do. The feasibility
 report flies the three phases as one flight, each from where the flown one
 before it ended, so an error cannot hide at a junction.
 
+**On the reference escape.** The departure from the L2 halo with the keepout
+sphere, for the reference vehicle carrying its mass (1,000 kg, 1 mm/s^2 on
+each axis at 3,000 m/s), as one problem and as three phases:
+
+| Posed as | Propellant | Flight | Checks |
+| --- | --- | --- | --- |
+| One problem | 102.89 kg | 42.7 days | Both reports pass |
+| A burn, a coast, a burn, one engine | 102.90 kg | 42.6 days | Both reports pass, in every phase and at both junctions |
+| A chemical burn, a coast, an electric engine (20,000 m/s, a fifth of the thrust), one 150 kg tank | 99.48 kg: 96.14 chemical, 3.34 electric | 2.0, 0.5 and 38.7 days | Both reports pass; the tank has room and costs nothing |
+
+The strong engine does what has to be done at once, before the halo carries
+the vehicle into the keepout sphere, and the weak one trims the long way out
+for 3.4 kg less in all. The phases' fuel costs are weighted by one over their
+exhaust velocities (`Phases(weights=...)`), so that their sum is the
+propellant of the whole flight whatever the engines.
+
+A phase's own `propellant_fraction` in `summary()["phases"]` is of the mass
+that phase started with: the electric phase spends 3.7 kg per 1,000 kg of the
+904 kg it starts with, which is 3.34 kg of the flight's 1,000. Its
+`flight_propellant_fraction` is the share of the flight's starting mass, and
+those add up to the flight's `propellant_fraction`.
+
 ## Scaling
 
 **The idea.** A solver takes steps in all its unknowns at once and judges
@@ -419,11 +442,13 @@ Every choice on this page is a named setting with a default.
 | `Problem` | `start_lower`, `start_upper` | all fixed | Bounds on the start values the solver may choose; NaN keeps a component at `x0` |
 | | `whole` | none | Start values that must be whole numbers |
 | | `end_cost` | none | The `EndCost` that `Cost.END` minimizes |
+| `EndCost` | `time_price` | 0 | A small price on flight time added to what is minimized, for a flight that ends in a coast |
 | `state_limit` | `lower`, `upper` | no limit | Bounds on a named total or constant |
 | | `tolerance` | 1e-6 | Allowed violation when the flown flight is checked |
 | `Phases` | `links` | continuity | A `Link` per junction; its `function` maps an end state to the next start |
 | | `names` | "Phase 1", ... | A label per phase |
 | | `total_time` | no limit | Lowest and highest time for the whole flight |
+| | `weights` | 1 each | What each phase's cost counts for in the sum minimized; one over each exhaust velocity makes fuel costs add up to propellant |
 | `solve`, `solve_on_mesh`, `solve_phases` | `scaling` | `"auto"` | `"auto"`, a `Scaling` (a list of them for phases) or `None` |
 | `Scaling` | `state`, `control`, `time` | 1 | Typical sizes |
 | | `rows` | `True` | Also scale constraints and cost from derivatives at the guess |
