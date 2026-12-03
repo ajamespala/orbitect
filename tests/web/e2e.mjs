@@ -810,8 +810,8 @@ try {
     assert.equal(await page.locator("#earth-table tbody tr").count(), 5);
     assert.match(await text("#earth-headline"), /Least delta-v: Hohmann, 3,854 m\/s in 5\.3 hours/);
     assert.match(await text("#earth-headline"), /Least propellant: Spiral at 10 mm\/s\^2, 229 kg/);
-    // Every option drawn, the chosen one bright; a spiral winds round many times.
-    assert.equal(await page.locator("#earth-view path.route").count(), 5);
+    // Every option drawn and the Q-law preview, the chosen one bright; a spiral winds round many times.
+    assert.equal(await page.locator("#earth-view path.route").count(), 6);
     await page.locator('#earth-table tbody tr[data-name="Spiral at 1 mm/s^2"]').click();
     assert.equal(await page.getAttribute('#earth-view path.chosen', "data-name"), "Spiral at 1 mm/s^2");
     assert.match(await text("#earth-view .caption"), /Spiral at 1 mm\/s\^2, 336 times round/);
