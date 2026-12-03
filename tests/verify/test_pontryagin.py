@@ -448,7 +448,8 @@ LIMITS = {
 }
 
 
-@pytest.mark.parametrize("cost", list(Cost))
+# A cost on the final state has no integrand; test_sizing covers its thrust law.
+@pytest.mark.parametrize("cost", [cost for cost in Cost if cost is not Cost.END])
 @pytest.mark.parametrize("limits", list(LIMITS))
 def test_hamiltonian_minimum_matches_a_search_over_the_allowed_controls(
     cost: Cost, limits: str

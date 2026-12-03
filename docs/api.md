@@ -62,6 +62,14 @@
 .. automodule:: orbitect.models.perturbations
 ```
 
+## Gravity fields and the Moon's orientation
+
+```{eval-rst}
+.. automodule:: orbitect.models.gravity_field
+
+.. automodule:: orbitect.models.lunar_orientation
+```
+
 ## Propagation in a stretched time
 
 ```{eval-rst}
@@ -108,6 +116,42 @@
 .. automodule:: orbitect.orbits.kepler
 ```
 
+## Closed-form transfers between circular orbits
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.maneuvers
+```
+
+## Porkchop plots
+
+```{eval-rst}
+.. automodule:: orbitect.orbits.porkchop
+```
+
+## Equinoctial elements under thrust
+
+```{eval-rst}
+.. automodule:: orbitect.models.equinoctial
+```
+
+## The Q-law
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.qlaw
+```
+
+## Circular-orbit transfer trade
+
+```{eval-rst}
+.. automodule:: orbitect.apps.circular
+```
+
+## Orbit-to-orbit transfer designer
+
+```{eval-rst}
+.. automodule:: orbitect.apps.orbit_transfers
+```
+
 ## Model interface
 
 ```{eval-rst}
@@ -120,6 +164,12 @@
 .. automodule:: orbitect.models.thrust
 ```
 
+## Constants, totals and a clock as extra states
+
+```{eval-rst}
+.. automodule:: orbitect.models.extended
+```
+
 ## Optimal control problems
 
 ```{eval-rst}
@@ -130,6 +180,18 @@
 
 ```{eval-rst}
 .. automodule:: orbitect.optimize.collocation
+```
+
+## Several phases
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.phases
+```
+
+## Whole-number constants
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.whole
 ```
 
 ## Starting guesses
@@ -286,6 +348,12 @@
 
 ```{eval-rst}
 .. automodule:: orbitect.verify.pontryagin
+```
+
+## Reports for several phases
+
+```{eval-rst}
+.. automodule:: orbitect.verify.phased
 ```
 
 ## Benchmarks

@@ -127,6 +127,13 @@ class Perturbed:
         The base model, with state ``[x, y, z, vx, vy, vz]``.
     terms : sequence of Term
         Accelerations to add, each in the base model's frame and units.
+    compiled : bool
+        Evaluate the terms' acceleration on numbers through the same compiled
+        expression the optimizer uses, instead of running their Python code.
+        The values are the same. It is far faster for a term with thousands of
+        operations, such as a gravity field of high degree, and slower for a
+        model whose tracks cover years, where the compiled form evaluates
+        every segment.
 
     Notes
     -----
@@ -134,18 +141,22 @@ class Perturbed:
     ``jacobi_constant`` or ``from_rotating``, are passed through to it.
     """
 
-    def __init__(self, model: SymbolicModel, terms: Sequence[Term]) -> None:
+    def __init__(
+        self, model: SymbolicModel, terms: Sequence[Term], *, compiled: bool = False
+    ) -> None:
         if model.state_dim != 6:
             raise ValueError("the base model must have a position and velocity state")
         self.model = model
         self.terms = tuple(terms)
+        self.compiled = compiled
         t = ca.SX.sym("t")
         x = ca.SX.sym("x", 6)
         extra = ca.vertcat(*self._extra(t, [x[i] for i in range(6)]))
         self._gradient = ca.Function("gradient", [t, x], [ca.jacobian(extra, x)])
+        self._value = ca.Function("value", [t, x], [extra])
 
     def __getattr__(self, name: str) -> Any:
-        if name.startswith("_") or name in ("model", "terms"):
+        if name.startswith("_") or name in ("model", "terms", "compiled"):
             raise AttributeError(name)
         return getattr(self.model, name)
 
@@ -178,7 +189,10 @@ class Perturbed:
         """Time derivative of a state, in the base model's frame and units."""
         arr = np.asarray(x, dtype=np.float64)
         out = np.array(self.model.rhs(t, arr), dtype=np.float64)
-        out[3:] += np.array(self._extra(t, list(arr)), dtype=np.float64)
+        if self.compiled:
+            out[3:] += np.array(self._value(t, arr)).ravel()
+        else:
+            out[3:] += np.array(self._extra(t, list(arr)), dtype=np.float64)
         return out
 
     def jacobian(self, t: float, x: ArrayLike) -> NDArray[np.float64]:
