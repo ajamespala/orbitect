@@ -148,6 +148,7 @@ def small_lyapunov() -> PeriodicOrbit:
     return orbit
 
 
+@pytest.mark.slow
 def test_cut_of_a_planar_manifold_is_a_closed_curve_at_one_jacobi_constant(
     small_lyapunov: PeriodicOrbit,
 ) -> None:

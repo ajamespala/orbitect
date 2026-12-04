@@ -488,6 +488,7 @@ def test_a_free_start_is_priced_by_the_edge_of_its_window(free_start: Solution) 
     assert report.price("Latest departure").value == 0.0
 
 
+@pytest.mark.slow
 def test_one_engine_from_a_free_start_meets_pontryagins_conditions(one_engine: Solution) -> None:
     # Delta-v cost with a limit on the thrust's magnitude: the engine burns while
     # the primer vector is longer than 1, and points along it.
@@ -506,6 +507,7 @@ def test_one_engine_from_a_free_start_meets_pontryagins_conditions(one_engine: S
     assert report.price("Thrust limit, magnitude").value > 0.0
 
 
+@pytest.mark.slow
 def test_a_single_one_newton_engine_works_from_a_free_start(one_engine: Solution) -> None:
     # From the fixed apolune start the solver finds no trajectory for this
     # vehicle; with the start freed it does.
@@ -523,6 +525,7 @@ def test_a_single_one_newton_engine_works_from_a_free_start(one_engine: Solution
     )
 
 
+@pytest.mark.slow
 def test_one_engine_at_equal_peak_thrust_beats_the_per_axis_answer(solution: Solution) -> None:
     # The reference solution thrusts at 1.41 times a_max while two axes fire. One
     # engine allowed that same peak, minimizing delta-v from the same fixed start,
@@ -540,6 +543,7 @@ def test_one_engine_at_equal_peak_thrust_beats_the_per_axis_answer(solution: Sol
 # --- Instant burns: the least any engine could spend ----------------------------
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("single", [True, False], ids=["one engine", "thruster per axis"])
 def test_instant_burns_set_the_floor_for_the_escape(solution: Solution, single: bool) -> None:
     # With thrust to spare the whole burn collapses into one kick at departure.
@@ -573,6 +577,7 @@ def test_instant_burns_set_the_floor_for_the_escape(solution: Solution, single: 
         escape_problem(impulsive=True, exhaust_velocity_ms=3000.0)
 
 
+@pytest.mark.slow
 def test_one_engine_with_its_mass_spends_a_little_less_than_the_rocket_equation(
     one_engine: Solution,
 ) -> None:

@@ -101,6 +101,7 @@ def test_flown_burns_end_on_the_second_orbit(plane_change_deg: float) -> None:
         fly_burns(edelbaum(1.0, RATIO, 1.0, 1e-3), UNITS)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("carry_mass", [False, pytest.param(True, marks=pytest.mark.slow)])
 def test_the_solved_spiral_approaches_edelbaum_as_thrust_falls(carry_mass: bool) -> None:
     # Least time at fixed thrust over about 6 and 10 revolutions, in
