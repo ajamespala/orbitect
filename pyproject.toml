@@ -40,6 +40,7 @@ dev = [
 ]
 web = [
     "fastapi>=0.115",
+    "opentelemetry-api<1.46",  # FastAPI 0.165.1 breaks on OpenTelemetry 1.46.0; lift once fixed
     "uvicorn>=0.30",
 ]
 ephemeris = [
