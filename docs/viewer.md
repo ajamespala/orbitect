@@ -738,6 +738,42 @@ propellant. The pitfall is the powers: a climb of under half an hour needs about
 built to solve in seconds. The trades it shows are the real ones; the numbers
 are a toy's. Each question takes 3 to 9 seconds.
 
+## Between orbits
+
+The sixth tab is the transfer designer. Pick an orbit to leave and one to
+reach, from the shipped orbits or a low orbit round the Moon, and it finds the
+cheapest way across for each flight time, with what each costs in delta-v and
+propellant and whether it checks out. The [transfers page](transfers.md) has
+the methods; what a person sees is a trade.
+
+**Direct routes.** A burn to leave, a coast, a burn to arrive: Lambert's
+problem with three-body dynamics. For each flight time the designer scans
+places to leave and places to arrive, keeps the cheapest coast, and refines it
+into a local optimum in which where to leave and where to arrive are free too.
+Each is flown and checked against the conditions for a local optimum. Shorter
+flights cost more: from the southern L2 halo to the northern butterfly, about
+480 m/s in two days and 380 in five.
+
+**Low-energy routes.** An unstable orbit has paths that leave it for nothing and
+paths that arrive for nothing, its manifolds. Where they meet on a plane
+through the Moon, the crossing costs little or nothing, and takes weeks. The
+designer looks for them when the two orbits' marked points lie on either side
+of the Moon and both orbits are unstable, and says why when it does not. Between the L1 and L2 Lyapunov
+orbits of the same energy the crossing is free and takes 28 days; to a stable
+orbit such as the butterfly nothing arrives for free.
+
+**To a low lunar orbit.** A low orbit round the Moon is a destination of any
+plane and any point: the vehicle must reach its height, moving across it at
+circular speed. Each route leaves from a different place on the first orbit.
+From the Gateway's 9:2 orbit to 100 km up, the best is about 670 m/s, nearly
+all of it the second burn that turns a fast pass into a circle.
+
+The chosen route is drawn in the 3D view between the two orbits, the orbit left
+in teal and the one reached in pink. The pitfall is the model: everything here
+is in the circular three-body problem with burns that act in an instant, and a
+low-energy route has to survive the Sun, which the fidelity page shows it often
+does not as found. A design takes a few minutes; fewer flight times are faster.
+
 ## From Python
 
 The viewer is a thin layer over `orbitect.apps.missions`, which works on its own:
@@ -1260,6 +1296,19 @@ server can host the folder. The documentation build does this on every change to
 the main branch and publishes the result beside these pages, so the demo always
 shows what the current engine computes.
 
+A few answers take minutes each: the Earth trip solved and checked, the twelve
+climb questions and the two designed transfers. Those are computed once and
+shipped with the package in `orbitect/apps/web/precomputed`, and the demo copies
+them, so the documentation build stays fast. A test checks that each still has
+the form of a document built today. After a change to the engine or to their
+documents, refresh them with
+
+```sh
+python -m orbitect.apps.web.demo site --refresh-precomputed
+```
+
+which solves them afresh (about twenty minutes) and rewrites the shipped files.
+
 In the demo the flight's advanced settings are shown but locked, because answers
 exist only for the defaults. A mission the engine cannot solve keeps its
 plain-language reason. The orbit browser works in full, keep-out radius included,
@@ -1460,17 +1509,17 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `flight.summary` | Planned, F5. The Q-law flight's numbers |
 | `chart.rows` | Shown. Earth orbits: the porkchop's cells |
 | `chart.summary` | Shown. Earth orbits: the cheapest cell, ringed and in words |
-| `design_transfer(departure, arrival)` | Planned, F5. The transfer designer: pick any two orbits and see the cheapest path found for each flight time, direct and along the manifolds |
+| `design_transfer(departure, arrival)` | Shown. Between orbits: every route for each flight time, direct and low-energy, with propellant and checks, the chosen one drawn |
 | `scan_two_burn(model, departure, arrival, flight_times)` | Planned, F5. The three-body porkchop: delta-v over where to leave and where to arrive, as a heat map for each flight time |
 | `two_burn_arc(model, start, end_position, flight_time, velocity)` | Stays out. One cell of the scan; the scan is what is shown |
-| `refine_two_burn(model, departure, arrival, seed)` | Planned, F5. A chosen cell refined and checked, with its two reports |
-| `manifold_seeds(model, departure, arrival)` | Planned, F5. Where the first orbit's manifold passes the second, drawn on the tube |
-| `descent_seeds(model, departure, target)` | Planned, F5. Descents to a low orbit from each place on the first orbit, as a row of options |
-| `optimize_descent(model, departure, target, seed)` | Planned, F5. The cheapest descent near a chosen one |
+| `refine_two_burn(model, departure, arrival, seed)` | Shown. Between orbits: each direct route is refined through the designer |
+| `manifold_seeds(model, departure, arrival)` | Shown. Between orbits: the low-energy rows, through the designer |
+| `descent_seeds(model, departure, target)` | Shown. Between orbits: the routes to a low lunar orbit, one from each place, through the designer |
+| `optimize_descent(model, departure, target, seed)` | Shown. Between orbits: each descent optimized through the designer |
 | `orbit_tables(model, orbit)` | Stays out. An orbit in the form a solve reads it; nothing to show |
-| `CircularOrbit(radius_km)` | Planned, F5. A low orbit about the Moon as a destination, with its altitude as a setting |
-| `orbit_trade.rows` | Planned, F5. The transfer designer's table |
-| `orbit_trade.summary` | Planned, F5. Its headline: the cheapest direct and the cheapest low-energy route |
+| `CircularOrbit(radius_km)` | Shown. Between orbits: *Low lunar orbit* as a destination, its height under advanced settings |
+| `orbit_trade.rows` | Shown. Between orbits: the routes table |
+| `orbit_trade.summary` | Shown. Between orbits: the headline, the cheapest direct and low-energy routes |
 | `two_burn_scan.rows` | Planned, F5. The cells behind the heat map |
 | `accuracy_report` | Planned, F8. Plan a flight: *How accurate is it?*, the error along the trajectory with each switch marked, and the refinement passes |
 | `RefinementLog` | Planned, F8. Plan a flight: the refinement passes as they finish, for a progress view |

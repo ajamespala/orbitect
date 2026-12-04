@@ -62,6 +62,7 @@ from orbitect.apps.missions import (
     EarthTrip,
     Mission,
     MissionError,
+    OrbitPair,
     RouteTrade,
     Tubes,
     Vehicle,
@@ -79,6 +80,7 @@ from orbitect.apps.web.jobs import (
     QueueFullError,
     Solver,
     Task,
+    design_task,
     earth_task,
     family_task,
     manifold_task,
@@ -413,6 +415,41 @@ class ProblemJob(BaseModel):
     request: ProblemRequest = ProblemRequest()
 
 
+class DesignRequest(BaseModel):
+    """A transfer between two orbits to design; anything left out takes its default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    departure: str = Field(default="halo_l2_southern", description="A shipped orbit's name.")
+    arrival: str = Field(
+        default="butterfly_northern",
+        description='A shipped orbit\'s name, or "low_lunar" for a circular orbit about the Moon.',
+    )
+    low_lunar_altitude_km: float = Field(default=100.0, description="That orbit's height, km.")
+    flight_days: list[float] = Field(
+        default_factory=lambda: [3.0, 6.0, 10.0],
+        min_length=1,
+        max_length=5,
+        description="Flight times of the direct routes, days.",
+    )
+    mass_kg: float = Field(default=1000.0, description="The vehicle's mass, kg.")
+    isp_s: float = Field(default=320.0, description="Specific impulse of the burns, s.")
+
+    def pair(self) -> OrbitPair:
+        asked = self.model_dump()
+        asked["flight_days"] = tuple(asked["flight_days"])
+        return OrbitPair(**asked)
+
+
+class DesignJob(BaseModel):
+    """A transfer between two orbits, designed and checked, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["design"]
+    request: DesignRequest = DesignRequest()
+
+
 JobRequest = Annotated[
     SolveJob
     | FamilyJob
@@ -421,7 +458,8 @@ JobRequest = Annotated[
     | TransfersJob
     | MemberJob
     | EarthJob
-    | ProblemJob,
+    | ProblemJob
+    | DesignJob,
     Field(discriminator="kind"),
 ]
 
@@ -534,6 +572,8 @@ def create_app(
                 shooting_growth=trip.shooting_growth,
             )
             return start(task)
+        if isinstance(body, DesignJob):
+            return start(design_task(body.request.pair()))
         if isinstance(body, ProblemJob):
             return start(problem_task(body.request.climb()))
         if isinstance(body, EarthJob):

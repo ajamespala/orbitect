@@ -38,6 +38,7 @@ from orbitect.apps.documents import (
     member_document,
     member_request_document,
     mission_document,
+    orbit_transfer_document,
     problem_document,
     solve_document,
     trade_document,
@@ -57,6 +58,7 @@ from orbitect.apps.missions import (
     Mission,
     MissionError,
     MissionResult,
+    OrbitPair,
     Progress,
     RouteTrade,
     Tubes,
@@ -65,6 +67,7 @@ from orbitect.apps.missions import (
     check_shooting_growth,
     check_tubes,
     compare_routes,
+    design_orbit_transfer,
     earth_trade,
     family_infos,
     family_orbits,
@@ -412,6 +415,27 @@ def problem_task(climb: Climb) -> Task:
         return problem_document(solve_climb(climb, progress=progress))
 
     return Task("problem", asdict(climb), run)
+
+
+DESIGN_TIME_FACTOR = 3.0
+"""Designing a transfer between orbits may run this many times the queue's time limit."""
+
+
+def design_task(pair: OrbitPair) -> Task:
+    """Return the task that designs a transfer between two orbits.
+
+    Minutes: a scan of two-burn coasts, each flight time's best refined and
+    checked, and the manifolds where they apply. Cut short by the time limit,
+    it still ends in a document, with ``complete`` false.
+    """
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        designed = design_orbit_transfer(pair, max_seconds=time_limit_s, progress=progress)
+        return orbit_transfer_document(designed)
+
+    request = asdict(pair)
+    request["flight_days"] = list(pair.flight_days)
+    return Task("design", request, run, DESIGN_TIME_FACTOR)
 
 
 _CANCELLED = {"code": "cancelled", "message": "The work was set aside before it finished."}

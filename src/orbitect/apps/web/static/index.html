@@ -33,6 +33,7 @@
         <button type="button" role="tab" id="tab-routes" aria-controls="routes-pane" aria-selected="false">Compare routes</button>
         <button type="button" role="tab" id="tab-earth" aria-controls="earth-pane" aria-selected="false">Earth orbits</button>
         <button type="button" role="tab" id="tab-problems" aria-controls="problems-pane" aria-selected="false">Size the engine</button>
+        <button type="button" role="tab" id="tab-design" aria-controls="design-pane" aria-selected="false">Between orbits</button>
       </div>
 
       <div id="mission-pane" role="tabpanel" aria-labelledby="tab-mission">
@@ -335,6 +336,57 @@
           <h2 id="problem-title"></h2>
           <div id="problem-answers"></div>
           <ul class="problem-lines" id="problem-lines"></ul>
+        </section>
+      </div>
+
+      <div id="design-pane" role="tabpanel" aria-labelledby="tab-design" hidden>
+        <p class="hint">
+          Pick two orbits and see the cheapest way across for each flight time: fast
+          direct routes with a burn at each end, and, between orbits on either side
+          of the Moon, slow routes that ride the orbits' own instability for little
+          or nothing. Each with its delta-v, flight time, propellant and checks.
+        </p>
+        <div class="field">
+          <label for="design-from">From</label>
+          <select id="design-from"></select>
+        </div>
+        <div class="field">
+          <label for="design-to">To</label>
+          <select id="design-to"></select>
+        </div>
+        <details class="advanced" id="design-advanced">
+          <summary>Advanced settings</summary>
+          <div class="field">
+            <label for="design-days">Flight times of the direct routes</label>
+            <div class="unit"><input type="text" id="design-days" value="3, 6, 10" /><span>days</span></div>
+          </div>
+          <div class="field">
+            <label for="design-llo">Height of the low lunar orbit</label>
+            <div class="unit"><input type="number" id="design-llo" min="20" step="10" value="100" /><span>km</span></div>
+          </div>
+          <div class="field">
+            <label for="design-mass">Spacecraft mass</label>
+            <div class="unit"><input type="number" id="design-mass" min="1" step="1" value="1000" /><span>kg</span></div>
+          </div>
+          <div class="field">
+            <label for="design-isp">Specific impulse of the engine</label>
+            <div class="unit"><input type="number" id="design-isp" min="50" step="1" value="320" /><span>s</span></div>
+          </div>
+        </details>
+        <button type="button" class="primary" id="design-go">Find the routes</button>
+        <p class="hint">A scan, a refinement for each flight time and the manifolds: allow a few minutes.</p>
+        <p class="status" id="design-status" role="status" aria-live="polite" hidden></p>
+        <div class="progress" id="design-progress" hidden><i id="design-progress-bar"></i></div>
+        <p class="error" id="design-error" role="alert" hidden></p>
+        <section class="result" id="design-result" aria-labelledby="design-title" hidden>
+          <h2 id="design-title"></h2>
+          <ul class="earth-headline" id="design-headline"></ul>
+          <table class="earth-table" id="design-table">
+            <thead><tr><th scope="col">Route</th><th scope="col">Delta-v</th><th scope="col">Time</th><th scope="col">Burns</th><th scope="col">Propellant</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <p class="hint" id="design-verdict"></p>
+          <p class="hint" id="design-low-energy"></p>
         </section>
       </div>
 
