@@ -560,3 +560,17 @@ def test_earth_solves_are_a_job_kind(client: TestClient) -> None:
     assert job.request.trip().to_altitude_km == 20200.0
     refused = client.post("/api/jobs", json={"kind": "earth", "request": {"mass_kg": -1.0}})
     assert refused.status_code == 422
+
+
+def test_a_climb_question_is_a_job(client: TestClient) -> None:
+    from orbitect.apps.web.server import ProblemJob
+
+    job = ProblemJob(kind="problem", request={"question": "whole", "power": "lower"})
+    climb = job.request.climb()
+    assert climb.question == "whole" and climb.power == 0.1
+    refused = client.post("/api/jobs", json={"kind": "problem", "request": {"power": "huge"}})
+    assert refused.status_code == 422
+    started = client.post("/api/jobs", json={"kind": "problem", "request": {"question": "choose"}})
+    assert started.status_code == 202
+    done = wait_for(client, started.json()["id"], at="jobs")
+    assert done["result"]["schema"] == "orbitect.problem/1"

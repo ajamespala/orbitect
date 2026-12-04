@@ -279,6 +279,23 @@ try {
     await page.click("#tab-mission");
   });
 
+  await step("Size the engine is in the demo: every question at every power", async () => {
+    await page.click("#tab-problems");
+    await page.waitForSelector("#problem-result:not([hidden])", { timeout: 15_000 });
+    await page.selectOption("#problem-question", "whole");
+    await page.selectOption("#problem-power", "lower");
+    await page.click("#problem-go");
+    await page.waitForFunction(() => /split in two/.test(document.querySelector("#problem-lines").textContent));
+    assert.match(await text("#problem-lines"), /exactly 7\.9 km\/s.*a whole answer, kept/s);
+    // A limit not precomputed says so.
+    await page.selectOption("#problem-question", "budget");
+    await page.fill("#problem-budget", "70");
+    await page.click("#problem-go");
+    await page.waitForSelector("#problem-error:not([hidden])");
+    assert.match(await text("#problem-error"), /This demo has each question at each engine power/);
+    await page.click("#tab-mission");
+  });
+
   await step("the trade chart puts every answer for the reference trip side by side", async () => {
     await page.click("#tab-mission");
     await page.selectOption("#start", "halo_l2_southern");

@@ -38,6 +38,7 @@ from orbitect.apps.documents import (
     member_document,
     member_request_document,
     mission_document,
+    problem_document,
     solve_document,
     trade_document,
     trade_request_document,
@@ -49,6 +50,7 @@ from orbitect.apps.missions import (
     MAX_MEMBERS_RANGE,
     ROUTE_KINDS,
     SHOOTING_GROWTH,
+    Climb,
     EarthTrip,
     FamilyMember,
     FamilyRibbon,
@@ -68,6 +70,7 @@ from orbitect.apps.missions import (
     family_orbits,
     fly,
     fly_tubes,
+    solve_climb,
 )
 from orbitect.apps.transfers import FreeTransfers, check_transfer_request, find_free_transfers
 
@@ -397,6 +400,18 @@ def earth_task(trip: EarthTrip) -> Task:
         return earth_document(result)
 
     return Task("earth", asdict(trip), run, EARTH_TIME_FACTOR)
+
+
+def problem_task(climb: Climb) -> Task:
+    """Return the task that answers one climb question as an ``orbitect.problem/1`` document.
+
+    A few seconds: one to three solves, each checked by both reports.
+    """
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        return problem_document(solve_climb(climb, progress=progress))
+
+    return Task("problem", asdict(climb), run)
 
 
 _CANCELLED = {"code": "cancelled", "message": "The work was set aside before it finished."}

@@ -212,6 +212,7 @@ body:not([data-branched]) .branch-only {
 body[data-mode="orbits"] .mission-only,
 body[data-mode="routes"] .mission-only,
 body[data-mode="earth"] .mission-only,
+body[data-mode="problems"] .mission-only,
 body:not([data-mode="orbits"]) .orbits-only {
   display: none !important;
 }
@@ -220,7 +221,9 @@ body:not([data-mode="orbits"]) .orbits-only {
 body[data-mode="routes"] .viewbar,
 body[data-mode="routes"] #labels,
 body[data-mode="earth"] .viewbar,
-body[data-mode="earth"] #labels {
+body[data-mode="earth"] #labels,
+body[data-mode="problems"] .viewbar,
+body[data-mode="problems"] #labels {
   display: none;
 }
 
@@ -1951,4 +1954,46 @@ input[type="range"]::-moz-range-thumb {
 
 .earth-table .mark.fail {
   color: var(--fail);
+}
+
+/* The problems page: the climb drawn, amber where the engine pushes. */
+
+.problem-card #problem-view {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+
+#problem-view .earth {
+  fill: #4f8fe6;
+}
+
+#problem-view .orbit {
+  fill: none;
+  stroke: var(--muted);
+  stroke-dasharray: 3 4;
+}
+
+#problem-view .route {
+  fill: none;
+  stroke-width: 2;
+}
+
+#problem-view .route.on {
+  stroke: #ffb347;
+}
+
+#problem-view .route.off {
+  stroke: #a9c9ff;
+}
+
+.problem-answer h3 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+}
+
+.problem-lines {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
 }

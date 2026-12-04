@@ -67,8 +67,11 @@ from orbitect.apps.missions import (
     MINIMIZE,
     MODELS,
     MOON_RADIUS_KM,
+    QUESTIONS,
     ROUTE_KINDS,
     SHOOTING_GROWTH,
+    ClimbAnswer,
+    ClimbResult,
     Coast,
     EarthTrade,
     FamilyMember,
@@ -77,6 +80,7 @@ from orbitect.apps.missions import (
     MissionResult,
     RouteTrade,
     Tubes,
+    climb_power_wkg,
     family_infos,
     moon_distance_km,
     orbit_path,
@@ -101,6 +105,7 @@ __all__ = [
     "MEMBER_SCHEMA",
     "OPTIONS_SCHEMA",
     "ORBIT_SCHEMA",
+    "PROBLEM_SCHEMA",
     "SOLVE_SCHEMA",
     "TRADE_SCHEMA",
     "TRANSFERS_SCHEMA",
@@ -116,6 +121,7 @@ __all__ = [
     "mission_document",
     "options_document",
     "orbit_document",
+    "problem_document",
     "solve_document",
     "trade_document",
     "trade_request_document",
@@ -1419,4 +1425,76 @@ def earth_document(result: EarthTrade) -> dict[str, Any]:
             },
             "complete": bool(chart.complete),
         },
+    }
+
+
+PROBLEM_SCHEMA = "orbitect.problem/1"
+"""Schema tag of a climb question's answers."""
+
+
+def problem_document(result: ClimbResult) -> dict[str, Any]:
+    """Return a climb question's answers as an ``orbitect.problem/1`` document.
+
+    Each answer has its exhaust velocity in km/s, propellant as a share of the
+    initial mass and in kg, engine-on and flight time in hours, a pass or fail
+    from each report, the price of each limit, and its path in pieces (one per
+    phase) drawn in the orbit plane, Earth-centered and inertial, in km.
+    """
+    climb = result.climb
+    label, description = QUESTIONS[climb.question]
+
+    def answer(item: ClimbAnswer) -> dict[str, Any]:
+        verdict = (
+            "It can be flown and is a local optimum"
+            if item.flyable and item.optimal
+            else "It can be flown, but is not shown to be a local optimum"
+            if item.flyable
+            else "It cannot be flown as solved"
+        )
+        return {
+            "label": item.label,
+            "exhaust_velocity_kms": item.exhaust_kms,
+            "propellant_fraction": item.propellant_fraction,
+            "propellant_kg": item.propellant_fraction * climb.mass_kg,
+            "engine_on_hours": item.engine_on_hours,
+            "flight_hours": item.flight_hours,
+            "flyable": item.flyable,
+            "optimal": item.optimal,
+            "passed": item.flyable and item.optimal,
+            "verdict": verdict,
+            "prices": [
+                {key: row.get(key) for key in ("name", "active", "value", "unit")}
+                for row in item.prices
+                if row.get("value")
+            ],
+            "pieces": [
+                {
+                    "name": piece.name,
+                    "t_hours": _rows(np.round(piece.t_hours, 5)),
+                    "position_km": _rows(np.round(piece.position_km, 1)),
+                    "throttle": _rows(np.round(piece.throttle, 4)),
+                }
+                for piece in item.pieces
+            ],
+        }
+
+    return {
+        "schema": PROBLEM_SCHEMA,
+        "version": __version__,
+        "request": {
+            "question": climb.question,
+            "power": climb.power,
+            "budget_share": climb.budget_share,
+            "mass_kg": climb.mass_kg,
+        },
+        "question": {"id": climb.question, "label": label, "description": description},
+        "power_wkg": climb_power_wkg(climb.power),
+        "frame": "inertial",
+        "center": "Earth",
+        "r1_km": 1.1 * EARTH.radius_km,
+        "r2_km": 1.32 * EARTH.radius_km,
+        "answers": [answer(item) for item in result.answers],
+        "whole": [dict(row) for row in result.whole],
+        "phases": [dict(row) for row in result.phases],
+        "note": result.note,
     }
