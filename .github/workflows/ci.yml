@@ -33,8 +33,10 @@ jobs:
     # with Python 3.13, in a job of their own. Every job runs the rest, and the
     # Linux 3.13 one also measures coverage. In December 2026 the whole suite in
     # one job passed two hours on busy runners, so it is split. A solve that
-    # wanders should still fail the job, not hold a runner for hours.
-    timeout-minutes: ${{ matrix.part == 'slow' && 120 || 75 }}
+    # wanders should still fail the job, not hold a runner for hours. The Linux
+    # 3.13 quick job also measures coverage, which reached 66 to 75 minutes on
+    # busy runners, so quick jobs get 100.
+    timeout-minutes: ${{ matrix.part == 'slow' && 120 || 100 }}
     strategy:
       fail-fast: false
       matrix:
