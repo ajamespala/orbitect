@@ -35,6 +35,8 @@
         <button type="button" role="tab" id="tab-problems" aria-controls="problems-pane" aria-selected="false">Size the engine</button>
         <button type="button" role="tab" id="tab-design" aria-controls="design-pane" aria-selected="false">Between orbits</button>
         <button type="button" role="tab" id="tab-leave" aria-controls="leave-pane" aria-selected="false">Leave for good</button>
+        <button type="button" role="tab" id="tab-keep" aria-controls="keep-pane" aria-selected="false">Keep station</button>
+        <button type="button" role="tab" id="tab-budget" aria-controls="budget-pane" aria-selected="false">Mission budget</button>
       </div>
 
       <div id="mission-pane" role="tabpanel" aria-labelledby="tab-mission">
@@ -482,6 +484,111 @@
           <ul class="leave-angles" id="leave-angles"></ul>
           <p class="hint">The Sun-Earth gateway margin is how far the ending's Sun-Earth Jacobi constant sits from the value that shuts the necks at the Sun-Earth L1 and L2 points: shut means it can never come back through them; open means it could, not that it will. It is a measure here: the test of a disposal is the coasts.</p>
         </section>
+      </div>
+
+      <div id="keep-pane" role="tabpanel" aria-labelledby="tab-keep" hidden>
+        <p class="hint">
+          Orbits like the Gateway's are unstable: left alone, a small error grows until the
+          spacecraft leaves. A small burn once a revolution keeps it on. This flies many
+          trials, each with its own errors, and gives what staying costs a year.
+        </p>
+        <div class="field">
+          <label for="keep-orbit">Orbit</label>
+          <select id="keep-orbit"></select>
+        </div>
+        <div class="field">
+          <label for="keep-trials">Trials</label>
+          <input type="number" id="keep-trials" min="1" max="50" step="1" value="10" />
+        </div>
+        <details class="advanced" id="keep-advanced">
+          <summary>Advanced settings</summary>
+          <fieldset class="grid">
+            <div class="field">
+              <label for="keep-revolutions">Revolutions each trial</label>
+              <input type="number" id="keep-revolutions" min="1" max="40" step="1" value="12" />
+            </div>
+            <div class="field">
+              <label for="keep-nav-position">Position known to</label>
+              <div class="unit"><input type="number" id="keep-nav-position" min="0" step="0.1" value="1" /><span>km</span></div>
+            </div>
+            <div class="field">
+              <label for="keep-nav-velocity">Velocity known to</label>
+              <div class="unit"><input type="number" id="keep-nav-velocity" min="0" step="0.001" value="0.01" /><span>m/s</span></div>
+            </div>
+            <div class="field">
+              <label for="keep-execution">Each burn off by</label>
+              <div class="unit"><input type="number" id="keep-execution" min="0" step="0.1" value="1.5" /><span>%</span></div>
+            </div>
+            <div class="field">
+              <label for="keep-mass">Spacecraft mass</label>
+              <div class="unit"><input type="number" id="keep-mass" min="1" step="1" value="1000" /><span>kg</span></div>
+            </div>
+            <div class="field">
+              <label for="keep-exhaust">Exhaust velocity</label>
+              <div class="unit"><input type="number" id="keep-exhaust" min="1" step="1" value="3000" /><span>m/s</span></div>
+            </div>
+          </fieldset>
+          <p class="hint">Errors are one sigma on each axis. Each burn aims for the orbit to cross its plane of symmetry squarely six and a half revolutions later; most of the cost is not knowing exactly where the spacecraft is.</p>
+        </details>
+        <button type="button" class="primary" id="keep-go">Fly the trials</button>
+        <p class="hint">About two seconds a revolution for each trial: four minutes for the defaults.</p>
+        <p class="status" id="keep-status" role="status" aria-live="polite" hidden></p>
+        <div class="progress" id="keep-progress" hidden><i id="keep-progress-bar"></i></div>
+        <p class="error" id="keep-error" role="alert" hidden></p>
+        <section class="result" id="keep-result" aria-labelledby="keep-title" hidden>
+          <h2 id="keep-title">What staying costs</h2>
+          <p class="badge" id="keep-badge"><span class="mark" id="keep-mark"></span> <span id="keep-verdict"></span></p>
+          <ul class="keep-lines" id="keep-lines"></ul>
+          <h3>Delta-v a year, over the trials</h3>
+          <svg id="keep-chart" role="img" aria-label="How many trials needed each amount of delta-v a year"></svg>
+          <p class="hint">In the view: the orbit, and the same start with the position error and no burns, drifting away.</p>
+          <div class="field">
+            <label for="keep-years">Years on station</label>
+            <input type="number" id="keep-years" min="0.1" step="0.5" value="5" />
+          </div>
+          <button type="button" id="keep-to-budget">Add to the mission budget</button>
+        </section>
+      </div>
+
+      <div id="budget-pane" role="tabpanel" aria-labelledby="tab-budget" hidden>
+        <p class="hint">
+          A mission is a list of legs, each with a delta-v. The propellant follows from the
+          rocket equation, leg by leg, as the spacecraft gets lighter. Type the legs, or fill
+          them from the other pages.
+        </p>
+        <fieldset class="grid">
+          <div class="field">
+            <label for="budget-mass">Spacecraft mass</label>
+            <div class="unit"><input type="number" id="budget-mass" min="1" step="1" value="1000" /><span>kg</span></div>
+          </div>
+          <div class="field">
+            <label for="budget-exhaust">Exhaust velocity</label>
+            <div class="unit"><input type="number" id="budget-exhaust" min="1" step="1" value="3000" /><span>m/s</span></div>
+          </div>
+          <div class="field">
+            <label for="budget-tank">Propellant on board</label>
+            <div class="unit"><input type="number" id="budget-tank" min="0" step="1" placeholder="not checked" /><span>kg</span></div>
+          </div>
+        </fieldset>
+        <table class="budget-legs" id="budget-legs">
+          <thead><tr><th>Leg</th><th>Delta-v, m/s</th><th>Margin, %</th><th>Propellant, kg</th><th>Where from</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div class="budget-add">
+          <button type="button" id="budget-add">Add a leg</button>
+          <span class="field inline">
+            <label for="budget-vinf">Arrival at</label>
+            <span class="unit"><input type="number" id="budget-vinf" min="0" max="3" step="0.05" value="0.9" /><span>km/s</span></span>
+            <button type="button" id="budget-arrive">Add an arrival at the Gateway's orbit</button>
+          </span>
+        </div>
+        <p class="badge" id="budget-badge" hidden><span class="mark" id="budget-mark"></span> <span id="budget-verdict"></span></p>
+        <p class="error" id="budget-error" role="alert" hidden></p>
+        <h3>A ready mission</h3>
+        <p class="hint">The Gateway's orbit: arrive at perilune at 0.9 km/s, a year on station at the 95th percentile, and the cheapest exit that stays gone for ten years at every Sun angle. Station-keeping and the disposal take a few minutes.</p>
+        <button type="button" id="budget-gateway">Fill in the Gateway mission</button>
+        <p class="status" id="budget-status" role="status" aria-live="polite" hidden></p>
+        <div class="progress" id="budget-progress" hidden><i id="budget-progress-bar"></i></div>
       </div>
 
       <div id="orbits-pane" role="tabpanel" aria-labelledby="tab-orbits" hidden>

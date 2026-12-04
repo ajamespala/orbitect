@@ -7,6 +7,7 @@ import { earthDemoKey } from "./earth.js";
 import { problemDemoKey } from "./problems.js";
 import { designDemoKey } from "./design.js";
 import { sizingDemoKey } from "./sizing.js";
+import { computeBudget } from "./budget.js";
 import { disposalDemoKey } from "./disposal.js";
 import { regimeOf } from "./hill.js";
 
@@ -19,6 +20,12 @@ export class ApiError extends Error {
   }
 }
 
+const KEEPING_NOT_IN_DEMO =
+  "Only station-keeping on the Gateway's orbit with the default settings is in the demo. Install Orbitect and run orbitect-web to fly others.";
+const GATEWAY_NOT_IN_DEMO =
+  "Only the Gateway mission with the default settings is in the demo. Install Orbitect and run orbitect-web to budget others; the legs below can still be edited here.";
+const INSERTION_NOT_IN_DEMO =
+  "Only the shipped arrival, at 0.9 km/s on the Gateway's orbit, is in the demo. Type the delta-v in a leg instead, or install Orbitect.";
 const OFFLINE = "The solver could not be reached. Check that orbitect-web is still running.";
 const NOT_IN_DEMO =
   "This mission is not part of the demo. Install Orbitect and run orbitect-web to solve it.";
@@ -210,6 +217,20 @@ export function createApi({
 
     /** One question about the problems page's climb, as an orbitect.problem/1 document: seconds. */
     problem: (request, watch) => run("jobs", { kind: "problem", request }, { ...watch, cancel: true }),
+
+    /** Station-keeping on an orbit as a Monte Carlo, as an orbitect.keeping/1 document: minutes. */
+    keeping: (request, watch) => run("jobs", { kind: "keeping", request }, { ...watch, cancel: true }),
+
+    /** The Gateway-orbit mission budgeted, station-keeping first, as an orbitect.budget/1 document: minutes. */
+    gateway: (request, watch) => run("jobs", { kind: "gateway", request }, { ...watch, cancel: true }),
+
+    /** A mission's legs budgeted by the rocket equation, as an orbitect.budget/1 document: at once. */
+    budget: (body, { signal } = {}) =>
+      request("budget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }),
+
+    /** The arrival burn at an orbit's perilune, as one leg: under a second. */
+    insertion: (orbit, vInfinityKms, { signal } = {}) =>
+      request(`insertion?${new URLSearchParams({ orbit, v_infinity_kms: String(vInfinityKms) })}`, { signal }),
   };
 }
 
@@ -257,6 +278,46 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
       if (signal && signal.aborted) throw abortError();
       onUpdate({ status: "done", progress: null, result });
       return result;
+    },
+
+    /** Station-keeping, where the demo ships the run: the default settings only. */
+    async keeping(request, { onUpdate = () => {} } = {}) {
+      manifest ??= await read("manifest.json");
+      const entry = (manifest.keeping ?? {})[request.orbit];
+      const asShipped = entry && same(request, entry.request);
+      if (!asShipped) throw new ApiError("not_in_demo", KEEPING_NOT_IN_DEMO);
+      const result = await read(entry.file);
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
+
+    /** The Gateway-orbit mission as shipped: the default settings only. */
+    async gateway(request, { onUpdate = () => {} } = {}) {
+      manifest ??= await read("manifest.json");
+      const entry = manifest.gateway;
+      if (!entry || !same(request, entry.request)) throw new ApiError("not_in_demo", GATEWAY_NOT_IN_DEMO);
+      const result = await read(entry.file);
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
+
+    /** The rocket equation needs no solver: the demo budgets in the page, as the engine does. */
+    async budget(body) {
+      try {
+        return { schema: "orbitect.budget/1", title: "Mission budget", legs: body.legs, ...computeBudget(body) };
+      } catch (error) {
+        throw new ApiError("invalid_value", error.message);
+      }
+    },
+
+    /** The arrival burn: only the shipped mission's. */
+    async insertion(orbit, vInfinityKms) {
+      manifest ??= await read("manifest.json");
+      const entry = manifest.gateway;
+      if (!entry || orbit !== entry.insertion.orbit || Number(vInfinityKms) !== entry.insertion.v_infinity_kms) {
+        throw new ApiError("not_in_demo", INSERTION_NOT_IN_DEMO);
+      }
+      return entry.insertion.leg;
     },
 
     /** The shipped departure and disposal plan, for the reference halo. */

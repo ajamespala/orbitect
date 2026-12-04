@@ -280,8 +280,8 @@ export class Viewer {
         labels.push(this.addLabel(text, anchor, "point"));
       }
     };
-    add(design.from, { color: COLOR.orbit, width: 1.6, opacity: 0.9 }, "Leave");
-    add(design.to, { color: COLOR.target, width: 1.6, opacity: 0.9 }, "Arrive");
+    add(design.from, { color: COLOR.orbit, width: 1.6, opacity: 0.9 }, design.fromLabel ?? "Leave");
+    add(design.to, { color: COLOR.target, width: 1.6, opacity: 0.9 }, design.toLabel ?? "Arrive");
     add(design.route, { color: COLOR.burn, width: 2.6 });
     this.rotating.add(group);
     this.design = { group, labels, box };

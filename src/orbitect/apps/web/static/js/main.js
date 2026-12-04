@@ -8,6 +8,8 @@ import { createEarthPage } from "./earthpage.js";
 import { createProblemsPage } from "./problemspage.js";
 import { createDesignPage } from "./designpage.js";
 import { createLeavePage } from "./leavepage.js";
+import { createKeepingPage } from "./keepingpage.js";
+import { createBudgetPage } from "./budgetpage.js";
 import {
   formatElapsed,
   formatLimit,
@@ -761,7 +763,7 @@ async function setMode(mode, view = null) {
   const before = state.mode;
   state.mode = mode;
   document.body.dataset.mode = mode;
-  for (const name of ["mission", "orbits", "routes", "earth", "problems", "design", "leave"]) {
+  for (const name of ["mission", "orbits", "routes", "earth", "problems", "design", "leave", "keep", "budget"]) {
     $(`tab-${name}`).setAttribute("aria-selected", String(name === mode));
     $(`${name}-pane`).hidden = name !== mode;
   }
@@ -772,7 +774,9 @@ async function setMode(mode, view = null) {
   if (before === "problems" && mode !== "problems") state.problems.leave();
   if (before === "design" && mode !== "design") state.design.leave();
   if (before === "leave" && mode !== "leave") state.leave.leave();
-  if (mode === "leave" || mode === "design") {
+  if (before === "keep" && mode !== "keep") state.keep.leave();
+  if (before === "budget" && mode !== "budget") state.budget.leave();
+  if (mode === "leave" || mode === "design" || mode === "keep") {
     // The 3D view stays: the two orbits and a route are drawn in it.
     setPlaying(false);
     stopReveal();
@@ -784,7 +788,13 @@ async function setMode(mode, view = null) {
       viewer.setStartOrbit(null);
     }
     writeAddress();
-    (mode === "leave" ? state.leave : state.design).enter();
+    ({ leave: state.leave, design: state.design, keep: state.keep })[mode].enter();
+  } else if (mode === "budget") {
+    setPlaying(false);
+    stopReveal();
+    $("timeline").hidden = true;
+    writeAddress();
+    state.budget.enter();
   } else if (mode === "problems") {
     setPlaying(false);
     stopReveal();
@@ -902,6 +912,18 @@ async function start() {
     viewer,
     orbits: state.options.starts.map((start) => ({ id: start.id, label: start.label })),
   });
+  state.budget = createBudgetPage({ api });
+  state.keep = createKeepingPage({
+    api,
+    viewer,
+    orbits: state.options.keeping_orbits ?? [],
+    onAddLeg: (leg) => {
+      state.budget.addLeg(leg);
+      setMode("budget");
+    },
+  });
+  $("tab-keep").hidden = !state.options.keeping_orbits;
+  $("tab-budget").hidden = !state.options.keeping_orbits;
   state.design = createDesignPage({
     api,
     viewer,
@@ -927,6 +949,8 @@ async function start() {
   $("tab-problems").addEventListener("click", () => state.mode !== "problems" && setMode("problems"));
   $("tab-design").addEventListener("click", () => state.mode !== "design" && setMode("design"));
   $("tab-leave").addEventListener("click", () => state.mode !== "leave" && setMode("leave"));
+  $("tab-keep").addEventListener("click", () => state.mode !== "keep" && setMode("keep"));
+  $("tab-budget").addEventListener("click", () => state.mode !== "budget" && setMode("budget"));
   $("sweep-show").addEventListener("click", () => loadSweep(false));
   $("sweep-run").addEventListener("click", () => loadSweep(true));
 

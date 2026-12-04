@@ -49,6 +49,7 @@ from orbitect.apps.documents import (
     earth_document,
     families_document,
     family_document,
+    gateway_document,
     hill_document,
     manifold_document,
     options_document,
@@ -84,6 +85,7 @@ from orbitect.apps.missions import (
     family_infos,
     fly,
     fly_tubes,
+    gateway_mission,
     plan_disposal,
     size_escape_engine,
     solve_climb,
@@ -718,6 +720,36 @@ def export_demo(
             "file": "solves/moon-field.json",
         }
 
+    # Station-keeping on the Gateway's orbit and the mission budgeted on it:
+    # minutes each, so shipped.
+    keeping: dict[str, Any] = {}
+    gateway: dict[str, Any] = {}
+    if climbs:
+        shipped(
+            "budget/gateway.json",
+            lambda: gateway_document(gateway_mission()),
+            "gateway mission",
+        )
+        shipped(
+            "keeping/nrho_9_2_l2_southern.json",
+            lambda: json.loads((demo / "budget/gateway.json").read_text())["keeping"],
+            "keeping nrho_9_2_l2_southern",
+        )
+        plan = json.loads((demo / "budget/gateway.json").read_text())
+        keeping["nrho_9_2_l2_southern"] = {
+            "file": "keeping/nrho_9_2_l2_southern.json",
+            "request": {"orbit": "nrho_9_2_l2_southern", **plan["keeping"]["settings"]},
+        }
+        gateway = {
+            "file": "budget/gateway.json",
+            "request": plan["settings"],
+            "insertion": {
+                "orbit": "nrho_9_2_l2_southern",
+                "v_infinity_kms": plan["settings"]["v_infinity_kms"],
+                "leg": plan["legs"][0],
+            },
+        }
+
     manifest = {
         "schema": DEMO_SCHEMA,
         "version": __version__,
@@ -734,6 +766,8 @@ def export_demo(
         "sizings": sizings,
         "disposals": disposals,
         "moon_field": moon_field,
+        "keeping": keeping,
+        "gateway": gateway,
         "hill": {"gateways_nd": hill_region(3.0, samples=9).gateways, "regimes": regions},
     }
     _write(demo / "manifest.json", manifest)

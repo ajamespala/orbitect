@@ -47,9 +47,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from orbitect import __version__
 from orbitect.apps.documents import (
+    budget_document,
     earth_document,
     families_document,
     hill_document,
+    leg_document,
     options_document,
     orbit_document,
 )
@@ -58,6 +60,9 @@ from orbitect.apps.missions import (
     CLIMB_POWERS,
     DEFAULT_FAMILY,
     DEFAULT_MEMBERS,
+    KEEPING_ORBITS,
+    KEEPING_REVOLUTIONS,
+    KEEPING_TRIALS,
     MOON_RADIUS_KM,
     SHOOTING_GROWTH,
     SIZING_LEVELS_MS,
@@ -71,10 +76,13 @@ from orbitect.apps.missions import (
     Tubes,
     Vehicle,
     browse_family,
+    budget,
     compare_routes,
     earth_trade,
     fly,
     fly_tubes,
+    insertion_leg,
+    make_leg,
 )
 from orbitect.apps.transfers import FreeTransfers, find_free_transfers
 from orbitect.apps.web import STATIC_DIR
@@ -89,6 +97,8 @@ from orbitect.apps.web.jobs import (
     disposal_task,
     earth_task,
     family_task,
+    gateway_task,
+    keeping_task,
     manifold_task,
     member_task,
     problem_task,
@@ -532,6 +542,102 @@ class DisposalJob(BaseModel):
     request: DisposalRequest = DisposalRequest()
 
 
+class KeepingRequest(BaseModel):
+    """Station-keeping on an orbit; anything left out takes its default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    orbit: str = Field(
+        default="nrho_9_2_l2_southern", description="nrho_9_2_l2_southern or halo_l2_southern."
+    )
+    trials: int = Field(default=KEEPING_TRIALS, ge=1, le=50, description="Monte Carlo trials.")
+    revolutions: int = Field(
+        default=KEEPING_REVOLUTIONS, ge=1, le=40, description="Revolutions each trial flies."
+    )
+    nav_position_km: float = Field(
+        default=1.0, ge=0.0, description="Navigation error in position, km, one sigma per axis."
+    )
+    nav_velocity_ms: float = Field(
+        default=0.01, ge=0.0, description="Navigation error in velocity, m/s, one sigma per axis."
+    )
+    execution_pct: float = Field(
+        default=1.5, ge=0.0, description="Error in each burn, percent of its size, one sigma."
+    )
+    mass_kg: float = Field(default=1000.0, gt=0.0, description="The vehicle's mass, kg.")
+    exhaust_velocity_ms: float = Field(
+        default=3000.0, gt=0.0, description="The engine's exhaust velocity, m/s."
+    )
+
+
+class KeepingJob(BaseModel):
+    """Station-keeping on an orbit as a Monte Carlo, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["keeping"]
+    request: KeepingRequest = KeepingRequest()
+
+
+class GatewayRequest(BaseModel):
+    """The Gateway-orbit mission; anything left out takes its default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    v_infinity_kms: float = Field(
+        default=0.9, ge=0.0, le=3.0, description="Arrival speed relative to the Moon, km/s."
+    )
+    years: float = Field(default=1.0, gt=0.0, le=30.0, description="Years on station.")
+    percentile: Literal["mean", "p95"] = Field(
+        default="p95", description="Station-keeping at the mean or the 95th percentile."
+    )
+    mass_kg: float = Field(default=1000.0, gt=0.0, description="The vehicle's mass, kg.")
+    exhaust_velocity_ms: float = Field(
+        default=3000.0, gt=0.0, description="The engine's exhaust velocity, m/s."
+    )
+
+
+class GatewayJob(BaseModel):
+    """The Gateway-orbit mission budgeted, station-keeping first, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["gateway"]
+    request: GatewayRequest = GatewayRequest()
+
+
+class LegRequest(BaseModel):
+    """One leg of a mission budget."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(default="Leg", max_length=120, description="A plain label.")
+    delta_v_ms: float = Field(description="Delta-v before any margin, m/s.")
+    margin_pct: float = Field(default=0.0, ge=0.0, description="Margin on the delta-v, percent.")
+    exhaust_velocity_ms: float | None = Field(
+        default=None, description="This leg's exhaust velocity, m/s; null for the vehicle's."
+    )
+    source: str = Field(default="given", max_length=200, description="Where the number came from.")
+    check: Literal["pass", "fail"] | None = Field(
+        default=None, description="The leg's own verdict, from the app that made it."
+    )
+    note: str = Field(default="", max_length=400, description="What to know about the leg.")
+
+
+class BudgetRequest(BaseModel):
+    """A mission's legs and vehicle, to budget."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    legs: list[LegRequest] = Field(max_length=30, description="The legs in the order flown.")
+    mass_kg: float = Field(default=1000.0, description="The vehicle's mass at the start, kg.")
+    exhaust_velocity_ms: float = Field(
+        default=3000.0, description="Exhaust velocity for legs that name none, m/s."
+    )
+    propellant_kg: float | None = Field(
+        default=None, description="Propellant on board, kg, to check against; null for none."
+    )
+
+
 JobRequest = Annotated[
     SolveJob
     | FamilyJob
@@ -544,7 +650,9 @@ JobRequest = Annotated[
     | DesignJob
     | SweepJob
     | SizingJob
-    | DisposalJob,
+    | DisposalJob
+    | KeepingJob
+    | GatewayJob,
     Field(discriminator="kind"),
 ]
 
@@ -657,6 +765,14 @@ def create_app(
                 shooting_growth=trip.shooting_growth,
             )
             return start(task)
+        if isinstance(body, KeepingJob):
+            keeping = body.request
+            if keeping.orbit not in KEEPING_ORBITS:
+                names = ", ".join(KEEPING_ORBITS)
+                raise MissionError("unknown_start", f"Station-keeping is offered on {names}.")
+            return start(keeping_task(keeping.model_dump()))
+        if isinstance(body, GatewayJob):
+            return start(gateway_task(body.request.model_dump()))
         if isinstance(body, DisposalJob):
             leaving = body.request
             if leaving.orbit not in list_orbits():
@@ -742,6 +858,36 @@ def create_app(
                 )
             )
         return start(solve_task(body.request.mission(), solver))
+
+    @app.post("/api/budget")
+    def mission_budget_now(body: BudgetRequest) -> dict[str, Any]:
+        # The rocket equation leg by leg: instant, so answered at once.
+        legs = [
+            make_leg(
+                leg.name,
+                leg.delta_v_ms,
+                margin_pct=leg.margin_pct,
+                exhaust_velocity_ms=leg.exhaust_velocity_ms,
+                source=leg.source,
+                check=leg.check,
+                note=leg.note,
+            )
+            for leg in body.legs
+        ]
+        plan = budget(
+            legs,
+            mass_kg=body.mass_kg,
+            exhaust_velocity_ms=body.exhaust_velocity_ms,
+            propellant_kg=body.propellant_kg,
+        )
+        return budget_document(plan)
+
+    @app.get("/api/insertion")
+    def insertion(
+        orbit: str = "nrho_9_2_l2_southern", v_infinity_kms: float = 0.9
+    ) -> dict[str, Any]:
+        # One burn at perilune from a trans-lunar arrival: under a second.
+        return leg_document(insertion_leg(orbit, v_infinity_kms))
 
     @app.get("/api/sweep", response_model=None)
     def sweep() -> dict[str, Any] | JSONResponse:

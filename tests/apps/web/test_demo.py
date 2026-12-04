@@ -1,6 +1,7 @@
 """The static demo: the viewer's files plus precomputed answers, with no server."""
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -501,7 +502,10 @@ def test_slow_answers_are_shipped_and_copied_not_solved(tmp_path: Path) -> None:
     # demo copies them, so the docs build stays fast.
     from orbitect.apps.web.demo import PRECOMPUTED_DIR
 
+    # Every shipped answer is there, as in the package, so nothing is solved;
+    # the questions are replaced by markers to show they are copied.
     shipped = tmp_path / "shipped"
+    shutil.copytree(PRECOMPUTED_DIR, shipped)
     for name in QUESTIONS_SHIPPED:
         stored = shipped / name
         stored.parent.mkdir(parents=True, exist_ok=True)
@@ -523,6 +527,13 @@ def test_slow_answers_are_shipped_and_copied_not_solved(tmp_path: Path) -> None:
     assert json.loads(copied.read_text())["marker"] == QUESTIONS_SHIPPED[0]
     assert "problem choose--lower (shipped)" in lines
     assert len(manifest["problems"]) == 12
+    for heavy in (
+        "gateway mission",
+        "moon field degree 4",
+        "sizing escape",
+        "disposal halo_l2_southern",
+    ):
+        assert f"{heavy} (shipped)" in lines, heavy
     # Everything the default demo needs is shipped with the package.
     for name in (
         "earth/leo--geo.solved.json",

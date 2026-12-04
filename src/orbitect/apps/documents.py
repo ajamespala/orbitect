@@ -63,6 +63,7 @@ from orbitect.apps.missions import (
     DESTINATIONS,
     ENGINES,
     EPHEMERIS_EXTRA,
+    KEEPING_ORBITS,
     LOW_LUNAR,
     MAX_DAYS_RANGE,
     MINIMIZE,
@@ -81,6 +82,8 @@ from orbitect.apps.missions import (
     EarthTrade,
     FamilyMember,
     FamilyRibbon,
+    GatewayMission,
+    KeepingRun,
     Mission,
     MissionResult,
     RouteTrade,
@@ -233,6 +236,8 @@ def options_document() -> dict[str, Any]:
         "real_system_available": ephemeris_available(),
         # Degrees of the Moon's measured gravity a mission can be solved again with.
         "moon_field_degrees": list(MOON_FIELD_DEGREES),
+        # Orbits station-keeping is offered on, with plain labels.
+        "keeping_orbits": [{"id": key, "label": label} for key, label in KEEPING_ORBITS.items()],
         "system": {
             "name": system.name,
             "frame": _FRAME,
@@ -1930,4 +1935,94 @@ def disposal_document(plan: DisposalPlan) -> dict[str, Any]:
         "summary": clean(trade.summary()),
         "options": options,
         "complete": bool(trade.complete),
+    }
+
+
+KEEPING_SCHEMA = "orbitect.keeping/1"
+"""Schema tag of a station-keeping run."""
+
+BUDGET_SCHEMA = "orbitect.budget/1"
+"""Schema tag of a mission budget."""
+
+
+def keeping_document(run: KeepingRun) -> dict[str, Any]:
+    """Return a station-keeping run as an ``orbitect.keeping/1`` document.
+
+    ``summary`` is the engine's: the mean and 95th percentile of the delta-v
+    per revolution and per year (m/s), the propellant a year (kg), how many
+    trials held and the median revolutions until the uncontrolled orbit is
+    lost, with ``check`` "pass" if every trial held. ``rows`` has one trial
+    each. ``reference`` and ``drift`` are paths in the rotating frame, km: one
+    revolution of the orbit, and the same start with a navigation error and no
+    burns.
+    """
+    summary = {key: _finite(value) for key, value in run.result.summary().items()}
+    return {
+        "schema": KEEPING_SCHEMA,
+        "version": __version__,
+        "orbit": run.orbit,
+        "label": KEEPING_ORBITS.get(run.orbit, run.orbit),
+        "settings": dict(run.settings),
+        "summary": summary,
+        "rows": [{key: _finite(value) for key, value in row.items()} for row in run.result.rows()],
+        "reference": {
+            "frame": _FRAME,
+            "position_km": _rows(np.round(run.reference_km, 1)),
+        },
+        "drift": {
+            "frame": _FRAME,
+            "days": run.drift_days,
+            "position_km": _rows(np.round(run.drift_km, 1)),
+        },
+    }
+
+
+def leg_document(leg: Any) -> dict[str, Any]:
+    """Return one leg as a plain dictionary: its name, delta-v in m/s and where it came from."""
+    return {
+        "name": leg.name,
+        "delta_v_ms": float(leg.delta_v_ms),
+        "margin_pct": 100.0 * float(leg.margin),
+        "exhaust_velocity_ms": leg.exhaust_velocity_ms,
+        "source": leg.source,
+        "check": leg.check,
+        "note": leg.note,
+    }
+
+
+def budget_document(plan: Any, *, title: str = "Mission budget") -> dict[str, Any]:
+    """Return a mission budget as an ``orbitect.budget/1`` document.
+
+    ``legs`` are the legs as given (``margin_pct`` in percent), so a front end
+    can edit them; ``rows`` are the engine's, in the order flown: delta-v with
+    its margin (m/s), the mass before and after and the propellant (kg).
+    ``summary`` has the totals and ``check``: "pass" if the propellant on board
+    covers the legs (or none was given) and no leg's own check failed.
+    """
+    return {
+        "schema": BUDGET_SCHEMA,
+        "version": __version__,
+        "title": title,
+        "vehicle": {
+            "mass_kg": float(plan.mass_kg),
+            "exhaust_velocity_ms": float(plan.exhaust_velocity_ms),
+            "propellant_kg": None if plan.propellant_kg is None else float(plan.propellant_kg),
+        },
+        "legs": [leg_document(leg) for leg in plan.legs],
+        "rows": [{key: _finite(value) for key, value in row.items()} for row in plan.rows()],
+        "summary": {key: _finite(value) for key, value in plan.summary().items()},
+    }
+
+
+def gateway_document(mission: GatewayMission) -> dict[str, Any]:
+    """Return the Gateway-orbit mission: a budget document with its station-keeping run.
+
+    The budget's keys, plus ``settings`` (arrival speed in km/s, years,
+    percentile) and ``keeping``, the ``orbitect.keeping/1`` document its middle
+    leg comes from.
+    """
+    return {
+        **budget_document(mission.budget, title="A mission on the Gateway's orbit"),
+        "settings": dict(mission.settings),
+        "keeping": keeping_document(mission.keeping),
     }

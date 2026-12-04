@@ -356,6 +356,52 @@ try {
     await page.click("#tab-mission");
   });
 
+  await step("Keep station is in the demo: the Gateway's orbit, its trials and the drift", async () => {
+    await page.click("#tab-keep");
+    await page.click("#keep-go");
+    await page.waitForSelector("#keep-result:not([hidden])", { timeout: 15_000 });
+    assert.equal(await text("#keep-mark"), "PASS");
+    assert.match(await text("#keep-verdict"), /^Held in all 10 trials for 12 revolutions/);
+    assert.match(await text("#keep-lines"), /a year on average/);
+    assert.match(await text("#keep-lines"), /Without burns the same start is lost after about/);
+    assert.ok((await page.locator("#keep-chart rect.bar").count()) >= 1);
+    // Other settings are not shipped, and say so.
+    await page.fill("#keep-trials", "3");
+    await page.click("#keep-go");
+    await page.waitForSelector("#keep-error:not([hidden])");
+    assert.match(await text("#keep-error"), /not in the demo|is in the demo/);
+    await page.fill("#keep-trials", "10");
+  });
+
+  await step("Mission budget works in the demo: the Gateway mission, edits and the tank", async () => {
+    await page.click("#tab-keep");
+    await page.click("#keep-go");
+    await page.waitForSelector("#keep-result:not([hidden])", { timeout: 15_000 });
+    await page.fill("#keep-years", "5");
+    await page.click("#keep-to-budget");
+    await page.waitForSelector("#budget-pane:not([hidden])");
+    assert.equal(await page.locator("#budget-legs tbody tr").count(), 3);
+    assert.match(await text("#budget-legs"), /Monte Carlo, 10 trials, p95 per year/);
+    await page.click("#budget-gateway");
+    await page.waitForFunction(() => document.querySelector("#budget-legs tbody tr")?.textContent.includes("patched conic"), null, { timeout: 15_000 });
+    assert.equal(await page.locator("#budget-legs tbody tr").count(), 3);
+    assert.equal(await text("#budget-mark"), "PASS");
+    assert.match(await text("#budget-verdict"), /^2\d\d\.\d m\/s and 7\d\.\d kg of propellant in all/);
+    // The tank is checked in the page, the same way the engine does.
+    await page.fill("#budget-tank", "50");
+    await page.dispatchEvent("#budget-tank", "change");
+    await page.waitForFunction(() => document.querySelector("#budget-mark")?.textContent === "FAIL");
+    assert.match(await text("#budget-verdict"), /kg more than the 50\.0 kg on board/);
+    await page.fill("#budget-tank", "");
+    await page.dispatchEvent("#budget-tank", "change");
+    // An arrival at another speed is not shipped.
+    await page.fill("#budget-vinf", "1.2");
+    await page.click("#budget-arrive");
+    await page.waitForSelector("#budget-error:not([hidden])");
+    assert.match(await text("#budget-error"), /Only the shipped arrival/);
+    await page.click("#tab-mission");
+  });
+
   await step("the trade chart puts every answer for the reference trip side by side", async () => {
     await page.click("#tab-mission");
     await page.selectOption("#start", "halo_l2_southern");
