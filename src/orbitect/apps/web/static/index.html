@@ -142,6 +142,11 @@
               </select>
             </div>
           </fieldset>
+          <div class="field wide moon-field-setting" id="moon-field-field" hidden>
+            <label for="moon_field_degree">The Moon's gravity</label>
+            <select id="moon_field_degree" name="moon_field_degree" aria-describedby="moon-field-hint"></select>
+            <p class="hint" id="moon-field-hint">A point, or the Moon's measured gravity: its uneven mass, as GRAIL mapped it, to the degree chosen. The answer is solved again with it, beside the answer for a point. Matters only near the Moon; under a minute at degree 4.</p>
+          </div>
           <p class="hint">With thrusters, thrust is available along each axis. Exhaust velocity sets how much propellant the delta-v costs, and how fast the spacecraft gets lighter when that is counted; then the propellant on board is a limit the solver keeps to. The electric engine runs at the set power and picks its own exhaust velocity. Choosing the best point to leave from, another engine or another thing to minimize each takes one more solve.</p>
           <button type="button" class="link" id="reset">Reset to defaults</button>
         </details>
@@ -185,6 +190,9 @@
         <p class="tanks" id="propellant-left" role="status" hidden></p>
         <p class="hint" id="band-held" hidden></p>
         <p class="hint" id="cross-check" hidden></p>
+        <div class="real-system" id="field-solve" hidden>
+          <ul id="field-solve-row"></ul>
+        </div>
         <div class="real-system" id="real-system" hidden>
           <ul id="real-system-row"></ul>
         </div>

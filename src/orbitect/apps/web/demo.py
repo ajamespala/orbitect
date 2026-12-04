@@ -224,6 +224,9 @@ def _write(path: Path, document: dict[str, Any]) -> None:
     path.write_text(json.dumps(document, allow_nan=False, separators=(",", ":")))
 
 
+MOON_FIELD_SHOWN = 4
+"""Degree of the Moon's measured gravity the demo's default mission is solved again with."""
+
 _Outcome = tuple[dict[str, Any] | None, dict[str, str] | None, str]
 
 
@@ -699,6 +702,22 @@ def export_demo(
         disposals["halo_l2_southern"] = {"file": "disposal/halo_l2_southern.json"}
     log(f"disposals: {len(disposals)}")
 
+    # The default mission solved again with the Moon's measured gravity, shipped.
+    moon_field: dict[str, Any] = {}
+    if climbs:
+        lumpy = Mission(moon_field_degree=MOON_FIELD_SHOWN)
+        shipped(
+            "solves/moon-field.json",
+            lambda: solve_document(fly(lumpy)),
+            f"moon field degree {MOON_FIELD_SHOWN}",
+        )
+        moon_field = {
+            "start": lumpy.start,
+            "destination": lumpy.destination,
+            "degree": MOON_FIELD_SHOWN,
+            "file": "solves/moon-field.json",
+        }
+
     manifest = {
         "schema": DEMO_SCHEMA,
         "version": __version__,
@@ -714,6 +733,7 @@ def export_demo(
         "sweeps": sweeps,
         "sizings": sizings,
         "disposals": disposals,
+        "moon_field": moon_field,
         "hill": {"gateways_nd": hill_region(3.0, samples=9).gateways, "regimes": regions},
     }
     _write(demo / "manifest.json", manifest)

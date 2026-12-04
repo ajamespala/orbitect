@@ -128,6 +128,23 @@ try {
     }
   });
 
+  await step("the Moon's measured gravity is a setting, its answer shown beside the point Moon", async () => {
+    await page.click("#advanced summary");
+    await page.selectOption("#moon_field_degree", "4");
+    await page.click("#solve");
+    await page.waitForSelector("#field-solve:not([hidden])", { timeout: 15_000 });
+    const row = await text("#field-solve-row");
+    assert.match(row, /^PASS\s*With the Moon's measured gravity \(degree 4\): 264\.\d m\/s, within 0\.1 m\/s of with the Moon as a point/);
+    assert.equal(await page.locator("#field-solve-row button.draw").count(), 1);
+    // Another degree is not in the demo, and says so.
+    await page.selectOption("#moon_field_degree", "8");
+    await page.click("#solve");
+    await page.waitForSelector("#error:not([hidden])");
+    assert.match(await text("#error"), /not part of the demo/);
+    await page.selectOption("#moon_field_degree", "0");
+    await page.click("#advanced summary");
+  });
+
   await step("the second destination is there too", async () => {
     await page.selectOption("#destination", "leave_and_stay_out");
     await page.click("#solve");

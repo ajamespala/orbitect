@@ -40,3 +40,27 @@ export function realSystemView(real, summary) {
       `${Math.abs(more).toFixed(1)} m/s ${sign} than without it. ${real.verdict}.`,
   };
 }
+
+/**
+ * One line for the answer solved again with the Moon's measured gravity, or null if not asked.
+ *
+ * Says how much the field changes the delta-v and the closest pass, and says so
+ * plainly when the solve settled on another route, whose change is not the field's.
+ */
+export function moonFieldView(field) {
+  if (!field) return null;
+  if (!field.found) return { passed: false, text: field.note };
+  const point = field.point_moon;
+  const change = field.delta_v_ms - point.delta_v_ms;
+  const size = Math.abs(change) < 0.05 ? "within 0.1 m/s of" : `${Math.abs(change).toFixed(1)} m/s ${change >= 0 ? "more" : "less"} than`;
+  const route = field.same_route
+    ? ""
+    : ` It settled on another route, passing ${Math.round(field.lowest_altitude_km).toLocaleString("en-US")} km above the Moon instead of ${Math.round(point.lowest_altitude_km).toLocaleString("en-US")} km, so the change is not the field's alone.`;
+  return {
+    passed: Boolean(field.passed),
+    text:
+      `With the Moon's measured gravity (degree ${field.degree}): ${field.delta_v_ms.toFixed(1)} m/s, ` +
+      `${size} with the Moon as a point. Closest pass ${Math.round(field.lowest_altitude_km).toLocaleString("en-US")} km above the surface. ` +
+      `${field.verdict}.${route}`,
+  };
+}

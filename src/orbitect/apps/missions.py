@@ -87,7 +87,7 @@ from orbitect.models.ephemeris import EphemerisModel
 from orbitect.models.equinoctial import EquinoctialThrust
 from orbitect.models.extended import Extended, Total
 from orbitect.models.gravity_field import lunar_field
-from orbitect.models.lunar_orientation import lunar_gravity
+from orbitect.models.lunar_orientation import lunar_gravity, rotating_lunar_gravity
 from orbitect.models.perturbations import Perturbed
 from orbitect.models.thrust import ThrustWithMass, propellant_mass
 from orbitect.models.two_body import TwoBody
@@ -519,6 +519,29 @@ def _check_real_system(mission: Any) -> None:
         )
 
 
+MOON_FIELD_DEGREES = (4, 8, 16)
+"""Degrees of the Moon's measured gravity a mission can be solved again with."""
+
+
+def _check_moon_field(mission: Any) -> None:
+    """Refuse, in plain words, a mission that cannot be solved again with the Moon's field."""
+    if mission.moon_field_degree not in MOON_FIELD_DEGREES:
+        allowed = ", ".join(str(degree) for degree in MOON_FIELD_DEGREES)
+        raise MissionError(
+            "invalid_value", f"The Moon's measured gravity can be taken to degree {allowed}."
+        )
+    if mission.model != "cr3bp":
+        raise MissionError(
+            "invalid_value",
+            "The Moon's measured gravity is added to the Earth and the Moon alone, not the Sun.",
+        )
+    if mission.hold_band:
+        raise MissionError(
+            "invalid_value",
+            "The Moon's measured gravity is not added to a solve that holds the band yet.",
+        )
+
+
 @dataclass(frozen=True)
 class Mission:
     """What a person chooses: a start, a destination, a vehicle and two limits.
@@ -571,6 +594,11 @@ class Mission:
         DE440), side by side with the answer without it. Needs the optional
         ephemeris extra, one engine that points anywhere, the plain escape and
         a fixed point of departure. Minutes.
+    moon_field_degree : int
+        Solve the answer again with the Moon's measured gravity to this degree,
+        one of :data:`MOON_FIELD_DEGREES`, side by side with the answer for a
+        point-mass Moon; 0 leaves it out. The Earth and the Moon alone, without
+        the band held. Under a minute at degree 4.
 
     Raises
     ------
@@ -593,6 +621,7 @@ class Mission:
     departure_utc: str = DEFAULT_DEPARTURE_UTC
     real_system: bool = False
     hold_band: bool = False
+    moon_field_degree: int = 0
 
     def __post_init__(self) -> None:
         if self.model not in MODELS:
@@ -627,6 +656,8 @@ class Mission:
             )
         if self.real_system:
             _check_real_system(self)
+        if self.moon_field_degree:
+            _check_moon_field(self)
         if self.hold_band and self.engine != "electric":
             raise MissionError(
                 "invalid_value", "Only the electric engine has a band of specific impulse to hold."
@@ -672,6 +703,12 @@ class Mission:
             return None
         return BCR4BP.from_system(sun_phase_deg=float(mean_sun_phase_deg(self.epoch)))
 
+    def field_model(self) -> SymbolicModel:
+        """Return the Earth-Moon CR3BP with the Moon's measured gravity, held in its frame."""
+        if not self.moon_field_degree:
+            raise MissionError("invalid_value", "This mission leaves the Moon's field out.")
+        return Perturbed(CR3BP(EARTH_MOON.mu), [rotating_lunar_gravity(self.moon_field_degree)])
+
     @property
     def carries_mass(self) -> bool:
         """True if the last solve carries the mass, and so keeps to the propellant on board."""
@@ -692,6 +729,7 @@ class Mission:
         sun: bool | None = None,
         ceiling_ms: float | None = None,
         floor: bool = True,
+        moon_field: bool = False,
     ) -> Problem:
         """Pose the mission as an optimal control problem.
 
@@ -721,6 +759,9 @@ class Mission:
             Fly in the mission's model, with the Sun when it asks for it.
             Defaults to ``variant``; False poses the Earth and the Moon alone,
             the stages that lead to it.
+        moon_field : bool
+            Give the Moon its measured gravity to ``moon_field_degree``, held in
+            the rotating frame, in place of a point mass. Not with the Sun.
 
         Returns
         -------
@@ -763,7 +804,7 @@ class Mission:
             efficiency=vehicle.efficiency,
             initial_mass_kg=vehicle.mass_kg,
             propellant_kg=vehicle.propellant_on_board_kg if tank else None,
-            model=self.ballistic_model() if sun else None,
+            model=self.field_model() if moon_field else self.ballistic_model() if sun else None,
             exhaust_velocity_range_ms=None
             if ceiling_ms is None
             else (
@@ -1318,6 +1359,89 @@ def solve_in_real_system(
 
 
 @dataclass(frozen=True)
+class MoonField:
+    """The answer solved again with the Moon's measured gravity, beside the point-mass Moon.
+
+    Attributes
+    ----------
+    degree : int
+        Degree and order of the field.
+    found : bool
+        True if the solve with the field settled.
+    note : str
+        What was done, or why it failed, in plain words.
+    solution : Solution or None
+        The solution with the field, rotating frame, nondimensional.
+    report, optimality : FeasibilityReport or None, PontryaginReport or None
+        Its two checks.
+    lowest_km : float or None
+        Its lowest height above the Moon's mean radius at the solved points, km.
+    point_lowest_km : float
+        The same for the answer with a point-mass Moon, km.
+    """
+
+    degree: int
+    found: bool
+    note: str
+    point_lowest_km: float
+    solution: Solution | None = None
+    report: FeasibilityReport | None = None
+    optimality: PontryaginReport | None = None
+    lowest_km: float | None = None
+
+
+def lowest_over_moon_km(solution: Solution) -> float:
+    """Return the lowest height of a rotating-frame solution above the Moon's mean radius, km."""
+    scales = solution.problem.scales
+    moon = np.array([1.0 - EARTH_MOON.mu, 0.0, 0.0])
+    reach = np.linalg.norm(np.asarray(solution.x, dtype=np.float64)[:, :3] - moon, axis=1)
+    return float(units.length_to_km(float(np.min(reach)), scales)) - MOON_RADIUS_KM
+
+
+def solve_with_moon_field(
+    mission: Mission, answer: Solution, optimize: Callable[..., Solution]
+) -> MoonField:
+    """Solve the answer again with the Moon's measured gravity, started from the answer.
+
+    The field is :func:`~orbitect.models.lunar_orientation.rotating_lunar_gravity`
+    to ``mission.moon_field_degree``: the Moon's axes held fixed in the rotating
+    frame, without its librations, so it is for design. 33 s for the escape at
+    degree 4, 92 s at degree 8.
+    """
+    degree = mission.moon_field_degree
+    point = lowest_over_moon_km(answer)
+    problem = mission.problem(sun=False, tank=mission.carries_mass, moon_field=True)
+    how = {"mesh": 30, "method": "radau"} if mission.engine == "instant" else {}
+    try:
+        label = "Adding the Moon's measured gravity"
+        solution = optimize(problem, answer.as_guess(), label, **how)
+    except NoTrajectoryError as error:
+        return MoonField(
+            degree,
+            False,
+            "Not solved with the Moon's measured gravity: "
+            f"{getattr(error, 'detail', None) or error}.",
+            point,
+        )
+    report = feasibility_report(solution)
+    try:
+        optimality = pontryagin_report(solution)
+    except ValueError:
+        optimality = None
+    return MoonField(
+        degree,
+        True,
+        f"Solved again with the Moon's measured gravity (GRGM1200A to degree {degree}), "
+        "its axes held in the rotating frame, started from the answer with a point-mass Moon.",
+        point,
+        solution,
+        report,
+        optimality,
+        lowest_over_moon_km(solution),
+    )
+
+
+@dataclass(frozen=True)
 class BandHold:
     """The electric engine held to its band inside the solve, step by step.
 
@@ -1429,6 +1553,8 @@ class MissionResult:
         The answer solved again in the real solar system, when asked for.
     band : BandHold or None
         The electric engine held to its band inside the solve, when asked for.
+    moon_field : MoonField or None
+        The answer solved again with the Moon's measured gravity, when asked for.
     """
 
     mission: Mission
@@ -1441,6 +1567,7 @@ class MissionResult:
     ephemeris: EphemerisCheck | None = None
     real_system: RealSystem | None = None
     band: BandHold | None = None
+    moon_field: MoonField | None = None
 
     @property
     def delta_v_ms(self) -> float:
@@ -1802,8 +1929,12 @@ def fly(
     if mission.real_system:
         tell(Progress("optimize", "Solving it again in the real solar system"))
         real = solve_in_real_system(mission, solution, optimize)
+    lumpy = None
+    if mission.moon_field_degree:
+        tell(Progress("optimize", "Solving it again with the Moon's measured gravity"))
+        lumpy = solve_with_moon_field(mission, solution, optimize)
     return MissionResult(
-        mission, solution, report, optimality, checked, coasts, stops, dated, real, band
+        mission, solution, report, optimality, checked, coasts, stops, dated, real, band, lumpy
     )
 
 

@@ -198,6 +198,13 @@ class OptionsRequest(BaseModel):
             "Needs the ephemeris extra and one engine that points anywhere. Minutes."
         ),
     )
+    moon_field_degree: Literal[0, 4, 8, 16] = Field(
+        default=0,
+        description=(
+            "Solve the answer again with the Moon's measured gravity to this degree, beside "
+            "the point-mass Moon; 0 leaves it out. Under a minute at degree 4."
+        ),
+    )
 
 
 class SolveRequest(BaseModel):

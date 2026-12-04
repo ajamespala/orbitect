@@ -95,6 +95,7 @@ def test_options_defaults_pose_the_default_mission() -> None:
             "departure_utc": "2027-01-01T00:00:00",
             "real_system": False,
             "hold_band": False,
+            "moon_field_degree": 0,
         },
     }
     custom = Mission(

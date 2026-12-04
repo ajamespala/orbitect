@@ -2105,3 +2105,8 @@ input[type="range"]::-moz-range-thumb {
 .leave-angles li.back {
   color: var(--fail);
 }
+
+/* The Moon's gravity sits outside the locked settings, so the demo can offer its shipped degree. */
+.moon-field-setting {
+  margin-top: 0.75rem;
+}

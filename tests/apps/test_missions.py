@@ -722,3 +722,67 @@ def test_a_band_that_stops_short_says_so_beside_the_last_answer(result: MissionR
     assert document["steps"][0]["floor"] is False
     assert document["note"].startswith("Did not converge at 20,250 m/s")
     assert solve_document(result)["band"] is None
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"moon_field_degree": 5}, "degree 4, 8, 16"),
+        ({"moon_field_degree": 4, "model": "sun"}, "not the Sun"),
+        ({"moon_field_degree": 4, "engine": "electric", "hold_band": True}, "holds the band"),
+    ],
+)
+def test_the_moons_measured_gravity_is_refused_where_it_cannot_be_added(
+    settings: dict, message: str
+) -> None:
+    with pytest.raises(MissionError, match=message):
+        Mission(**settings)
+
+
+def test_the_moons_measured_gravity_poses_the_same_problem_in_a_lumpy_model() -> None:
+    from orbitect.models.perturbations import Perturbed
+
+    mission = Mission(moon_field_degree=4)
+    lumpy = mission.problem(sun=False, tank=False, moon_field=True)
+    assert isinstance(lumpy.model.model, Perturbed)
+    assert not isinstance(mission.problem().model.model, Perturbed)
+    with pytest.raises(MissionError, match="leaves the Moon's field out"):
+        Mission().field_model()
+
+
+def test_a_moon_field_solve_is_shown_beside_the_point_moon(result: MissionResult) -> None:
+    from orbitect.apps.missions import MoonField, lowest_over_moon_km
+
+    point = lowest_over_moon_km(result.solution)
+    # The default escape stays about 60,000 km above the Moon.
+    assert 55_000.0 < point < 65_000.0
+    same = MoonField(
+        4, True, "Solved.", point, result.solution, result.report, result.optimality, point
+    )
+    shown = solve_document(replace(result, moon_field=same))["moon_field"]
+    assert shown["found"] and shown["same_route"] and shown["degree"] == 4
+    assert shown["change_ms"] == 0.0 and shown["path"]["frame"] == "rotating"
+    assert shown["point_moon"]["lowest_altitude_km"] == pytest.approx(point)
+    moved = MoonField(
+        4, True, "Solved.", 3262.0, result.solution, result.report, result.optimality, point
+    )
+    assert not solve_document(replace(result, moon_field=moved))["moon_field"]["same_route"]
+    failed = MoonField(8, False, "Not solved: x.", point)
+    assert solve_document(replace(result, moon_field=failed))["moon_field"] == {
+        "found": False,
+        "degree": 8,
+        "note": "Not solved: x.",
+        "point_moon": {"delta_v_ms": result.solution.delta_v_ms, "lowest_altitude_km": point},
+    }
+    assert solve_document(result)["moon_field"] is None
+
+
+@pytest.mark.slow
+def test_the_escape_solved_again_with_the_moons_measured_gravity() -> None:
+    # About a minute. 62,000 km from the Moon its uneven gravity is all but
+    # nothing: 264.5725 m/s either way, both reports passing.
+    document = solve_document(fly(Mission(moon_field_degree=4)))
+    field = document["moon_field"]
+    assert field["found"] and field["passed"] and field["same_route"]
+    assert field["delta_v_ms"] == pytest.approx(document["summary"]["delta_v_ms"], abs=0.01)
+    assert document["request"]["options"]["moon_field_degree"] == 4
