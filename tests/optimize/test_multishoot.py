@@ -280,6 +280,7 @@ def test_nodes_are_placed_by_how_much_an_arc_grows_a_change(direct_guess: Guess)
 # --- The direct exit, with and without the keepout sphere ---------------------------
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("keepout", [True, False], ids=["keepout sphere", "no keepout"])
 def test_direct_exit_with_instant_burns(direct_guess: Guess, keepout: bool) -> None:
     # One engine, burns that act in an instant, from the halo's apolune. The
