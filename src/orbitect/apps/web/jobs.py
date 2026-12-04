@@ -40,6 +40,7 @@ from orbitect.apps.documents import (
     mission_document,
     orbit_transfer_document,
     problem_document,
+    sizing_document,
     solve_document,
     sweep_document,
     trade_document,
@@ -74,6 +75,7 @@ from orbitect.apps.missions import (
     family_orbits,
     fly,
     fly_tubes,
+    size_escape_engine,
     solve_climb,
     sweep_departures,
 )
@@ -462,6 +464,16 @@ def sweep_task(mission: Mission) -> Task:
         return sweep_document(swept)
 
     return Task("sweep", mission_document(mission), run, SWEEP_TIME_FACTOR)
+
+
+def sizing_task(levels_ms: Sequence[float]) -> Task:
+    """Return the task that sizes the reference escape's engine: about a minute."""
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        trade = size_escape_engine(levels_ms, max_seconds=time_limit_s, progress=progress)
+        return sizing_document(trade)
+
+    return Task("sizing", {"levels_ms": [float(v) for v in levels_ms]}, run, 2.0)
 
 
 _CANCELLED = {"code": "cancelled", "message": "The work was set aside before it finished."}

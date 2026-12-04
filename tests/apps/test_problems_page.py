@@ -113,3 +113,31 @@ def test_a_question_out_of_range_is_refused_in_plain_words(settings: dict, messa
 
 def test_the_powers_on_offer_are_in_range() -> None:
     assert [value for _, value in CLIMB_POWERS.values()] == [0.1, 0.2, 0.35]
+
+
+@pytest.mark.slow
+def test_sizing_the_escapes_engine_confirms_its_choice() -> None:
+    # The problems page's numbers: 3,193 m/s and 102.35 kg, confirmed either side.
+    from orbitect.apps.documents import sizing_document
+    from orbitect.apps.missions import size_escape_engine
+
+    document = sizing_document(size_escape_engine())
+    summary = document["summary"]
+    assert summary["passed"] and summary["chosen_ms"] == pytest.approx(3193.0, abs=10.0)
+    assert summary["propellant_kg"] == pytest.approx(102.35, abs=0.05)
+    assert [s["role"] for s in document["solves"]] == [
+        "level",
+        "level",
+        "level",
+        "free",
+        "below",
+        "above",
+    ]
+    json.dumps(document, allow_nan=False)
+
+
+def test_sizing_refuses_levels_out_of_range() -> None:
+    from orbitect.apps.missions import size_escape_engine
+
+    with pytest.raises(MissionError, match="between 2,000 and 6,000 m/s"):
+        size_escape_engine([1000.0, 3000.0])

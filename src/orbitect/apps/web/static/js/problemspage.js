@@ -4,6 +4,7 @@
 import { pathData } from "./earth.js";
 import { POWERS, QUESTIONS, answerRows, limitCost, phaseLines, priceLines, roundingLine, wholeLines } from "./problems.js";
 import { formatElapsed } from "./format.js";
+import { describeSizing, sizingMarks, sizingRows } from "./sizing.js";
 
 const $ = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
@@ -163,6 +164,70 @@ export function createProblemsPage({ api }) {
     }
   }
 
+  function showSizing(doc) {
+    const said = describeSizing(doc);
+    $("sizing-badge").className = `badge ${said.passed ? "pass" : "fail"}`;
+    $("sizing-mark").textContent = said.passed ? "PASS" : "FAIL";
+    $("sizing-verdict").textContent = said.text;
+    const width = 320;
+    const height = 180;
+    const { marks, chosen, low, high, left, right } = sizingMarks(doc, width, height);
+    const svg = $("sizing-chart");
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    const parts = marks.map((mark, i) => {
+      const dot = shape("circle", { class: `role-${mark.role}`, cx: mark.x, cy: mark.y, r: i === chosen ? 6 : 4 });
+      dot.append(shape("title", {}, `${Math.round(mark.value)} m/s: ${mark.kg.toFixed(2)} kg`));
+      return dot;
+    });
+    if (chosen >= 0) parts.push(shape("circle", { class: "best", cx: marks[chosen].x, cy: marks[chosen].y, r: 9 }));
+    parts.push(
+      shape("text", { class: "axis", x: 2, y: 12 }, `${high.toFixed(1)} kg`),
+      shape("text", { class: "axis", x: 2, y: height - 30 }, `${low.toFixed(1)} kg`),
+      shape("text", { class: "axis", x: 28, y: height - 6 }, `${Math.round(left)} m/s`),
+      shape("text", { class: "axis", x: width - 28, y: height - 6, "text-anchor": "end" }, `${Math.round(right)} m/s`),
+    );
+    svg.replaceChildren(...parts);
+    $("sizing-table")
+      .querySelector("tbody")
+      .replaceChildren(
+        ...sizingRows(doc).map((cells) => {
+          const row = element("tr");
+          const [first, ...rest] = cells;
+          const head = element("th", "", first);
+          head.scope = "row";
+          row.append(head, ...rest.map((cell) => element("td", "", cell)));
+          return row;
+        }),
+      );
+    $("sizing-result").hidden = false;
+  }
+
+  async function size() {
+    $("sizing-error").hidden = true;
+    $("sizing-go").disabled = true;
+    $("sizing-status").hidden = false;
+    $("sizing-status").textContent = "Sizing the engine";
+    const levels = $("sizing-levels")
+      .value.split(/[,\s]+/)
+      .filter(Boolean)
+      .map(Number);
+    try {
+      const doc = await api.sizing(levels, {
+        onUpdate: (job) => {
+          if (job.progress) $("sizing-status").textContent = job.progress.message;
+        },
+      });
+      showSizing(doc);
+    } catch (error) {
+      $("sizing-error").textContent = error.message;
+      $("sizing-error").hidden = false;
+    } finally {
+      $("sizing-status").hidden = true;
+      $("sizing-go").disabled = false;
+    }
+  }
+
+  $("sizing-go").addEventListener("click", size);
   $("problem-go").addEventListener("click", go);
   addEventListener("resize", () => state.document && !$("problem-card").hidden && draw());
 

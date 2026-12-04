@@ -2049,3 +2049,30 @@ input[type="range"]::-moz-range-thumb {
   fill: var(--fail);
   font-size: 14px;
 }
+
+/* Sizing the escape's engine: propellant against exhaust velocity. */
+
+#sizing-chart {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+}
+
+#sizing-chart circle {
+  fill: var(--muted);
+}
+
+#sizing-chart circle.role-free {
+  fill: #ffb347;
+}
+
+#sizing-chart circle.best {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
+#sizing-chart .axis {
+  fill: var(--muted);
+  font-size: 9px;
+}

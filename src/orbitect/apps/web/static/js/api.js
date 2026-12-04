@@ -6,6 +6,7 @@
 import { earthDemoKey } from "./earth.js";
 import { problemDemoKey } from "./problems.js";
 import { designDemoKey } from "./design.js";
+import { sizingDemoKey } from "./sizing.js";
 import { regimeOf } from "./hill.js";
 
 /** A failure with a short code and a sentence fit to show a person. */
@@ -191,6 +192,9 @@ export function createApi({
     /** The same with every option solved and checked: a job of a few minutes. */
     earthSolve: (trip, watch) => run("jobs", { kind: "earth", request: trip }, { ...watch, cancel: true }),
 
+    /** The escape's engine sized for the least propellant, as an orbitect.sizing/1 document: a minute. */
+    sizing: (levels, watch) => run("jobs", { kind: "sizing", request: { levels_ms: levels } }, { ...watch, cancel: true }),
+
     /** The shipped month of departure dates for the one-engine escape, as an orbitect.sweep/1 document. */
     sweep: ({ signal } = {}) => request("sweep", { signal }),
 
@@ -247,6 +251,16 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
       if (entry.error) throw new ApiError(entry.error.code, entry.error.message);
       const result = await read(entry.file);
       if (signal && signal.aborted) throw abortError();
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
+
+    /** The escape's engine sized, for the default levels. */
+    async sizing(levels, { onUpdate = () => {} } = {}) {
+      manifest ??= await read("manifest.json");
+      const entry = sizingDemoKey(levels) && (manifest.sizings ?? {}).escape;
+      if (!entry) throw new ApiError("not_in_demo", "This demo has the sizing for 2,700, 3,300 and 4,000 m/s only. Install Orbitect and run orbitect-web to try others.");
+      const result = await read(entry.file);
       onUpdate({ status: "done", progress: null, result });
       return result;
     },

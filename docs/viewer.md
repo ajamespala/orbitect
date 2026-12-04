@@ -845,6 +845,29 @@ is in the circular three-body problem with burns that act in an instant, and a
 low-energy route has to survive the Sun, which the fidelity page shows it often
 does not as found. A design takes a few minutes; fewer flight times are faster.
 
+### Sizing the escape's engine
+
+Below the four questions, *Size the engine for the escape* asks the same kind
+of question of a real flight: the reference escape from the L2 halo with the
+keep-out zone, for a 1,000 kg spacecraft whose engine has fixed jet power, so
+a faster exhaust gives less thrust. The propellant as a function of the
+exhaust velocity can have more than one valley on a flight in three-body
+dynamics, so one free solve can settle in the wrong one. The engine makes the
+choice in three steps, each an ordinary solve: a few fixed exhaust velocities;
+then the exhaust velocity free in a bracket about the best of them, started
+from its answer; then 3% either side of the choice. The choice passes when
+both sides spend more and no fixed level spends less: the discrete form of the
+condition for an optimal parameter, checked on flown answers rather than on
+the solver's word.
+
+The page draws every solve as propellant against exhaust velocity, rings the
+choice, and lists each solve with what it is for. With 2,700, 3,300 and 4,000
+m/s tried first: 3,193 m/s and 102.35 kg, confirmed, against 102.55 kg at the
+best fixed level. The curve is flat near its least: 3% either side costs 0.13
+and 0.16 kg. A level whose engine is too weak to make the flight in time is
+shown as not converged, not dropped. About a minute; the demo ships the answer
+for the default levels.
+
 ## From Python
 
 The viewer is a thin layer over `orbitect.apps.missions`, which works on its own:
@@ -1537,11 +1560,11 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `sweep.summary` | Shown. Plan a flight: *When to leave*, the cheapest and dearest dates and the spread, in words |
 | `sweep.rows` | Shown. Plan a flight: *When to leave*, one point per date on the chart, a cross where none converged |
 | `rotating_lunar_gravity(degree)` | Planned, F5. The Moon's uneven gravity as a switch on a CR3BP design, with its degree as a setting |
-| `size_constant(problem, constant, levels, seed)` | Planned, F5. The engine sizing page: propellant against exhaust velocity or thrust level, the fixed levels as points, the choice marked, and a pass or fail badge for the check on both sides |
-| `escape_sizing_problem` | Planned, F5. The sizing page's worked example: the reference escape with an engine at fixed power |
-| `escape_sizing_seed` | Planned, F5. Used by the sizing page, not shown |
-| `trade.summary` | Planned, F5. The chosen value, its propellant and the check badge |
-| `trade.rows` | Planned, F5. Every solve, as points on the chart and a short table |
+| `size_constant(problem, constant, levels, seed)` | Shown. Size the engine: *Size the engine for the escape*, every solve as propellant against exhaust velocity, the choice ringed and its check |
+| `escape_sizing_problem` | Shown. Size the engine: the escape it sizes |
+| `escape_sizing_seed` | Stays out. Used by the sizing to start each level; nothing of its own to show |
+| `trade.summary` | Shown. Size the engine: the choice, its propellant and the pass or fail |
+| `trade.rows` | Shown. Size the engine: every solve on the chart and in the table |
 | `sun_earth_jacobi(model, t, x)` | Planned, F5. The Sun-Earth Jacobi constant along a flight, against the gateway line |
 | `sun_earth_gateway(model)` | Planned, F5. The gateway line and the Sun-Earth L1 and L2 points on the disposal page |
 | `judge_disposal(t, x)` | Planned, F5. The disposal check: one coast per Sun angle drawn, a pass or fail badge, and the gateway open or closed |

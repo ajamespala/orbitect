@@ -54,6 +54,7 @@ from orbitect.apps.documents import (
     orbit_document,
     orbit_transfer_document,
     problem_document,
+    sizing_document,
     solve_document,
     sweep_document,
     trade_document,
@@ -82,6 +83,7 @@ from orbitect.apps.missions import (
     family_infos,
     fly,
     fly_tubes,
+    size_escape_engine,
     solve_climb,
     sweep_departures,
 )
@@ -673,6 +675,17 @@ def export_demo(
         sweeps["escape--single"] = {"file": sweep_file}
     log(f"sweeps: {len(sweeps)}")
 
+    # Sizing the escape's engine: about a minute, so shipped like the others.
+    sizings: dict[str, Any] = {}
+    if climbs:
+        shipped(
+            "sizing/escape.json",
+            lambda: sizing_document(size_escape_engine()),
+            "sizing escape",
+        )
+        sizings["escape"] = {"file": "sizing/escape.json"}
+    log(f"sizings: {len(sizings)}")
+
     manifest = {
         "schema": DEMO_SCHEMA,
         "version": __version__,
@@ -686,6 +699,7 @@ def export_demo(
         "problems": problems,
         "designs": designed,
         "sweeps": sweeps,
+        "sizings": sizings,
         "hill": {"gateways_nd": hill_region(3.0, samples=9).gateways, "regimes": regions},
     }
     _write(demo / "manifest.json", manifest)
