@@ -84,6 +84,7 @@ from orbitect.apps.missions import (
     RouteTrade,
     Tubes,
     climb_power_wkg,
+    ephemeris_available,
     family_infos,
     moon_distance_km,
     orbit_path,
@@ -196,6 +197,7 @@ def mission_document(mission: Mission) -> dict[str, Any]:
             "cross_check": mission.cross_check,
             "model": mission.model,
             "departure_utc": mission.departure_utc,
+            "real_system": mission.real_system,
         },
     }
 
@@ -215,6 +217,8 @@ def options_document() -> dict[str, Any]:
     return {
         "schema": OPTIONS_SCHEMA,
         "version": __version__,
+        # Whether a mission can be solved again in the real solar system here.
+        "real_system_available": ephemeris_available(),
         "system": {
             "name": system.name,
             "frame": _FRAME,
@@ -401,6 +405,42 @@ def _coast_document(
     }
 
 
+def _real_system_document(result: MissionResult) -> dict[str, Any] | None:
+    """Return the answer solved again in the real solar system, or None if not asked."""
+    real = result.real_system
+    if real is None:
+        return None
+    if not real.found or real.solution is None or real.report is None:
+        return {"found": False, "note": real.note}
+    solution, report, optimality = real.solution, real.report, real.optimality
+    passed = bool(report.passed) and (optimality is None or bool(optimality.passed))
+    vehicle = result.mission.vehicle
+    delta_v = float(solution.delta_v_ms)
+    assert real.rotating_km is not None and real.t_days is not None
+    return {
+        "found": True,
+        "note": real.note,
+        "delta_v_ms": delta_v,
+        "flight_days": float(real.t_days[-1]),
+        "propellant_kg": propellant_mass(delta_v, vehicle.mass_kg, vehicle.exhaust_velocity_ms),
+        "passed": passed,
+        "verdict": (
+            "It can be flown and is a local optimum"
+            if passed
+            else "It can be flown, but is not shown to be a local optimum"
+            if report.passed
+            else "It cannot be flown as solved"
+        ),
+        # Drawn in the rotating frame of each date, scaled by the Earth-Moon
+        # distance then, so the Moon stays in its place.
+        "path": {
+            "frame": _FRAME,
+            "t_days": _rows(np.round(real.t_days, 4)),
+            "position_km": _rows(np.round(real.rotating_km, 1)),
+        },
+    }
+
+
 def _ephemeris_document(result: MissionResult) -> dict[str, Any]:
     """Return the answer flown again in the full ephemeris, or why it was not."""
     check = result.ephemeris
@@ -525,6 +565,8 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
         # The answer flown again in the full ephemeris, when the optional extra
         # is installed: a flight of the answer, not a solve in that model.
         "ephemeris": _ephemeris_document(result),
+        # The answer solved again in the real solar system, when asked for.
+        "real_system": _real_system_document(result),
         "stops": [
             {
                 "day": round(stop.day, 3),
@@ -1625,8 +1667,10 @@ def orbit_transfer_document(result: DesignedTransfer) -> dict[str, Any]:
         # time, the delta-v of the cheapest coast from each place on the first
         # orbit (rows) to each place on the second (columns); null where none.
         "scan": _scan_document(trade.scan),
+        # Routes found; a search the engine skipped is said in low_energy, not listed.
         "options": [
             {**option.row(), "path": route(points)}
             for option, points in zip(trade.options, result.paths, strict=True)
+            if math.isfinite(option.delta_v_ms)
         ],
     }

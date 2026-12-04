@@ -168,11 +168,16 @@ def solve_task(mission: Mission, solver: Solver = fly) -> Task:
     # The electric engine is three solves in a row, the last one long, so it gets
     # three of the queue's time limits.
     factor = ELECTRIC_TIME_FACTOR if mission.engine == "electric" else 1.0
+    # Solving again in the real solar system adds five to seven minutes.
+    factor += REAL_SYSTEM_TIME_FACTOR if mission.real_system else 0.0
     return Task("solve", mission_document(mission), run, time_factor=factor)
 
 
 ELECTRIC_TIME_FACTOR = 3.0
 """How many of the queue's time limits a solve with the electric engine may take."""
+
+REAL_SYSTEM_TIME_FACTOR = 3.0
+"""How many more of the queue's time limits solving again in the real solar system may take."""
 
 
 def family_task(

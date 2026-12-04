@@ -175,6 +175,13 @@ class OptionsRequest(BaseModel):
         default=_DEFAULT.departure_utc,
         description="The date at the orbit's marked start, UTC, e.g. 2027-01-01T06:30:00.",
     )
+    real_system: bool = Field(
+        default=False,
+        description=(
+            "Solve the answer again in the real solar system at that date (JPL's DE440). "
+            "Needs the ephemeris extra and one engine that points anywhere. Minutes."
+        ),
+    )
 
 
 class SolveRequest(BaseModel):

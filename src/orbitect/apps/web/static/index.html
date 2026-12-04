@@ -116,6 +116,10 @@
             <div class="field wide">
               <label class="check"><input type="checkbox" id="cross_check" name="cross_check" /> Check the answer again by the indirect method</label>
             </div>
+            <div class="field wide" id="real-system-field" hidden>
+              <label class="check"><input type="checkbox" id="real_system" name="real_system" /> Solve it again in the real solar system</label>
+              <p class="hint">With the Earth, the Moon and the Sun where they are on the date. Needs one engine that points anywhere and the plain escape; adds five to seven minutes.</p>
+            </div>
             <div class="field">
               <label for="model">Model</label>
               <select id="model" name="model" aria-describedby="model-hint"></select>
@@ -165,6 +169,9 @@
         <p class="hint" id="burn-summary"></p>
         <p class="tanks" id="propellant-left" role="status" hidden></p>
         <p class="hint" id="cross-check" hidden></p>
+        <div class="real-system" id="real-system" hidden>
+          <ul id="real-system-row"></ul>
+        </div>
         <div class="coasts" id="coasts" hidden>
           <h3>After the engine is off</h3>
           <p class="hint">The flight coasted on for ten years from its last burn, in the model it was solved in, in the other one and, where installed, in the full ephemeris. Pass means it stays away.</p>

@@ -230,6 +230,21 @@ this is a flight of the answer found without it, not a new answer, and the
 page says so. About 3 s, and the model builds from the package in the
 background; without the extra the page says the check needs it.
 
+**Solved again in the real solar system.** The re-check above flies the
+answer; *Solve it again in the real solar system*, under advanced settings,
+solves it again. The engine carries the whole problem to the date: the same
+vehicle and start, the keep-out zone moving with the Moon along its real track,
+a floor of 100 km above the Earth, and the end the same distance from the
+moving center of mass. The answer without the real system is the starting
+point, and the new answer is shown beside it with its own pass or fail and can
+be drawn. For the escape with one engine at 1.41 mm/s² within 50 days, on
+1 Jan 2027: 212.9 m/s in 49.3 days, against 229.0 m/s in 39.9 days without the
+real system, and both checks pass. The engine's own runs on other dates need
+about 24 m/s more ([fidelity page](fidelity.md)): the date matters as much as
+the model. It needs one engine that points anywhere, because limits on each
+axis would turn with the stars, the plain escape from the marked start, and
+the optional extra; it adds about ten minutes.
+
 **The Moon's lumps.** The Moon is not a point. Its gravity is lumpy, with
 mass concentrations under the old lava plains, and the field measured by the
 GRAIL mission describes the lumps to fine detail. Their pull falls off fast
@@ -1477,9 +1492,9 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `phased_report.summary` | Shown. Size the engine: each phase's own pass or fail beside the whole flight's |
 | `whole.summary` | Shown. Size the engine: the whole value kept and what rounding cost, in kg |
 | `whole.rows` | Shown. Size the engine: the branches tried, in sentences |
-| `carry_problem(problem, model, seed)` | Planned, F5. "Fly it in the real solar system": a designed flight carried to a date and solved again, side by side with the CR3BP answer |
-| `outside_body(model, body, radius_km)` | Planned, F5. The keepout and surface limits of a dated flight, drawn moving with their bodies |
-| `beyond_barycenter(model, radius_km)` | Planned, F5. The escape's end condition in a dated flight |
+| `carry_problem(problem, model, seed)` | Shown. Plan a flight: *Solve it again in the real solar system*, beside the answer without it, with its own pass or fail |
+| `outside_body(model, body, radius_km)` | Shown. Plan a flight: the keep-out zone and the Earth's floor of the real-system solve, moving with their bodies |
+| `beyond_barycenter(model, radius_km)` | Shown. Plan a flight: the real-system solve's end, the same distance from the moving center of mass |
 | `departure_sweep(problem, seed, dates, build)` | Planned, F5. "When to leave": delta-v and flight time against departure date for a designed flight in the real solar system, as a line chart and a table |
 | `to_rotating_guess(solution, model)` | Planned, F5. Used by the sweep, not shown |
 | `sweep.summary` | Planned, F5. The cheapest date, its delta-v and the spread over the dates |

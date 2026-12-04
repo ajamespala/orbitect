@@ -23,3 +23,20 @@ export function ephemerisView(ephemeris) {
     : null;
   return { note: ephemeris.note ?? "", coast, field };
 }
+
+/**
+ * The answer solved again in the real solar system, beside the one without it:
+ * { passed, text } or null when it was not asked for.
+ */
+export function realSystemView(real, summary) {
+  if (!real) return null;
+  if (!real.found) return { passed: false, text: real.note };
+  const more = real.delta_v_ms - summary.delta_v_ms;
+  const sign = more >= 0 ? "more" : "less";
+  return {
+    passed: Boolean(real.passed),
+    text:
+      `In the real solar system: ${real.delta_v_ms.toFixed(1)} m/s in ${real.flight_days.toFixed(1)} days, ` +
+      `${Math.abs(more).toFixed(1)} m/s ${sign} than without it. ${real.verdict}.`,
+  };
+}

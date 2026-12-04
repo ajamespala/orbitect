@@ -802,6 +802,19 @@ try {
     assert.equal(await text("#badge-mark"), "PASS");
   });
 
+  await step("solving again in the real solar system is offered with the extra, and refused for thrusters", async () => {
+    await page.click("#tab-mission");
+    if (await page.isHidden("#real-system-field")) return; // no extra installed here
+    await page.evaluate(() => {
+      document.querySelector("#advanced").open = true;
+    });
+    await page.check("#real_system");
+    await page.click("#solve");
+    await page.waitForSelector("#error:not([hidden])", { timeout: 15_000 });
+    assert.match(await text("#error"), /needs one engine that points anywhere/);
+    await page.uncheck("#real_system");
+  });
+
   await step("Earth orbits: every way from low Earth orbit to geostationary, drawn, with a porkchop", async () => {
     await page.click("#tab-earth");
     await page.waitForSelector("#earth-result:not([hidden])", { timeout: 20_000 });
@@ -883,7 +896,7 @@ try {
     assert.match(await text("#design-headline"), /Cheapest direct route: \d{3} m\/s in 3\.0 days, \d+ kg/);
     assert.ok((await page.locator('#design-table tbody tr[data-kind="direct"]').count()) >= 1);
     assert.match(await text("#design-verdict"), /PASS · It can be flown and it is a local optimum/);
-    assert.match(await text("#design-low-energy"), /Not sought: one of the two orbits is stable/);
+    assert.match(await text("#design-low-energy"), /not searched: .* is stable/);
     // The three-body porkchop behind the direct routes.
     assert.ok(await page.isVisible("#design-scan-field"));
     assert.ok((await page.locator("#design-scan rect").count()) > 0);
