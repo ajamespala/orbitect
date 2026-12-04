@@ -6,18 +6,19 @@ from pathlib import Path
 import pytest
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
+# Pages whose examples run longer than about 30 seconds in CI are marked slow.
 PAGES = [
     "index.md",
     "orbits.md",
-    "families.md",
-    "guide.md",
-    "problems.md",
+    pytest.param("families.md", marks=pytest.mark.slow),
+    pytest.param("guide.md", marks=pytest.mark.slow),
+    pytest.param("problems.md", marks=pytest.mark.slow),
     "earth.md",
     "transfers.md",
-    "escape.md",
+    pytest.param("escape.md", marks=pytest.mark.slow),
     "disposal.md",
     "stationkeeping.md",
-    "fidelity.md",
+    pytest.param("fidelity.md", marks=pytest.mark.slow),
     "benchmarks.md",
     "viewer.md",
     "../README.md",

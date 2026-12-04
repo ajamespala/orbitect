@@ -103,6 +103,7 @@ def test_direct_end_a_budget_on_time_near_the_moon_is_met_and_priced() -> None:
     assert np.ptp(report.costate[:, 6]) < 1e-6 * abs(report.costate[:, 6]).max()
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("exhaust_velocity_ms", [None, 3000.0])
 def test_low_energy_end_extra_states_ride_along_a_months_long_coast(
     exhaust_velocity_ms: float | None,

@@ -83,6 +83,7 @@ def test_the_two_orbits_share_a_jacobi_constant_with_both_gateways_open(
     assert JACOBI < at_l2 == pytest.approx(3.17216, abs=1e-5)
 
 
+@pytest.mark.slow
 def test_gate_a_free_transfer_from_an_l1_to_an_l2_lyapunov_orbit(
     orbits: dict[int, PeriodicOrbit], connections: list[Connection]
 ) -> None:
@@ -122,6 +123,7 @@ def test_gate_a_free_transfer_from_an_l1_to_an_l2_lyapunov_orbit(
     assert passes == pytest.approx([19_170.0, 30_644.0], abs=5.0)
 
 
+@pytest.mark.slow
 def test_gate_the_transfer_flown_in_one_piece_arrives(
     orbits: dict[int, PeriodicOrbit], connections: list[Connection]
 ) -> None:
@@ -141,6 +143,7 @@ def test_gate_the_transfer_flown_in_one_piece_arrives(
         assert nearest > 19_000.0
 
 
+@pytest.mark.slow
 def test_summary_and_text(connections: list[Connection]) -> None:
     found = connections[0]
     summary = found.summary()
@@ -184,6 +187,7 @@ def test_leg_derivatives_match_finite_differences(
     np.testing.assert_allclose(here[2], begin)
 
 
+@pytest.mark.slow
 def test_a_smaller_step_off_the_orbits_takes_longer(
     orbits: dict[int, PeriodicOrbit], connections: list[Connection]
 ) -> None:
