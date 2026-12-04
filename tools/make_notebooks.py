@@ -20,8 +20,11 @@ DOCS = Path(__file__).resolve().parents[1] / "docs"
 # Docs page -> notebook, one per mission design app or worked example.
 NOTEBOOKS = {
     "earth.md": "circular_transfers.ipynb",
+    "fidelity.md": "higher_fidelity.ipynb",
+    "disposal.md": "disposal.ipynb",
     "problems.md": "bigger_problems.ipynb",
     "transfers.md": "orbit_transfers.ipynb",
+    "stationkeeping.md": "station_keeping.ipynb",
 }
 # A `{code-block} python` block is an example too slow for the docs test: the
 # page shows it unrun, and the notebook carries it like any other.

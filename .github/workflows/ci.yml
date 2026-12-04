@@ -29,26 +29,25 @@ jobs:
 
   test:
     runs-on: ${{ matrix.os }}
-    # The whole suite, slow solves included, runs once, on Linux with Python 3.13
-    # and coverage. It passed 90 minutes on busy runners in December 2026, so
-    # the other versions and macOS run everything but the tests marked slow.
-    # A solve that wanders should still fail the job, not hold a runner for hours.
-    timeout-minutes: ${{ matrix.full && 120 || 75 }}
+    # Tests marked slow (the long solves and the gate tests) run once, on Linux
+    # with Python 3.13, in a job of their own. Every job runs the rest, and the
+    # Linux 3.13 one also measures coverage. In December 2026 the whole suite in
+    # one job passed two hours on busy runners, so it is split. A solve that
+    # wanders should still fail the job, not hold a runner for hours.
+    timeout-minutes: ${{ matrix.part == 'slow' && 120 || 75 }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
         python-version: ["3.12", "3.13", "3.14"]
-        full: [false]
-        exclude:
-          - python-version: "3.13"
+        part: [quick]
         include:
           - os: ubuntu-latest
             python-version: "3.13"
-            full: true
+            part: slow
           - os: macos-latest
             python-version: "3.13"
-            full: false
+            part: quick
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -56,9 +55,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - run: pip install -e ".[dev,web]"
-      - if: matrix.full
-        run: pytest --cov=orbitect --cov-report=term-missing
-      - if: ${{ !matrix.full }}
+      - if: matrix.part == 'slow'
+        run: pytest -m slow
+      - if: matrix.part == 'quick' && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
+        run: pytest -m "not slow" --cov=orbitect --cov-report=term-missing
+      - if: matrix.part == 'quick' && !(matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13')
         run: pytest -m "not slow"
 
   catalog:
@@ -68,7 +69,9 @@ jobs:
     # a failure shows without blocking a merge.
     runs-on: ubuntu-latest
     continue-on-error: true
-    timeout-minutes: 15
+    # The DE440 escape solve alone takes several minutes; 15 cut the job off
+    # just as its last tests finished.
+    timeout-minutes: 30
     env:
       ORBITECT_NETWORK_TESTS: "1"
     steps:
