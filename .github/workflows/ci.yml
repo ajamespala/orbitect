@@ -69,7 +69,9 @@ jobs:
     # a failure shows without blocking a merge.
     runs-on: ubuntu-latest
     continue-on-error: true
-    timeout-minutes: 15
+    # The DE440 escape solve alone takes several minutes; 15 cut the job off
+    # just as its last tests finished.
+    timeout-minutes: 30
     env:
       ORBITECT_NETWORK_TESTS: "1"
     steps:
