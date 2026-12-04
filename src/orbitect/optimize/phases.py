@@ -105,12 +105,19 @@ class Phases:
     total_time : tuple of float, optional
         Lowest and highest allowed time from the start of the first phase to
         the end of the last, nondimensional. Equal values fix it.
+    weights : sequence of float, optional
+        What each phase's cost counts for in the sum that is minimized; one by
+        default. With a fuel cost and a mass, a phase's cost is its propellant
+        times its exhaust velocity, so weights of one over each phase's exhaust
+        velocity make the sum the propellant of the whole flight, whatever the
+        engines.
     """
 
     problems: tuple[Problem, ...]
     links: tuple[Link, ...] = ()
     names: tuple[str, ...] = ()
     total_time: tuple[float, float] | None = None
+    weights: tuple[float, ...] = ()
 
     def __post_init__(self) -> None:
         problems = tuple(self.problems)
@@ -136,6 +143,10 @@ class Phases:
             if not 0.0 < low <= high:
                 raise ValueError(f"total_time must satisfy 0 < low <= high, got {(low, high)}")
             object.__setattr__(self, "total_time", (low, high))
+        weights = tuple(float(w) for w in self.weights) or (1.0,) * len(problems)
+        if len(weights) != len(problems) or not all(w > 0.0 and np.isfinite(w) for w in weights):
+            raise ValueError("weights must be one positive number per phase")
+        object.__setattr__(self, "weights", weights)
         object.__setattr__(self, "problems", problems)
         object.__setattr__(self, "links", links)
         object.__setattr__(self, "names", names)
@@ -184,8 +195,9 @@ class PhasedSolution:
 
     @property
     def cost(self) -> float:
-        """Sum of the phases' costs, each in its own problem's measure."""
-        return float(sum(solution.cost for solution in self.solutions))
+        """Weighted sum of the phases' costs: what was minimized."""
+        pairs = zip(self.phases.weights, self.solutions, strict=True)
+        return float(sum(weight * solution.cost for weight, solution in pairs))
 
     @property
     def t(self) -> NDArray[np.float64]:
@@ -212,7 +224,12 @@ class PhasedSolution:
             was minimized, nondimensional), ``flight_days``, ``delta_v_ms``
             (summed over the phases), ``propellant_fraction`` (of the mass the
             first phase started with, when the last phase carries mass) and
-            ``phases``: each phase's own summary with its ``name``.
+            ``phases``: each phase's own summary with its ``name``. A phase's
+            own ``propellant_fraction`` is of the mass that phase started
+            with; when every phase carries mass, each also has
+            ``flight_propellant_fraction``, its propellant as a share of the
+            mass the first phase started with, and those add up to the
+            flight's ``propellant_fraction``.
         """
         first, last = self.solutions[0], self.solutions[-1]
         summary: dict[str, Any] = {
@@ -231,6 +248,15 @@ class PhasedSolution:
             {"name": name, **solution.summary()}
             for name, solution in zip(self.phases.names, self.solutions, strict=True)
         ]
+        indices = [getattr(s.problem.model, "mass_index", None) for s in self.solutions]
+        if start is not None and all(index is not None for index in indices):
+            # Each phase's own fraction is of the mass it started with, so
+            # those do not add up; shares of the first mass do.
+            initial = float(first.x[0, start])
+            parts = zip(summary["phases"], self.solutions, indices, strict=True)
+            for row, solution, index in parts:
+                spent = float(solution.x[0, index] - solution.end_state[index])
+                row["flight_propellant_fraction"] = spent / initial
         return summary
 
     def rows(self) -> list[dict[str, Any]]:
@@ -360,7 +386,10 @@ def solve_phases_on_mesh(
     row_sizes = [size is None or size.rows for size in sizes]
     values, lam_w, lam_g, status, iterations = _solve_program(
         w,
-        sum((part.objective for part in parts), ca.MX(0.0)),
+        sum(
+            (w * part.objective for w, part in zip(phases.weights, parts, strict=True)),
+            ca.MX(0.0),
+        ),
         constraints,
         (
             np.concatenate([part.lower for part in parts]),
@@ -395,13 +424,17 @@ def solve_phases_on_mesh(
         for k, part in enumerate(parts):
             n = problems[k].model.state_dim
             own = slice(int(offsets[k]), int(offsets[k + 1]))
-            local = pulled[own]
+            # The solver's multipliers are of the weighted sum. Divided by the
+            # phase's weight they are of the phase's own cost, which is what
+            # the phase's costates and report are stated in.
+            weight = phases.weights[k]
+            local = pulled[own] / weight
             last = n * (part.nodes - 1)
             solutions.append(
                 part.finish(
                     values[own],
-                    lam_w[own],
-                    lam_g[int(row_offsets[k]) : int(row_offsets[k + 1])],
+                    lam_w[own] / weight,
+                    lam_g[int(row_offsets[k]) : int(row_offsets[k + 1])] / weight,
                     status,
                     iterations,
                     start_pull=local[:n] if k > 0 else None,

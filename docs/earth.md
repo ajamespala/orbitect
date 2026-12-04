@@ -7,7 +7,7 @@ its propellant. The tools behind it work about any body and between any two
 circular orbits.
 
 This page is also a
-[notebook](https://github.com/ajamespala/orbitect/blob/main/docs/notebooks/circular_transfers.ipynb).
+[notebook](https://github.com/ajamespala/orbitect/blob/main/docs/notebooks/circular_transfers.ipynb) (or [download it](https://ajamespala.github.io/orbitect/notebooks/circular_transfers.ipynb)).
 
 ```python
 from orbitect.apps.circular import circular_transfer_trade
