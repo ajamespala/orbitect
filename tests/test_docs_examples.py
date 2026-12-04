@@ -20,7 +20,7 @@ PAGES = [
     "stationkeeping.md",
     pytest.param("fidelity.md", marks=pytest.mark.slow),
     "benchmarks.md",
-    "viewer.md",
+    pytest.param("viewer.md", marks=pytest.mark.slow),
     "../README.md",
 ]
 BLOCK = re.compile(r"```python\n(.*?)```", re.DOTALL)
