@@ -1,5 +1,6 @@
 """Missions: plain choices become a problem, a solve and a checked answer."""
 
+import itertools
 import json
 import math
 from dataclasses import replace
@@ -680,3 +681,44 @@ def test_the_escape_solved_again_in_the_real_solar_system() -> None:
     assert real["delta_v_ms"] == pytest.approx(212.9, abs=2.0)
     assert real["flight_days"] <= 50.0 + 1e-6
     assert real["path"]["frame"] == "rotating" and len(real["path"]["position_km"]) > 50
+
+
+def test_the_band_is_reached_by_a_ladder_of_ceilings() -> None:
+    # The engine's own sequence for the escape: 8,000 m/s from no ceiling, then
+    # warm steps of at most 1.9 and then 1.35 to the band's top (3,000 s), all
+    # with the band's floor relaxed to what the thrust allows.
+    vehicle = Vehicle(thrust_n=1.41, isp_min_s=260.0, isp_max_s=3000.0)
+    rungs = Mission(engine="electric", hold_band=True, vehicle=vehicle).band_ladder()
+    ceilings = [ceiling for ceiling, _ in rungs]
+    assert ceilings[0] == 8000.0 and ceilings[-1] == pytest.approx(3000.0 * 9.80665)
+    assert all(b / a <= 1.9 for a, b in itertools.pairwise(ceilings))
+    assert not any(floor for _, floor in rungs)  # its floor is the thrust's own
+    # The default spacecraft's floor, 1,500 s, is above 8,000 m/s: the rungs
+    # climb with it relaxed, and a last one at the top applies it.
+    default = Mission(engine="electric", hold_band=True)
+    assert default.vehicle.band_floor_ms == pytest.approx(1500.0 * 9.80665)
+    rungs = default.band_ladder()
+    assert rungs[0] == (8000.0, False) and rungs[-1][1] is True
+    assert rungs[-1][0] == rungs[-2][0] == pytest.approx(3000.0 * 9.80665)
+    with pytest.raises(MissionError, match="Only the electric engine"):
+        Mission(engine="single", hold_band=True)
+
+
+def test_a_band_that_stops_short_says_so_beside_the_last_answer(result: MissionResult) -> None:
+    from orbitect.apps.missions import BandHold
+
+    band = BandHold(
+        29420.0,
+        ((8000.0, True, 70.7, False), (15000.0, True, 70.1, False), (20250.0, False, None, False)),
+        15000.0,
+        "Did not converge at 20,250 m/s. The answer shown is the last that did, held to "
+        "15,000 m/s with the band's floor relaxed, short of the whole band up to 29,420 m/s.",
+    )
+    assert not band.held
+    document = solve_document(replace(result, band=band))["band"]
+    assert document["held"] is False and document["reached_ms"] == 15000.0
+    assert [step["converged"] for step in document["steps"]] == [True, True, False]
+    assert document["steps"][2]["propellant_kg"] is None
+    assert document["steps"][0]["floor"] is False
+    assert document["note"].startswith("Did not converge at 20,250 m/s")
+    assert solve_document(result)["band"] is None

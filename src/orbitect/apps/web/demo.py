@@ -55,6 +55,7 @@ from orbitect.apps.documents import (
     orbit_transfer_document,
     problem_document,
     solve_document,
+    sweep_document,
     trade_document,
     transfers_document,
     transfers_request_document,
@@ -82,6 +83,7 @@ from orbitect.apps.missions import (
     fly,
     fly_tubes,
     solve_climb,
+    sweep_departures,
 )
 from orbitect.apps.transfers import PARTNERS, FreeTransfers, find_free_transfers
 from orbitect.apps.web import STATIC_DIR
@@ -662,6 +664,15 @@ def export_demo(
         designed[key] = {"file": file}
     log(f"designs: {len(designed)}")
 
+    # When to leave: the one-engine escape over a month of dates, about an hour,
+    # so copied from the shipped file and only recomputed when refreshing.
+    sweeps: dict[str, Any] = {}
+    sweep_file = "sweeps/escape--single.json"
+    if refresh or (precomputed / sweep_file).exists():
+        shipped(sweep_file, lambda: sweep_document(sweep_departures()), "sweep escape--single")
+        sweeps["escape--single"] = {"file": sweep_file}
+    log(f"sweeps: {len(sweeps)}")
+
     manifest = {
         "schema": DEMO_SCHEMA,
         "version": __version__,
@@ -674,6 +685,7 @@ def export_demo(
         "earth": earth,
         "problems": problems,
         "designs": designed,
+        "sweeps": sweeps,
         "hill": {"gateways_nd": hill_region(3.0, samples=9).gateways, "regimes": regions},
     }
     _write(demo / "manifest.json", manifest)

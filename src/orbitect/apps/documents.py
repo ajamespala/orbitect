@@ -82,6 +82,7 @@ from orbitect.apps.missions import (
     Mission,
     MissionResult,
     RouteTrade,
+    Sweep,
     Tubes,
     climb_power_wkg,
     ephemeris_available,
@@ -113,6 +114,7 @@ __all__ = [
     "ORBIT_TRANSFER_SCHEMA",
     "PROBLEM_SCHEMA",
     "SOLVE_SCHEMA",
+    "SWEEP_SCHEMA",
     "TRADE_SCHEMA",
     "TRANSFERS_SCHEMA",
     "earth_document",
@@ -130,6 +132,7 @@ __all__ = [
     "orbit_transfer_document",
     "problem_document",
     "solve_document",
+    "sweep_document",
     "trade_document",
     "trade_request_document",
     "transfers_document",
@@ -198,6 +201,7 @@ def mission_document(mission: Mission) -> dict[str, Any]:
             "model": mission.model,
             "departure_utc": mission.departure_utc,
             "real_system": mission.real_system,
+            "hold_band": mission.hold_band,
         },
     }
 
@@ -565,6 +569,19 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
         # The answer flown again in the full ephemeris, when the optional extra
         # is installed: a flight of the answer, not a solve in that model.
         "ephemeris": _ephemeris_document(result),
+        # The electric engine held to its band inside the solve, step by step.
+        "band": None
+        if result.band is None
+        else {
+            "held": result.band.held,
+            "top_ms": result.band.top_ms,
+            "reached_ms": result.band.reached_ms,
+            "note": result.band.note,
+            "steps": [
+                {"ceiling_ms": ceiling, "converged": ok, "propellant_kg": kg, "floor": floor}
+                for ceiling, ok, kg, floor in result.band.steps
+            ],
+        },
         # The answer solved again in the real solar system, when asked for.
         "real_system": _real_system_document(result),
         "stops": [
@@ -1673,4 +1690,56 @@ def orbit_transfer_document(result: DesignedTransfer) -> dict[str, Any]:
             for option, points in zip(trade.options, result.paths, strict=True)
             if math.isfinite(option.delta_v_ms)
         ],
+    }
+
+
+SWEEP_SCHEMA = "orbitect.sweep/1"
+"""Schema tag of a departure-date sweep in the real solar system."""
+
+
+def sweep_document(result: Sweep) -> dict[str, Any]:
+    """Return a departure-date sweep as an ``orbitect.sweep/1`` document.
+
+    ``points`` has one entry per date: ``converged``, and for a converged date
+    its ``delta_v_ms``, ``flight_days``, ``change_ms`` against the answer
+    without the real system, ``passed`` (both reports) and ``seeded_from``; a
+    value not found is null. ``reference`` is that answer, and ``summary`` the
+    cheapest and dearest dates.
+    """
+    swept = result.sweep
+
+    def number(value: Any) -> float | None:
+        return None if value is None or not math.isfinite(float(value)) else float(value)
+
+    points = []
+    for row in swept.rows():
+        converged = bool(row["converged"])
+        points.append(
+            {
+                "date": row["date"],
+                "converged": converged,
+                "delta_v_ms": number(row["delta_v_ms"]),
+                "flight_days": number(row["flight_days"]),
+                "change_ms": number(row["change_ms"]),
+                "passed": None
+                if not converged
+                else bool(row["flown"]) and row["optimal"] is not False,
+                "seeded_from": row["seeded_from"],
+            }
+        )
+    summary = swept.summary()
+    return {
+        "schema": SWEEP_SCHEMA,
+        "version": __version__,
+        "request": mission_document(result.mission),
+        "reference": {
+            "delta_v_ms": float(swept.reference_delta_v_ms),
+            "flight_days": float(swept.reference_flight_days),
+        },
+        "points": points,
+        "summary": {
+            key: (number(value) if isinstance(value, float) else value)
+            for key, value in summary.items()
+        },
+        "complete": bool(swept.complete),
     }

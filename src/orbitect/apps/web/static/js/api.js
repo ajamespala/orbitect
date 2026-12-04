@@ -191,6 +191,12 @@ export function createApi({
     /** The same with every option solved and checked: a job of a few minutes. */
     earthSolve: (trip, watch) => run("jobs", { kind: "earth", request: trip }, { ...watch, cancel: true }),
 
+    /** The shipped month of departure dates for the one-engine escape, as an orbitect.sweep/1 document. */
+    sweep: ({ signal } = {}) => request("sweep", { signal }),
+
+    /** A month of departure dates for this flight: a job of about an hour. */
+    sweepJob: (mission, watch) => run("jobs", { kind: "sweep", request: mission }, { ...watch, cancel: true }),
+
     /** Routes between two orbits, as an orbitect.orbit-transfer/1 document: a job of minutes. */
     design: (request, watch) => run("jobs", { kind: "design", request }, { ...watch, cancel: true }),
 
@@ -243,6 +249,14 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
       if (signal && signal.aborted) throw abortError();
       onUpdate({ status: "done", progress: null, result });
       return result;
+    },
+
+    /** The month of departure dates the demo ships. */
+    async sweep() {
+      manifest ??= await read("manifest.json");
+      const entry = (manifest.sweeps ?? {})["escape--single"];
+      if (!entry) throw new ApiError("not_in_demo", "This demo was made without the month of departure dates.");
+      return read(entry.file);
     },
 
     /** A precomputed transfer between two orbits, read from the demo. */

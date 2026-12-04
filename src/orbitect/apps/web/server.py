@@ -33,6 +33,7 @@ Everything else is the viewer's static files. Errors come back as
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -74,6 +75,7 @@ from orbitect.apps.missions import (
 )
 from orbitect.apps.transfers import FreeTransfers, find_free_transfers
 from orbitect.apps.web import STATIC_DIR
+from orbitect.apps.web.demo import PRECOMPUTED_DIR
 from orbitect.apps.web.jobs import (
     Browser,
     JobQueue,
@@ -87,6 +89,7 @@ from orbitect.apps.web.jobs import (
     member_task,
     problem_task,
     solve_task,
+    sweep_task,
     trade_task,
     transfers_task,
 )
@@ -174,6 +177,13 @@ class OptionsRequest(BaseModel):
     departure_utc: str = Field(
         default=_DEFAULT.departure_utc,
         description="The date at the orbit's marked start, UTC, e.g. 2027-01-01T06:30:00.",
+    )
+    hold_band: bool = Field(
+        default=False,
+        description=(
+            "The electric engine only: hold its exhaust velocity to the band inside the "
+            "solve, reached step by step from 8,000 m/s. Minutes."
+        ),
     )
     real_system: bool = Field(
         default=False,
@@ -457,6 +467,15 @@ class DesignJob(BaseModel):
     request: DesignRequest = DesignRequest()
 
 
+class SweepJob(BaseModel):
+    """A month of departure dates in the real solar system, for one escape, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["sweep"]
+    request: SolveRequest = SolveRequest()
+
+
 JobRequest = Annotated[
     SolveJob
     | FamilyJob
@@ -466,7 +485,8 @@ JobRequest = Annotated[
     | MemberJob
     | EarthJob
     | ProblemJob
-    | DesignJob,
+    | DesignJob
+    | SweepJob,
     Field(discriminator="kind"),
 ]
 
@@ -579,6 +599,8 @@ def create_app(
                 shooting_growth=trip.shooting_growth,
             )
             return start(task)
+        if isinstance(body, SweepJob):
+            return start(sweep_task(body.request.mission()))
         if isinstance(body, DesignJob):
             return start(design_task(body.request.pair()))
         if isinstance(body, ProblemJob):
@@ -640,6 +662,15 @@ def create_app(
                 )
             )
         return start(solve_task(body.request.mission(), solver))
+
+    @app.get("/api/sweep", response_model=None)
+    def sweep() -> dict[str, Any] | JSONResponse:
+        # The one-engine escape over a month of dates: an hour to compute, so shipped.
+        shipped = PRECOMPUTED_DIR / "sweeps" / "escape--single.json"
+        if not shipped.exists():
+            return _error(404, "not_shipped", "This installation has no precomputed sweep.")
+        result: dict[str, Any] = json.loads(shipped.read_text())
+        return result
 
     @app.get("/api/earth", response_model=None)
     def earth(

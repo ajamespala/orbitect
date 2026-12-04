@@ -2012,3 +2012,40 @@ input[type="range"]::-moz-range-thumb {
   margin: 12px 0 4px;
   font-size: 13px;
 }
+
+/* When to leave: delta-v against departure date. */
+
+#sweep-chart {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+}
+
+#sweep-chart .reference {
+  stroke: var(--muted);
+  stroke-dasharray: 4 4;
+}
+
+#sweep-chart circle.pass {
+  fill: var(--pass);
+}
+
+#sweep-chart circle.fail {
+  fill: var(--fail);
+}
+
+#sweep-chart circle.best {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
+#sweep-chart .axis {
+  fill: var(--muted);
+  font-size: 9px;
+}
+
+#sweep-chart .gap {
+  fill: var(--fail);
+  font-size: 14px;
+}

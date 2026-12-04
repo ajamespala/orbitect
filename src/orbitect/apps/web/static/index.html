@@ -116,6 +116,10 @@
             <div class="field wide">
               <label class="check"><input type="checkbox" id="cross_check" name="cross_check" /> Check the answer again by the indirect method</label>
             </div>
+            <div class="field wide" id="hold-band-field" hidden>
+              <label class="check"><input type="checkbox" id="hold_band" name="hold_band" /> Hold the engine to its band inside the solve</label>
+              <p class="hint">Instead of checking the specific impulse after the solve, the solver keeps to it, reached step by step from 8,000 m/s. Several minutes; a step that does not settle is said, with the last that did.</p>
+            </div>
             <div class="field wide" id="real-system-field" hidden>
               <label class="check"><input type="checkbox" id="real_system" name="real_system" /> Solve it again in the real solar system</label>
               <p class="hint">With the Earth, the Moon and the Sun where they are on the date. Needs one engine that points anywhere and the plain escape; adds five to seven minutes.</p>
@@ -146,6 +150,16 @@
         <p class="error" id="error" role="alert" hidden></p>
       </form>
 
+      <details class="when-to-leave" id="when-to-leave">
+        <summary>When to leave</summary>
+        <p class="hint">The one-engine escape solved again in the real solar system for each of eight departure dates across a month, every four days. Lighter points pass both checks; a gap is a date the solver did not settle on. The dashed line is the answer without the real system.</p>
+        <button type="button" id="sweep-show">Show the month</button>
+        <button type="button" id="sweep-run" hidden>Sweep this flight instead (about an hour)</button>
+        <p class="status" id="sweep-status" role="status" aria-live="polite" hidden></p>
+        <p class="error" id="sweep-error" role="alert" hidden></p>
+        <svg id="sweep-chart" role="img" aria-label="Delta-v against departure date in the real solar system" hidden></svg>
+        <ul class="earth-headline" id="sweep-said"></ul>
+      </details>
       <section class="result" id="result" aria-labelledby="result-title" hidden>
         <h2 id="result-title">Result</h2>
         <div class="badge" id="badge">
@@ -168,6 +182,7 @@
         </dl>
         <p class="hint" id="burn-summary"></p>
         <p class="tanks" id="propellant-left" role="status" hidden></p>
+        <p class="hint" id="band-held" hidden></p>
         <p class="hint" id="cross-check" hidden></p>
         <div class="real-system" id="real-system" hidden>
           <ul id="real-system-row"></ul>

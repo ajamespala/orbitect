@@ -815,6 +815,27 @@ try {
     await page.uncheck("#real_system");
   });
 
+  await step("holding the electric engine to its band is offered for that engine only", async () => {
+    await page.click("#tab-mission");
+    await page.evaluate(() => {
+      document.querySelector("#advanced").open = true;
+    });
+    assert.ok(await page.isHidden("#hold-band-field"));
+    await page.selectOption("#engine", "electric");
+    assert.ok(await page.isVisible("#hold-band-field"));
+    await page.selectOption("#engine", "thrusters");
+    assert.ok(await page.isHidden("#hold-band-field"));
+  });
+
+  await step("when to leave: a month of departure dates, the cheapest ringed, a gap where none settled", async () => {
+    await page.click("#when-to-leave summary");
+    await page.click("#sweep-show");
+    await page.waitForSelector("#sweep-chart:not([hidden])", { timeout: 15_000 });
+    assert.ok((await page.locator("#sweep-chart circle.pass").count()) >= 5);
+    assert.equal(await page.locator("#sweep-chart circle.best").count(), 1);
+    assert.match(await text("#sweep-said"), /Cheapest: \d+ Jan, \d+ m\/s/);
+  });
+
   await step("Earth orbits: every way from low Earth orbit to geostationary, drawn, with a porkchop", async () => {
     await page.click("#tab-earth");
     await page.waitForSelector("#earth-result:not([hidden])", { timeout: 20_000 });

@@ -157,6 +157,28 @@ so the Moon in this view is where the circular model puts it on any date. A
 flight in the full ephemeris needs the engine to pose the escape in it, which it
 does not yet do.
 
+#### Holding the electric engine to its band
+
+An electric engine at constant power can trade thrust for exhaust velocity, but
+only within a band: below its lowest specific impulse it would need more thrust
+than it has, and above its highest it cannot throttle down. By default the
+page solves without the band's top and checks the specific impulse used after
+the solve. *Hold the engine to its band inside the solve*, under advanced
+settings, makes the solver keep to it: above the band's top the engine pulses,
+on and off, at its smallest thrust, and the cost becomes the propellant itself.
+
+These solves are not robust, so the page reaches the band's top by steps: from
+the answer without a top, a top of 8,000 m/s, then steps of at most a factor
+of 1.9 and then 1.35, each started from the last answer. A top below the
+band's floor cannot be posed, so these steps run with the floor relaxed to what
+the thrust alone allows; once the top is reached, one more step applies the
+floor too. A progress line names each step and says whether the floor applied. If a step does
+not settle, the page says so in plain words and shows the last answer that
+did, with the top it holds to; it never falls back silently. For the escape
+with 1.41 N and 1.8 W/kg of jet power, the engine's own runs reach 29,400 m/s
+(3,000 s) this way, the band costing under a kilogram of propellant. Several
+minutes in all.
+
 #### After the engine is off
 
 An escape is judged where the engine stops, 1.5 million km out. Whether the
@@ -261,6 +283,21 @@ and stays above the surface for 30 days, and the field moves it up to 590 km
 from the point-mass flight. Most of that is the orbit's own instability
 growing a small difference, which is the point: near an unstable orbit, small
 forces do not stay small. Under a second.
+
+#### When to leave
+
+The same escape costs different amounts on different days, because the Sun
+and the Moon's eccentric orbit are in different places as the vehicle climbs
+out. *When to leave* shows the one-engine escape solved in the real solar
+system for eight departure dates across a month, every four days: delta-v
+against date, a dashed line at the answer without the real system, the
+cheapest date ringed, and a cross for a date the solver did not settle on. A
+cross is not a cost, only an answer not found. Each date takes six to twenty
+minutes, so the month is computed once and shipped; with the extra installed,
+*Sweep this flight instead* runs the same sweep for the flight on the form, in
+about an hour. On the engine's own sweep the date moves the cost by 84 m/s, more
+than the change of model does: from 204 m/s on 5 January to 288 on 17 January,
+against 229 without the real system.
 
 #### A second opinion
 
@@ -1495,10 +1532,10 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `carry_problem(problem, model, seed)` | Shown. Plan a flight: *Solve it again in the real solar system*, beside the answer without it, with its own pass or fail |
 | `outside_body(model, body, radius_km)` | Shown. Plan a flight: the keep-out zone and the Earth's floor of the real-system solve, moving with their bodies |
 | `beyond_barycenter(model, radius_km)` | Shown. Plan a flight: the real-system solve's end, the same distance from the moving center of mass |
-| `departure_sweep(problem, seed, dates, build)` | Planned, F5. "When to leave": delta-v and flight time against departure date for a designed flight in the real solar system, as a line chart and a table |
-| `to_rotating_guess(solution, model)` | Planned, F5. Used by the sweep, not shown |
-| `sweep.summary` | Planned, F5. The cheapest date, its delta-v and the spread over the dates |
-| `sweep.rows` | Planned, F5. One point per date on the chart, one row per date in the table |
+| `departure_sweep(problem, seed, dates, build)` | Shown. Plan a flight: *When to leave*, delta-v against departure date in the real solar system, the cheapest ringed and gaps where a date did not converge; shipped precomputed, and a job for the flight on the form |
+| `to_rotating_guess(solution, model)` | Stays out. Used by the sweep to seed each date from its neighbour; nothing of its own to show |
+| `sweep.summary` | Shown. Plan a flight: *When to leave*, the cheapest and dearest dates and the spread, in words |
+| `sweep.rows` | Shown. Plan a flight: *When to leave*, one point per date on the chart, a cross where none converged |
 | `rotating_lunar_gravity(degree)` | Planned, F5. The Moon's uneven gravity as a switch on a CR3BP design, with its degree as a setting |
 | `size_constant(problem, constant, levels, seed)` | Planned, F5. The engine sizing page: propellant against exhaust velocity or thrust level, the fixed levels as points, the choice marked, and a pass or fail badge for the check on both sides |
 | `escape_sizing_problem` | Planned, F5. The sizing page's worked example: the reference escape with an engine at fixed power |
