@@ -388,3 +388,18 @@ endpoints are described on the [viewer page](viewer.md).
 ```{eval-rst}
 .. automodule:: orbitect.apps.web.demo
 ```
+
+## Accuracy report
+
+```{eval-rst}
+.. automodule:: orbitect.verify.accuracy
+```
+
+## Benchmarks
+
+```{eval-rst}
+.. automodule:: orbitect.benchmarks.suite
+.. automodule:: orbitect.benchmarks.board
+.. automodule:: orbitect.benchmarks.textbook
+.. automodule:: orbitect.benchmarks.equations
+```
