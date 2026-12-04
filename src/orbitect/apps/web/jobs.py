@@ -34,6 +34,8 @@ from orbitect.apps.documents import (
     earth_document,
     family_document,
     family_request_document,
+    gateway_document,
+    keeping_document,
     manifold_document,
     manifold_request_document,
     member_document,
@@ -76,6 +78,8 @@ from orbitect.apps.missions import (
     family_orbits,
     fly,
     fly_tubes,
+    gateway_mission,
+    keep_station,
     plan_disposal,
     size_escape_engine,
     solve_climb,
@@ -498,6 +502,32 @@ def disposal_task(orbit: str, keepout_km: float | None, mass_kg: float) -> Task:
 
     request = {"orbit": orbit, "keepout_km": keepout_km, "mass_kg": mass_kg}
     return Task("disposal", request, run, 4.0)
+
+
+def keeping_task(request: dict[str, Any]) -> Task:
+    """Return the task that flies station-keeping on an orbit as a Monte Carlo: minutes.
+
+    ``request`` holds :func:`~orbitect.apps.missions.keep_station`'s keywords and ``orbit``.
+    """
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        settings = dict(request)
+        orbit = settings.pop("orbit")
+        flown = keep_station(orbit, **settings, max_seconds=time_limit_s, progress=progress)
+        return keeping_document(flown)
+
+    return Task("keeping", dict(request), run, 3.0)
+
+
+def gateway_task(request: dict[str, Any]) -> Task:
+    """Return the task that budgets the Gateway-orbit mission, station-keeping first: minutes."""
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        return gateway_document(
+            gateway_mission(**request, max_seconds=time_limit_s, progress=progress)
+        )
+
+    return Task("gateway", dict(request), run, 4.0)
 
 
 _CANCELLED = {"code": "cancelled", "message": "The work was set aside before it finished."}

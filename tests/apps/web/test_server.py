@@ -611,3 +611,38 @@ def test_leaving_for_good_is_a_job_refused_in_plain_words(client: TestClient) ->
         refused = client.post("/api/jobs", json={"kind": "disposal", "request": request})
         assert refused.status_code == 422, request
         assert message in refused.json()["error"]["message"]
+
+
+def test_the_budget_is_answered_at_once(client: TestClient) -> None:
+    body = {
+        "legs": [
+            {"name": "Arrive", "delta_v_ms": 237.6},
+            {"name": "Leave", "delta_v_ms": 0.5, "margin_pct": 10, "check": "pass"},
+        ],
+        "propellant_kg": 50.0,
+    }
+    answer = client.post("/api/budget", json=body)
+    assert answer.status_code == 200
+    document = answer.json()
+    assert document["schema"] == "orbitect.budget/1"
+    assert document["rows"][0]["propellant_kg"] == pytest.approx(76.14, abs=0.01)
+    assert document["summary"]["check"] == "fail"  # 76 kg is more than the 50 on board
+    refused = client.post("/api/budget", json={"legs": []})
+    assert refused.status_code == 422
+    assert "Add at least one leg" in refused.json()["error"]["message"]
+
+
+def test_the_arrival_leg_is_answered_at_once(client: TestClient) -> None:
+    leg = client.get("/api/insertion", params={"v_infinity_kms": 0.9}).json()
+    assert leg["delta_v_ms"] == pytest.approx(237.6, abs=0.1)
+    refused = client.get("/api/insertion", params={"v_infinity_kms": 5.0})
+    assert refused.status_code == 422
+
+
+def test_station_keeping_jobs_refuse_an_orbit_it_is_not_offered_on(client: TestClient) -> None:
+    refused = client.post(
+        "/api/jobs", json={"kind": "keeping", "request": {"orbit": "distant_retrograde"}}
+    )
+    assert refused.status_code == 422
+    assert "offered on" in refused.json()["error"]["message"]
+    assert client.get("/api/options").json()["keeping_orbits"][0]["id"] == "nrho_9_2_l2_southern"

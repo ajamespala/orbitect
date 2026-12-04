@@ -951,6 +951,43 @@ try {
     await page.click("#tab-mission");
   });
 
+  await step("Keep station flies the trials live, and adds a leg to the budget", async () => {
+    await page.click("#tab-keep");
+    assert.equal(await page.inputValue("#keep-orbit"), "nrho_9_2_l2_southern");
+    await page.fill("#keep-trials", "1");
+    await page.click("#keep-advanced summary");
+    await page.fill("#keep-revolutions", "1");
+    await page.click("#keep-go");
+    await page.waitForSelector("#keep-result:not([hidden])", { timeout: 120_000 });
+    assert.match(await text("#keep-mark"), /^(PASS|FAIL)$/);
+    assert.match(await text("#keep-lines"), /a year on average/);
+    await page.fill("#keep-years", "2");
+    await page.click("#keep-to-budget");
+    await page.waitForSelector("#budget-pane:not([hidden])");
+    await page.waitForFunction(() => document.querySelectorAll("#budget-legs tbody tr").length === 3);
+    assert.equal(await page.inputValue("#budget-legs tbody tr:nth-child(3) input[type=text]"), "Station-keeping, 2 years");
+    assert.match(await text("#budget-legs"), /Monte Carlo, 1 trials, p95 per year/);
+    await page.click("#tab-keep");
+    await page.fill("#keep-revolutions", "12");
+    await page.fill("#keep-trials", "10");
+    await page.click("#keep-advanced summary");
+  });
+
+  await step("Mission budget answers from the server, with an arrival and the tank checked", async () => {
+    await page.click("#tab-budget");
+    await page.click("#budget-arrive");
+    await page.waitForFunction(() => document.querySelectorAll("#budget-legs tbody tr").length === 4);
+    assert.match(await text("#budget-legs"), /patched conic, arriving at 0\.9 km\/s/);
+    await page.waitForFunction(() => document.querySelector("#budget-mark")?.textContent === "PASS");
+    await page.fill("#budget-tank", "100");
+    await page.dispatchEvent("#budget-tank", "change");
+    await page.waitForFunction(() => document.querySelector("#budget-mark")?.textContent === "FAIL");
+    assert.match(await text("#budget-verdict"), /kg more than the 100\.0 kg on board/);
+    await page.fill("#budget-tank", "");
+    await page.dispatchEvent("#budget-tank", "change");
+    await page.click("#tab-mission");
+  });
+
   await step("a link to a family opens the browser on it", async () => {
     await page.goto(`${base}#orbits/lyapunov-l3`);
     await page.reload();

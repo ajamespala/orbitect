@@ -2110,3 +2110,60 @@ input[type="range"]::-moz-range-thumb {
 .moon-field-setting {
   margin-top: 0.75rem;
 }
+
+/* Keep station and the mission budget. */
+.keep-lines {
+  margin: 0.5rem 0;
+  padding-left: 1.1rem;
+}
+#keep-chart {
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+}
+#keep-chart .bar {
+  fill: var(--accent, #4a90d9);
+  opacity: 0.8;
+}
+#keep-chart .mark {
+  stroke: currentColor;
+  stroke-dasharray: 3 3;
+}
+#keep-chart text {
+  font-size: 9px;
+  fill: currentColor;
+}
+.budget-legs {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  font-size: 0.85rem;
+}
+.budget-legs th,
+.budget-legs td {
+  padding: 0.25rem 0.3rem;
+  text-align: left;
+  vertical-align: middle;
+}
+.budget-legs input {
+  width: 100%;
+  min-width: 4rem;
+}
+.budget-legs td.source {
+  font-size: 0.75rem;
+  opacity: 0.85;
+}
+.budget-legs tr.fail td.source .mark {
+  color: var(--fail, #c0392b);
+}
+.budget-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.budget-add .inline {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+}

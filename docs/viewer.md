@@ -938,6 +938,91 @@ must meet is not settled yet; the coasts are the test. An open gateway means a
 return is possible, not that it happens. The pitfall is a thin margin: the
 Moon and the Earth's eccentric orbit move the constant by a few millionths.
 
+## Keep station
+
+Orbits like the Gateway's near-rectilinear halo are unstable: a small error
+in where the spacecraft is grows by a large factor each revolution, and left
+alone it leaves within about two months. *Keep station* flies the fix many
+times over and says what it costs.
+
+**The idea.** The orbit is symmetric about the x-z plane of the rotating
+frame and crosses it at right angles, with no velocity along $x$. A drifting
+spacecraft shows it first as a growing $v_x$ at those crossings. So once a
+revolution, at apolune, a small burn is chosen to make $v_x = 0$ at a crossing
+six and a half revolutions on, and nothing else:
+
+$$
+g(\Delta v) = v_x(t_c) = 0, \qquad
+\Delta v_{k+1} = \Delta v_k - \frac{g}{|\nabla g|^2}\,\nabla g ,
+$$
+
+the smallest burn that meets the one condition, with the gradient from the
+state transition matrix at the moving crossing. Each burn is computed from
+the true state plus a navigation error and carried out with an execution
+error; each trial draws its own. Most of the cost is not knowing exactly where
+the spacecraft is, so the errors are the settings that matter. Pitfalls: one
+trial is not a budget, so the page quotes the mean and the 95th percentile
+over the trials; and the result is in the Earth-Moon model alone, where the
+orbit is periodic. Reference: Guzzetti, Zimovan, Howell and Davis, AAS
+17-395 (2017).
+
+**What you choose.** The orbit (the Gateway's, or the reference L2 halo) and
+the number of trials; under advanced settings the revolutions each trial
+flies, how well the position and velocity are known, how far off each burn
+is, and the spacecraft's mass and exhaust velocity.
+
+**What you get.** PASS if every trial held the orbit for every revolution;
+the delta-v a year and a revolution, mean and 95th percentile; the propellant
+a year; and how many revolutions the same start lasts without burns. A chart
+counts the trials by their delta-v a year, with the mean and 95th percentile
+marked, and the view draws the orbit and the same start with the position
+error and no burns, drifting away. *Add to the mission budget* turns the run
+into a station-keeping leg for the years chosen, at the 95th percentile. Ten
+trials of twelve revolutions take about four minutes, as a job.
+
+## Mission budget
+
+A mission is a list of legs, each with a delta-v. *Mission budget* turns them
+into propellant, leg by leg, and checks them against what is on board.
+
+**The idea.** Each leg starts with the mass the last one left, and the
+rocket equation gives what it burns:
+
+$$
+m_{k+1} = m_k\, e^{-\Delta v_k / v_e}, \qquad m_{p,k} = m_k - m_{k+1} .
+$$
+
+The mass ratios multiply, so the total propellant does not depend on the
+order of the legs, though each leg's share does. A margin multiplies a leg's
+delta-v and is always shown. Pitfalls: station-keeping grows with the years
+on station, so the leg's name says how many; and a delta-v from a solve that
+already carried the mass gives the same propellant here, which is a check,
+not a double count. Reference: Wertz, Everett and Puschell (eds.), *Space
+Mission Engineering: The New SMAD* (2011), chapter 19.
+
+**What you choose.** The spacecraft's mass, its exhaust velocity and,
+optionally, the propellant on board; then the legs, each with a name, a
+delta-v in m/s and a margin in percent. Legs can be typed, added from *Keep
+station*, or added as an arrival at the Gateway's orbit: one burn at
+perilune from a trans-lunar arrival at the speed given, a patched-conic
+estimate (237.6 m/s at 0.9 km/s). *Fill in the Gateway mission* builds the
+ready mission: that arrival, a year on station at the 95th percentile, and the
+cheapest exit that stays gone for ten years at all eight Sun angles, each leg
+with where its number came from and its own pass or fail.
+
+**What you get.** Each leg's propellant in kg, and PASS if the propellant on
+board covers the legs (or none was given) and no leg failed its own check,
+with the totals in m/s and kg and what is left, in plain words. The budget is
+recomputed as soon as anything changes: by the server live, and in the demo
+by the page itself, which follows the same equation and is tested against
+the engine's numbers.
+
+For the Gateway mission at 1,000 kg and 3,000 m/s the arrival dominates by
+two orders of magnitude: 237.6 m/s and 76.1 kg, against about a metre per
+second a year to stay and half a metre per second to leave. A low-energy
+arrival along the orbit's stable manifold costs far less and takes months; it
+is not computed here, so the arrival is the leg to question first.
+
 ## From Python
 
 The viewer is a thin layer over `orbitect.apps.missions`, which works on its own:
@@ -1520,6 +1605,12 @@ to degree 4, one file of 259 kB (119 kB compressed), shipped precomputed so the
 export does not spend the minute it takes. Other degrees say they are not in
 the demo.
 
+It carries station-keeping on the Gateway's orbit with the default settings
+and the Gateway mission built on it, two files of 177 kB (68 kB compressed), shipped
+precomputed: the run takes minutes. Other settings say they are not in the
+demo; the budget's legs can still be edited there, since the rocket equation
+needs no solver.
+
 And it carries the trade for the reference trip, one file of 6 kB that takes
 about eight minutes of the export to make. `--trade ORBIT` chooses other start
 orbits, `--trade none` leaves it out, and `--trade-kind` limits the kinds of
@@ -1654,19 +1745,19 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `verdict.rows` | Shown. Leave for good: one line per Sun angle |
 | `departure.summary` | Shown. Leave for good: in the document; the lines say the cheapest themselves |
 | `departure.rows` | Shown. Leave for good: one line per way out |
-| `station_keeping(orbit)` | Planned, F5. The station-keeping page: pick an orbit and the errors, see the budget per revolution and per year as a histogram over trials, with the uncontrolled orbit drawn leaving |
-| `crossing_sensitivity(model, t0, x0, count, span)` | Planned, F5. Used by the station-keeping page, not shown |
-| `target_burn(model, t0, x0, count, span)` | Planned, F5. Used by the station-keeping page, not shown |
-| `mission_budget(legs)` | Planned, F5. The trade calculator page: legs as rows, delta-v and kg per leg, totals and a pass or fail against the tank |
-| `station_keeping_leg(result, years)` | Planned, F5. A station-keeping row filled from the Monte Carlo |
-| `Leg(name, delta_v_ms)` | Planned, F5. One editable row of the trade calculator |
-| `perilune_insertion_leg(orbit, v_infinity_kms)` | Planned, F5. An arrival row of the trade calculator, from the arrival speed |
-| `disposal_leg(orbit)` | Planned, F5. A disposal row of the trade calculator, from a burn scan judged by the disposal planner, with its verdict |
-| `nrho_mission()` | Planned, F5. The Gateway-orbit mission as a ready trade: arrive, stay, leave |
-| `keeping.summary` | Planned, F5. The budget's headline numbers and the pass badge |
-| `keeping.rows` | Planned, F5. One row per trial |
-| `budget.summary` | Planned, F5. The totals and the tank check |
-| `budget.rows` | Planned, F5. One row per leg |
+| `station_keeping(orbit)` | Shown. Keep station: pick an orbit and the errors; the delta-v a revolution and a year over the trials as a chart and in words, with the uncontrolled orbit drawn drifting away |
+| `crossing_sensitivity(model, t0, x0, count, span)` | Shown. Keep station: inside every burn of the run; nothing of its own to draw |
+| `target_burn(model, t0, x0, count, span)` | Shown. Keep station: each burn of the run; their sum per trial is the chart |
+| `mission_budget(legs)` | Shown. Mission budget: legs as rows, propellant per leg, the totals and a pass or fail against the propellant on board |
+| `station_keeping_leg(result, years)` | Shown. Keep station: *Add to the mission budget*, the delta-v a year at the 95th percentile times the years |
+| `Leg(name, delta_v_ms)` | Shown. Mission budget: one editable row, with its margin and where its number came from |
+| `perilune_insertion_leg(orbit, v_infinity_kms)` | Shown. Mission budget: *Add an arrival at the Gateway's orbit*, from the arrival speed |
+| `disposal_leg(orbit)` | Shown. Mission budget: the Gateway mission's disposal row, with its own pass or fail and the coasts in its note |
+| `nrho_mission()` | Shown. Mission budget: *Fill in the Gateway mission*, arrive, stay and leave; shipped precomputed |
+| `keeping.summary` | Shown. Keep station: the pass badge and the headline numbers |
+| `keeping.rows` | Shown. Keep station: one bar count per trial on the chart |
+| `budget.summary` | Shown. Mission budget: the totals, what is left and the pass badge |
+| `budget.rows` | Shown. Mission budget: the propellant column, one row per leg |
 | `scaling.summary` | Stays out. The sizes a solver setting worked out for itself |
 | `circular_transfer_trade(r1_km, r2_km)` | Shown. Earth orbits: the options table, its headline, and *Solve and check each option* as a job |
 | `hohmann(r1, r2, mu)` | Shown. Earth orbits: the Hohmann row, its ellipse drawn, and the porkchop's time scale |

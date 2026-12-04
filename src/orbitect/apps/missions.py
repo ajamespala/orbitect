@@ -65,6 +65,13 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from orbitect.apps.budget import (
+    Leg,
+    MissionBudget,
+    mission_budget,
+    nrho_mission,
+    perilune_insertion_leg,
+)
 from orbitect.apps.circular import CanonicalUnits, CircularTrade, circular_transfer_trade
 from orbitect.apps.disposal import DepartureTrade, plan_departure
 from orbitect.apps.orbit_transfers import CircularOrbit, OrbitTransferTrade, design_transfer
@@ -74,6 +81,7 @@ from orbitect.apps.sizing import (
     escape_sizing_seed,
     size_constant,
 )
+from orbitect.apps.stationkeeping import StationKeeping, station_keeping
 from orbitect.core import units
 from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.progress import ProgressUpdate, TimeLimitReachedError
@@ -4719,3 +4727,283 @@ def plan_disposal(
         else:
             paths.append(None)
     return DisposalPlan(trade, tuple(paths))
+
+
+# --- Station-keeping and the mission budget, for a browser ---------------------------
+
+
+KEEPING_ORBITS = {
+    "nrho_9_2_l2_southern": "The Gateway's orbit (9:2 near-rectilinear halo)",
+    "halo_l2_southern": "The reference L2 halo",
+}
+"""Orbits station-keeping is offered on, with their labels: those the engine's results cover."""
+
+KEEPING_TRIALS = 10
+"""Monte Carlo trials a station-keeping run takes by default: about four minutes."""
+
+KEEPING_REVOLUTIONS = 12
+"""Revolutions each trial flies by default."""
+
+DRIFT_EXTRA_REVOLUTIONS = 2
+"""Revolutions the uncontrolled flight is drawn past the median count until lost."""
+
+
+@dataclass(frozen=True)
+class KeepingRun:
+    """Station-keeping on one orbit, with the uncontrolled orbit drawn leaving.
+
+    Attributes
+    ----------
+    orbit : str
+        The orbit's name.
+    result : StationKeeping
+        The engine's Monte Carlo.
+    settings : dict
+        What was asked: trials, revolutions, the errors and the vehicle.
+    reference_km : numpy.ndarray
+        One revolution of the orbit, rotating frame, km.
+    drift_km : numpy.ndarray
+        The same start with a navigation error of ``nav_position_km`` along x
+        and no burns, rotating frame, km.
+    drift_days : float
+        How long that flight is drawn, in days.
+    """
+
+    orbit: str
+    result: StationKeeping
+    settings: dict[str, Any]
+    reference_km: NDArray[np.float64]
+    drift_km: NDArray[np.float64]
+    drift_days: float
+
+
+def keep_station(
+    orbit: str = "nrho_9_2_l2_southern",
+    *,
+    trials: int = KEEPING_TRIALS,
+    revolutions: int = KEEPING_REVOLUTIONS,
+    nav_position_km: float = 1.0,
+    nav_velocity_ms: float = 0.01,
+    execution_pct: float = 1.5,
+    mass_kg: float = 1000.0,
+    exhaust_velocity_ms: float = 3000.0,
+    max_seconds: float | None = None,
+    progress: Callable[[Progress], None] | None = None,
+) -> KeepingRun:
+    """Fly station-keeping on an orbit with :func:`station_keeping`, and its drift without it.
+
+    A burn at each apolune aims for a square crossing of the x-z plane six and
+    a half revolutions on; each trial draws new navigation and execution
+    errors. About 2 s a trial-revolution: four minutes for the defaults.
+    """
+    if orbit not in KEEPING_ORBITS:
+        names = ", ".join(KEEPING_ORBITS)
+        raise MissionError("unknown_start", f"Station-keeping is offered on {names}.")
+    if not (1 <= trials <= 50 and 1 <= revolutions <= 40):
+        raise MissionError("invalid_value", "Give 1 to 50 trials of 1 to 40 revolutions each.")
+    for value, what in (
+        (nav_position_km, "navigation error in position"),
+        (nav_velocity_ms, "navigation error in velocity"),
+        (execution_pct, "error in each burn"),
+    ):
+        if not (math.isfinite(value) and value >= 0.0):
+            raise MissionError("invalid_value", f"The {what} must not be negative.")
+    if not (mass_kg > 0.0 and exhaust_velocity_ms > 0.0):
+        raise MissionError("invalid_value", "The mass and exhaust velocity must be positive.")
+    tell = progress or (lambda update: None)
+
+    def relay(update: ProgressUpdate) -> None:
+        tell(Progress("optimize", update.message, fraction=update.fraction))
+
+    result = station_keeping(
+        orbit,
+        trials=trials,
+        revolutions=revolutions,
+        nav_position_km=nav_position_km,
+        nav_velocity_ms=nav_velocity_ms,
+        execution_fraction=execution_pct / 100.0,
+        mass_kg=mass_kg,
+        exhaust_velocity_ms=exhaust_velocity_ms,
+        max_seconds=max_seconds,
+        progress=relay,
+    )
+    reference = load_orbit(orbit)
+    scales = reference.system
+    model = CR3BP(EARTH_MOON.mu)
+    period = float(reference.period)
+    x0 = np.asarray(reference.x0, dtype=np.float64)
+    one = propagate(
+        model, x0, (0.0, period), t_eval=np.linspace(0.0, period, 241), rtol=1e-12, atol=1e-12
+    )
+    summary = result.summary()
+    lost = summary["uncontrolled_median_revolutions"]
+    revs = (float(lost) if math.isfinite(lost) else revolutions) + DRIFT_EXTRA_REVOLUTIONS
+    nudged = x0.copy()
+    nudged[0] += float(units.length_to_nd(max(nav_position_km, 0.001), scales))
+    span = revs * period
+    drift = propagate(
+        model,
+        nudged,
+        (0.0, span),
+        t_eval=np.linspace(0.0, span, int(240 * revs)),
+        rtol=1e-12,
+        atol=1e-12,
+    )
+    settings = {
+        "trials": trials,
+        "revolutions": revolutions,
+        "nav_position_km": nav_position_km,
+        "nav_velocity_ms": nav_velocity_ms,
+        "execution_pct": execution_pct,
+        "mass_kg": mass_kg,
+        "exhaust_velocity_ms": exhaust_velocity_ms,
+    }
+    return KeepingRun(
+        orbit,
+        result,
+        settings,
+        np.asarray(units.length_to_km(one.x[:, :3], scales), dtype=np.float64),
+        np.asarray(units.length_to_km(drift.x[:, :3], scales), dtype=np.float64),
+        float(units.time_to_days(drift.t[-1], scales)),
+    )
+
+
+def insertion_leg(orbit: str, v_infinity_kms: float) -> Leg:
+    """Return the arrival burn at an orbit's perilune from :func:`perilune_insertion_leg`."""
+    if orbit not in list_orbits():
+        raise MissionError("unknown_start", f"There is no orbit named {orbit!r}.")
+    if not (math.isfinite(v_infinity_kms) and 0.0 <= v_infinity_kms <= 3.0):
+        raise MissionError("invalid_value", "The arrival speed must be between 0 and 3 km/s.")
+    return perilune_insertion_leg(orbit, v_infinity_kms)
+
+
+def budget(
+    legs: Sequence[Leg],
+    *,
+    mass_kg: float = 1000.0,
+    exhaust_velocity_ms: float = 3000.0,
+    propellant_kg: float | None = None,
+) -> MissionBudget:
+    """Build a mission budget with :func:`mission_budget`, refusing bad input in plain words."""
+    try:
+        return mission_budget(
+            legs,
+            mass_kg=mass_kg,
+            exhaust_velocity_ms=exhaust_velocity_ms,
+            propellant_kg=propellant_kg,
+        )
+    except ValueError as error:
+        raise MissionError("invalid_value", _plain_budget_error(str(error))) from error
+
+
+def _plain_budget_error(message: str) -> str:
+    """Turn the engine's budget refusals into a sentence for a person."""
+    plain = {
+        "give at least one leg": "Add at least one leg.",
+        "mass_kg and exhaust_velocity_ms must be positive": (
+            "The mass and exhaust velocity must be positive."
+        ),
+        "propellant_kg must be positive and less than mass_kg": (
+            "The propellant on board must be more than nothing and less than the whole mass."
+        ),
+    }
+    return plain.get(message, message[:1].upper() + message[1:] + ".")
+
+
+def make_leg(
+    name: str,
+    delta_v_ms: float,
+    *,
+    margin_pct: float = 0.0,
+    exhaust_velocity_ms: float | None = None,
+    source: str = "given",
+    check: str | None = None,
+    note: str = "",
+) -> Leg:
+    """Return a :class:`Leg`, refusing bad input in plain words."""
+    try:
+        return Leg(
+            name or "Leg",
+            delta_v_ms,
+            exhaust_velocity_ms,
+            margin_pct / 100.0,
+            source,
+            check,
+            note,
+        )
+    except ValueError as error:
+        text = str(error).replace(
+            "delta_v_ms must be finite and not negative", "delta-v must be a number, not negative"
+        )
+        text = text.replace(
+            "exhaust_velocity_ms must be positive", "exhaust velocity must be positive"
+        )
+        raise MissionError("invalid_value", text[:1].upper() + text[1:] + ".") from error
+
+
+@dataclass(frozen=True)
+class GatewayMission:
+    """The mission on the Gateway's orbit: arrive, stay, leave, and its station-keeping.
+
+    Attributes
+    ----------
+    budget : MissionBudget
+        The three legs and their totals.
+    keeping : KeepingRun
+        The station-keeping run its middle leg comes from.
+    settings : dict
+        Arrival speed, years, percentile and the vehicle.
+    """
+
+    budget: MissionBudget
+    keeping: KeepingRun
+    settings: dict[str, Any]
+
+
+def gateway_mission(
+    *,
+    v_infinity_kms: float = 0.9,
+    years: float = 1.0,
+    percentile: str = "p95",
+    keeping: KeepingRun | None = None,
+    mass_kg: float = 1000.0,
+    exhaust_velocity_ms: float = 3000.0,
+    max_seconds: float | None = None,
+    progress: Callable[[Progress], None] | None = None,
+) -> GatewayMission:
+    """Build the Gateway-orbit mission with :func:`nrho_mission`: minutes with station-keeping.
+
+    Station-keeping runs first (:func:`keep_station`) unless given; the disposal
+    is the cheapest exit that stays away at every Sun angle for ten years.
+    """
+    if not (math.isfinite(years) and 0.0 < years <= 30.0):
+        raise MissionError("invalid_value", "The years on station must be between 0 and 30.")
+    if percentile not in ("mean", "p95"):
+        raise MissionError("invalid_value", "Choose the mean or the 95th percentile.")
+    tell = progress or (lambda update: None)
+    if keeping is None:
+        keeping = keep_station(
+            "nrho_9_2_l2_southern",
+            mass_kg=mass_kg,
+            exhaust_velocity_ms=exhaust_velocity_ms,
+            max_seconds=max_seconds,
+            progress=progress,
+        )
+    tell(Progress("optimize", "Finding the arrival and the cheapest exit that stays gone"))
+    insertion_leg("nrho_9_2_l2_southern", v_infinity_kms)  # refuses bad speeds plainly
+    plan = nrho_mission(
+        v_infinity_kms=v_infinity_kms,
+        years=years,
+        station_keeping=keeping.result,
+        percentile=percentile,
+        mass_kg=mass_kg,
+        exhaust_velocity_ms=exhaust_velocity_ms,
+    )
+    settings = {
+        "v_infinity_kms": v_infinity_kms,
+        "years": years,
+        "percentile": percentile,
+        "mass_kg": mass_kg,
+        "exhaust_velocity_ms": exhaust_velocity_ms,
+    }
+    return GatewayMission(plan, keeping, settings)
