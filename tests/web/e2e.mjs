@@ -140,11 +140,29 @@ try {
 
   await step("after the engine is off: ten years on, back without the Sun, away with it", async () => {
     assert.ok(await page.isVisible("#coasts"));
-    assert.equal(await page.locator("#coast-rows li").count(), 2);
+    assert.equal(await page.locator('#coast-rows li:not([data-model="ephemeris"])').count(), 2);
     const solved = page.locator('#coast-rows li[data-model="cr3bp"]');
     assert.match(await solved.textContent(), /FAIL.*as solved: Returns after 491 days/);
     const sun = page.locator('#coast-rows li[data-model="sun"]');
     assert.match(await sun.textContent(), /PASS.*With the Sun: Stays away for 10\.0 years/);
+  });
+
+  await step("in the full ephemeris: a third coast with the extra, a plain note without it", async () => {
+    const note = await page.locator("#ephemeris-note").textContent();
+    const dated = page.locator('#coast-rows li[data-model="ephemeris"]');
+    if (/needs the optional extra/.test(note)) {
+      // CI's viewer job: no SPICE, so the page says what the check needs.
+      assert.equal(await dated.count(), 0);
+      assert.match(note, /pip install "orbitect\[ephemeris\]"/);
+      assert.ok(await page.isHidden("#moon-field"));
+    } else {
+      assert.match(await dated.textContent(), /PASS.*Full ephemeris: Stays away for 10\.0 years/);
+      assert.match(note, /a flight of the answer, not a new answer/);
+      // The reference halo passes 2,600 km from the Moon: its lumps are checked.
+      assert.match(await page.locator("#moon-field").textContent(), /PASS.*measured gravity \(GRGM1200A to degree 20, turned by the IAU rotation model/);
+    }
+    // Any coast can be drawn on its own.
+    await page.locator('#coast-rows li[data-model="sun"] .draw').click();
   });
 
   await step("if the engine stopped early: four stops, back without the Sun, away with it from the first", async () => {

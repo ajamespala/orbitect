@@ -198,6 +198,55 @@ pitfall holds as for the coasts above: each stop is one sample of a chaotic
 flight, and the stops are a question to ask the design, not a cheaper design.
 About two and a half seconds for the eight coasts.
 
+#### In the full ephemeris
+
+The circular three-body model and the four-body model with the Sun are both
+idealizations: the Moon on a circle, the Sun on a circle. The full ephemeris is
+the real thing, or as near as a model gets: the Earth, the Moon and the Sun
+where JPL's DE440 puts them on the date, the Moon's orbit eccentric and tilted,
+its distance from the Earth changing by 40,000 km over a month. When the
+optional extra is installed (`pip install "orbitect[ephemeris]"`), the page
+flies the answer's ending again in this model for ten years and gives it a
+third pass or fail beside the other two coasts.
+
+Two things make this possible. The first is a date: the ephemeris model is tied
+to one, so the marked start's date places the bodies. The second is a way to
+carry a state between the models. A state in the rotating frame is placed on a
+date in the frame of the Earth and the Moon on that date: origin at their
+barycenter, the x axis from the Earth to the Moon, the z axis along their
+orbit's pole, and lengths scaled by their distance on that date (pulsating
+units, which the [fidelity page](fidelity.md) explains). The same frame
+turns the coast's inertial states back into rotating ones for drawing, date by
+date, so the Moon stays in its place in the rotating view and the coast can be
+drawn beside the others. Press *Draw* on any coast to see it.
+
+For the reference escape on 1 Jan 2027 the ending stays away for ten years in
+the full ephemeris, as it does with the Sun and unlike the circular model. A
+return is judged by the L2 point's distance from the Earth's center here,
+since the model's states are centered on the Earth, which differs by 4,700 km
+from the barycenter. The pitfall is to read this as the escape solved in the
+real system. The engine cannot yet pose the escape in the ephemeris model, so
+this is a flight of the answer found without it, not a new answer, and the
+page says so. About 3 s, and the model builds from the package in the
+background; without the extra the page says the check needs it.
+
+**The Moon's lumps.** The Moon is not a point. Its gravity is lumpy, with
+mass concentrations under the old lava plains, and the field measured by the
+GRAIL mission describes the lumps to fine detail. Their pull falls off fast
+with distance: what matters at 100 km above the surface is negligible at
+20,000 km. So for a start orbit that passes within 10,000 km of the Moon's
+center, the page flies the start orbit for 30 days in the full ephemeris
+twice, with the measured field to degree 20 and with the Moon as a point, and
+reports the lowest height above the surface and how far apart the two flights
+end up. The field is turned with the Moon by the IAU's rotation model, offline,
+which is within 100 m at the surface of the true orientation. The field is GRGM1200A, from the GRAIL mission. The page and the solve document name both, so the approximation stays visible. The reference
+halo passes 2,600 km from the Moon's center, 880 km above the surface, in the
+circular model. Placed on 1 Jan 2027 in the full ephemeris it dips to 630 km
+and stays above the surface for 30 days, and the field moves it up to 590 km
+from the point-mass flight. Most of that is the orbit's own instability
+growing a small difference, which is the point: near an unstable orbit, small
+forces do not stay small. Under a second.
+
 #### A second opinion
 
 *Check the answer again by the indirect method* solves the flight a second way.
@@ -1242,10 +1291,10 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `epoch.jd` | Planned, F4. Dates on the time axis |
 | `epoch.seconds` | Planned, F4. Dates on the time axis |
 | `mean_sun_phase_deg` | Shown. Plan a flight: the date places the Sun |
-| `synodic_frame` | Planned, F4. The rotating view of a dated trajectory |
-| `frame.to_inertial` | Planned, F4. The inertial view of a trajectory |
-| `frame.to_rotating` | Planned, F4. The rotating view of a dated trajectory |
-| `EphemerisModel.from_spice` | Planned, F4. The model switch: the full ephemeris |
+| `synodic_frame` | Shown. Plan a flight: *In the full ephemeris*, the frame that places the answer on its date and turns the dated coast back into the rotating view |
+| `frame.to_inertial` | Shown. Plan a flight: *In the full ephemeris*, the answer's last state placed on its date |
+| `frame.to_rotating` | Shown. Plan a flight: *In the full ephemeris*, the dated coast drawn in the rotating view, date by date |
+| `EphemerisModel.from_spice` | Shown. Plan a flight: *In the full ephemeris*, a third coast with a pass or fail when the optional extra is installed, and a plain note when it is not. The model switch to solve in it waits for the engine to pose the escape there |
 | `Perturbed` | Planned, F4. Sunlight and uneven gravity as switches on a model |
 | `sunlight.sunlight` | Planned, F4. A trajectory shaded where it is in shadow |
 | `propagate_regularized` | Planned, F4. A drawing of a close pass with its steps |
@@ -1255,14 +1304,14 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `refine_in_stages` | Planned, F4. The same over years, with progress |
 | `continue_through` | Planned, F4. The same through a sequence of models |
 | `cross_check_gmat` | Planned, F4. The GMAT cross-check as a table |
-| `lunar_field` | Planned, F4. The Moon's measured gravity as a switch on a model, with its degree as a setting |
+| `lunar_field` | Shown. Plan a flight: *The Moon's lumps*, to degree 20 through `lunar_gravity` |
 | `read_shadr` | Planned, F4. Stays out of the first version: a field from the user's own file |
 | `fetch_field` | Planned, F4. The full field, downloaded on request with progress |
 | `fetch_lunar_kernels` | Planned, F4. The Moon's orientation data, downloaded on first use with progress |
 | `lunar_axes` | Planned, F4. The Moon drawn turning as it really does |
 | `locked_axes` | Planned, F4. The same without the orientation data, approximately |
-| `lunar_gravity` | Planned, F4. The Moon's measured gravity as one switch, with a notice when the offline orientation is in use |
-| `IauLunarAxes` | Planned, F4. The Moon drawn turning, without any download |
+| `lunar_gravity` | Shown. Plan a flight: *The Moon's lumps*, the start orbit flown 30 days with the field and as a point, for starts within 10,000 km of the Moon |
+| `IauLunarAxes` | Shown. Plan a flight: *The Moon's lumps* turn the field with the Moon by this model, offline |
 | `Extended(model, constants, totals, clock)` | Planned, F5. A vehicle whose thrust level, exhaust velocity or departure date the solver chooses, with the chosen values in the results panel |
 | `state_limit(model, name)` | Planned, F5. A budget as a setting of a mission: engine-on time, time inside a region |
 | `auto_scaling(problem, guess)` | Stays out. A solver setting with a safe default; its sizes are shown under advanced settings only if asked for |

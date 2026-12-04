@@ -1846,3 +1846,11 @@ input[type="range"]::-moz-range-thumb {
   margin-top: 6px;
   font-size: 12px;
 }
+
+/* A coast can be drawn on its own, and the Moon's lumps get a line of their own. */
+
+.coasts li .draw {
+  margin-left: auto;
+  font-size: 11px;
+  padding: 1px 8px;
+}

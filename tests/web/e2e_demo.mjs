@@ -114,10 +114,13 @@ try {
     assert.ok(await page.isVisible("#prices"));
     assert.ok(await page.isVisible("#timeline"));
     // After the engine is off, and if it stopped early: precomputed like the rest.
-    assert.equal(await page.locator("#coast-rows li").count(), 2);
+    assert.equal(await page.locator('#coast-rows li:not([data-model="ephemeris"])').count(), 2);
     assert.equal(await page.locator("#stop-choices button").count(), 4);
     await page.locator("#stop-choices button").last().click();
     assert.equal(await page.locator("#stop-rows li").count(), 2);
+    // The full ephemeris: a third coast if the demo was made with the extra, else a note.
+    const dated = await page.locator('#coast-rows li[data-model="ephemeris"]').count();
+    assert.ok(dated === 1 || /needs the optional extra/.test(await text("#ephemeris-note")));
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true });
       await page.waitForTimeout(4500);

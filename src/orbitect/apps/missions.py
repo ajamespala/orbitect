@@ -52,6 +52,7 @@ of delta-v and propellant against flight time.
 
 from __future__ import annotations
 
+import importlib.util
 import math
 import time
 from collections import Counter
@@ -73,6 +74,10 @@ from orbitect.core.time import Epoch
 from orbitect.models.base import Model, SymbolicModel
 from orbitect.models.bcr4bp import BCR4BP
 from orbitect.models.cr3bp import CR3BP
+from orbitect.models.ephemeris import EphemerisModel
+from orbitect.models.gravity_field import lunar_field
+from orbitect.models.lunar_orientation import lunar_gravity
+from orbitect.models.perturbations import Perturbed
 from orbitect.models.thrust import propellant_mass
 from orbitect.optimize import (
     TIMED_OUT,
@@ -114,6 +119,7 @@ __all__ = [
     "DEFAULT_MEMBERS",
     "DESTINATIONS",
     "ENGINES",
+    "EPHEMERIS_EXTRA",
     "FAMILY_SOURCES",
     "MAX_DAYS_RANGE",
     "MAX_MEMBERS_RANGE",
@@ -126,12 +132,14 @@ __all__ = [
     "TUBE_STARTS_RANGE",
     "BranchPoint",
     "Destination",
+    "EphemerisCheck",
     "FamilyInfo",
     "FamilyMember",
     "FamilyRibbon",
     "Mission",
     "MissionError",
     "MissionResult",
+    "MoonFieldCheck",
     "NoTrajectoryError",
     "Progress",
     "RoutePoint",
@@ -146,6 +154,8 @@ __all__ = [
     "check_flight_days",
     "check_tubes",
     "compare_routes",
+    "ephemeris_available",
+    "ephemeris_check",
     "family_infos",
     "fly",
     "fly_tubes",
@@ -775,11 +785,17 @@ class Coast:
         solved in.
     report : CoastReport
         Whether it comes back, with its path: ``passed`` means it stays away.
+    rotating_km : numpy.ndarray or None
+        For a coast flown in a model whose states are not in the rotating frame,
+        such as the ephemeris, its positions turned into the rotating frame of
+        each date, in km, one per stored state. None when the report's own
+        positions are rotating.
     """
 
     model: str
     label: str
     report: CoastReport
+    rotating_km: NDArray[np.float64] | None = None
 
 
 def coasts_after(mission: Mission, solution: Solution) -> tuple[Coast, ...]:
@@ -889,6 +905,199 @@ def stops_after(
     return tuple(stops)
 
 
+EPHEMERIS_EXTRA = 'pip install "orbitect[ephemeris]"'
+"""The install line for the optional extra that brings the full ephemeris."""
+
+NEAR_MOON_KM = 10_000.0
+"""A start orbit that passes closer than this to the Moon's center, in km, gets
+the check with the Moon's measured gravity."""
+
+MOON_FIELD_DAYS = 30.0
+"""How long the start orbit is flown with the Moon's measured gravity, in days."""
+
+MOON_FIELD_DEGREE = 20
+"""Degree and order of the Moon's measured gravity field in that check."""
+
+MOON_FIELD_SAMPLES = 4000
+"""Points at which the two flights of that check are compared."""
+
+
+def ephemeris_available() -> bool:
+    """Return True if the optional ephemeris extra is installed: SPICE and JPL's DE440."""
+    return all(
+        importlib.util.find_spec(name) is not None
+        for name in ("spiceypy", "naif_de440", "naif_leapseconds")
+    )
+
+
+@dataclass(frozen=True)
+class MoonFieldCheck:
+    """The start orbit flown with the Moon's measured gravity, against a point-mass Moon.
+
+    Attributes
+    ----------
+    passed : bool
+        True if it stays above the Moon's surface.
+    verdict : str
+        The outcome in plain words.
+    days : float
+        How long it was flown, in days.
+    field_degree : int
+        Degree and order of the field.
+    lowest_altitude_km : float
+        Lowest height above the Moon's mean radius, in km, at the sampled points.
+    drift_km : float
+        Largest distance between the flight with the field and the same flight
+        with the Moon as a point, in km: what the field adds.
+    orientation : str
+        Which model of the Moon's turning placed the field, in words, with its error.
+    field : str
+        The field's name, such as GRGM1200A.
+    """
+
+    passed: bool
+    verdict: str
+    days: float
+    field_degree: int
+    lowest_altitude_km: float
+    drift_km: float
+    orientation: str
+    field: str = "GRGM1200A"
+
+
+@dataclass(frozen=True)
+class EphemerisCheck:
+    """A solved answer flown again in the full ephemeris: the bodies where they are on the date.
+
+    The engine cannot yet pose the escape in the ephemeris model, so this is a
+    flight of the answer, not a solve in that model.
+
+    Attributes
+    ----------
+    coast : Coast
+        The coast after the last burn for :data:`COAST_YEARS` in the ephemeris,
+        with its path turned into the rotating frame at each date.
+    moon_field : MoonFieldCheck or None
+        The start orbit with the Moon's measured gravity, for a start that passes
+        within :data:`NEAR_MOON_KM` of the Moon; None for any other.
+    """
+
+    coast: Coast
+    moon_field: MoonFieldCheck | None = None
+
+
+def ephemeris_coast(mission: Mission, solution: Solution) -> Coast:
+    """Coast a solved flight on from its last burn in the full ephemeris.
+
+    The last state, in the rotating frame, is placed at its date with
+    :meth:`EphemerisModel.from_rotating` (the frame of the Earth and the Moon on
+    that date, scaled by their distance then) and coasted with
+    :func:`orbitect.verify.coast.coast_from`. A return is judged by the L2
+    point's distance from the Earth's center. About 3 s for ten years.
+    """
+    scales = solution.problem.scales
+    days = COAST_YEARS * 365.25
+    end = float(solution.t[-1])
+    span = float(units.time_to_days(end, scales)) + days + 1.0
+    model = EphemerisModel.from_spice(mission.epoch, span)
+    start = model.from_rotating(np.asarray(solution.x[-1], dtype=np.float64)[:6], end)
+    radius = float(np.linalg.norm(CR3BP(EARTH_MOON.mu).lagrange_points()[1]))
+    report = coast_from(
+        model,
+        end,
+        start,
+        float(units.days_to_nd(days, scales)),
+        return_radius=radius,
+        scales=scales,
+    )
+    # Drawn in the rotating frame of each date, as the other coasts are.
+    rotating = np.array(
+        [model.to_rotating(x, t)[:3] for t, x in zip(report.t, report.x, strict=True)]
+    )
+    return Coast(
+        "ephemeris",
+        "Full ephemeris",
+        report,
+        np.asarray(units.length_to_km(rotating, scales), dtype=np.float64),
+    )
+
+
+def moon_field_check(mission: Mission) -> MoonFieldCheck | None:
+    """Fly the start orbit with the Moon's measured gravity, if it passes near the Moon.
+
+    The orbit is placed at the mission's date in the full ephemeris and flown
+    for :data:`MOON_FIELD_DAYS` twice: with the Moon's field to degree
+    :data:`MOON_FIELD_DEGREE` (oriented by the IAU rotation model, offline) and
+    with the Moon as a point. Returns None for a start that never comes within
+    :data:`NEAR_MOON_KM` of the Moon. Under a second.
+    """
+    orbit = load_orbit(mission.start)
+    scales = orbit.system
+    moon = np.array([orbit.system.x_secondary, 0.0, 0.0])
+    closest = float(
+        units.length_to_km(
+            closest_approach(CR3BP(EARTH_MOON.mu), orbit.x0, orbit.period, moon), scales
+        )
+    )
+    if closest > NEAR_MOON_KM:
+        return None
+    days = MOON_FIELD_DAYS
+    model = EphemerisModel.from_spice(mission.epoch, days + 1.0)
+    term = lunar_gravity(model, days + 1.0, degree=MOON_FIELD_DEGREE, orientation="iau")
+    start = model.from_rotating(np.asarray(orbit.x0, dtype=np.float64), 0.0)
+    span = (0.0, float(units.days_to_nd(days, scales)))
+    times = np.linspace(*span, MOON_FIELD_SAMPLES)
+    settings: dict[str, Any] = {"t_eval": times, "rtol": 1e-11, "atol": 1e-13}
+    with_field = propagate(Perturbed(model, [term], compiled=True), start, span, **settings)
+    as_point = propagate(model, start, span, **settings)
+    moon_at = np.array([model.body_state("MOON", t)[:3] for t in with_field.t])
+    height = (
+        np.asarray(
+            units.length_to_km(np.linalg.norm(with_field.x[:, :3] - moon_at, axis=1), scales)
+        )
+        - MOON_RADIUS_KM
+    )
+    count = min(len(with_field.t), len(as_point.t))
+    drift = float(
+        units.length_to_km(
+            np.max(np.linalg.norm(with_field.x[:count, :3] - as_point.x[:count, :3], axis=1)),
+            scales,
+        )
+    )
+    flown = float(units.time_to_days(with_field.t[-1], scales))
+    lowest = float(np.min(height))
+    if lowest > 0.0 and flown >= days - 1e-6:
+        passed = True
+        verdict = (
+            f"Stays above the surface for {days:.0f} days, {lowest:,.0f} km at its lowest. "
+            f"The Moon's measured gravity moves it up to {drift:,.0f} km from a flight "
+            "with the Moon as a point"
+        )
+    else:
+        passed = False
+        below = np.flatnonzero(height <= 0.0)
+        when = float(units.time_to_days(with_field.t[below[0]], scales)) if below.size else flown
+        verdict = f"Hits the Moon on day {when:.1f}, with its measured gravity"
+    return MoonFieldCheck(
+        passed=passed,
+        verdict=verdict,
+        days=days,
+        field_degree=MOON_FIELD_DEGREE,
+        lowest_altitude_km=lowest,
+        drift_km=drift,
+        orientation="the IAU rotation model, offline, within about 100 m at the surface "
+        "of the Moon's true orientation",
+        field=str(lunar_field(MOON_FIELD_DEGREE).summary()["name"]),
+    )
+
+
+def ephemeris_check(mission: Mission, solution: Solution) -> EphemerisCheck | None:
+    """Fly a solved answer again in the full ephemeris; None without the optional extra."""
+    if not ephemeris_available():
+        return None
+    return EphemerisCheck(ephemeris_coast(mission, solution), moon_field_check(mission))
+
+
 @dataclass(frozen=True)
 class MissionResult:
     """A solved and checked mission.
@@ -913,6 +1122,9 @@ class MissionResult:
     stops : tuple of Stop
         The flight coasted on from points before its end, as if the engine had
         stopped there: how much of the thrust leaving needs.
+    ephemeris : EphemerisCheck or None
+        The answer flown again in the full ephemeris; None without the
+        optional extra.
     """
 
     mission: Mission
@@ -922,6 +1134,7 @@ class MissionResult:
     cross_check: CrossCheck | None = None
     coasts: tuple[Coast, ...] = ()
     stops: tuple[Stop, ...] = ()
+    ephemeris: EphemerisCheck | None = None
 
     @property
     def delta_v_ms(self) -> float:
@@ -1272,7 +1485,11 @@ def fly(
     coasts = coasts_after(mission, solution)
     tell(Progress("verify", "Stopping the engine early, to see what leaving needs"))
     stops = stops_after(mission, solution, report)
-    return MissionResult(mission, solution, report, optimality, checked, coasts, stops)
+    dated = None
+    if ephemeris_available():
+        tell(Progress("verify", "Flying it again in the full ephemeris"))
+        dated = ephemeris_check(mission, solution)
+    return MissionResult(mission, solution, report, optimality, checked, coasts, stops, dated)
 
 
 # --- Orbit families, for a browser ----------------------------------------------------

@@ -17,6 +17,7 @@ import {
   splitUnit,
   tankHint,
 } from "./format.js";
+import { ephemerisView } from "./ephemeris.js";
 import { describeHill } from "./hill.js";
 import { parseView, viewKey } from "./ribbon.js";
 import { Viewer } from "./scene.js";
@@ -415,20 +416,27 @@ function showResult(solve, { reveal = true } = {}) {
   const second = solve.cross_check;
   $("cross-check").hidden = !second;
   if (second) $("cross-check").textContent = `Indirect cross-check: ${second.note}`;
-  // After the engine is off: each coast's pass or fail, in plain words.
-  const coasts = solve.coasts ?? [];
+  // After the engine is off: each coast's pass or fail, in plain words, with
+  // the full ephemeris as a third when the extra is installed. Each can be drawn.
+  const dated = ephemerisView(solve.ephemeris);
+  const coasts = [...(solve.coasts ?? []), ...(solve.ephemeris?.coast ? [solve.ephemeris.coast] : [])];
   $("coasts").hidden = coasts.length === 0;
   $("coast-rows").replaceChildren(
     ...coasts.map((coast) => {
-      const row = element("li", coast.passed ? "pass" : "fail");
-      row.dataset.model = coast.model;
-      row.append(
-        element("span", "mark", coast.passed ? "PASS" : "FAIL"),
-        element("span", "", `${coast.label}: ${coast.verdict}.`),
-      );
+      const text = coast.model === "ephemeris" ? dated.coast.text : `${coast.label}: ${coast.verdict}.`;
+      const row = verdictRow({ model: coast.model, passed: coast.passed, text });
+      const draw = element("button", "draw", "Draw");
+      draw.type = "button";
+      draw.setAttribute("aria-label", `Draw the coast: ${coast.label}`);
+      draw.addEventListener("click", () => viewer?.showStop(coast.path));
+      row.append(draw);
       return row;
     }),
   );
+  $("ephemeris-note").textContent = dated.note;
+  $("ephemeris-note").hidden = !dated.note;
+  $("moon-field").replaceChildren(...(dated.field ? [verdictRow(dated.field)] : []));
+  $("moon-field").hidden = !dated.field;
   showStops(solve.stops ?? []);
   // The tanks: what is left at arrival, or a plain fail when there is too little.
   const tanks = solve.propellant;
