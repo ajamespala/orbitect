@@ -249,6 +249,7 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
         "family halo-l2-s",
         "computed dro.0",
         "hill regions",
+        "earth trips",
     ]
     with pytest.raises(ValueError, match="jobs must be at least 1"):
         export_demo(tmp_path, solver=finds_nothing, browser=finds_no_family, jobs=0)
@@ -256,8 +257,16 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
 
 def test_export_reports_each_solve_and_can_be_repeated(site: Path, stub: StubSolver) -> None:
     log = (site / "log.txt").read_text().splitlines()
-    assert len(log) == 12
+    assert len(log) == 13
     assert log[11] == "hill regions: 5"
+    # Every pair of named Earth orbits, as closed forms; none solved unless asked.
+    assert log[12] == "earth trips: 3"
+    manifest = json.loads((site / "demo" / "manifest.json").read_text())
+    assert manifest["earth"] == {
+        key: {"file": f"earth/{key}.json"} for key in ("leo--meo", "leo--geo", "meo--geo")
+    }
+    earth = json.loads((site / "demo" / "earth" / "leo--geo.json").read_text())
+    assert earth["schema"] == "orbitect.earth/1" and earth["summary"]["solved"] == 0
     assert log[10].startswith("trade halo_l2_southern -> leave_earth_moon: 1 answers")
     assert log[8].startswith("tubes dro.m3.unstable: 16 trajectories")
     assert log[6].startswith("computed halo-l2-s: 8 orbits")
@@ -334,6 +343,7 @@ def test_command_line_exports_the_chosen_starts(
         "trade_kinds": ("direct", "instant", "scanned", "shooting", "aimed"),
         "time_limit_s": 300.0,
         "jobs": 1,
+        "earth_solved": ("leo--geo",),
     }
     wrote = "Wrote 1 of 2 solves, 1 of 1 orbit families, 0 of 1 computed families, 1 of 1"
     assert f"{wrote} sets of tubes and 0 of 0 trades to {tmp_path}" in capsys.readouterr().out
@@ -341,6 +351,9 @@ def test_command_line_exports_the_chosen_starts(
     main([str(tmp_path), "--time-limit", "45", "--jobs", "4"])
     assert asked["starts"] is None and asked["families"] is None
     assert asked["time_limit_s"] == 45.0 and asked["jobs"] == 4
+    # The solved Earth trips can be chosen, or switched off.
+    main([str(tmp_path), "--earth-solved", "none"])
+    assert asked["earth_solved"] == []
     # Computed families can be chosen, or switched off.
     main([str(tmp_path), "--computed", "halo-l2-s", "--computed", "halo-l2-s.2"])
     assert asked["computed"] == ["halo-l2-s", "halo-l2-s.2"]

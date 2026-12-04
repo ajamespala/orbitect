@@ -669,6 +669,48 @@ shrunk to 40,373 km, which the flight stays 10,000 km clear of, so the zone does
 not shape it. And a trade is several solves and searches in a row: about eight
 minutes for this trip, with progress on the way and up to fifteen allowed.
 
+## Earth orbits
+
+The fourth tab leaves the Moon behind. Close to the Earth one body's pull
+dominates everything else, and the motion is the two-body problem: ellipses
+that repeat, with a few exact formulas for moving between them. The tab lays
+out every way between two circular orbits in the same plane, such as low Earth
+orbit at 400 km and the geostationary orbit at 35,786 km, as a trade of
+delta-v and propellant against time.
+
+| Option | What it is | Delta-v, 400 km to geostationary | Time |
+| --- | --- | --- | --- |
+| Hohmann | One burn to stretch the orbit into an ellipse that touches the second, half a turn of coasting, one burn to round it off | 3,854 m/s | 5.3 hours |
+| Bi-elliptic | Three burns: out to a far point (twice the second orbit's radius here), back in to the second | 4,177 m/s | 1.5 days |
+| Spiral | An electric engine pushing gently along the velocity for the whole way, by Edelbaum's formula: the difference of the two circular speeds | 4,594 m/s | 5.3 days at 10 mm/s², 53 days at 1, 532 days at 0.1 |
+
+The spiral needs the most delta-v and still burns the least propellant: 229 kg
+of a 1,000 kg spacecraft at 1,800 s against 707 kg for the Hohmann transfer at
+320 s, because an electric engine's exhaust is more than five times faster. That
+is the trade the page is for: propellant against time and kind of engine. The
+bi-elliptic transfer only beats the Hohmann one when the second orbit is more
+than about 12 times the first's radius, and then by little and slowly. The
+pitfall is to take the formulas as flights: Hohmann's burns act in an instant,
+and a spiral's formula holds only for thrust small beside gravity. *Solve and
+check each option* solves every option as an optimal control problem, flies it
+and checks it against the conditions for a local optimum, and shows a pass or
+fail with how far it lands from its formula. That takes a few minutes; the
+closed forms are instant.
+
+The drawing is seen from above the orbits, centered on the Earth and fixed to
+the stars: the two orbits dashed, every option faint and the chosen one bright.
+A spiral at 0.1 mm/s² winds round more than 3,000 times, so it fills a ring.
+
+**Meeting a target.** Reaching an orbit is not the same as reaching a
+spacecraft on it. The second chart is a porkchop plot: for a target that starts
+a set angle ahead on the second orbit, each cell is the delta-v of the two burns
+that meet it, by how long the vehicle waits before leaving (across) and how
+long it flies (up). Lambert's problem gives each cell: the one orbit through
+two points in a given time. The cheapest cell, ringed, is the Hohmann transfer
+again, 3,856 m/s, met when the target has come round to the right lead; flying
+faster or slower than half an ellipse, or leaving at the wrong moment, costs
+more, shown darker. A 48 by 48 plot takes a quarter of a second.
+
 ## From Python
 
 The viewer is a thin layer over `orbitect.apps.missions`, which works on its own:
@@ -787,6 +829,7 @@ each is a job: post it, then poll.
 | `GET /api/orbits/{name}` | one period of a start orbit, for drawing |
 | `GET /api/families` | the families that can be browsed, with plain names |
 | `GET /api/hill?jacobi_nd=C` | the forbidden region at a Jacobi constant, at once (about 0.05 s); `samples` (9 to 61, default 25) sets the mesh's grid |
+| `GET /api/earth` | every way between two circular Earth orbits as an `orbitect.earth/1` document, at once (about 0.15 s). Query: `from_altitude_km` (400), `to_altitude_km` (35,786), `mass_kg` (1,000), `chemical_isp_s` (320), `electric_isp_s` (1,800) and `lead_deg` (0), the target's lead for the porkchop. A job of kind `earth` with the same request solves and checks every option, in about four minutes |
 | `POST /api/jobs` | 202 and a job; the body gives a `kind` (`solve`, `family`, `manifold`, `trade`, `transfers` or `member`) and a `request`, and anything left out takes its default. A family's request is its `id`, and for one computed from the model `"source": "computed"`, with `branch` and `max_members` if wanted. A manifold's request is an orbit's `state_nd` and `period_days`, with `kind`, `days` and `starts` if wanted. A trade's request is a mission, as for a solve, with `flight_days`, `kinds` and `shooting_growth` (the most one shooting arc may multiply a change at its start, 10 to 1,000,000, default 1,000) if wanted; a point optimized by multiple shooting carries `arc_starts_days`, when each of its arcs starts, and every other point has it null; an aimed point carries `with_sun`, the same burn flown with the Sun at the trip's date (`passed`, `flight_days`, `verdict`), and every other point has it null. A transfers request is below. A member request names a computed `family` as a family job does, with `arclength_nd` (a place along it) or `period_days`, and returns an `orbitect.member/1` document whose `orbits` have the form of a family's members |
 | `GET /api/jobs/{id}` | the job: `queued`, `running` with progress, `done` with a result, or `failed` with a reason |
 | `POST /api/solves`, `GET /api/solves/{id}` | the same for a solve alone: the body is the mission itself |
@@ -1097,6 +1140,20 @@ triangles, about 580 kB of JSON. A family's members now also carry `closure_km`,
 how far each ends from where it began after one period, and the family
 `closure_limit_km`, the limit of the check.
 
+### Between Earth orbits
+
+An `orbitect.earth/1` document holds the `request`, the `body` with its
+`radius_km`, `r1_km` and `r2_km`, and the trade's `summary` (`least_delta_v`,
+`least_delta_v_ms`, `fastest`, `fastest_days`, `least_propellant`,
+`least_propellant_kg`, `solved`, `all_checks_passed`, `complete`). `options`
+lists each way with `name`, `engine`, `delta_v_ms`, `flight_days`,
+`propellant_kg`, the `solved_` values, `agreement`, `flyable`, `optimal` and a
+`note`; a value not computed is null. `paths` draws each option in the orbits'
+plane, Earth-centered and inertial (`frame`, `center`), as `position_km` with
+its `revolutions`. `porkchop` gives `departure_days`, `flight_days`, a grid of
+`delta_v_ms` by departure then flight time (null where no transfer), the
+`best` cell and `complete`.
+
 ### A trade
 
 A finished trade job carries an `orbitect.trade/1` document:
@@ -1360,22 +1417,22 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `budget.summary` | Planned, F5. The totals and the tank check |
 | `budget.rows` | Planned, F5. One row per leg |
 | `scaling.summary` | Stays out. The sizes a solver setting worked out for itself |
-| `circular_transfer_trade(r1_km, r2_km)` | Planned, F5. The Earth-centered trade page: Hohmann, bi-elliptic and spirals as one table and one chart of delta-v and propellant against time |
-| `hohmann(r1, r2, mu)` | Planned, F5. The two burns and the transfer ellipse drawn in the Earth-centered view |
-| `bi_elliptic(r1, r2, rb, mu)` | Planned, F5. The three burns and both ellipses, with the far point as a slider |
-| `edelbaum(r1, r2, mu, acceleration)` | Planned, F5. The spiral's delta-v and time for a thrust level |
-| `edelbaum_profile(r1, r2, mu, acceleration)` | Planned, F5. The spiral drawn from its radius history |
-| `solve_hohmann(ratio, units)` | Planned, F5. The solved transfer beside the formula, with its two reports |
-| `solve_spiral(ratio, thrust, units)` | Planned, F5. The solved spiral drawn revolution by revolution, with its reports |
-| `fly_burns(transfer, units)` | Planned, F5. The flown path of a closed-form transfer and its pass or fail |
+| `circular_transfer_trade(r1_km, r2_km)` | Shown. Earth orbits: the options table, its headline, and *Solve and check each option* as a job |
+| `hohmann(r1, r2, mu)` | Shown. Earth orbits: the Hohmann row, its ellipse drawn, and the porkchop's time scale |
+| `bi_elliptic(r1, r2, rb, mu)` | Shown. Earth orbits: the bi-elliptic row and both half ellipses drawn, the far point at twice the second orbit's radius |
+| `edelbaum(r1, r2, mu, acceleration)` | Shown. Earth orbits: a spiral row for each of three thrust levels |
+| `edelbaum_profile(r1, r2, mu, acceleration)` | Shown. Earth orbits: each spiral drawn from its radius history, with how many times it goes round |
+| `solve_hohmann(ratio, units)` | Shown. Earth orbits: through *Solve and check each option* |
+| `solve_spiral(ratio, thrust, units)` | Shown. Earth orbits: through *Solve and check each option*, for spirals of up to 45 revolutions |
+| `fly_burns(transfer, units)` | Shown. Earth orbits: the bi-elliptic row's pass or fail after *Solve and check each option* |
 | `qlaw(model, x0, thrust)` | Planned, F5. A quick low-thrust path to any target orbit, as a preview before a solve |
-| `porkchop(start, target, mu, departures, flight_times)` | Planned, F5. The porkchop plot as a heat map, with the best cell marked |
-| `trade.rows` | Planned, F5. The trade table |
-| `trade.summary` | Planned, F5. The headline: least delta-v, fastest, least propellant |
+| `porkchop(start, target, mu, departures, flight_times)` | Shown. Earth orbits: *Meeting a target*, a 48 by 48 heat map with the cheapest cell ringed |
+| `trade.rows` | Shown. Earth orbits: the options table |
+| `trade.summary` | Shown. Earth orbits: the headline, least delta-v, least propellant and fastest |
 | `transfer.summary` | Planned, F5. One closed-form transfer's numbers |
 | `flight.summary` | Planned, F5. The Q-law flight's numbers |
-| `chart.rows` | Planned, F5. The cells of the porkchop plot |
-| `chart.summary` | Planned, F5. The best cell of the porkchop plot |
+| `chart.rows` | Shown. Earth orbits: the porkchop's cells |
+| `chart.summary` | Shown. Earth orbits: the cheapest cell, ringed and in words |
 | `design_transfer(departure, arrival)` | Planned, F5. The transfer designer: pick any two orbits and see the cheapest path found for each flight time, direct and along the manifolds |
 | `scan_two_burn(model, departure, arrival, flight_times)` | Planned, F5. The three-body porkchop: delta-v over where to leave and where to arrive, as a heat map for each flight time |
 | `two_burn_arc(model, start, end_position, flight_time, velocity)` | Stays out. One cell of the scan; the scan is what is shown |

@@ -3,6 +3,7 @@
 //   createApi        the live API: queue a solve or a family and wait for its answer.
 //   createStaticApi  a demo: precomputed answers read from files beside the page.
 
+import { earthDemoKey } from "./earth.js";
 import { regimeOf } from "./hill.js";
 
 /** A failure with a short code and a sentence fit to show a person. */
@@ -27,6 +28,10 @@ const TRANSFERS_NOT_IN_DEMO =
   "The transfers from this orbit are not part of the demo. Install Orbitect and run orbitect-web to look for them.";
 const MEMBER_NOT_IN_DEMO =
   "Orbits between the ones shown are found live. Install Orbitect and run orbitect-web to look for them.";
+const EARTH_NOT_IN_DEMO =
+  "This trip is not part of the demo, which has the named orbits with the standard spacecraft. Install Orbitect and run orbitect-web to see it.";
+const EARTH_SOLVE_NOT_IN_DEMO =
+  "Only the trip from low Earth orbit to geostationary orbit is solved in the demo. Install Orbitect and run orbitect-web to solve this one.";
 const HILL_NOT_IN_DEMO = "This demo was made without the forbidden regions.";
 const DEMO_BROKEN = "The demo's files could not be loaded. Try reloading the page.";
 
@@ -170,6 +175,15 @@ export function createApi({
      */
     hill: (jacobi, { signal } = {}) =>
       request(`hill?jacobi_nd=${encodeURIComponent(Number(jacobi).toFixed(6))}`, { signal }),
+
+    /**
+     * Every way between two circular Earth orbits, as an orbitect.earth/1
+     * document: the closed forms and a porkchop plot, at once (a fraction of a second).
+     */
+    earth: (trip, { signal } = {}) => request(`earth?${new URLSearchParams(trip)}`, { signal }),
+
+    /** The same with every option solved and checked: a job of a few minutes. */
+    earthSolve: (trip, watch) => run("jobs", { kind: "earth", request: trip }, { ...watch, cancel: true }),
   };
 }
 
@@ -214,6 +228,29 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
       if (!entry || !asSolved) throw new ApiError("not_in_demo", TRADE_NOT_IN_DEMO);
       if (entry.error) throw new ApiError(entry.error.code, entry.error.message);
       const result = await read(entry.file);
+      if (signal && signal.aborted) throw abortError();
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
+
+    /** A preset trip's closed forms, read from the demo. */
+    async earth(trip, { signal } = {}) {
+      manifest ??= await read("manifest.json");
+      const key = earthDemoKey(trip);
+      const entry = key && (manifest.earth ?? {})[key];
+      if (!entry) throw new ApiError("not_in_demo", EARTH_NOT_IN_DEMO);
+      const result = await read(entry.file);
+      if (signal && signal.aborted) throw abortError();
+      return result;
+    },
+
+    /** A preset trip solved and checked, where the demo carries it. */
+    async earthSolve(trip, { onUpdate = () => {}, signal } = {}) {
+      manifest ??= await read("manifest.json");
+      const key = earthDemoKey(trip);
+      const entry = key && (manifest.earth ?? {})[key];
+      if (!entry || !entry.solved) throw new ApiError("not_in_demo", EARTH_SOLVE_NOT_IN_DEMO);
+      const result = await read(entry.solved);
       if (signal && signal.aborted) throw abortError();
       onUpdate({ status: "done", progress: null, result });
       return result;

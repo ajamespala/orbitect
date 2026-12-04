@@ -38,12 +38,14 @@ import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
+from itertools import combinations
 from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
 
 from orbitect import __version__
 from orbitect.apps.documents import (
+    earth_document,
     families_document,
     family_document,
     hill_document,
@@ -58,14 +60,17 @@ from orbitect.apps.documents import (
 from orbitect.apps.hill import hill_region, regime_jacobis
 from orbitect.apps.missions import (
     DESTINATIONS,
+    EARTH_ORBITS,
     ROUTE_KINDS,
     TUBE_KINDS,
+    EarthTrip,
     Mission,
     MissionError,
     RouteTrade,
     Tubes,
     browse_family,
     compare_routes,
+    earth_trade,
     family_infos,
     fly,
     fly_tubes,
@@ -115,6 +120,9 @@ Lyapunov orbits, and a near-rectilinear halo orbit of 6.5 days.
 
 
 DEMO_TRADES = ("halo_l2_southern",)
+
+DEMO_EARTH_SOLVED = ("leo--geo",)
+"""Earth trips whose every option the demo solves and checks: a few minutes each."""
 """The start orbits whose trips a demo compares route by route unless told otherwise."""
 
 
@@ -295,6 +303,7 @@ def export_demo(
     comparer: Callable[..., RouteTrade] = compare_routes,
     time_limit_s: float = 300.0,
     jobs: int = 1,
+    earth_solved: Sequence[str] = (),
     log: Callable[[str], None] = print,
 ) -> dict[str, Any]:
     """Write the viewer and precomputed results for every start and destination.
@@ -555,6 +564,25 @@ def export_demo(
         regions[regime] = {"file": file, "jacobi_nd": jacobi}
     log(f"hill regions: {len(regions)}")
 
+    # Between Earth orbits: the closed forms of every pair of named orbits, which
+    # take a fraction of a second, and the solved and checked trade for a few.
+    earth: dict[str, Any] = {}
+    for low, high in combinations(EARTH_ORBITS, 2):
+        key = f"{low}--{high}"
+        trip = EarthTrip(
+            from_altitude_km=EARTH_ORBITS[low][1], to_altitude_km=EARTH_ORBITS[high][1]
+        )
+        file = f"earth/{key}.json"
+        _write(demo / file, earth_document(earth_trade(trip)))
+        earth[key] = {"file": file}
+        if key in earth_solved:
+            began = time.monotonic()
+            solved = earth_trade(trip, solve_options=True, max_seconds=time_limit_s)
+            earth[key]["solved"] = f"earth/{key}.solved.json"
+            _write(demo / earth[key]["solved"], earth_document(solved))
+            log(f"earth {key}: solved ({time.monotonic() - began:.0f} s)")
+    log(f"earth trips: {len(earth)}")
+
     manifest = {
         "schema": DEMO_SCHEMA,
         "version": __version__,
@@ -564,6 +592,7 @@ def export_demo(
         "tubes": flown,
         "trades": compared,
         "transfers": crossed,
+        "earth": earth,
         "hill": {"gateways_nd": hill_region(3.0, samples=9).gateways, "regimes": regions},
     }
     _write(demo / "manifest.json", manifest)
@@ -636,6 +665,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="a kind of answer for the trades to look for; repeat for more (default: all)",
     )
     parser.add_argument(
+        "--earth-solved",
+        action="append",
+        metavar="TRIP",
+        help="solve and check every option of this Earth trip, such as leo--geo; repeat "
+        f"for more, or give 'none' (default: {' '.join(DEMO_EARTH_SOLVED)})",
+    )
+    parser.add_argument(
         "--time-limit",
         type=float,
         default=300.0,
@@ -661,6 +697,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         trade_kinds=args.trade_kind or ROUTE_KINDS,
         time_limit_s=args.time_limit,
         jobs=args.jobs,
+        earth_solved=DEMO_EARTH_SOLVED
+        if args.earth_solved is None
+        else [k for k in args.earth_solved if k != "none"],
     )
     solved = sum("file" in entry for entry in manifest["solves"].values())
     drawn = sum("file" in entry for entry in manifest["families"].values())

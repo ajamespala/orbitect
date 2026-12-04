@@ -539,3 +539,24 @@ def test_orbits_between_members_come_from_a_computed_family_only(client: TestCli
     response = client.post("/api/jobs", json=body)
     assert response.status_code == 422
     assert "computed from the model" in response.json()["error"]["message"]
+
+
+def test_earth_closed_forms_answer_at_once(client: TestClient) -> None:
+    response = client.get("/api/earth", params={"to_altitude_km": 20200.0})
+    assert response.status_code == 200
+    document = response.json()
+    assert document["schema"] == "orbitect.earth/1"
+    assert document["request"]["to_altitude_km"] == 20200.0
+    assert document["options"][0]["name"] == "Hohmann"
+    refused = client.get("/api/earth", params={"to_altitude_km": 100.0})
+    assert refused.status_code == 422
+    assert "height must be between" in refused.json()["error"]["message"]
+
+
+def test_earth_solves_are_a_job_kind(client: TestClient) -> None:
+    from orbitect.apps.web.server import EarthJob
+
+    job = EarthJob(kind="earth", request={"to_altitude_km": 20200.0})
+    assert job.request.trip().to_altitude_km == 20200.0
+    refused = client.post("/api/jobs", json={"kind": "earth", "request": {"mass_kg": -1.0}})
+    assert refused.status_code == 422
