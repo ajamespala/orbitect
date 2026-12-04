@@ -189,6 +189,8 @@ The tools people actually use, built on Phases 1 to 5.
 
 - Station-keeping Monte Carlo using x-axis crossing control.
 
+- End of life for Earth orbits, from low Earth and sun-synchronous orbits to geostationary: a controlled deorbit to a low perigee, a lowered perigee left to the atmosphere for a chosen lifetime, a graveyard orbit, and escape from the Earth-Moon system (direct, by a lunar flyby, or through a Sun-Earth gateway), side by side in delta-v, kg and years for a chemical and an electric engine. It needs a drag model: an exponential atmosphere first, a standard model behind the same interface later. Two analytic checks: a direct escape costs less than a deorbit to a 50 km perigee only above about 24,700 km altitude, and about 19,500 km when a lunar flyby supplies the escape; from a sun-synchronous orbit at 550 to 1,500 km escape costs about 2.9 to 3.1 km/s against 140 to 370 m/s for a deorbit. An escape is reported with its return: a minimum-energy escape stays near the Earth's orbit around the Sun and comes back to the Earth's neighbourhood within decades.
+
 - Orbit-to-orbit transfer designer: from any orbit to any other, as a trade of delta-v and propellant against flight time and kind of engine. Low Earth orbit to geostationary; a transfer orbit to a lunar orbit; one libration-point orbit to another; a lunar orbit out of the Earth-Moon system. Each with a direct route and, where the dynamics offer one, a low-energy route.
 
 - Transfers between cislunar orbit families: from any member of one family in the atlas to any member of another, such as a near-rectilinear halo orbit to a low lunar orbit, a halo to a butterfly, a distant retrograde orbit to a halo, or a cycler to a butterfly once Phase 8 finds cyclers. The search is over where to leave the first orbit, where to arrive on the second, and, where the mission allows, which members of the two families to use. It is seeded by the invariant manifolds of both orbits and their crossings on Poincaré sections, and by direct burns. It is refined by multiple shooting and collocation into local optima that pass both reports. It reports the most efficient path found for each flight time and each kind of engine, with the free or nearly free connections the dynamics offer beside the direct ones. Phase 7's global search widens it beyond local optima.
@@ -197,7 +199,9 @@ The tools people actually use, built on Phases 1 to 5.
 
 - Many-revolution low-thrust transfers: modified equinoctial elements with an angle as the independent variable, seeded by Edelbaum or Q-law guesses, so months-long continuous burns stay tractable.
 
-- [ ] Each app has a README, a worked example and a published notebook
+- [x] Each app has a README, a worked example and a published notebook (six apps: transfers between circular orbits, transfers between orbits, sizing an engine, departures and disposals, flights in the real solar system, station-keeping and mission budgets; each has its README section, a worked example on its docs page and a notebook that the docs build publishes under notebooks/)
+
+- [ ] End of life for a satellite in a dawn-dusk sun-synchronous orbit at 550 to 1,500 km: deorbit, drag-assisted decay and escape set side by side for a chemical and an electric engine, with the escape crossover altitude reproduced
 
 - [ ] Trade calculator reproduces a published NRHO transfer and maintenance cost
 
@@ -217,7 +221,7 @@ Find better answers than local solvers do, and test new ideas fairly.
 
 - Benchmark suite with published scores: halo escape variants, classic transfers, low-thrust spirals, and textbook optimal control problems with published answers (Bryson-Denham, the Goddard rocket, the hypersensitive problem, Betts's low-thrust orbit transfer), so the engine is scored on the same problems as other packages.
 
-- PSOPT as an optional outside cross-check on the benchmark problems, as GMAT is for propagation. Its Python interface takes the same symbolic dynamics the engine uses, so a difference between the two is a difference between solvers, never between models. It is never required.
+- PSOPT as an optional outside cross-check on the benchmark problems, as GMAT is for propagation. Its Python interface takes the same symbolic dynamics the engine uses, so a difference between the two is a difference between solvers, never between models. It is never required. Left out for now: its Python interface is built from source with a C++ toolchain, and it is on no public package registry, so it is not in CI (see the [benchmarks page](benchmarks.md)).
 
 - Global search: multi-start, monotonic basin hopping, evolutionary hybrids.
 
@@ -265,6 +269,8 @@ Describe what a mission needs and get orbits and trajectories that fit it, inclu
 
 - A trade for the whole mission, not for one transfer. For a repeating transport orbit that means the delta-v each visiting vehicle spends to join and to leave, the timing and relative speed of each meeting, the cycle time and the yearly upkeep, set beside direct transfers of the same cargo over the same number of trips.
 
+- Worked case beside the cycler, an orbital data center: a mission that asks for steady sunlight, a cold sky for its radiators (the Earth's heat in view), little time in the radiation belts, a stated light time and link margin to the ground, low upkeep and a cheap disposal. The candidates span low Earth, geostationary and cislunar orbits (dawn-dusk sun-synchronous, geostationary, distant retrograde, Earth-Moon L4 and L5, near-rectilinear halo, Sun-Earth L1 and L2), each with its delivery, upkeep and disposal cost. The spec gains those needs as named settings: fraction of time in sunlight, the Earth's share of the radiators' view, time inside the belts, light time and link loss.
+
 - Novelty check: each candidate is compared with the atlas and the catalog by energy, period, stability and shape. The report names the known family it belongs to, or says that none of the sources checked lists it. It never claims more than that.
 
 - [ ] With the catalog hidden, the search recovers known orbits from a description alone: a near-rectilinear halo orbit from a lunar-station description and a published Earth-Moon cycler from a transport description
@@ -276,6 +282,8 @@ Describe what a mission needs and get orbits and trajectories that fit it, inclu
 - [ ] One candidate that neither the catalog nor the atlas lists, periodic to the corrector's tolerance, with its stability reported
 
 - [ ] One mission answered both ways, with a fast, high-energy orbit and a slow, low-energy one, each with and without the vehicles' mass
+
+- [ ] The orbital data center answered: ranked candidates from low Earth orbit to the Sun-Earth libration points, each with sunlight fraction, radiator view, belt time, light time, delivery, upkeep and disposal cost, with a plain statement of which wins for a latency-bound workload and which for a bulk one
 
 - [ ] One Python call takes a mission spec and returns ranked, verified candidates with the trade table, ready for the front end
 

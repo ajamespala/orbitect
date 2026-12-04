@@ -1529,7 +1529,7 @@ answer looked for.
 
 Everything the engine can do, the viewer should be able to show. This table has
 one row for each call in the engine's "For the front end" sections
-([families](families.md), [guide](guide.md), [problems](problems.md), [earth](earth.md), [transfers](transfers.md)). A row says where the viewer shows
+([families](families.md), [guide](guide.md), [problems](problems.md), [earth](earth.md), [transfers](transfers.md), [benchmarks](benchmarks.md)). A row says where the viewer shows
 the call, which stage will, or why it stays out. A test fails when a call has no
 row. Engine sessions add a row with the stage; the front end fills in the view.
 
@@ -1654,6 +1654,19 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `verdict.rows` | Shown. Leave for good: one line per Sun angle |
 | `departure.summary` | Shown. Leave for good: in the document; the lines say the cheapest themselves |
 | `departure.rows` | Shown. Leave for good: one line per way out |
+| `station_keeping(orbit)` | Planned, F5. The station-keeping page: pick an orbit and the errors, see the budget per revolution and per year as a histogram over trials, with the uncontrolled orbit drawn leaving |
+| `crossing_sensitivity(model, t0, x0, count, span)` | Planned, F5. Used by the station-keeping page, not shown |
+| `target_burn(model, t0, x0, count, span)` | Planned, F5. Used by the station-keeping page, not shown |
+| `mission_budget(legs)` | Planned, F5. The trade calculator page: legs as rows, delta-v and kg per leg, totals and a pass or fail against the tank |
+| `station_keeping_leg(result, years)` | Planned, F5. A station-keeping row filled from the Monte Carlo |
+| `Leg(name, delta_v_ms)` | Planned, F5. One editable row of the trade calculator |
+| `perilune_insertion_leg(orbit, v_infinity_kms)` | Planned, F5. An arrival row of the trade calculator, from the arrival speed |
+| `disposal_leg(orbit)` | Planned, F5. A disposal row of the trade calculator, from a burn scan judged by the disposal planner, with its verdict |
+| `nrho_mission()` | Planned, F5. The Gateway-orbit mission as a ready trade: arrive, stay, leave |
+| `keeping.summary` | Planned, F5. The budget's headline numbers and the pass badge |
+| `keeping.rows` | Planned, F5. One row per trial |
+| `budget.summary` | Planned, F5. The totals and the tank check |
+| `budget.rows` | Planned, F5. One row per leg |
 | `scaling.summary` | Stays out. The sizes a solver setting worked out for itself |
 | `circular_transfer_trade(r1_km, r2_km)` | Shown. Earth orbits: the options table, its headline, and *Solve and check each option* as a job |
 | `hohmann(r1, r2, mu)` | Shown. Earth orbits: the Hohmann row, its ellipse drawn, and the porkchop's time scale |
@@ -1683,6 +1696,13 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `orbit_trade.rows` | Shown. Between orbits: the routes table |
 | `orbit_trade.summary` | Shown. Between orbits: the headline, the cheapest direct and low-energy routes |
 | `two_burn_scan.rows` | Shown. Between orbits: the coasts behind the heat map, in the document |
+| `accuracy_report` | Planned, F8. Plan a flight: *How accurate is it?*, the error along the trajectory with each switch marked, and the refinement passes |
+| `RefinementLog` | Planned, F8. Plan a flight: the refinement passes as they finish, for a progress view |
+| `run_benchmark` | Planned, F8. The benchmark board: one problem solved live, with its row and both reports |
+| `run_all` | Planned, F8. The benchmark board, filling in row by row as each problem is solved |
+| `benchmark_run.rows` | Planned, F8. The board's table: published value, ours, the gap, both reports, mesh and time |
+| `benchmark_run.summary` | Planned, F8. The board's headline: how many problems pass |
+| `load_board` | Planned, F8. The benchmark board as published, shown without solving |
 
 ## How it is built
 
