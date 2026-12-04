@@ -147,6 +147,21 @@ try {
     assert.match(await sun.textContent(), /PASS.*With the Sun: Stays away for 10\.0 years/);
   });
 
+  await step("if the engine stopped early: four stops, back without the Sun, away with it from the first", async () => {
+    assert.ok(await page.isVisible("#stops"));
+    const summary = page.locator("#stop-summary li");
+    assert.equal(await summary.count(), 2);
+    assert.match(await summary.nth(0).textContent(), /FAIL.*comes back from every early stop/);
+    assert.match(await summary.nth(1).textContent(), /PASS.*With the Sun: stopping on day \d+\.\d already stays away/);
+    const choices = page.locator("#stop-choices button");
+    assert.equal(await choices.count(), 4);
+    assert.equal(await page.locator("#stop-rows li").count(), 0);
+    await choices.first().click();
+    assert.equal(await choices.first().getAttribute("aria-pressed"), "true");
+    assert.equal(await page.locator("#stop-rows li").count(), 2);
+    assert.match(await page.locator('#stop-rows li[data-model="cr3bp"]').textContent(), /FAIL.*Returns after \d+ days/);
+  });
+
   await step("two reports sit behind the badge, each with its checks, all passed", async () => {
     assert.equal(await page.locator("#reports .report").count(), 2);
     const flown = page.locator('#reports .report[data-report="feasibility"]');

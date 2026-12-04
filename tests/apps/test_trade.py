@@ -16,6 +16,7 @@ from orbitect.apps.missions import (
     RoutePoint,
     RouteSeries,
     RouteTrade,
+    SunFlight,
     Vehicle,
     check_flight_days,
     check_shooting_growth,
@@ -108,6 +109,16 @@ def test_aimed_burns_need_the_zone_gone_and_fall_with_the_time_allowed() -> None
     )
     assert free.note.startswith("15 of 60 trajectories that leave the orbit arrive")
     assert trade.cheapest(True) is None and trade.cheapest(False) is free.points[-1]
+    # Each burn flown again with the Sun on 1 Jan 2027: it arrives, but so does
+    # the halo with no burn at all, after 71 days. The Sun moves a vehicle on the
+    # halo far more than a millimetre-per-second burn does, so the page says the
+    # Sun, not the burn, decides the route.
+    for point in free.points:
+        sun = point.with_sun
+        assert sun is not None and sun.passed
+        assert 60.0 < sun.flight_days <= point.limit_days
+        assert "so does the orbit with no burn at all, in 71" in sun.verdict
+        assert sun.verdict.endswith("the Sun, not the burn, decides this route")
 
 
 def test_scanned_burns_are_shrunk_for_each_limit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -162,7 +173,16 @@ def test_what_cannot_be_compared_is_refused_in_plain_words() -> None:
 def made_up_trade() -> RouteTrade:
     """A trade with one answer of each sort, for the document and the web layer."""
     passed = RoutePoint(42.5, 264.6, 84.4, True, "It can be flown", "Thrusting, then coasting")
-    aimed = RoutePoint(117.7, 0.0136, 0.0045, True, "It arrives", "One burn, then a coast", 120.0)
+    aimed = RoutePoint(
+        117.7,
+        0.0136,
+        0.0045,
+        True,
+        "It arrives",
+        "One burn, then a coast",
+        120.0,
+        with_sun=SunFlight(True, 79.0, "With the Sun it arrives, in 79.0 days"),
+    )
     failed = RoutePoint(149.8, 0.0007, 0.0002, False, "It does not arrive", "One burn", 150.0)
     mission = Mission(vehicle=Vehicle(mass_kg=1000.0), max_days=90.0)
     return RouteTrade(
@@ -216,10 +236,17 @@ def test_trade_document_carries_every_series_with_units() -> None:
             "detail": "Thrusting, then coasting",
             "limit_days": None,
             "arc_starts_days": None,
+            "with_sun": None,
         }
     ]
     assert empty["points"] == [] and empty["note"] == "No answer."
     assert [point["limit_days"] for point in aimed["points"]] == [120.0, 150.0]
+    assert aimed["points"][0]["with_sun"] == {
+        "passed": True,
+        "flight_days": 79.0,
+        "verdict": "With the Sun it arrives, in 79.0 days",
+    }
+    assert aimed["points"][1]["with_sun"] is None
     for series in document["series"]:
         for point in series["points"]:
             for key in point:
@@ -227,7 +254,10 @@ def test_trade_document_carries_every_series_with_units() -> None:
                     "passed",
                     "verdict",
                     "detail",
+                    "with_sun",
                 }, key
+            if point["with_sun"] is not None:
+                assert set(point["with_sun"]) == {"passed", "flight_days", "verdict"}
     # The cheapest answer that passed: the failed 0.0007 m/s does not count.
     cheapest = document["cheapest"]
     assert cheapest["with_zone"]["kind"] == "direct"
