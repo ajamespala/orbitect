@@ -939,6 +939,18 @@ try {
     await page.click("#tab-mission");
   });
 
+  await step("Leave for good: the planner is offered, and a bad mass is refused in plain words", async () => {
+    await page.click("#tab-leave");
+    assert.ok(await page.isVisible("#leave-pane"));
+    assert.equal(await page.inputValue("#leave-orbit"), "halo_l2_southern");
+    await page.fill("#leave-mass", "0");
+    await page.click("#leave-go");
+    await page.waitForSelector("#leave-error:not([hidden])");
+    assert.match(await text("#leave-error"), /mass must be positive/);
+    await page.fill("#leave-mass", "1000");
+    await page.click("#tab-mission");
+  });
+
   await step("a link to a family opens the browser on it", async () => {
     await page.goto(`${base}#orbits/lyapunov-l3`);
     await page.reload();

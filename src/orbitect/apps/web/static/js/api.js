@@ -7,6 +7,7 @@ import { earthDemoKey } from "./earth.js";
 import { problemDemoKey } from "./problems.js";
 import { designDemoKey } from "./design.js";
 import { sizingDemoKey } from "./sizing.js";
+import { disposalDemoKey } from "./disposal.js";
 import { regimeOf } from "./hill.js";
 
 /** A failure with a short code and a sentence fit to show a person. */
@@ -192,6 +193,9 @@ export function createApi({
     /** The same with every option solved and checked: a job of a few minutes. */
     earthSolve: (trip, watch) => run("jobs", { kind: "earth", request: trip }, { ...watch, cancel: true }),
 
+    /** Every way out from an orbit, each ending judged, as an orbitect.disposal/1 document: minutes. */
+    disposal: (request, watch) => run("jobs", { kind: "disposal", request }, { ...watch, cancel: true }),
+
     /** The escape's engine sized for the least propellant, as an orbitect.sizing/1 document: a minute. */
     sizing: (levels, watch) => run("jobs", { kind: "sizing", request: { levels_ms: levels } }, { ...watch, cancel: true }),
 
@@ -251,6 +255,17 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
       if (entry.error) throw new ApiError(entry.error.code, entry.error.message);
       const result = await read(entry.file);
       if (signal && signal.aborted) throw abortError();
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
+
+    /** The shipped departure and disposal plan, for the reference halo. */
+    async disposal(request, { onUpdate = () => {} } = {}) {
+      manifest ??= await read("manifest.json");
+      const key = disposalDemoKey(request);
+      const entry = key && (manifest.disposals ?? {})[key];
+      if (!entry) throw new ApiError("not_in_demo", "This demo has the plan from the southern L2 halo with the keep-out zone, for 1,000 kg. Install Orbitect and run orbitect-web to plan others.");
+      const result = await read(entry.file);
       onUpdate({ status: "done", progress: null, result });
       return result;
     },

@@ -599,3 +599,14 @@ def test_sizing_the_escapes_engine_is_a_job(client: TestClient) -> None:
     assert "between 2,000 and 6,000 m/s" in refused.json()["error"]["message"]
     too_few = client.post("/api/jobs", json={"kind": "sizing", "request": {"levels_ms": [3000.0]}})
     assert too_few.status_code == 422
+
+
+def test_leaving_for_good_is_a_job_refused_in_plain_words(client: TestClient) -> None:
+    for request, message in (
+        ({"orbit": "atlantis"}, "no orbit named"),
+        ({"keepout_km": 10.0}, "at least the Moon's radius"),
+        ({"mass_kg": 0.0}, "mass must be positive"),
+    ):
+        refused = client.post("/api/jobs", json={"kind": "disposal", "request": request})
+        assert refused.status_code == 422, request
+        assert message in refused.json()["error"]["message"]

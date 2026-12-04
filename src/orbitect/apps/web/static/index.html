@@ -34,6 +34,7 @@
         <button type="button" role="tab" id="tab-earth" aria-controls="earth-pane" aria-selected="false">Earth orbits</button>
         <button type="button" role="tab" id="tab-problems" aria-controls="problems-pane" aria-selected="false">Size the engine</button>
         <button type="button" role="tab" id="tab-design" aria-controls="design-pane" aria-selected="false">Between orbits</button>
+        <button type="button" role="tab" id="tab-leave" aria-controls="leave-pane" aria-selected="false">Leave for good</button>
       </div>
 
       <div id="mission-pane" role="tabpanel" aria-labelledby="tab-mission">
@@ -440,6 +441,38 @@
             <svg id="design-scan" role="img" aria-label="Delta-v of two-burn coasts by where they leave and where they arrive"></svg>
             <p class="hint" id="design-scan-said"></p>
           </div>
+        </section>
+      </div>
+
+      <div id="leave-pane" role="tabpanel" aria-labelledby="tab-leave" hidden>
+        <p class="hint">
+          Every way out of the Earth-Moon system from one orbit: each engine's direct
+          exit, and the low-energy way out beside them. Each ending is coasted for ten
+          years with the Sun at eight angles, to see whether the spacecraft stays gone.
+        </p>
+        <div class="field">
+          <label for="leave-orbit">From</label>
+          <select id="leave-orbit"></select>
+        </div>
+        <div class="field wide">
+          <label class="check"><input type="checkbox" id="leave-keepout" checked /> Keep 62,112 km from the Moon</label>
+          <p class="hint">Without it the direct exits may not settle in the time allowed, and the page says so.</p>
+        </div>
+        <div class="field">
+          <label for="leave-mass">Spacecraft mass</label>
+          <div class="unit"><input type="number" id="leave-mass" min="1" step="1" value="1000" /><span>kg</span></div>
+        </div>
+        <button type="button" class="primary" id="leave-go">Plan the way out</button>
+        <p class="hint">Several solves, a burn scan and eighty years of coasting: a few minutes.</p>
+        <p class="status" id="leave-status" role="status" aria-live="polite" hidden></p>
+        <div class="progress" id="leave-progress" hidden><i id="leave-progress-bar"></i></div>
+        <p class="error" id="leave-error" role="alert" hidden></p>
+        <section class="result" id="leave-result" aria-labelledby="leave-title" hidden>
+          <h2 id="leave-title">The ways out</h2>
+          <ul class="leave-options" id="leave-options"></ul>
+          <h3 id="leave-chosen"></h3>
+          <ul class="leave-angles" id="leave-angles"></ul>
+          <p class="hint">The Sun-Earth gateway margin is how far the ending's Sun-Earth Jacobi constant sits from the value that shuts the necks at the Sun-Earth L1 and L2 points: shut means it can never come back through them; open means it could, not that it will. It is a measure here: the test of a disposal is the coasts.</p>
         </section>
       </div>
 

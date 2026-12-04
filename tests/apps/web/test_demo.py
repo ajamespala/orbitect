@@ -255,6 +255,7 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
         "sweep escape--single (shipped)",
         "sweeps",
         "sizings",
+        "disposals",
     ]
     with pytest.raises(ValueError, match="jobs must be at least 1"):
         export_demo(tmp_path, solver=finds_nothing, browser=finds_no_family, jobs=0)
@@ -262,11 +263,16 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
 
 def test_export_reports_each_solve_and_can_be_repeated(site: Path, stub: StubSolver) -> None:
     log = (site / "log.txt").read_text().splitlines()
-    assert len(log) == 18
+    assert len(log) == 19
     assert log[13] == "problems: 0"
     assert log[14] == "designs: 0"
     # The month of departure dates is shipped and copied, never solved here.
-    assert log[15:] == ["sweep escape--single (shipped)", "sweeps: 1", "sizings: 0"]
+    assert log[15:] == [
+        "sweep escape--single (shipped)",
+        "sweeps: 1",
+        "sizings: 0",
+        "disposals: 0",
+    ]
     assert log[11] == "hill regions: 5"
     # Every pair of named Earth orbits, as closed forms; none solved unless asked.
     assert log[12] == "earth trips: 3"
@@ -548,6 +554,11 @@ def test_the_shipped_answers_match_todays_documents() -> None:
     closed = earth_document(earth_trade())
     assert earth["schema"] == closed["schema"] and set(earth) == set(closed)
     assert earth["summary"]["solved"] >= 1
+    plan = stored("disposal/halo_l2_southern.json")
+    assert plan["schema"] == "orbitect.disposal/1" and plan["options"]
+    found = [option for option in plan["options"] if option["found"] and option["coasts"]]
+    assert found and all(len(option["coasts"]) == 8 for option in found)
+    assert {"sun_phase_deg", "coast", "gateway_margin"} <= set(found[0]["coasts"][0])
     sizing = stored("sizing/escape.json")
     assert sizing["schema"] == "orbitect.sizing/1" and sizing["summary"]["passed"]
     assert sizing["summary"]["chosen_ms"] == pytest.approx(3193.0, abs=5.0)

@@ -868,6 +868,35 @@ and 0.16 kg. A level whose engine is too weak to make the flight in time is
 shown as not converged, not dropped. About a minute; the demo ships the answer
 for the default levels.
 
+## Leave for good
+
+The seventh tab plans a departure that is also a disposal: getting out of the
+Earth-Moon system, and staying out. Pick an orbit and the mass, keep the 62,112
+km zone or not, and the planner solves each engine's direct exit to 1.5
+million km (instant burns, and one engine of 2 mm/s² carrying its mass), runs a
+burn scan for the low-energy way out beside them, and coasts every ending on
+for ten years with the real Sun at eight angles, every 45 degrees. A few
+minutes.
+
+Each way out gets a line: its delta-v, propellant and flight time, and how its
+coasts ended, such as "stays away for ten years at all 8 Sun angles" or "comes
+back at 2 of 8". Pressing it lists each Sun angle and draws the flight in the
+3D view. From the reference halo with the zone, the direct exits stay away at
+every angle; without the zone, the low-energy way out costs 0.5 m/s and comes
+back within two months at two angles, 180 degrees apart, because the Sun's
+tide repeats every half turn.
+
+**The Sun-Earth gateway, as a measure.** Far from the Moon, the Sun and the
+Earth-Moon pair are a three-body problem of their own, with a Jacobi constant
+the Sun cannot change. Above its value at the Sun-Earth L1 and L2 points, about
+1.5 million km out, the necks there are shut and a spacecraft outside the
+Earth's region can never come back through them. Each Sun angle shows how far
+the ending's constant sits from that value: shut by so much, or open by so
+much. It is shown as a measure, not a pass or fail, because what a disposal
+must meet is not settled yet; the coasts are the test. An open gateway means a
+return is possible, not that it happens. The pitfall is a thin margin: the
+Moon and the Earth's eccentric orbit move the constant by a few millionths.
+
 ## From Python
 
 The viewer is a thin layer over `orbitect.apps.missions`, which works on its own:
@@ -1565,14 +1594,14 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `escape_sizing_seed` | Stays out. Used by the sizing to start each level; nothing of its own to show |
 | `trade.summary` | Shown. Size the engine: the choice, its propellant and the pass or fail |
 | `trade.rows` | Shown. Size the engine: every solve on the chart and in the table |
-| `sun_earth_jacobi(model, t, x)` | Planned, F5. The Sun-Earth Jacobi constant along a flight, against the gateway line |
-| `sun_earth_gateway(model)` | Planned, F5. The gateway line and the Sun-Earth L1 and L2 points on the disposal page |
-| `judge_disposal(t, x)` | Planned, F5. The disposal check: one coast per Sun angle drawn, a pass or fail badge, and the gateway open or closed |
-| `plan_departure()` | Planned, F5. The departure and disposal planner page: pick an orbit and engines, see each way out with its cost, flight time and verdict, the low-energy way beside them |
-| `verdict.summary` | Planned, F5. The disposal badge and the gateway margin |
-| `verdict.rows` | Planned, F5. One row per Sun angle |
-| `departure.summary` | Planned, F5. The cheapest way out that passes |
-| `departure.rows` | Planned, F5. The trade table: delta-v, kg, days and verdict per way out |
+| `sun_earth_jacobi(model, t, x)` | Shown. Leave for good: each ending's Sun-Earth constant, as its margin to the gateway |
+| `sun_earth_gateway(model)` | Shown. Leave for good: the gateway each margin is measured from |
+| `judge_disposal(t, x)` | Shown. Leave for good: each ending coasted ten years at eight Sun angles, listed one per angle; the gateway as a measure, no badge |
+| `plan_departure()` | Shown. Leave for good: every way out from the chosen orbit, its cost and how its coasts ended, drawn in 3D |
+| `verdict.summary` | Shown. Leave for good: how many Sun angles came back, in the line for each way out |
+| `verdict.rows` | Shown. Leave for good: one line per Sun angle |
+| `departure.summary` | Shown. Leave for good: in the document; the lines say the cheapest themselves |
+| `departure.rows` | Shown. Leave for good: one line per way out |
 | `station_keeping(orbit)` | Planned, F5. The station-keeping page: pick an orbit and the errors, see the budget per revolution and per year as a histogram over trials, with the uncontrolled orbit drawn leaving |
 | `crossing_sensitivity(model, t0, x0, count, span)` | Planned, F5. Used by the station-keeping page, not shown |
 | `target_burn(model, t0, x0, count, span)` | Planned, F5. Used by the station-keeping page, not shown |

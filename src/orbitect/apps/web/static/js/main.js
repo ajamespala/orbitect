@@ -7,6 +7,7 @@ import { createComparer } from "./compare.js";
 import { createEarthPage } from "./earthpage.js";
 import { createProblemsPage } from "./problemspage.js";
 import { createDesignPage } from "./designpage.js";
+import { createLeavePage } from "./leavepage.js";
 import {
   formatElapsed,
   formatLimit,
@@ -737,7 +738,7 @@ async function setMode(mode, view = null) {
   const before = state.mode;
   state.mode = mode;
   document.body.dataset.mode = mode;
-  for (const name of ["mission", "orbits", "routes", "earth", "problems", "design"]) {
+  for (const name of ["mission", "orbits", "routes", "earth", "problems", "design", "leave"]) {
     $(`tab-${name}`).setAttribute("aria-selected", String(name === mode));
     $(`${name}-pane`).hidden = name !== mode;
   }
@@ -747,7 +748,8 @@ async function setMode(mode, view = null) {
   if (before === "earth" && mode !== "earth") state.earth.leave();
   if (before === "problems" && mode !== "problems") state.problems.leave();
   if (before === "design" && mode !== "design") state.design.leave();
-  if (mode === "design") {
+  if (before === "leave" && mode !== "leave") state.leave.leave();
+  if (mode === "leave" || mode === "design") {
     // The 3D view stays: the two orbits and a route are drawn in it.
     setPlaying(false);
     stopReveal();
@@ -759,7 +761,7 @@ async function setMode(mode, view = null) {
       viewer.setStartOrbit(null);
     }
     writeAddress();
-    state.design.enter();
+    (mode === "leave" ? state.leave : state.design).enter();
   } else if (mode === "problems") {
     setPlaying(false);
     stopReveal();
@@ -860,6 +862,11 @@ async function start() {
   });
   state.earth = createEarthPage({ api });
   state.problems = createProblemsPage({ api });
+  state.leave = createLeavePage({
+    api,
+    viewer,
+    orbits: state.options.starts.map((start) => ({ id: start.id, label: start.label })),
+  });
   state.design = createDesignPage({
     api,
     viewer,
@@ -884,6 +891,7 @@ async function start() {
   $("tab-earth").addEventListener("click", () => state.mode !== "earth" && setMode("earth"));
   $("tab-problems").addEventListener("click", () => state.mode !== "problems" && setMode("problems"));
   $("tab-design").addEventListener("click", () => state.mode !== "design" && setMode("design"));
+  $("tab-leave").addEventListener("click", () => state.mode !== "leave" && setMode("leave"));
   $("sweep-show").addEventListener("click", () => loadSweep(false));
   $("sweep-run").addEventListener("click", () => loadSweep(true));
 

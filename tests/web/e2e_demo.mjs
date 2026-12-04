@@ -327,6 +327,18 @@ try {
     assert.ok(await page.isHidden("#sweep-run"));
   });
 
+  await step("Leave for good is in the demo: the plan from the halo, each Sun angle listed", async () => {
+    await page.click("#tab-leave");
+    await page.click("#leave-go");
+    await page.waitForSelector("#leave-result:not([hidden])", { timeout: 15_000 });
+    assert.ok((await page.locator("#leave-options li").count()) >= 2);
+    assert.match(await text("#leave-options"), /stays away for ten years at all 8 Sun angles/);
+    assert.equal(await page.locator("#leave-angles li").count(), 8);
+    assert.match(await text("#leave-angles"), /Sun-Earth gateway (open|shut) by/);
+    assert.ok(!/PASS|FAIL/.test(await text("#leave-angles")));
+    await page.click("#tab-mission");
+  });
+
   await step("the trade chart puts every answer for the reference trip side by side", async () => {
     await page.click("#tab-mission");
     await page.selectOption("#start", "halo_l2_southern");

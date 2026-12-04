@@ -76,6 +76,7 @@ from orbitect.apps.missions import (
     ClimbResult,
     Coast,
     DesignedTransfer,
+    DisposalPlan,
     EarthTrade,
     FamilyMember,
     FamilyRibbon,
@@ -104,6 +105,7 @@ from orbitect.verify.feasibility import Check, FeasibilityReport
 from orbitect.verify.pontryagin import PontryaginReport
 
 __all__ = [
+    "DISPOSAL_SCHEMA",
     "EARTH_SCHEMA",
     "FAMILIES_SCHEMA",
     "FAMILY_SCHEMA",
@@ -119,6 +121,7 @@ __all__ = [
     "SWEEP_SCHEMA",
     "TRADE_SCHEMA",
     "TRANSFERS_SCHEMA",
+    "disposal_document",
     "earth_document",
     "families_document",
     "family_document",
@@ -1795,4 +1798,70 @@ def sizing_document(trade: SizingTrade) -> dict[str, Any]:
             }
             for row in trade.rows()
         ],
+    }
+
+
+DISPOSAL_SCHEMA = "orbitect.disposal/1"
+"""Schema tag of a departure and disposal plan."""
+
+
+def disposal_document(plan: DisposalPlan) -> dict[str, Any]:
+    """Return a departure and disposal plan as an ``orbitect.disposal/1`` document.
+
+    ``options`` lists each way out: its delta-v in m/s, propellant in kg and
+    flight in days, and its ending coasted ten years with the real Sun at each
+    of eight angles (``coasts``: whether it stayed away, when it came back,
+    and its margin to the Sun-Earth gateway, a measure, not a verdict). Paths
+    are rotating, km.
+    """
+    trade = plan.trade
+
+    def number(value: Any) -> float | None:
+        if value is None or isinstance(value, bool):
+            return value
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return None
+        return value if math.isfinite(value) else None
+
+    def clean(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            key: number(value) if isinstance(value, float) else value for key, value in row.items()
+        }
+
+    options = []
+    for option, row, points in zip(trade.options, trade.rows(), plan.paths, strict=True):
+        verdict = option.verdict
+        options.append(
+            {
+                **clean(row),
+                # One ten-year coast per Sun angle: stayed away or came back, and
+                # the margin to the Sun-Earth gateway, a measure, not a verdict.
+                "coasts": None if verdict is None else [clean(angle) for angle in verdict.rows()],
+                "gateway": None
+                if verdict is None
+                else {
+                    "jacobi_l1": float(verdict.gateway.jacobi_l1),
+                    "jacobi_l2": float(verdict.gateway.jacobi_l2),
+                },
+                "path": None
+                if points is None
+                else {
+                    "frame": _FRAME,
+                    "position_km": _rows(
+                        np.round(
+                            np.asarray(units.length_to_km(points[:: max(1, len(points) // 240)])),
+                            1,
+                        )
+                    ),
+                },
+            }
+        )
+    return {
+        "schema": DISPOSAL_SCHEMA,
+        "version": __version__,
+        "summary": clean(trade.summary()),
+        "options": options,
+        "complete": bool(trade.complete),
     }
