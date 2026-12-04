@@ -94,6 +94,99 @@ Between the L1 and L2 Lyapunov orbits at one energy it finds 300 m/s in 4 days,
 is the [transfers page](https://ajamespala.github.io/orbitect/transfers.html),
 and the same example is a [notebook](docs/notebooks/orbit_transfers.ipynb).
 
+**Sizing an engine.** The exhaust velocity, thrust level or power that spends
+the least propellant on a flight, chosen by the solver and confirmed by solving
+at fixed values on either side. This one takes about a minute.
+
+```py
+from orbitect.apps.sizing import escape_sizing_problem, escape_sizing_seed, size_constant
+from orbitect.core import units
+
+TO_ND = float(units.velocity_to_nd(1e-3))  # m/s to Earth-Moon units
+problem = escape_sizing_problem()  # leaving a lunar halo orbit, engine at fixed power
+trade = size_constant(
+    problem,
+    "Exhaust velocity",
+    [v * TO_ND for v in (2700.0, 3300.0, 4000.0)],
+    escape_sizing_seed(problem),
+    unit="m/s",
+    factor=1.0 / TO_ND,
+    initial_mass_kg=1000.0,
+)
+print(trade.summary())
+```
+
+Leaving the L2 halo for good on an engine of fixed jet power, 3,193 m/s spends
+102.35 kg of a 1,000 kg vehicle, against 102.48 and 102.51 kg at 3% either
+side and 102.55 kg at the best of the fixed levels tried. The worked example
+is on the [bigger problems page](https://ajamespala.github.io/orbitect/problems.html),
+and the same example is in a [notebook](docs/notebooks/bigger_problems.ipynb).
+
+
+
+**Departures and disposals.** Leaving the Earth-Moon system from any orbit,
+direct and low-energy, each ending judged by ten-year coasts with the Sun at
+eight angles and by the Sun-Earth gateway. This one takes about two minutes.
+
+```py
+from orbitect.apps.disposal import plan_departure
+
+trade = plan_departure(orbit="halo_l2_southern", keepout_km=62112.0)
+for row in trade.rows():
+    print(row["name"], row["delta_v_ms"], row["propellant_kg"], row["check"])
+```
+
+From the L2 halo with the keepout sphere, instant burns leave for 163.6 m/s
+(53 kg of 1,000) and a 2 mm/s^2 engine for 192.8 m/s (64 kg); both stay away
+at every Sun angle. Without the sphere a 0.5 m/s burn leaves for 0.17 kg but
+comes back at two Sun angles in eight. The worked example is the
+[disposal page](https://ajamespala.github.io/orbitect/disposal.html), and the
+same example is a [notebook](docs/notebooks/disposal.ipynb).
+
+**Flights in the real solar system.** A flight designed in the three-body
+model, carried to a date in JPL's DE440 ephemeris (the real Earth, Moon and
+Sun) and solved again from the design, with its keepout sphere and end
+condition moving with the bodies. It needs the optional ephemeris extra,
+`pip install "orbitect[ephemeris]"`, and takes minutes.
+
+```py
+from orbitect.core.time import Epoch
+from orbitect.models.ephemeris import EphemerisModel
+from orbitect.optimize import solve
+from orbitect.optimize.dated import beyond_barycenter, carry_problem, outside_body
+
+model = EphemerisModel.from_spice(Epoch.from_utc("2027-01-15"), days=70.0)
+keep_clear = (outside_body(model, "MOON", 62112.0), outside_body(model, "EARTH", 6478.0))
+gone = (beyond_barycenter(model, 1.5e6),)
+# `problem` and `answer`: a three-body problem and its solution, such as the escape.
+dated, start = carry_problem(problem, model, answer, path=keep_clear, terminal=gone)
+print(solve(dated, start).delta_v_ms)
+```
+
+The one-engine escape that costs 229.0 m/s in the three-body model costs
+252.2 m/s departing 15 January 2027 and 253.5 m/s departing 1 December 2026,
+both checks passing. The worked example is on the
+[higher-fidelity page](https://ajamespala.github.io/orbitect/fidelity.html),
+and the same examples are a [notebook](docs/notebooks/higher_fidelity.ipynb).
+
+
+**Station-keeping and mission budgets.** What it costs to stay on an unstable
+orbit, as a Monte Carlo of x-axis crossing control with navigation and
+execution errors, and every leg of a mission in delta-v and kilograms.
+
+```python
+from orbitect.apps.budget import Leg, mission_budget
+
+budget = mission_budget([Leg("Transfer", 400.0), Leg("Disposal", 163.6)], mass_kg=1000.0)
+print(round(budget.summary()["propellant_kg"], 1), "kg")
+```
+
+On the Gateway's 9:2 orbit, with 1 km and 1 cm/s navigation errors, holding
+station costs about 1 m/s a year (17 mm/s a revolution on average, 25 at the 95th
+percentile); without control the orbit is lost in about ten revolutions. The worked example is the
+[station-keeping page](https://ajamespala.github.io/orbitect/stationkeeping.html),
+and the same example is a [notebook](docs/notebooks/station_keeping.ipynb).
+
 ## What's here
 
 - `orbitect.core.systems`: the CR3BP mass ratio and characteristic units, with

@@ -70,6 +70,7 @@ system from a periodic orbit.
 | `impulsive` | off | Treat every burn as an instant change of velocity; see below. `a_max_ms2` then plays no part |
 | `max_burn_ms` | 1,000 | With `impulsive`: the largest velocity change of one burn on each axis, m/s |
 | `power_w` | none | Fly an electric engine at constant power, with this much electrical power in W. The state gains the mass, `a_max_ms2` bounds the thrust per unit of initial mass in magnitude, and the cost is the thrust energy, which for this engine is the propellant; see below |
+| `exhaust_velocity_range_ms` | none | With `power_w`: the lowest and highest exhaust velocity in m/s. The lowest caps the thrust; the highest is a smallest thrust while firing, pulsed below. The cost becomes the propellant itself (`Cost.END`) |
 | `efficiency` | 1 | With `power_w`: the share of the electrical power that reaches the jet |
 | `initial_mass_kg` | 1,000 | The vehicle's starting mass, for `power_w` and `propellant_kg` |
 | `propellant_kg` | none | Propellant on board. The flight may not spend more: a lower limit on the final mass, named "Propellant on board" in both reports, with its price like any other limit. Needs `exhaust_velocity_ms` or `power_w`. `propellant_on_board(fraction)` builds the same limit for any problem that carries its mass |
@@ -345,6 +346,75 @@ print(feasibility_report(gentle).passed, pontryagin_report(gentle).passed)
 The instant version is two burns, one at each end, and costs less delta-v than
 the thrusters did.
 
+### A ceiling on exhaust velocity
+
+**The idea.** An engine at constant power $P$ trades thrust $F$ against
+exhaust velocity $c$: $F = 2P/c$. A real engine cannot run at any exhaust
+velocity. A ceiling $c_{max}$ is a smallest thrust while firing,
+$F_{min} = 2P / c_{max}$: the engine is off or at $F_{min}$ or above. That is a
+choice between two disjoint sets, which a smooth solver cannot make. Over a
+stretch of time it does not have to: pulsing at $F_{min}$ for a share $\sigma$
+of the time gives an average thrust $a = \sigma F_{min}$ for a flow of
+$\sigma F_{min}^2 / (2P) = a F_{min} / (2P)$. So the least flow for an average
+thrust $a$ is
+
+$$
+\dot m = \frac{a \max(a, F_{min})}{2P},
+$$
+
+a fixed exhaust velocity $c_{max}$ below $F_{min}$ and the usual energy law
+above. It is convex in $a$, and exact on average. The solver carries the paid
+energy $E$ as an unknown above both pieces, $E \ge a^2/2$ and
+$E \ge F_{min} a / 2$, and the Pontryagin report minimizes the Hamiltonian
+over the same piecewise law: zero, $F_{min}$, the largest thrust, or where the
+parabola is flat.
+
+**Pitfalls.** The flow is no longer the thrust energy, so the cost must be the
+propellant itself: `Cost.END` with minus the final mass (or the time). Where
+the answer pulses, the flight is an average: a real engine pulses on a
+timescale short next to the dynamics. The kink at $F_{min}$ is real; expect
+the thrust to sit on it.
+
+Reference: Kechichian, "Optimal low-thrust transfer using variable
+exhaust-velocity", *Journal of Guidance, Control, and Dynamics* (1997), for
+engines at constant power with a bounded exhaust velocity.
+
+`PowerLimitedThrust(model, specific_power, min_thrust)` takes the floor in
+nondimensional thrust per unit of initial mass, and
+`escape_problem(power_w=..., exhaust_velocity_range_ms=(lowest, highest))`
+poses it from the two exhaust velocities in m/s.
+
+**On the escape.** The constant-power escape (1.41 N on 1,000 kg, 1.8 W/kg of
+jet power, keepout sphere, 60 days), solved without a ceiling, spends 70.00 kg
+but runs at exhaust velocities up to 3.3 million m/s where it barely thrusts.
+With a ceiling:
+
+| Exhaust velocity allowed | Propellant | Pulsing | Checks | Started from |
+| --- | --- | --- | --- | --- |
+| 2,546 m/s and up (no ceiling) | 70.00 kg | | both pass | the thrust-energy answer |
+| up to 8,000 m/s | 70.68 kg | 14 of 490 nodes | both pass | the answer without a ceiling, 3 to 5 minutes |
+| up to 7,000 m/s | 70.97 kg | 14 of 490 nodes | both pass | the 8,000 m/s answer, warm on its mesh: 51 s |
+| up to 6,000 m/s | not converged in 400 s | | | the 7,000 m/s answer, warm |
+| up to 11,000 m/s | not converged in 300 s | | | the 8,000 m/s answer, warm |
+| up to 15,000 m/s | 70.14 kg | | | the 8,000 m/s answer, warm: 98 s |
+| up to 20,000 m/s | 70.08 kg | | | the 15,000 m/s answer, warm: 56 s |
+| up to 29,400 m/s | 70.05 kg | | | the 20,000 m/s answer, warm: 63 s |
+| up to 12,000 or 20,000 m/s | diverged, over 1,000 kg | | | the answer without a ceiling, cold: 400 s |
+
+The ceiling costs 0.05 to 1.0 kg here. These solves are not robust. Started
+cold from the answer without a ceiling, only 8,000 m/s converged: 12,000 and
+20,000 m/s diverged. From the 8,000 m/s answer, warm on its mesh, 15,000,
+20,000 and 29,400 m/s converge in a minute or two, but 11,000 m/s did not. On
+a CI runner even the 8,000 m/s solve has run on without settling. Treat a
+ceiling as a continuation from a converged one, and check the answer.
+
+An electric engine at constant power with no ceiling is not a real engine. Its
+optimum always wants an endless exhaust velocity where it thrusts little, as
+here, millions of m/s, and no thruster does that. Give it the band its
+thrusters work in. A specific impulse of 1,500 to 3,000 s (the front end's
+default) is 14,700 to 29,400 m/s. On the escape that band is reached by
+continuation from 8,000 m/s (table above), not directly.
+
 ### The check: `feasibility_report`
 
 | Setting | Default | Meaning |
@@ -353,6 +423,16 @@ the thrusters did.
 | `mass_tol` | 1e-6 | With a mass: largest gap in the final mass, as a fraction of the initial mass |
 | `samples` | 4 | Points checked inside each mesh interval |
 | Each constraint's `tolerance` | 1e-6 (0.39 km for Earth-Moon) | Violation still counted as met on the flown path |
+
+### The accuracy check: `accuracy_report`
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `log` | none | A `RefinementLog` passed to `solve` as `callback`, for the history of the refinement |
+| `tolerance` | 1e-9 | Largest interval error counted as fine, nondimensional; `solve`'s own `mesh_tol` |
+| `switch_resolution` | 0.001 | Widest an interval that holds a switch may be, as a fraction of the flight time; `solve`'s own |
+| `method` | none | The transcription's name, for the record |
+| `rtol`, `atol` | the propagator's | Integrator tolerances |
 
 ### The optimality check: `pontryagin_report`
 
@@ -671,6 +751,97 @@ questioning first. Prices are slopes, good for small changes; for a large change
 solve again. They refer to what the solver minimized, which for the fuel costs
 includes the small price on flight time (`time_tiebreak`).
 
+## How accurate the answer is
+
+A transcription replaces the dynamics with a polynomial on each mesh interval,
+so the answer meets the equations of motion exactly only at its nodes. The
+accuracy report, beside the feasibility and Pontryagin reports, says where the
+error that leaves is largest and what would remove it.
+
+For each interval it flies the solver's control through the shared propagator,
+from the solver's state at the interval's start, and compares the end:
+
+$$
+e_k = \max_i \left| \phi_{t_k \to t_{k+1}}(x_k, u)_i - x_{k+1, i} \right|,
+$$
+
+nondimensional, and as a distance in km and a speed in m/s. This is the same
+measure the mesh refinement in `solve` uses, so the two cannot disagree.
+
+**Raise the order or split.** On a smooth stretch a polynomial's error on an
+interval of length $h$ falls like $h^{p+1}$, so the cheap fix is more points
+in the same interval. Across a thrust switch the control jumps and no
+polynomial converges fast, so the fix is a split that puts the switch in a short
+interval. The report marks each interval `"fine"`, `"raise the order"` or
+`"split at the switch"`, finding switches with the same test the refinement
+uses.
+
+**A switch can hide from the state error.** The solver's control ramps across
+the interval that holds a switch and its state follows that ramp exactly, so
+$e_k$ can be at rounding level there while the answer is wrong: on a double
+integrator nine intervals give a least time of 2.004 against the exact 2, with
+every $e_k$ below 1e-9. So an interval that holds a switch and is wider than
+`switch_resolution` of the flight is marked for a split whatever its $e_k$.
+
+**The history.** Pass a `RefinementLog` to `solve` as its `callback`, and the
+report lists every refinement pass: its mesh, its largest error, its cost, the
+time taken so far and the order the error fell with since the last pass,
+$\log(e_{j-1}/e_j) / \log(h_{j-1}/h_j)$ with $h$ the widest interval. On a
+smooth problem at degree 3 that is 5 for Hermite-Simpson, 6 for Radau and 7
+for Birkhoff. An order well below the method's says a switch or a corner, not
+the degree, is what limits the accuracy.
+
+**Pitfall.** The error is local. Small errors on every interval do not bound
+how far a whole flight drifts in an unstable model; the feasibility report
+checks that, by flying the whole control from the start. And the report is for
+collocation: multiple shooting's arcs are flown by the propagator itself, so
+their only discretization error is the integrator's.
+
+Reference: M. A. Patterson, W. W. Hager and A. V. Rao, "A ph mesh refinement
+method for optimal control", *Optimal Control Applications and Methods* 36
+(2015), on choosing between a higher order and a split.
+
+```python
+import numpy as np
+
+from orbitect.optimize import Cost, Guess, Problem, solve
+from orbitect.verify.accuracy import RefinementLog, accuracy_report
+
+
+class Hilltop:
+    """A mass balanced on a hilltop with a force on it: x'' = x + u."""
+
+    state_dim, control_dim = 2, 1
+
+    def equations(self, t, x, u):
+        return x[1], x[0] + u[0]
+
+    def rhs(self, t, x, u):
+        return np.array(self.equations(t, x, u))
+
+    def jacobians(self, t, x, u):
+        return np.array([[0.0, 1.0], [1.0, 0.0]]), np.array([[0.0], [1.0]])
+
+
+# Least time across it with |u| <= 2: full thrust one way, then the other.
+hilltop = Problem(
+    model=Hilltop(),
+    x0=np.zeros(2),
+    cost=Cost.TIME,
+    control_lower=np.array([-2.0]),
+    control_upper=np.array([2.0]),
+    tf_bounds=(0.2, 10.0),
+    xf=np.array([0.5, 0.0]),
+)
+t = np.linspace(0.0, 1.5, 20)
+start = Guess(t, np.c_[t / 3.0, np.zeros(20)], np.zeros((20, 1)))
+
+log = RefinementLog()
+answer = solve(hilltop, start, 9, callback=log)
+accuracy = accuracy_report(answer, log, method="hermite_simpson")
+print(accuracy)
+```
+
 ## How far to trust an answer
 
 - **The feasibility report says whether it can be flown.** It does not say whether
@@ -699,6 +870,8 @@ straight into JSON.
 | `shooting_mesh(problem, guess)` | Node times as fractions of the flight, from 0 to 1 | About 1 s |
 | `feasibility_report(solution)` | A `FeasibilityReport`: `passed`, `rows()`, `summary()`, and the flown `t` and `x` | 0.3 s |
 | `pontryagin_report(solution)` | A `PontryaginReport`: `passed`, `rows()`, `price_rows()`, `summary()`, and `switching` | 0.5 s |
+| `accuracy_report(solution, log)` | An `AccuracyReport`: `passed`, `verdict`, `worst`, `to_split`, `to_raise`, `rows()` (one per interval: `interval`, `start_days`, `end_days`, `error`, `position_km`, `velocity_ms`, `switch`, `width_fraction`, `advice`), `pass_rows()` (one per refinement pass: `pass`, `intervals`, `widest_fraction`, `error`, `cost`, `elapsed_s`, `observed_order`) and `summary()` | As long as the feasibility report: one flight per interval, 0.3 s for the escape |
+| `RefinementLog()` | A recorder to pass to `solve` as `callback`; its `passes` hold the history | Instant |
 
 Times are for one core of a current laptop-class machine.
 
@@ -753,6 +926,20 @@ result has `success` False and the status `Maximum_WallTime_Exceeded`, and
 
 ## Known limits
 
+- Solves with an exhaust-velocity ceiling are not robust. On the escape, a
+  ceiling near the engine's lowest (6,000 m/s against 2,546) has not
+  converged at all. Others converge only from a neighboring converged
+  ceiling, warm on its mesh, and not every neighbor works. The relaxation is
+  exact on average; the difficulty is the solve. Even the 8,000 m/s ceiling,
+  solved cold from the answer without one, converges in three to five minutes
+  on one machine and does not settle within six on a loaded CI runner. So the
+  test suite starts from a stored 8,000 m/s answer and checks one
+  continuation step; the cold solve is an opt-in benchmark
+  (`ORBITECT_BENCHMARKS=1`, and `ORBITECT_STORE=1` to rewrite the stored
+  answer).
+- A failed integration while the mesh is checked between refinements stops
+  `solve` with a `PropagationError` instead of returning an unconverged
+  answer.
 - Collocation does not converge from seeds for long, low-energy flights. Use
   `solve_shooting` for those. It refines the flight it is given and does not
   jump to a longer, cheaper one; the scan's `trade` and `map_departures` are
