@@ -67,3 +67,35 @@ export function designDemoKey(request) {
   if (asked.flight_days.map(Number).join(",") !== DESIGN_DEFAULTS.flight_days.join(",")) return null;
   return `${asked.departure}--${asked.arrival}`;
 }
+
+/**
+ * One flight time of the three-body porkchop as cells: { i, j, value, share },
+ * i along the first orbit, j along the second, share 0 at the layer's cheapest
+ * and 1 at twice its cost or more. Also the layer's cheapest value, or null.
+ */
+export function scanLayer(scan, flight) {
+  if (!scan || !scan.delta_v_ms[flight]) return { cells: [], best: null };
+  const values = scan.delta_v_ms[flight].flat().filter((v) => v !== null && v !== undefined);
+  if (values.length === 0) return { cells: [], best: null };
+  const best = Math.min(...values);
+  const cells = [];
+  scan.delta_v_ms[flight].forEach((row, i) =>
+    row.forEach((value, j) => {
+      if (value === null || value === undefined) return;
+      cells.push({ i, j, value, share: Math.min(1, Math.max(0, value / best - 1)) });
+    }),
+  );
+  return { cells, best };
+}
+
+/** The layer in a sentence: how many coasts were found and the cheapest. */
+export function scanLine(scan, flight) {
+  const { cells, best } = scanLayer(scan, flight);
+  const total = scan.departure_days.length * scan.arrival_days.length;
+  const days = Number(scan.flight_days[flight]).toFixed(1);
+  if (best === null) return `In ${days} days: no coast was found on this grid.`;
+  return (
+    `In ${days} days: ${cells.length} of ${total} pairs of places have a coast; the cheapest ` +
+    `costs ${grouped(best)} m/s before refinement. Blank cells are not ruled out, only not found.`
+  );
+}

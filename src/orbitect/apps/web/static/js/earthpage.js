@@ -2,6 +2,8 @@
 // a table and drawn Earth-centered, and a porkchop plot for meeting a target.
 
 import {
+  burnsText,
+  previewLine,
   EARTH_DEFAULTS,
   EARTH_ORBITS,
   describeEarth,
@@ -18,6 +20,7 @@ import { formatElapsed } from "./format.js";
 const $ = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
 const CUSTOM = "custom";
+const PREVIEW = -1; // the Q-law preview, when it is the one drawn bright
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -99,13 +102,21 @@ export function createEarthPage({ api }) {
       shape("circle", { class: "orbit", r: doc.r2_km * scale }),
       shape("circle", { class: "earth", r: Math.max(2, doc.body.radius_km * scale) }),
     ];
+    if (doc.preview) {
+      const line = shape("path", {
+        class: state.chosen === PREVIEW ? "route chosen" : "route",
+        d: pathData(doc.preview.position_km, scale),
+      });
+      line.dataset.name = doc.preview.name;
+      parts.push(line);
+    }
     doc.paths.options.forEach((path, index) => {
       const chosen = index === state.chosen;
       const line = shape("path", { class: chosen ? "route chosen" : "route", d: pathData(path.position_km, scale) });
       line.dataset.name = path.name;
       parts.push(line);
     });
-    const chosen = doc.paths.options[state.chosen];
+    const chosen = state.chosen === PREVIEW ? doc.preview : doc.paths.options[state.chosen];
     const revolutions = chosen.revolutions >= 2 ? `, ${grouped(chosen.revolutions)} times round` : "";
     parts.push(shape("text", { class: "caption", x: -half, y: half }, `${chosen.name}${revolutions}`));
     view.replaceChildren(...parts);
@@ -168,7 +179,8 @@ export function createEarthPage({ api }) {
     const option = state.document.options[index];
     const verdict = optionVerdict(option);
     const mark = verdict.passed === null ? "" : verdict.passed ? "PASS · " : "FAIL · ";
-    $("earth-verdict").textContent = `${option.name}: ${mark}${verdict.text}`;
+    const burns = burnsText(option);
+    $("earth-verdict").textContent = `${option.name}: ${mark}${verdict.text}${burns ? ` ${burns}` : ""}`;
     $("earth-verdict").dataset.passed = String(verdict.passed);
     drawView();
   }
@@ -203,6 +215,8 @@ export function createEarthPage({ api }) {
           return row;
         }),
       );
+    $("earth-preview").textContent = previewLine(doc.preview);
+    $("earth-preview-field").hidden = !doc.preview;
     $("earth-result").hidden = false;
     $("earth-card").hidden = false;
     choose(0);
@@ -245,6 +259,15 @@ export function createEarthPage({ api }) {
     }
   }
 
+  $("earth-preview-draw").addEventListener("click", () => {
+    if (!state.document || !state.document.preview) return;
+    state.chosen = PREVIEW;
+    $("earth-table")
+      .querySelectorAll("tbody tr")
+      .forEach((row) => row.setAttribute("aria-selected", "false"));
+    $("earth-verdict").textContent = previewLine(state.document.preview);
+    drawView();
+  });
   $("earth-go").addEventListener("click", () => go(false));
   $("earth-solve").addEventListener("click", () => go(true));
   addEventListener("resize", () => state.document && !$("earth-card").hidden && drawView());

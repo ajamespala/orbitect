@@ -1,10 +1,19 @@
 // The transfer designer: pick two orbits, find every route across, and draw the
 // chosen one in the 3D view between the two orbits.
 
-import { DESIGN_DEFAULTS, LOW_LUNAR, describeDesign, routeCells, routeVerdict } from "./design.js";
+import { DESIGN_DEFAULTS, LOW_LUNAR, describeDesign, routeCells, routeVerdict, scanLayer, scanLine } from "./design.js";
+import { heatColor } from "./earth.js";
 import { formatElapsed } from "./format.js";
 
 const $ = (id) => document.getElementById(id);
+const SVG = "http://www.w3.org/2000/svg";
+
+function shape(tag, attributes, text) {
+  const node = document.createElementNS(SVG, tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, String(value));
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -66,6 +75,26 @@ export function createDesignPage({ api, viewer, orbits }) {
     viewer.fit("design");
   }
 
+  function drawScan() {
+    const scan = state.document && state.document.scan;
+    $("design-scan-field").hidden = !scan;
+    if (!scan) return;
+    const flight = Number($("design-scan-time").value || 0);
+    const { cells } = scanLayer(scan, flight);
+    const size = 14;
+    const rows = scan.departure_days.length;
+    const columns = scan.arrival_days.length;
+    $("design-scan").setAttribute("viewBox", `0 0 ${columns * size} ${rows * size}`);
+    $("design-scan").replaceChildren(
+      ...cells.map((cell) => {
+        const rect = shape("rect", { x: cell.j * size, y: cell.i * size, width: size, height: size, fill: heatColor(cell.share) });
+        rect.append(shape("title", {}, `${Math.round(cell.value).toLocaleString("en-US")} m/s`));
+        return rect;
+      }),
+    );
+    $("design-scan-said").textContent = scanLine(scan, flight);
+  }
+
   function choose(index) {
     state.chosen = index;
     $("design-table")
@@ -110,8 +139,14 @@ export function createDesignPage({ api, viewer, orbits }) {
           return row;
         }),
       );
+    if (doc.scan) {
+      $("design-scan-time").replaceChildren(
+        ...doc.scan.flight_days.map((days, i) => new Option(`${Number(days).toFixed(1)} days`, String(i))),
+      );
+    }
     $("design-result").hidden = false;
     choose(0);
+    drawScan();
   }
 
   async function go() {
@@ -145,6 +180,7 @@ export function createDesignPage({ api, viewer, orbits }) {
   }
 
   $("design-go").addEventListener("click", go);
+  $("design-scan-time").addEventListener("change", drawScan);
 
   return {
     /** Show the page; a route already found is drawn again. Nothing starts on its own: it takes minutes. */

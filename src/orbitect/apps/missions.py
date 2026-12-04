@@ -65,7 +65,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from orbitect.apps.circular import CircularTrade, circular_transfer_trade
+from orbitect.apps.circular import CanonicalUnits, CircularTrade, circular_transfer_trade
 from orbitect.apps.orbit_transfers import CircularOrbit, OrbitTransferTrade, design_transfer
 from orbitect.core import units
 from orbitect.core.bodies import EARTH, MOON
@@ -77,6 +77,7 @@ from orbitect.models.base import Model, SymbolicModel
 from orbitect.models.bcr4bp import BCR4BP
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.ephemeris import EphemerisModel
+from orbitect.models.equinoctial import EquinoctialThrust
 from orbitect.models.extended import Extended, Total
 from orbitect.models.gravity_field import lunar_field
 from orbitect.models.lunar_orientation import lunar_gravity
@@ -105,6 +106,7 @@ from orbitect.optimize import (
 from orbitect.optimize.multishoot import shooting_mesh, solve_shooting
 from orbitect.optimize.phases import PhasedSolution, Phases, solve_phases
 from orbitect.optimize.problem import Cost, EndCost, Problem
+from orbitect.optimize.qlaw import qlaw
 from orbitect.optimize.whole import solve_whole
 from orbitect.orbits.atlas import ATLAS_FAMILIES, compute_family
 from orbitect.orbits.bifurcation import Bifurcation, branch_family, find_bifurcations
@@ -112,7 +114,7 @@ from orbitect.orbits.catalog import PeriodicOrbit, list_orbits, load_orbit
 from orbitect.orbits.continuation import ContinuationError
 from orbitect.orbits.family import Family, closest_approach
 from orbitect.orbits.jpl import list_families, sample_family
-from orbitect.orbits.maneuvers import edelbaum_profile, hohmann
+from orbitect.orbits.maneuvers import bi_elliptic, edelbaum_profile, hohmann
 from orbitect.orbits.manifolds import FloquetFrame, Manifold, floquet_frame, manifold
 from orbitect.orbits.poincare import Section
 from orbitect.orbits.porkchop import Porkchop, porkchop
@@ -3349,6 +3351,29 @@ class EarthPath:
     revolutions: float
 
 
+QLAW_ACCELERATION_MS2 = 1e-2
+"""Thrust acceleration of the Q-law preview, m/s^2: the strongest spiral's."""
+
+
+@dataclass(frozen=True)
+class EarthPreview:
+    """A quick low-thrust flight by the Q-law, a feedback law: a preview, not an optimum.
+
+    Attributes
+    ----------
+    acceleration_ms2 : float
+        Its thrust acceleration, m/s^2.
+    summary : dict
+        The flight's ``summary()`` in m/s and days.
+    position_km : numpy.ndarray
+        Its path in the orbit plane, Earth-centered and inertial, km.
+    """
+
+    acceleration_ms2: float
+    summary: dict[str, Any]
+    position_km: NDArray[np.float64]
+
+
 @dataclass(frozen=True)
 class EarthTrade:
     """Every way between two circular Earth orbits, drawn, with a porkchop plot.
@@ -3363,12 +3388,19 @@ class EarthTrade:
     porkchop : Porkchop
         Two-burn transfers to a target on the second orbit, by departure time
         and flight time, in km, km/s and seconds.
+    preview : EarthPreview or None
+        The Q-law's flight at :data:`QLAW_ACCELERATION_MS2`, None if it failed.
+    burns : dict
+        Each closed-form transfer's ``summary()`` by option name (Hohmann and
+        bi-elliptic): its burns in m/s.
     """
 
     trip: EarthTrip
     trade: CircularTrade
     paths: tuple[EarthPath, ...]
     porkchop: Porkchop
+    preview: EarthPreview | None = None
+    burns: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def _conic(r_a: float, r_b: float, start: float, points: int = 181) -> NDArray[np.float64]:
@@ -3463,7 +3495,39 @@ def earth_trade(
         np.linspace(0.3 * half, 2.0 * half, PORKCHOP_CELLS),
         directions="prograde",
     )
-    return EarthTrade(trip, trade, tuple(paths), chart)
+    # The burns of each closed-form transfer, in m/s.
+    burns = {
+        trade.options[0].name: hohmann(trip.r1_km, trip.r2_km, mu).summary(1e3, 1.0 / 86400.0),
+        trade.options[1].name: bi_elliptic(trip.r1_km, trip.r2_km, far, mu).summary(
+            1e3, 1.0 / 86400.0
+        ),
+    }
+    tell(Progress("verify", "Flying a quick preview by the Q-law"))
+    return EarthTrade(trip, trade, tuple(paths), chart, _qlaw_preview(trip), burns)
+
+
+def _qlaw_preview(trip: EarthTrip) -> EarthPreview | None:
+    """Fly the Q-law from the first orbit to the second, in the first's canonical units."""
+    scales = CanonicalUnits(EARTH, trip.r1_km)
+    model = EquinoctialThrust(1.0, "time")
+    _, start = model.start([1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    thrust = QLAW_ACCELERATION_MS2 * 1e-3 / scales.AU_kms2
+    try:
+        flight = qlaw(
+            model,
+            start,
+            thrust=thrust,
+            semi_major_axis=trip.r2_km / trip.r1_km,
+            eccentricity=0.0,
+        )
+    except (ValueError, RuntimeError):
+        return None
+    summary = flight.summary(velocity_ms=1e3 * scales.VU_kms, time_days=scales.TU_s / 86400.0)
+    position = np.asarray(model.cartesian(flight.t, flight.x), dtype=np.float64)[:, :2]
+    keep = np.unique(
+        np.linspace(0, len(position) - 1, min(len(position), SPIRAL_POINTS)).astype(int)
+    )
+    return EarthPreview(QLAW_ACCELERATION_MS2, summary, position[keep] * scales.LU_km)
 
 
 # --- Bigger problems: one climb, four questions ----------------------------------
@@ -3613,8 +3677,10 @@ class ClimbAnswer:
 class ClimbResult:
     """A climb question's answers, with what the question's extra solves found.
 
-    ``whole`` holds the branch-and-bound rows for ``"whole"``; ``phases`` each
-    phase's name and hours for ``"phases"``.
+    ``whole`` holds the branch-and-bound rows for ``"whole"`` and ``rounding``
+    what whole numbers cost (from ``whole.summary()``); ``phases`` each phase's
+    name, hours and the two reports' verdicts for it (from ``phased.summary()``
+    and each report's ``summary()``) for ``"phases"``.
     """
 
     climb: Climb
@@ -3622,6 +3688,7 @@ class ClimbResult:
     whole: tuple[dict[str, Any], ...] = ()
     phases: tuple[dict[str, Any], ...] = ()
     note: str = ""
+    rounding: dict[str, Any] | None = None
 
 
 def _sizing(power: float) -> tuple[Any, Problem, Guess]:
@@ -3750,18 +3817,35 @@ def solve_climb(
             }
             for row in search.rows()
         )
-        return ClimbResult(climb, tuple(answers), whole=rows)
+        found = search.summary()
+        rounding = {
+            "exhaust_velocity_kms": [float(v) * EARTH.VU_kms for v in found["values"]],
+            "rounding_fraction": float(found["rounding_cost"]),
+            "problems_solved": int(found["problems_solved"]),
+        }
+        return ClimbResult(climb, tuple(answers), whole=rows, rounding=rounding)
     # A chemical burn, a coast and an electric burn on one tank.
     tell(Progress("optimize", "Solving the three phases together"))
     staged, names = _phased()
     summary = staged.summary()
     flown = phased_feasibility_report(staged)
     optimality = phased_pontryagin_report(staged)
-    start = 0.0
+    # Every phase's nodes on one time axis, from the flight's own rows.
+    nodes: list[dict[str, Any]] = staged.rows()
+    push = np.array([np.linalg.norm(row["acceleration_ms2"]) for row in nodes])
+    strongest = float(push.max()) if push.size and push.max() > 0.0 else 1.0
     pieces = []
-    for name, solution in zip(names, staged.solutions, strict=True):
-        pieces.append(_piece(name, solution, start))
-        start = float(pieces[-1].t_hours[-1])
+    for name in names:
+        mine = [i for i, row in enumerate(nodes) if row["phase"] == name]
+        pieces.append(
+            ClimbPiece(
+                name,
+                np.array([24.0 * float(nodes[i]["t_days"]) for i in mine]),
+                np.array([nodes[i]["position_km"][:2] for i in mine], dtype=np.float64),
+                push[mine] / strongest,
+            )
+        )
+    start = float(pieces[-1].t_hours[-1])
     phased = ClimbAnswer(
         label="Three phases",
         exhaust_kms=None,
@@ -3772,8 +3856,15 @@ def solve_climb(
         optimal=bool(optimality.passed),
         pieces=tuple(pieces),
     )
+    flown_by_phase = {item["name"]: item for item in flown.summary()["phases"]}
+    optimal_by_phase = {item["name"]: item for item in optimality.summary()["phases"]}
     phases = tuple(
-        {"name": phase["name"], "hours": 24.0 * float(phase["flight_days"])}
+        {
+            "name": phase["name"],
+            "hours": 24.0 * float(phase["flight_days"]),
+            "flyable": bool(flown_by_phase.get(phase["name"], {}).get("passed")),
+            "optimal": bool(optimal_by_phase.get(phase["name"], {}).get("passed")),
+        }
         for phase in summary["phases"]
     )
     return ClimbResult(climb, (phased,), phases=phases, note=QUESTIONS["phases"][1])

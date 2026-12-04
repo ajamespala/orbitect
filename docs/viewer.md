@@ -701,6 +701,15 @@ The drawing is seen from above the orbits, centered on the Earth and fixed to
 the stars: the two orbits dashed, every option faint and the chosen one bright.
 A spiral at 0.1 mm/s² winds round more than 3,000 times, so it fills a ring.
 
+**A quick preview.** Under the table the page flies the Q-law at the
+strongest spiral's thrust, 10 mm/s²: a steering law that at each moment points
+the thrust where the distance to the target orbit, measured in time, falls
+fastest. It is not an optimum. From 400 km to geostationary it takes 4,752 m/s
+and 8.5 days against Edelbaum's 4,594 m/s and 5.3 days, because it fades its
+thrust as it nears the target. What it gives is a path that gets there, for
+any target, in about a second: the starting guess a solve of many
+revolutions needs. *Draw the preview* draws it.
+
 **Meeting a target.** Reaching an orbit is not the same as reaching a
 spacecraft on it. The second chart is a porkchop plot: for a target that starts
 a set angle ahead on the second orbit, each cell is the delta-v of the two burns
@@ -733,7 +742,10 @@ Every answer is checked by flying it and against the conditions for a local
 optimum, and gets a pass or fail. A limit that binds has a price: what one more
 unit of it would save, from the Pontryagin report. Running the same question
 with and without the limit, side by side, shows the price of the rule as
-propellant. The pitfall is the powers: a climb of under half an hour needs about
+propellant. The three phases are drawn from the flight's own rows on one time
+axis, and each phase has its own pass or fail beside the whole flight's. Whole
+numbers say what they cost: at the lower power, 1.3 kg of propellant more than
+the free choice, found after solving three problems. The pitfall is the powers: a climb of under half an hour needs about
 15 kW per kilogram, far beyond any electric engine flown, because the example is
 built to solve in seconds. The trades it shows are the real ones; the numbers
 are a toy's. Each question takes 3 to 9 seconds.
@@ -753,6 +765,13 @@ into a local optimum in which where to leave and where to arrive are free too.
 Each is flown and checked against the conditions for a local optimum. Shorter
 flights cost more: from the southern L2 halo to the northern butterfly, about
 480 m/s in two days and 380 in five.
+
+Under the table, *Where to leave and where to arrive* shows the scan the direct
+routes start from, one flight time at a time: a three-body porkchop, with each
+place on the first orbit down the side and each on the second across, lighter
+where the coast between them is cheaper. A blank cell is not ruled out, only not
+found: Newton's method starts from a two-body guess about the Moon and misses
+cells that guess is far from.
 
 **Low-energy routes.** An unstable orbit has paths that leave it for nothing and
 paths that arrive for nothing, its manifolds. Where they meet on a plane
@@ -1453,10 +1472,10 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `phased_feasibility_report(solution)` | Shown. Size the engine: the phased flight's pass or fail, flown as one flight |
 | `phased_pontryagin_report(solution)` | Shown. Size the engine: the phased flight's local-optimum pass or fail |
 | `solve_whole(problem, guess)` | Shown. Size the engine: *Only whole exhaust velocities* |
-| `phased.summary` | Planned, F5. The whole flight's headline numbers above each phase's own |
-| `phased.rows` | Planned, F5. The nodes of every phase on one time axis |
-| `phased_report.summary` | Planned, F5. The pass or fail badge for the whole flight and for each phase |
-| `whole.summary` | Planned, F5. The whole number chosen and what rounding cost |
+| `phased.summary` | Shown. Size the engine: the phased flight's propellant and each phase's length |
+| `phased.rows` | Shown. Size the engine: every phase's nodes on one time axis, drawn amber where the engine pushes |
+| `phased_report.summary` | Shown. Size the engine: each phase's own pass or fail beside the whole flight's |
+| `whole.summary` | Shown. Size the engine: the whole value kept and what rounding cost, in kg |
 | `whole.rows` | Shown. Size the engine: the branches tried, in sentences |
 | `carry_problem(problem, model, seed)` | Planned, F5. "Fly it in the real solar system": a designed flight carried to a date and solved again, side by side with the CR3BP answer |
 | `outside_body(model, body, radius_km)` | Planned, F5. The keepout and surface limits of a dated flight, drawn moving with their bodies |
@@ -1501,16 +1520,16 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `solve_hohmann(ratio, units)` | Shown. Earth orbits: through *Solve and check each option* |
 | `solve_spiral(ratio, thrust, units)` | Shown. Earth orbits: through *Solve and check each option*, for spirals of up to 45 revolutions |
 | `fly_burns(transfer, units)` | Shown. Earth orbits: the bi-elliptic row's pass or fail after *Solve and check each option* |
-| `qlaw(model, x0, thrust)` | Planned, F5. A quick low-thrust path to any target orbit, as a preview before a solve |
+| `qlaw(model, x0, thrust)` | Shown. Earth orbits: *A quick preview*, the Q-law at 10 mm/s² with its delta-v, time and propellant, drawn on request |
 | `porkchop(start, target, mu, departures, flight_times)` | Shown. Earth orbits: *Meeting a target*, a 48 by 48 heat map with the cheapest cell ringed |
 | `trade.rows` | Shown. Earth orbits: the options table |
 | `trade.summary` | Shown. Earth orbits: the headline, least delta-v, least propellant and fastest |
-| `transfer.summary` | Planned, F5. One closed-form transfer's numbers |
-| `flight.summary` | Planned, F5. The Q-law flight's numbers |
+| `transfer.summary` | Shown. Earth orbits: each closed-form transfer's burns, in the line under the table |
+| `flight.summary` | Shown. Earth orbits: the preview's numbers |
 | `chart.rows` | Shown. Earth orbits: the porkchop's cells |
 | `chart.summary` | Shown. Earth orbits: the cheapest cell, ringed and in words |
 | `design_transfer(departure, arrival)` | Shown. Between orbits: every route for each flight time, direct and low-energy, with propellant and checks, the chosen one drawn |
-| `scan_two_burn(model, departure, arrival, flight_times)` | Planned, F5. The three-body porkchop: delta-v over where to leave and where to arrive, as a heat map for each flight time |
+| `scan_two_burn(model, departure, arrival, flight_times)` | Shown. Between orbits: *Where to leave and where to arrive*, one heat map per flight time |
 | `two_burn_arc(model, start, end_position, flight_time, velocity)` | Stays out. One cell of the scan; the scan is what is shown |
 | `refine_two_burn(model, departure, arrival, seed)` | Shown. Between orbits: each direct route is refined through the designer |
 | `manifold_seeds(model, departure, arrival)` | Shown. Between orbits: the low-energy rows, through the designer |
@@ -1520,7 +1539,7 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `CircularOrbit(radius_km)` | Shown. Between orbits: *Low lunar orbit* as a destination, its height under advanced settings |
 | `orbit_trade.rows` | Shown. Between orbits: the routes table |
 | `orbit_trade.summary` | Shown. Between orbits: the headline, the cheapest direct and low-energy routes |
-| `two_burn_scan.rows` | Planned, F5. The cells behind the heat map |
+| `two_burn_scan.rows` | Shown. Between orbits: the coasts behind the heat map, in the document |
 | `accuracy_report` | Planned, F8. Plan a flight: *How accurate is it?*, the error along the trajectory with each switch marked, and the refinement passes |
 | `RefinementLog` | Planned, F8. Plan a flight: the refinement passes as they finish, for a progress view |
 | `run_benchmark` | Planned, F8. The benchmark board: one problem solved live, with its row and both reports |

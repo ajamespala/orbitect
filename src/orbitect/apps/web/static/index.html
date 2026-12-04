@@ -300,6 +300,10 @@
             <tbody></tbody>
           </table>
           <p class="hint" id="earth-verdict"></p>
+          <div class="earth-preview" id="earth-preview-field" hidden>
+            <p class="hint" id="earth-preview"></p>
+            <button type="button" id="earth-preview-draw">Draw the preview</button>
+          </div>
           <button type="button" id="earth-solve">Solve and check each option</button>
           <p class="hint">Solves each option as an optimal control problem and checks it by flying it and against the conditions for a local optimum. A few minutes.</p>
         </section>
@@ -387,6 +391,14 @@
           </table>
           <p class="hint" id="design-verdict"></p>
           <p class="hint" id="design-low-energy"></p>
+          <div class="design-scan" id="design-scan-field" hidden>
+            <h3>Where to leave and where to arrive</h3>
+            <p class="hint">The three-body porkchop the direct routes start from: the cheapest coast from each place on the first orbit (down) to each place on the second (across), for one flight time. Lighter is cheaper.</p>
+            <label for="design-scan-time">Flight time</label>
+            <select id="design-scan-time"></select>
+            <svg id="design-scan" role="img" aria-label="Delta-v of two-burn coasts by where they leave and where they arrive"></svg>
+            <p class="hint" id="design-scan-said"></p>
+          </div>
         </section>
       </div>
 

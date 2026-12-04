@@ -95,6 +95,7 @@ from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.bcr4bp import BCR4BP
 from orbitect.models.cr3bp import CR3BP
+from orbitect.models.thrust import exhaust_velocity, propellant_mass
 from orbitect.orbits.catalog import PeriodicOrbit, list_orbits, load_orbit
 from orbitect.verify.feasibility import Check, FeasibilityReport
 from orbitect.verify.pontryagin import PontryaginReport
@@ -1398,7 +1399,30 @@ def earth_document(result: EarthTrade) -> dict[str, Any]:
             for key, value in trade.summary().items()
             if key not in ("body", "r1_km", "r2_km")
         },
-        "options": trade.rows(),
+        # Each option, with the burns of a closed-form transfer in m/s (transfer.summary).
+        "options": [
+            {**row, "burns_ms": result.burns.get(row["name"], {}).get("burns_ms")}
+            for row in trade.rows()
+        ],
+        # A quick low-thrust flight by the Q-law: a feedback law, a preview, not an optimum.
+        "preview": None
+        if result.preview is None
+        else {
+            "name": f"Q-law at {result.preview.acceleration_ms2 * 1e3:g} mm/s^2",
+            "acceleration_ms2": result.preview.acceleration_ms2,
+            "converged": bool(result.preview.summary["converged"]),
+            "delta_v_ms": float(result.preview.summary["delta_v_ms"]),
+            "flight_days": float(result.preview.summary["flight_days"]),
+            "revolutions": float(result.preview.summary["revolutions"]),
+            "propellant_kg": float(
+                propellant_mass(
+                    float(result.preview.summary["delta_v_ms"]),
+                    trip.mass_kg,
+                    exhaust_velocity(trip.electric_isp_s),
+                )
+            ),
+            "position_km": _rows(np.round(result.preview.position_km, 1)),
+        },
         "paths": {
             "frame": "inertial",
             "center": "Earth",
@@ -1501,6 +1525,8 @@ def problem_document(result: ClimbResult) -> dict[str, Any]:
         "answers": [answer(item) for item in result.answers],
         "whole": [dict(row) for row in result.whole],
         "phases": [dict(row) for row in result.phases],
+        # What whole numbers cost: the chosen values and the extra propellant.
+        "rounding": None if result.rounding is None else dict(result.rounding),
         "note": result.note,
     }
 
@@ -1509,6 +1535,28 @@ ORBIT_TRANSFER_SCHEMA = "orbitect.orbit-transfer/1"
 """Schema tag of the transfer designer's answer."""
 
 _ORBIT_KEYS = ("id", "label", "period_days", "frame", "position_km")
+
+
+def _scan_document(scan: Any) -> dict[str, Any] | None:
+    """Return a two-burn scan as grids of delta-v in m/s, or None without one."""
+    if scan is None:
+        return None
+    to_ms = 1e3 * float(units.velocity_to_kms(1.0, EARTH_MOON))
+    to_days = float(units.time_to_days(1.0, EARTH_MOON))
+    grid = np.asarray(scan.delta_v, dtype=np.float64) * to_ms
+    return {
+        "flight_days": _rows(np.round(np.asarray(scan.flight_times) * to_days, 4)),
+        "departure_days": _rows(np.round(np.asarray(scan.departures) * to_days, 4)),
+        "arrival_days": _rows(np.round(np.asarray(scan.arrivals) * to_days, 4)),
+        "delta_v_ms": [
+            [[None if not math.isfinite(v) else round(float(v), 1) for v in row] for row in layer]
+            for layer in grid
+        ],
+        "rows": [
+            {key: round(float(value), 3) for key, value in row.items()} for row in scan.rows()
+        ],
+        "complete": bool(scan.complete),
+    }
 
 
 def orbit_transfer_document(result: DesignedTransfer) -> dict[str, Any]:
@@ -1573,6 +1621,10 @@ def orbit_transfer_document(result: DesignedTransfer) -> dict[str, Any]:
         "summary": trade.summary(),
         "complete": bool(trade.complete),
         "low_energy": result.section,
+        # The three-body porkchop the direct routes came from: for each flight
+        # time, the delta-v of the cheapest coast from each place on the first
+        # orbit (rows) to each place on the second (columns); null where none.
+        "scan": _scan_document(trade.scan),
         "options": [
             {**option.row(), "path": route(points)}
             for option, points in zip(trade.options, result.paths, strict=True)

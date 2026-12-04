@@ -98,3 +98,25 @@ test("nearest finds the grid value closest to a time that was rounded differentl
   assert.equal(nearest([0, 0.0123457, 0.0246914], 0.012345679), 1);
   assert.equal(nearest([5], 100), 0);
 });
+
+import { burnsText, previewLine } from "../../src/orbitect/apps/web/static/js/earth.js";
+
+test("previewLine and burnsText say the Q-law's preview and a transfer's burns", () => {
+  const preview = {
+    name: "Q-law at 10 mm/s^2",
+    delta_v_ms: 4752.4,
+    flight_days: 8.51,
+    revolutions: 37.6,
+    propellant_kg: 236.0,
+    converged: true,
+  };
+  assert.equal(
+    previewLine(preview),
+    "A quick preview by the Q-law at 10 mm/s^2: 4,752 m/s in 8.5 days, 236 kg, 38 times round. " +
+      "A steering law, not an optimum: a starting guess for a solve.",
+  );
+  assert.equal(previewLine(null), "");
+  assert.equal(burnsText({ burns_ms: [2397.5, 1456.5] }), "Burns of 2,398 and 1,457 m/s.");
+  assert.equal(burnsText({ burns_ms: [2765.2, 936.5, 475.7] }), "Burns of 2,765, 937 and 476 m/s.");
+  assert.equal(burnsText({ burns_ms: null }), "");
+});

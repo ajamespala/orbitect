@@ -113,3 +113,21 @@ def test_a_target_ahead_moves_the_cheapest_departure() -> None:
 def test_a_trip_out_of_range_is_refused_in_plain_words(settings: dict, message: str) -> None:
     with pytest.raises(MissionError, match=message):
         EarthTrip(**settings)
+
+
+def test_a_quick_preview_by_the_q_law_and_each_transfers_burns(leo_to_geo: dict) -> None:
+    # The Q-law reaches the second orbit at 10 mm/s^2, a little dearer than
+    # Edelbaum's spiral at the same thrust: a steering law, not an optimum.
+    preview = leo_to_geo["preview"]
+    spiral = leo_to_geo["options"][2]
+    assert preview["converged"] and preview["acceleration_ms2"] == 0.01
+    assert spiral["delta_v_ms"] < preview["delta_v_ms"] < 1.1 * spiral["delta_v_ms"]
+    assert preview["revolutions"] > 30
+    radius = np.hypot(*np.array(preview["position_km"]).T)
+    assert radius[0] == pytest.approx(leo_to_geo["r1_km"], rel=1e-3)
+    assert radius[-1] == pytest.approx(leo_to_geo["r2_km"], rel=2e-3)
+    # The burns of each closed-form transfer add up to its delta-v.
+    hohmann, bi_elliptic, *rest = leo_to_geo["options"]
+    assert sum(hohmann["burns_ms"]) == pytest.approx(hohmann["delta_v_ms"])
+    assert len(bi_elliptic["burns_ms"]) == 3
+    assert all(option["burns_ms"] is None for option in rest)

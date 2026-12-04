@@ -60,9 +60,22 @@ export function wholeLines(rows) {
   });
 }
 
-/** Each phase in a line, with its length in minutes. */
+/** Each phase in a line, with its length in minutes and its own checks. */
 export function phaseLines(phases) {
-  return (phases ?? []).map((phase) => `${phase.name}: ${fixed(60 * phase.hours, 1)} minutes`);
+  return (phases ?? []).map((phase) => {
+    const checked = phase.flyable === undefined ? "" : phase.flyable && phase.optimal ? ", both checks pass" : ", a check fails";
+    return `${phase.name}: ${fixed(60 * phase.hours, 1)} minutes${checked}`;
+  });
+}
+
+/** What whole numbers cost, in kg of propellant for the given mass. */
+export function roundingLine(rounding, massKg) {
+  if (!rounding) return "";
+  const kg = rounding.rounding_fraction * massKg;
+  const chosen = rounding.exhaust_velocity_kms.map((v) => `${fixed(v, 1)} km/s`).join(", ");
+  const problems = rounding.problems_solved === 1 ? "one problem" : `${rounding.problems_solved} problems`;
+  if (kg < 0.05) return `Whole numbers cost nothing here: the free answer, ${chosen}, is already whole (${problems} solved).`;
+  return `Whole numbers cost ${kg.toFixed(1)} kg more than the free choice: ${chosen} is kept, after ${problems} solved.`;
 }
 
 /** The demo's key for a request, or null when a setting other than the question and the power differs. */
