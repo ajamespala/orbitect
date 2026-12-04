@@ -1339,6 +1339,8 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `orbit_trade.rows` | Planned, F5. The transfer designer's table |
 | `orbit_trade.summary` | Planned, F5. Its headline: the cheapest direct and the cheapest low-energy route |
 | `two_burn_scan.rows` | Planned, F5. The cells behind the heat map |
+| `accuracy_report` | Planned, F8. Plan a flight: *How accurate is it?*, the error along the trajectory with each switch marked, and the refinement passes |
+| `RefinementLog` | Planned, F8. Plan a flight: the refinement passes as they finish, for a progress view |
 | `run_benchmark` | Planned, F8. The benchmark board: one problem solved live, with its row and both reports |
 | `run_all` | Planned, F8. The benchmark board, filling in row by row as each problem is solved |
 | `benchmark_run.rows` | Planned, F8. The board's table: published value, ours, the gap, both reports, mesh and time |

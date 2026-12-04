@@ -389,6 +389,12 @@ endpoints are described on the [viewer page](viewer.md).
 .. automodule:: orbitect.apps.web.demo
 ```
 
+## Accuracy report
+
+```{eval-rst}
+.. automodule:: orbitect.verify.accuracy
+```
+
 ## Benchmarks
 
 ```{eval-rst}
