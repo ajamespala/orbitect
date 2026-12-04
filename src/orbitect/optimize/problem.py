@@ -115,12 +115,20 @@ class EndCost:
         Unit the cost is reported in.
     factor : float
         Multiplies the function's value to give the cost in ``unit``.
+    time_price : float
+        A small price on flight time, in the function's units per time unit,
+        added to what the solver minimizes. A flight that ends in a coast, with
+        its end condition already met, can coast on for nothing, and without a
+        price the final time is arbitrary and the solver wanders. The reported
+        cost leaves it out. It plays the part ``Problem.time_tiebreak`` plays
+        for the fuel costs; zero, the default, turns it off.
     """
 
     name: str
     function: Callable[[Sequence[Any]], Any]
     unit: str = ""
     factor: float = 1.0
+    time_price: float = 0.0
 
     def value(self, x: ArrayLike) -> float:
         """Evaluate the function on one state."""

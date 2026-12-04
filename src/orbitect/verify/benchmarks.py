@@ -37,7 +37,14 @@ from orbitect.models.thrust import (
     PowerLimitedThrust,
     ThrustWithMass,
 )
-from orbitect.optimize.problem import Constraint, Cost, Problem, outside_sphere, surface_floors
+from orbitect.optimize.problem import (
+    Constraint,
+    Cost,
+    EndCost,
+    Problem,
+    outside_sphere,
+    surface_floors,
+)
 from orbitect.orbits.catalog import PeriodicOrbit, load_orbit
 from orbitect.propagate.propagator import propagate
 
@@ -160,6 +167,7 @@ def escape_problem(
     impulsive: bool = False,
     max_burn_ms: float = 1000.0,
     power_w: float | None = None,
+    exhaust_velocity_range_ms: tuple[float, float] | None = None,
     efficiency: float = 1.0,
     initial_mass_kg: float = 1000.0,
     propellant_kg: float | None = None,
@@ -224,6 +232,13 @@ def escape_problem(
         thrust per unit of initial mass in magnitude, and the cost is the
         thrust energy, which for this engine is the propellant; no other cost
         is accepted.
+    exhaust_velocity_range_ms : tuple of float, optional
+        With ``power_w``: the lowest and highest exhaust velocity the engine
+        can run at, in m/s. At constant power the lowest caps the thrust at
+        ``2 P / lowest`` (and ``a_max_ms2`` still applies); the highest is a
+        smallest thrust while firing, ``2 P / highest``, below which the engine
+        pulses. With it the cost is the propellant itself, minus the final mass
+        (``Cost.END``), since the flow is no longer the thrust energy.
     efficiency : float
         With ``power_w``: the share of the electrical power that reaches the
         jet, between 0 and 1.
@@ -340,6 +355,7 @@ def escape_problem(
         )
         x0 = np.append(x0, 1.0)
     electric = power_w is not None
+    end_cost: EndCost | None = None
     tank: list[Constraint] = []
     if propellant_kg is not None:
         if exhaust_velocity_ms is None and power_w is None:
@@ -366,11 +382,31 @@ def escape_problem(
                 "power_w and initial_mass_kg must be positive and efficiency between 0 and 1"
             )
         jet_wkg = power_w * efficiency / initial_mass_kg
-        controlled = PowerLimitedThrust(
-            ballistic, float(units.specific_power_to_nd(jet_wkg, system))
-        )
+        power = float(units.specific_power_to_nd(jet_wkg, system))
+        floor = 0.0
+        if exhaust_velocity_range_ms is not None:
+            lowest, highest = exhaust_velocity_range_ms
+            if not 0.0 < lowest < highest:
+                raise ValueError(
+                    "exhaust_velocity_range_ms must be two increasing positive values"
+                )
+            to_nd = float(units.velocity_to_nd(1e-3, system))
+            floor = 2.0 * power / (highest * to_nd)
+            a_max = min(a_max, 2.0 * power / (lowest * to_nd))
+            if floor >= a_max:
+                raise ValueError(
+                    "the smallest thrust while firing, 2 P / highest exhaust velocity, "
+                    "is not below the largest thrust allowed"
+                )
+        controlled = PowerLimitedThrust(ballistic, power, floor)
         x0 = np.append(x0, 1.0)
-        cost = Cost.CONTROL_ENERGY
+        if floor > 0.0:
+            cost = Cost.END
+            end_cost = EndCost("Propellant", lambda x: -x[6], "kg", factor=initial_mass_kg)
+        else:
+            cost = Cost.CONTROL_ENERGY
+    elif exhaust_velocity_range_ms is not None:
+        raise ValueError("exhaust_velocity_range_ms goes with power_w")
     return Problem(
         model=controlled,
         x0=x0,
@@ -385,5 +421,6 @@ def escape_problem(
         ),
         path=tuple(path),
         terminal=(*terminal, *tank),
+        end_cost=end_cost,
         scales=system,
     )

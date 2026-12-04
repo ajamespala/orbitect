@@ -1221,7 +1221,7 @@ answer looked for.
 
 Everything the engine can do, the viewer should be able to show. This table has
 one row for each call in the engine's "For the front end" sections
-([families](families.md), [guide](guide.md), [problems](problems.md), [earth](earth.md), [transfers](transfers.md)). A row says where the viewer shows
+([families](families.md), [guide](guide.md), [problems](problems.md), [earth](earth.md), [transfers](transfers.md), [benchmarks](benchmarks.md)). A row says where the viewer shows
 the call, which stage will, or why it stays out. A test fails when a call has no
 row. Engine sessions add a row with the stage; the front end fills in the view.
 
@@ -1325,7 +1325,40 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `phased_report.summary` | Planned, F5. The pass or fail badge for the whole flight and for each phase |
 | `whole.summary` | Planned, F5. The whole number chosen and what rounding cost |
 | `whole.rows` | Planned, F5. The branches tried, as a short table |
+| `carry_problem(problem, model, seed)` | Planned, F5. "Fly it in the real solar system": a designed flight carried to a date and solved again, side by side with the CR3BP answer |
+| `outside_body(model, body, radius_km)` | Planned, F5. The keepout and surface limits of a dated flight, drawn moving with their bodies |
+| `beyond_barycenter(model, radius_km)` | Planned, F5. The escape's end condition in a dated flight |
+| `departure_sweep(problem, seed, dates, build)` | Planned, F5. "When to leave": delta-v and flight time against departure date for a designed flight in the real solar system, as a line chart and a table |
+| `to_rotating_guess(solution, model)` | Planned, F5. Used by the sweep, not shown |
+| `sweep.summary` | Planned, F5. The cheapest date, its delta-v and the spread over the dates |
+| `sweep.rows` | Planned, F5. One point per date on the chart, one row per date in the table |
 | `rotating_lunar_gravity(degree)` | Planned, F5. The Moon's uneven gravity as a switch on a CR3BP design, with its degree as a setting |
+| `size_constant(problem, constant, levels, seed)` | Planned, F5. The engine sizing page: propellant against exhaust velocity or thrust level, the fixed levels as points, the choice marked, and a pass or fail badge for the check on both sides |
+| `escape_sizing_problem` | Planned, F5. The sizing page's worked example: the reference escape with an engine at fixed power |
+| `escape_sizing_seed` | Planned, F5. Used by the sizing page, not shown |
+| `trade.summary` | Planned, F5. The chosen value, its propellant and the check badge |
+| `trade.rows` | Planned, F5. Every solve, as points on the chart and a short table |
+| `sun_earth_jacobi(model, t, x)` | Planned, F5. The Sun-Earth Jacobi constant along a flight, against the gateway line |
+| `sun_earth_gateway(model)` | Planned, F5. The gateway line and the Sun-Earth L1 and L2 points on the disposal page |
+| `judge_disposal(t, x)` | Planned, F5. The disposal check: one coast per Sun angle drawn, a pass or fail badge, and the gateway open or closed |
+| `plan_departure()` | Planned, F5. The departure and disposal planner page: pick an orbit and engines, see each way out with its cost, flight time and verdict, the low-energy way beside them |
+| `verdict.summary` | Planned, F5. The disposal badge and the gateway margin |
+| `verdict.rows` | Planned, F5. One row per Sun angle |
+| `departure.summary` | Planned, F5. The cheapest way out that passes |
+| `departure.rows` | Planned, F5. The trade table: delta-v, kg, days and verdict per way out |
+| `station_keeping(orbit)` | Planned, F5. The station-keeping page: pick an orbit and the errors, see the budget per revolution and per year as a histogram over trials, with the uncontrolled orbit drawn leaving |
+| `crossing_sensitivity(model, t0, x0, count, span)` | Planned, F5. Used by the station-keeping page, not shown |
+| `target_burn(model, t0, x0, count, span)` | Planned, F5. Used by the station-keeping page, not shown |
+| `mission_budget(legs)` | Planned, F5. The trade calculator page: legs as rows, delta-v and kg per leg, totals and a pass or fail against the tank |
+| `station_keeping_leg(result, years)` | Planned, F5. A station-keeping row filled from the Monte Carlo |
+| `Leg(name, delta_v_ms)` | Planned, F5. One editable row of the trade calculator |
+| `perilune_insertion_leg(orbit, v_infinity_kms)` | Planned, F5. An arrival row of the trade calculator, from the arrival speed |
+| `disposal_leg(orbit)` | Planned, F5. A disposal row of the trade calculator, from a burn scan judged by the disposal planner, with its verdict |
+| `nrho_mission()` | Planned, F5. The Gateway-orbit mission as a ready trade: arrive, stay, leave |
+| `keeping.summary` | Planned, F5. The budget's headline numbers and the pass badge |
+| `keeping.rows` | Planned, F5. One row per trial |
+| `budget.summary` | Planned, F5. The totals and the tank check |
+| `budget.rows` | Planned, F5. One row per leg |
 | `scaling.summary` | Stays out. The sizes a solver setting worked out for itself |
 | `circular_transfer_trade(r1_km, r2_km)` | Planned, F5. The Earth-centered trade page: Hohmann, bi-elliptic and spirals as one table and one chart of delta-v and propellant against time |
 | `hohmann(r1, r2, mu)` | Planned, F5. The two burns and the transfer ellipse drawn in the Earth-centered view |
@@ -1355,6 +1388,11 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `orbit_trade.rows` | Planned, F5. The transfer designer's table |
 | `orbit_trade.summary` | Planned, F5. Its headline: the cheapest direct and the cheapest low-energy route |
 | `two_burn_scan.rows` | Planned, F5. The cells behind the heat map |
+| `run_benchmark` | Planned, F8. The benchmark board: one problem solved live, with its row and both reports |
+| `run_all` | Planned, F8. The benchmark board, filling in row by row as each problem is solved |
+| `benchmark_run.rows` | Planned, F8. The board's table: published value, ours, the gap, both reports, mesh and time |
+| `benchmark_run.summary` | Planned, F8. The board's headline: how many problems pass |
+| `load_board` | Planned, F8. The benchmark board as published, shown without solving |
 
 ## How it is built
 
