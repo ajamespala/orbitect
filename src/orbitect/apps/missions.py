@@ -5197,3 +5197,105 @@ def gateway_mission(
         "exhaust_velocity_ms": exhaust_velocity_ms,
     }
     return GatewayMission(plan, keeping, settings)
+
+
+# --- Learned warm starts, for a browser ---------------------------------------------
+
+
+LEARN_EXTRA = 'pip install "orbitect[learn]"'
+"""The install line for the optional extra the neural network needs."""
+
+LEARN_THRUST_MMS2 = (0.9, 1.5)
+"""Thrust acceleration range of the escape family the shipped examples cover, mm/s^2."""
+
+LEARN_KEEPOUT_KM = (54000.0, 64000.0)
+"""Keep-out radius range of the same family, km."""
+
+LEARN_EXAMPLES = 40
+"""Examples solved for the shipped dataset."""
+
+
+def learn_available() -> bool:
+    """Return True if the optional extra the neural network needs, JAX, is installed."""
+    return importlib.util.find_spec("jax") is not None
+
+
+def escape_family() -> Any:
+    """Return the reference escape with the thrust and the keep-out radius varied."""
+    from orbitect.optimize.learn import ProblemFamily
+
+    def build(values: Any) -> Problem:
+        return escape_problem(a_max_ms2=float(values[0]) * 1e-3, keepout_km=float(values[1]))
+
+    return ProblemFamily(
+        ("Thrust acceleration, mm/s^2", "Keep-out radius, km"),
+        np.array([LEARN_THRUST_MMS2[0], LEARN_KEEPOUT_KM[0]]),
+        np.array([LEARN_THRUST_MMS2[1], LEARN_KEEPOUT_KM[1]]),
+        build,
+    )
+
+
+@dataclass(frozen=True)
+class LearnedFind:
+    """A trajectory found from learned starts, with every proposal and its checks.
+
+    Attributes
+    ----------
+    thrust_mms2, keepout_km : float
+        The problem asked for.
+    solution : Solution or None
+        The best answer that converged and flies; None if none did.
+    candidates : list of dict
+        One per proposal: ``start``, ``converged``, ``flies``, ``optimal``,
+        ``cost``, ``time_s``, ``status``.
+    network : bool
+        True if the neural network was among the proposers.
+    """
+
+    thrust_mms2: float
+    keepout_km: float
+    solution: Solution | None
+    candidates: list[dict[str, Any]]
+    network: bool
+
+
+def find_from_learned(
+    thrust_mms2: float, keepout_km: float, dataset_path: Any, *, cold: bool = True
+) -> LearnedFind:
+    """Find the escape for a new thrust and keep-out radius from learned starts.
+
+    The shipped examples (:data:`LEARN_EXAMPLES` solved and checked escapes)
+    propose starts by the nearest example and by an interpolant, and by a
+    neural network where JAX is installed; with ``cold`` the usual first guess
+    is tried too, for comparison. Each is refined by the optimizer and checked
+    by both reports, and the cheapest that flies is the answer
+    (:func:`~orbitect.optimize.learn.find_trajectory`). Ten seconds a proposal.
+    """
+    from orbitect.optimize.learn import (
+        Dataset,
+        Interpolant,
+        NeuralWarmStart,
+        find_trajectory,
+        nearest_start,
+    )
+
+    low, high = LEARN_THRUST_MMS2
+    near, far = LEARN_KEEPOUT_KM
+    if not (math.isfinite(thrust_mms2) and low <= thrust_mms2 <= high):
+        raise MissionError(
+            "invalid_value",
+            f"The learned examples cover a thrust of {low:g} to {high:g} mm/s^2 on each axis.",
+        )
+    if not (math.isfinite(keepout_km) and near <= keepout_km <= far):
+        raise MissionError(
+            "invalid_value",
+            f"The learned examples cover a keep-out zone of {near:,.0f} to {far:,.0f} km.",
+        )
+    family = escape_family()
+    data = Dataset.load(family, dataset_path)
+    proposers: dict[str, Any] = {"nearest": nearest_start(data), "interpolant": Interpolant(data)}
+    network = learn_available()
+    if network:
+        proposers["network"] = NeuralWarmStart.fit(data)
+    solution, candidates = find_trajectory(family, [thrust_mms2, keepout_km], proposers, cold=cold)
+    return LearnedFind(thrust_mms2, keepout_km, solution, candidates, network)

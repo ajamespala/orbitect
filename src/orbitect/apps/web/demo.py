@@ -52,6 +52,7 @@ from orbitect.apps.documents import (
     gateway_document,
     hill_document,
     keeping_document,
+    learned_document,
     manifold_document,
     options_document,
     orbit_document,
@@ -59,6 +60,7 @@ from orbitect.apps.documents import (
     problem_document,
     sizing_document,
     solve_document,
+    start_comparison_document,
     sweep_document,
     trade_document,
     transfers_document,
@@ -84,6 +86,7 @@ from orbitect.apps.missions import (
     design_orbit_transfer,
     earth_trade,
     family_infos,
+    find_from_learned,
     fly,
     fly_tubes,
     gateway_mission,
@@ -227,6 +230,9 @@ def _write(path: Path, document: dict[str, Any]) -> None:
     # Strict JSON: a NaN or an infinity would not load in a browser.
     path.write_text(json.dumps(document, allow_nan=False, separators=(",", ":")))
 
+
+LEARN_SHOWN = (1.2, 60000.0)
+"""Thrust (mm/s^2) and keep-out radius (km) of the escape the demo finds from learned starts."""
 
 KEEPING_SUN_SHOWN = 30.0
 """The Sun's angle, degrees, of the station-keeping run the demo ships with the Sun."""
@@ -766,6 +772,31 @@ def export_demo(
             },
         }
 
+    # Learned warm starts: the comparison of kinds of start, and one escape found
+    # from learned starts, both shipped.
+    learn: dict[str, Any] = {}
+    if climbs and (precomputed / "learn" / "comparison.json").exists():
+        (demo / "learn").mkdir(parents=True, exist_ok=True)
+        _write(
+            demo / "learn" / "comparison.json",
+            start_comparison_document(
+                json.loads((precomputed / "learn" / "comparison.json").read_text())
+            )
+            | {"network_available": False},
+        )
+        shipped(
+            "learn/found.json",
+            lambda: learned_document(
+                find_from_learned(*LEARN_SHOWN, precomputed / "learn" / "escape.npz")
+            ),
+            "learned escape",
+        )
+        learn = {
+            "comparison": "learn/comparison.json",
+            "found": "learn/found.json",
+            "request": {"thrust_mms2": LEARN_SHOWN[0], "keepout_km": LEARN_SHOWN[1]},
+        }
+
     manifest = {
         "schema": DEMO_SCHEMA,
         "version": __version__,
@@ -782,6 +813,7 @@ def export_demo(
         "sizings": sizings,
         "disposals": disposals,
         "moon_field": moon_field,
+        "learn": learn,
         "keeping": keeping,
         "gateway": gateway,
         "hill": {"gateways_nd": hill_region(3.0, samples=9).gateways, "regimes": regions},
