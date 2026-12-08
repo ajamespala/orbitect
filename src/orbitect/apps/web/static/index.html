@@ -400,6 +400,29 @@
             </table>
           </div>
         </section>
+        <section class="sizing" id="learn" aria-labelledby="learn-title" hidden>
+          <h2 id="learn-title">Start from learned answers</h2>
+          <p class="hint">A solve spends most of its time getting from a rough first guess to the neighbourhood of the answer. Across escapes that differ only in thrust and keep-out zone, the answers change smoothly, so answers already found and checked can propose a much closer start. Nothing learned is trusted: every proposal is refined by the solver and checked by both reports.</p>
+          <table class="budget-legs" id="learn-comparison"><caption>The same twelve escapes, solved from each kind of start</caption><thead><tr><th scope="col">Start</th><th scope="col">Solved and fly</th><th scope="col">Median</th><th scope="col">Total</th><th scope="col">Saved</th></tr></thead><tbody></tbody></table>
+          <p class="hint" id="learn-network"></p>
+          <div class="grid">
+            <div class="field">
+              <label for="learn-thrust">Thrust on each axis</label>
+              <div class="unit"><input type="number" id="learn-thrust" min="0.9" max="1.5" step="0.05" value="1.2" /><span>mm/s²</span></div>
+            </div>
+            <div class="field">
+              <label for="learn-keepout">Keep-out zone</label>
+              <div class="unit"><input type="number" id="learn-keepout" min="54000" max="64000" step="500" value="60000" /><span>km</span></div>
+            </div>
+          </div>
+          <button type="button" id="learn-go">Find the escape from learned starts</button>
+          <p class="status" id="learn-status" role="status" aria-live="polite" hidden></p>
+          <p class="error" id="learn-error" role="alert" hidden></p>
+          <div id="learn-result" hidden>
+            <div class="badge" id="learn-badge"><span class="mark" id="learn-mark"></span><span class="verdict" id="learn-verdict"></span></div>
+            <table class="budget-legs" id="learn-candidates"><thead><tr><th scope="col">Start</th><th scope="col">Converged</th><th scope="col">Flies</th><th scope="col">Local optimum</th><th scope="col">Time</th></tr></thead><tbody></tbody></table>
+          </div>
+        </section>
       </div>
 
       <div id="design-pane" role="tabpanel" aria-labelledby="tab-design" hidden>
