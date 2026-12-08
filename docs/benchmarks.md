@@ -121,9 +121,12 @@ the same formula gives 1.3308: the hard way is uphill at the end.
 
 The running cost here depends on the state, which a `Problem` does not take
 directly, so it is carried as a second state with
-$\dot q = \tfrac12 (x^2 + u^2)$ and $q(t_f)$ is minimized. The Pontryagin
-report then declines the problem, because it needs dynamics linear in the
-control; the row says "not covered".
+$\dot q = \tfrac12 (x^2 + u^2)$ and $q(t_f)$ is minimized. The dynamics then
+hold a square of the control. The Pontryagin report covers that case: the
+part of the Hamiltonian that depends on the control is a parabola, as for the
+energy cost, with the costate of $q$ as its weight. The same equation that
+gives the limit gives the costate at each end, $\sqrt2 - 1$ at the start and
+$-7.068$ at the end, and the report's prices match both.
 
 **Betts's low-thrust orbit transfer.** Not posed yet. Its statement and
 published answer are in Betts's book, and neither the book nor a copy of the
@@ -161,10 +164,10 @@ packages with each other.
 ```
 
 Every row agrees with its published value and flies. The Pontryagin report
-covers eight rows of ten and passes all eight. The gate asks for every
-textbook problem at its published answer with both reports passed; two things
-keep it open: the hypersensitive problem's state-dependent cost, which the
-report does not yet cover, and Betts's transfer, which is not posed.
+covers nine rows of ten and passes all nine; the tenth is solved by multiple
+shooting, which carries no multipliers. The gate asks for every textbook
+problem at its published answer with both reports passed; one thing keeps it
+open: Betts's transfer, which is not posed.
 
 ## PSOPT, left out for now
 
