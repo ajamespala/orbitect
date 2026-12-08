@@ -214,10 +214,96 @@ does so for several limits on flight time.
 | `mesh_tol` | 1e-9 | Every interval must match the propagator this closely |
 | `switch_resolution` | 0.001 | Thrust switches are narrowed to this fraction of the flight |
 | `max_refinements` | 10 | Refinement passes allowed |
-| `tol`, `max_iter` | 1e-8, 3000 | IPOPT's convergence tolerance and iteration limit |
+| `tol`, `max_iter` | 1e-8, 3000 | The engine's convergence tolerance and iteration limit |
 | `max_seconds` | none | Wall-clock limit on the whole solve. If it runs out, the result is marked as failed with the status `Maximum_WallTime_Exceeded` |
 | `warm_start` | off | For a guess that already solves a nearby problem, such as the same trajectory for another vehicle. The first solve then stays close to it. Pass the guess's own mesh too: `solve(problem, other.as_guess(), mesh=other.mesh, warm_start=True)` |
 | `starts` | 3 for instant burns, 1 otherwise | How many different starts to solve from, keeping the cheapest answer that can be flown. Worth raising for any hard problem. It takes that many times as long |
+| `engine` | `"ipopt"` | The nonlinear programming engine: `"ipopt"` or `"sleqp"`, or several to try in order, such as `("ipopt", "sleqp")`; see below |
+
+### Two engines
+
+A transcription turns the trajectory into a nonlinear program: minimize
+$f(w)$ subject to $c(w) = 0$ and bounds. What solves that program is a
+separate choice, and two engines sit behind the same call.
+
+**IPOPT** is an interior-point method. It replaces the bounds with a barrier,
+$f(w) - \mu \sum_i \ln(w_i - l_i)$, takes Newton steps on the conditions
+for a minimum of that, and decides how far to go along each step by a line
+search. It is fast on large sparse programs and it is the default.
+
+**SLEQP** is a trust-region method. At each iterate $w_k$ it builds a local
+model of the program and minimizes the model only inside a region where the
+model is trusted,
+
+$$
+\min_d\ \nabla f_k^{\mathsf T} d + \tfrac12 d^{\mathsf T} H_k d
+\quad \text{subject to the linearized constraints and} \quad
+\lVert d \rVert \le \Delta_k ,
+$$
+
+first with a linear program that says which limits are active, then with a
+quadratic one on those. The step is taken if the real program improved about
+as much as the model said; the radius $\Delta_k$ grows after a good step and
+shrinks after a bad one. No step is ever longer than the radius.
+
+**Why have both.** They fail differently. A line search trusts the direction
+and only shortens the step, so one long step in a bad direction on a
+sensitive problem can throw the iterates somewhere they do not come back
+from. A trust region bounds the step before it is taken. An interior-point
+method also pushes every unknown off its bounds to begin with, which is what
+makes a start from a good answer delicate (`warm_start`); a trust-region
+method starts from the guess as it stands. So a solve that IPOPT does not
+finish is worth trying the other way:
+
+```python
+from orbitect.optimize import burn_coast_guess
+
+reference = escape_problem(max_days=60)
+answer = solve(reference, burn_coast_guess(reference), engine=("ipopt", "sleqp"))
+print(answer.status)
+```
+
+Each engine is tried in turn from the same start, on every mesh pass, until
+one converges; the status names the engine that did when it is not the first.
+Both return multipliers in the same convention, so the costates, both reports
+and the price table do not care which engine ran.
+
+**Pitfalls.**
+
+- *For small and medium programs only.* SLEQP solves a linear program at
+  every iterate and factorizes with a solver whose workspace is fixed. On the
+  reference escape at 60 Hermite-Simpson intervals, about 700 unknowns, it
+  takes 7.7 s and 246 iterations where IPOPT takes 0.6 s and 51, and the two
+  stop within a part in a thousand of each other in cost. At 120 intervals
+  its factorization runs out of room and it stops with an error. Used as one
+  engine of several, that counts as not having converged and the next engine
+  is tried; used alone, it raises `SolverError`. Mesh refinement grows a
+  program, so `engine="sleqp"` suits `solve_on_mesh` on a fixed mesh, and
+  `("ipopt", "sleqp")` suits `solve`.
+- *It did not rescue the hard cases tried.* On the instant-burn escape with
+  the keep-out zone taken away, started from the answer with the zone on 44
+  Radau intervals, IPOPT converged from a warm start in 10 s (149.2 m/s) and
+  SLEQP was at 152.4 m/s and still moving when its time limit stopped it after two minutes. No
+  problem in this package's tests is yet one that IPOPT fails and SLEQP
+  finishes. The second engine is there for the day one turns up, and as a
+  second opinion on small programs: an answer two different methods agree on.
+- *Not a cure.* A second engine helps with failures of the method: a step too
+  long, a barrier too strong. It does not help a problem that is badly posed
+  or a guess that is nowhere near.
+- *Its own success flag is not to be trusted.* The engine reports success at
+  an iteration limit; the solve reads its status word instead.
+- *It comes with CasADi, where CasADi was built with it.* The wheels on PyPI
+  for Linux include it. Where a build does not, asking for it alone raises
+  `SolverError`, and in a list of engines it is passed over.
+- *It is talkative.* When its inner solver gives up on a step it prints a
+  warning and carries on with a shorter one. The warnings are not errors.
+
+Reference: R. H. Byrd, N. I. M. Gould, J. Nocedal and R. A. Waltz, "An
+algorithm for nonlinear optimization using linear programming and equality
+constrained subproblems", *Mathematical Programming* 100 (2004), 27-48, for
+the method; SLEQP is an open implementation of it, called here through
+CasADi, which ships it. The citation was checked against the journal's
+record; the paper itself was not read here.
 
 ### Three transcriptions
 
