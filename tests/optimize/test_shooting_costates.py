@@ -103,15 +103,25 @@ def test_costates_of_a_hohmann_transfer_match_collocations() -> None:
     other = solve(problem, guess, mesh=30, method="radau")
     assert other.success and other.duals is not None
     assert sol.cost == pytest.approx(other.cost, abs=1e-6)
-    # Two discretizations of one problem: the costates agree to the collocation
-    # mesh's accuracy at both ends, and so do the prices of the three end
-    # conditions and of the fixed flight time.
+    # By symmetry about the line through both burns, two costates vanish at
+    # each end: that of the along-track position and that of the radial
+    # velocity. Shooting's are zero to rounding.
+    for node in (0, -1):
+        assert abs(duals.costate_before[node, 1]) < 1e-6
+        assert abs(duals.costate_before[node, 3]) < 1e-6
+    # Two discretizations of one problem agree, to the accuracy of the less
+    # accurate one, which is collocation: its two costates that should vanish
+    # come out at 4e-6 on one machine and 4e-5 on another, because its mesh
+    # can only place a burn at a node and its solve stops at a tolerance on a
+    # cost that is flat in the burn's timing. So the two are compared to 2e-4,
+    # at both ends, and so are the prices of the three end conditions and of
+    # the fixed flight time.
     for node in (0, -1):
         np.testing.assert_allclose(
-            duals.costate_before[node], other.duals.costate_before[node], atol=2e-5
+            duals.costate_before[node], other.duals.costate_before[node], atol=2e-4
         )
-    np.testing.assert_allclose(duals.terminal, other.duals.terminal, atol=2e-5)
-    assert duals.flight_time == pytest.approx(other.duals.flight_time, abs=2e-5)
+    np.testing.assert_allclose(duals.terminal, other.duals.terminal, atol=2e-4)
+    assert duals.flight_time == pytest.approx(other.duals.flight_time, abs=2e-4)
     # Lawden: the primer vector, minus the velocity costate, has unit length at
     # each burn and points along it.
     (_, leave), (_, arrive) = sol.burns()
