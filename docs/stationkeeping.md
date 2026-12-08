@@ -50,7 +50,8 @@ knowing where the vehicle is. Results scatter, so quote percentiles. The
 reference must be an orbit of the truth model: with the Sun, the CR3BP's 9:2
 orbit drifts 1,930 km and gains about 10 m/s of $v_x$ in one revolution, so
 station-keeping on it in the bicircular model would be fighting the Sun, not
-keeping station (see Known limits).
+keeping station; [with the Sun](#with-the-sun) below carries the orbit into
+the model first.
 
 Reference: Guzzetti, Zimovan, Howell and Davis, "Stationkeeping analysis for
 spacecraft in lunar near rectilinear halo orbits", AAS 17-395 (2017).
@@ -74,6 +75,83 @@ The 20 trials of the first row take about eight and a half minutes. Control
 holds the orbit for as long as it is flown; without it the same first
 navigation error loses the orbit within about two months. Ten times better
 navigation costs less (tested), as the floor argument says it should.
+
+## With the Sun
+
+**The idea.** The orbit to keep must be an orbit of the model flown in. With
+`model=` the bicircular model, `station_keeping` first carries the shipped
+orbit into it with `carry_reference`: the orbit is laid down as a chain of
+nodes, three a revolution starting at apolune, and made continuous in the
+model as near the original as continuity allows, with the Sun's mass raised
+in two steps (the method is on the [fidelity page](fidelity.md)). The carried
+orbit is no longer symmetric. It crosses the x-z plane with a $v_x$ of its
+own, different at every crossing, so each burn aims at that value and not at
+zero:
+
+$$
+g(\Delta v) = v_x(t_c) - v_x^{ref}(\text{that crossing}) = 0 ,
+$$
+
+with the same gradient as before. The vehicle counts as lost when it is far
+from the carried orbit's state at the same crossing.
+
+**Pitfalls.** The carried orbit depends on where the Sun is at the start
+(`sun_phase_deg`), so quote more than one. A long chain wanders: 24
+revolutions of the 9:2 orbit stay within 3,700 km of the original with at
+most 1.2 m/s of $v_x$ at a far crossing, but 56 revolutions move 7,700 km and
+reach 16 m/s. The reference is therefore carried only as far as the control
+needs, the revolutions asked and the target beyond, and the uncontrolled
+baseline is flown only that far too. The bicircular Sun moves on a circle in
+the Moon's plane; the real one does not.
+
+Reference: Davis, Bhatt, Howell and others, "Orbit maintenance and navigation
+of human spacecraft at cislunar near rectilinear halo orbits", AAS 17-269
+(2017), for station-keeping against a reference built in a model with the
+Sun.
+
+```{code-block} python
+from orbitect.apps.stationkeeping import carry_reference, station_keeping
+from orbitect.models.bcr4bp import BCR4BP
+
+sun = BCR4BP.from_system(sun_phase_deg=30.0)
+carried = carry_reference("nrho_9_2_l2_southern", sun, revolutions=24)
+run = station_keeping("nrho_9_2_l2_southern", model=sun, reference=carried)
+print(carried.summary(), run.summary()["mean_per_revolution_ms"])
+```
+
+Carrying 24 revolutions takes a minute and a half and the 20 trials a
+quarter of an hour, so the page shows this without running it;
+`tests/design/test_stationkeeping.py` runs a short version.
+
+**Results.** The 9:2 orbit in the bicircular model, 20 trials of 12
+revolutions, default errors:
+
+| Sun's angle at the start | Carried orbit: moved, and $v_x$ at far crossings | Trials held | Per revolution, mean and 95th percentile | Per year, mean and 95th percentile | Propellant a year | Largest burn | Uncontrolled: revolutions until lost |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| No Sun (the CR3BP, from above) | | 20 of 20 | 17.4 and 24.6 mm/s | 0.97 and 1.37 m/s | 0.32 kg | 65 mm/s | 9 to 14, median 10 |
+| 30 degrees | 3,674 km, up to 1.2 m/s | 20 of 20 | 19 and 25 mm/s | 1.05 and 1.38 m/s | 0.35 kg | 68 mm/s | 8 to 16, median 9 |
+| 120 degrees | 3,676 km, up to 3.0 m/s | 20 of 20 | 18 and 26 mm/s | 1.00 and 1.42 m/s | 0.33 kg | 73 mm/s | 8 to 14, median 9 |
+| 210 degrees | 3,678 km, up to 1.2 m/s | 20 of 20 | 19 and 25 mm/s | 1.05 and 1.38 m/s | 0.35 kg | 68 mm/s | 8 to 16, median 9 |
+| 300 degrees | 3,681 km, up to 2.9 m/s | 20 of 20 | 18 and 26 mm/s | 1.00 and 1.42 m/s | 0.33 kg | 73 mm/s | 8 to 14, median 9 |
+
+Kept on an orbit of its own, the vehicle pays about what it pays without the
+Sun: a metre per second a year. The Sun moves the orbit by 3,700 km and
+changes the budget by a few percent. Angles half a turn apart give the same
+numbers, as the Sun's tide repeats every half turn. The cost of the Sun is in
+building the reference, not in keeping it.
+
+Why the orbit is carried first: the same control in the same model, aimed at
+the CR3BP's orbit instead (six trials of six revolutions, Sun at 30 degrees).
+
+| Reference | Trials held | Per revolution, mean | Largest burn |
+| --- | --- | --- | --- |
+| The orbit carried into the model | 6 of 6 | 18.9 mm/s | 72 mm/s |
+| The CR3BP's orbit, lost at 2,000 km | 0 of 6, all lost in 2 revolutions | 183 mm/s while it lasted | 297 mm/s |
+| The CR3BP's orbit, lost only at 50,000 km | 6 of 6 | 124 mm/s | 297 mm/s |
+
+Aimed at an orbit the Sun does not allow, the control spends six and a half
+times as much, fighting the Sun every revolution, and does not stay within
+2,000 km of where it was told to be.
 
 ## The trade calculator
 
@@ -191,7 +269,11 @@ belongs here, row for row, once the papers can be read:
 | | `execution_fraction` | 0.015 | One-sigma burn error on each axis, as a fraction of the burn |
 | | `min_burn_ms` | 0 | Burns smaller than this are skipped |
 | | `drift_limit_km` | 2,000 | Farther than this from the reference at apolune counts as lost |
-| | `model` | the CR3BP | The truth model |
+| | `model` | the CR3BP | The truth model; with one, the orbit is carried into it first |
+| | `reference` | carried on the spot | An orbit already carried into `model` |
+| `carry_reference` | `revolutions` | required | Revolutions to carry |
+| | `stages` | half the Sun's mass, then all | Models to pass through on the way |
+| | `max_seconds`, `progress` | none | Time limit and progress |
 | | `mass_kg`, `exhaust_velocity_ms` | 1,000, 3,000 | The vehicle, for propellant; `None` for delta-v alone |
 | | `seed` | 0 | Random seed, so a run repeats |
 | | `max_seconds`, `progress` | none | Time limit, checked between revolutions, and progress after each trial |
@@ -210,7 +292,8 @@ belongs here, row for row, once the papers can be read:
 | --- | --- | --- |
 | `station_keeping(orbit)` | A `StationKeeping`: `trials`, `uncontrolled_revolutions`, `summary()`, `rows()` | About 2 s a revolution: 20 trials of 12 revolutions take 8 minutes. Takes `max_seconds` and `progress` |
 | `crossing_sensitivity(model, t0, x0, count, span)` | `v_x` at a downstream crossing and its gradient | Under a second |
-| `target_burn(model, t0, x0, count, span)` | The smallest burn that zeroes it | A few seconds |
+| `target_burn(model, t0, x0, count, span)` | The smallest burn that zeroes it, or brings it to `target` | A few seconds |
+| `carry_reference(orbit, model, revolutions)` | A `CarriedReference`: `trajectory`, `times` and `states` of its plane crossings, `converged`, `revolutions`, `summary()` | 4 s a revolution. Takes `max_seconds` and `progress` |
 | `mission_budget(legs)` | A `MissionBudget`: `summary()`, `rows()` | Instant |
 | `station_keeping_leg(result, years)` | A `Leg` | Instant |
 | `Leg(name, delta_v_ms)` | One leg | Instant |
@@ -222,16 +305,20 @@ belongs here, row for row, once the papers can be read:
 
 | Call | Keys |
 | --- | --- |
-| `keeping.summary()` | `trials`, `held`, `revolutions`, `period_days`, `mean_per_revolution_ms`, `p95_per_revolution_ms`, `mean_per_year_ms`, `p95_per_year_ms`, `mean_propellant_per_year_kg`, `uncontrolled_median_revolutions`, `complete`, `check` |
+| `keeping.summary()` | `trials`, `held`, `revolutions`, `period_days`, `mean_per_revolution_ms`, `p95_per_revolution_ms`, `mean_per_year_ms`, `p95_per_year_ms`, `mean_propellant_per_year_kg`, `uncontrolled_median_revolutions`, `complete`, `check`; with a truth model other than the CR3BP also `reference_converged`, `reference_moved_km`, `reference_largest_vx_ms` |
+| `carried.summary()` | `converged`, `revolutions`, `moved_km`, `largest_vx_ms`, `far_crossing_spread_km` |
 | `keeping.rows()` | One per trial: `trial`, `held`, `revolutions`, `delta_v_ms`, `delta_v_per_revolution_ms`, `delta_v_per_year_ms`, `largest_burn_ms`, `burns`, `propellant_kg` |
 | `budget.summary()` | `legs`, `delta_v_ms`, `propellant_kg`, `final_mass_kg`, `propellant_fraction`, `propellant_on_board_kg`, `propellant_left_kg`, `legs_failing`, `check` |
 | `budget.rows()` | One per leg: `name`, `source`, `delta_v_ms`, `margin_fraction`, `exhaust_velocity_ms`, `mass_before_kg`, `propellant_kg`, `mass_after_kg`, `check`, `note` |
 
 ## Known limits
 
-- Station-keeping runs with the CR3BP as truth. With the Sun the reference
-  must be the orbit's counterpart in that model, from the model continuation
-  on the [fidelity page](fidelity.md); that pairing is not built yet.
+- With the Sun the truth is the bicircular model, not the ephemeris, and the
+  reference is a chain carried for the revolutions needed, not the orbit's
+  periodic counterpart there (the 9:2 orbit repeats with the Sun every nine
+  revolutions, and a reference closed on itself over those nine would not
+  wander). Station-keeping in the ephemeris needs the dated frame at each
+  crossing and is not built.
 - The comparison with a published NRHO transfer and maintenance cost (the
   roadmap's gate for these apps) waits on the papers, on a host this build
   could not reach.

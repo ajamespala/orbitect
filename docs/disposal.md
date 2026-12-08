@@ -138,10 +138,92 @@ happens: these coasts show none within ten years, and returns through an open
 neck in the Sun-Earth problem come on the scale of the Earth's synodic
 resonances, decades.
 
+## How small an engine can leave
+
+**The idea.** Some flights cannot be flown below a certain thrust, however
+long they are given. `least_thrust` finds that thrust: the thrust level
+becomes a constant the solver chooses (see [bigger problems](problems.md)) and
+is itself the cost. With $\kappa$ the largest thrust per unit of mass and a
+throttle $|w| \le 1$,
+
+$$
+\min_{\kappa,\, w(\cdot)} \ \kappa \qquad \text{with} \qquad u = \kappa\, w ,
+$$
+
+under everything else in the problem: its dynamics, its ends, its path
+constraints and its flight-time limit. The answer is an ordinary solution,
+flown by the feasibility report and checked against Pontryagin's conditions,
+where the condition on $\kappa$ says that the costates' pull on the thrust,
+added up over the flight, balances the unit cost of the level.
+
+**Pitfalls.** The level is found on a constant mass. With the mass in the
+model the question goes wrong: propellant is free when only the thrust level
+is minimized, so the best flight burns flat out all the way just to grow
+lighter. On a constant mass the level is slightly on the safe side. The
+answer is a local optimum from its seed; a route of another shape may need
+less. And where the limit that sets the thrust is passed early, the flight
+after it is one of many.
+
+Reference: Bryson and Ho, *Applied Optimal Control* (1975), section 3.4.
+
+```{code-block} python
+from orbitect.apps.least_thrust import least_thrust
+from orbitect.verify.benchmarks import escape_problem
+
+problem = escape_problem(max_days=50.0, free_departure=True, single_thruster=True)
+answer = least_thrust(problem, seed)  # seed: a solution of the problem as posed
+print(answer.summary(mass_kg=1000.0)["least_thrust_n"])
+```
+
+The solve takes half a minute to three minutes from a converged escape, which
+takes two itself, so the page shows it without running it;
+`tests/design/test_least_thrust.py` runs it.
+
+**Leaving the reference halo.** The halo is inside the 62,112 km keepout
+sphere for all but 2.6 days of each revolution. A vehicle that leaves at the
+first moment allowed must push itself clear of the sphere before the orbit
+carries it back in. One engine, a free start, at most 50 days:
+
+| Keepout sphere | Least thrust on 1,000 kg | Engine flat out for | Checks |
+| --- | --- | --- | --- |
+| 62,112 km | 0.526 N | 5.7 days | both pass |
+| 55,000 km | 0.401 N | 6.5 days | both pass |
+| 45,000 km | about 0.30 N | | not converged |
+| 35,000 km | 0.235 N | 7.6 days | both pass |
+| 25,000 km | 0.182 N | 7.7 days | both pass |
+
+Allowing 120 days instead of 50 gives the same 0.526 N: the level is set in
+the first week, and time does not buy it down. That is the price of the rule,
+in newtons.
+
+A typical Hall thruster gives 0.245 N. On 1,000 kg that is under half of what
+the sphere demands, so this escape does not exist for it: no flight time,
+departure point or starting guess will find one, and a solver that reports
+"no trajectory found" is right. Three things would change the answer.
+
+- *A lighter vehicle.* The level is per unit of mass: 0.245 N clears the
+  sphere on 465 kg or less.
+- *A smaller sphere.* 0.245 N on 1,000 kg is enough once the sphere is about
+  36,000 km or smaller.
+- *More thrust.* Just above the level the escape solves, started from the
+  least-thrust flight: 0.6 N on 1,000 kg leaves for 181.2 m/s in 39.5 days,
+  and with its mass in the model at 1,500 s for 12.2 kg; both pass both
+  reports.
+
+Without the sphere nothing sets a least thrust: the low-energy way out above
+needs half a metre per second, and the same 0.245 N engine flies a 66-day
+departure by multiple shooting for 2.8 m/s, 0.19 kg with its mass at 1,500 s,
+with one arc of thrust at a third of what the engine has (flown and feasible;
+stopped after three passes, still improving). The sphere is what turns a
+question of patience into a question of thrust.
+
 ## Settings
 
 | Where | Setting | Default | Meaning |
 | --- | --- | --- | --- |
+| `least_thrust` | `mesh` | 60 | Starting mesh intervals |
+| | `lowest` | 0.001 | Lower bound on the level, as a fraction of the problem's own thrust |
+| | `max_seconds`, `progress` | none | Time limit on the solve and its reports, and progress after each |
 | `judge_disposal` | `model` | none | The model with the Sun the flight was designed in; without it the real Sun at each angle |
 | | `sun_phases_deg` | every 45 degrees | The Sun's angles at the end of the flight to judge at |
 | | `days` | 3,652.5 | Length of each coast: ten years |
@@ -168,6 +250,8 @@ resonances, decades.
 | `sun_earth_gateway(model)` | A `Gateway`: `jacobi_l1`, `jacobi_l2`, `distance_l1`, `distance_l2`, `mu` | Instant |
 | `judge_disposal(t, x)` | A `DisposalVerdict`: `checks`, `gateway`, `closed`, `stayed_away`, `sealed`, `passed`, `summary()`, `rows()` | Under a second a year of coast at each angle. Takes `max_seconds` and `progress` |
 | `plan_departure()` | A `DepartureTrade`: `options`, `summary()`, `rows()` | Minutes. Takes `max_seconds` and `progress` |
+| `least_thrust(problem, guess)` | A `LeastThrust`: `solution`, `level`, `own_level`, `enough`, `flyable`, `optimal`, `success`, `as_guess()`, `summary()`, `rows()` | 30 s to 3 minutes from a converged escape. Takes `max_seconds` and `progress` |
+| `least_thrust_problem(problem)` | The problem with its thrust level free and minimized, to solve another way | Instant |
 
 **What the dictionaries hold.**
 
@@ -176,6 +260,8 @@ resonances, decades.
 | `verdict.summary()` | `check` ("pass" or "fail": stayed away in every coast), `stayed_away`, `gateway_closed`, `sun_angles`, `came_back`, `lowest_gateway_margin`, `gateway_jacobi_l1`, `gateway_jacobi_l2`, `earth_moon_jacobi`, `earth_moon_l2`, `earth_moon_sealed`, `complete` |
 | `verdict.rows()` | One per Sun angle: `sun_phase_deg`, `sun_earth_jacobi`, `gateway_margin`, `outside_earth_region`, `gateway` ("closed" or "open"), `coast` ("stayed away", "came back", "cut short" or "not flown"), `return_days`, `closest_km` |
 | `departure.summary()` | `orbit`, `keepout_km`, `mass_kg`, `cheapest`, `cheapest_delta_v_ms`, `cheapest_propellant_kg`, `low_energy_found`, `complete` |
+| `least.summary(mass_kg)` | `converged`, `least_thrust_mms2`, `least_thrust_n`, `own_thrust_n`, `enough` (whether the problem's own engine can fly it), `full_throttle_days`, `flight_days`, `flyable`, `optimal`, `check` ("pass" or "fail") |
+| `least.rows()` | One per node of the least-thrust flight, as `solution.rows()`; the control is a throttle between 0 and 1 |
 | `departure.rows()` | One per option: `name`, `kind` ("direct" or "low-energy"), `found`, `delta_v_ms`, `propellant_kg`, `flight_days`, `check`, `came_back`, `sun_angles`, `gateway_closed`, `lowest_gateway_margin`, `earth_moon_sealed` |
 
 ## Known limits
@@ -185,3 +271,6 @@ resonances, decades.
   test.
 - Each direct exit is a local optimum from one seed, the reference escape with
   1 mm/s^2 on each axis.
+- The least thrust is a local optimum from one seed too, the one-engine
+  escape from a free start, and is found on a constant mass. An electric
+  engine at constant power is sized by its power and is not covered.

@@ -224,3 +224,135 @@ def test_a_sweep_over_dates_seeds_each_from_its_neighbour() -> None:
     summary = sweep.summary()
     assert summary["check"] == "pass" and summary["spread_ms"] < 0.1
     assert [update.done for update in told] == [1, 2]
+
+
+def test_walking_back_halves_a_step_that_fails_and_repeats_one_that_works() -> None:
+    from orbitect.optimize.dated import _walk_back
+
+    # A solve reaches at most two days back, and 21 January only from the day after.
+    tried: list[tuple[str, str]] = []
+
+    def attempt(date: str, start: str) -> bool:
+        tried.append((date, start))
+        gap = int(start[-2:]) - int(date[-2:])
+        return gap <= 2 and (date != "2027-01-21" or gap == 1)
+
+    reached, by_way_of = _walk_back("2027-01-21", "2027-01-25", attempt, 6)
+    assert reached
+    assert by_way_of == ["2027-01-23", "2027-01-22"]
+    assert tried == [
+        ("2027-01-21", "2027-01-25"),  # all the way: too far
+        ("2027-01-23", "2027-01-25"),  # half the way: reached
+        ("2027-01-21", "2027-01-23"),  # the same step again: too far for this date
+        ("2027-01-22", "2027-01-23"),  # one day
+        ("2027-01-21", "2027-01-22"),  # and one more
+    ]
+    # With too few solves allowed it stops, and says what it passed through.
+    assert _walk_back("2027-01-21", "2027-01-25", attempt, 3) == (False, ["2027-01-23"])
+    # A one-day step that fails ends it.
+    assert _walk_back("2027-01-24", "2027-01-25", lambda date, start: False, 6) == (False, [])
+    # Labels that are not dates get the one step.
+    labels: list[tuple[str, str]] = []
+    assert _walk_back("first", "second", lambda d, s: labels.append((d, s)) is None, 6) == (
+        True,
+        [],
+    )
+    assert labels == [("first", "second")]
+    assert _walk_back("first", "second", lambda d, s: True, 0) == (False, [])
+
+
+@pytest.mark.slow
+def test_a_date_missed_going_forward_is_filled_in_from_the_date_after(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # On the circle every date is the same problem. The second date's two
+    # solves are made to fail; it must come back from the third date's answer.
+    import dataclasses
+
+    import orbitect.optimize.refine as refine
+    from orbitect.optimize import burn_coast_guess, solve
+    from orbitect.optimize.dated import departure_sweep
+
+    rotating = escape_problem(single_thruster=True, a_max_ms2=math.sqrt(2.0) * 1e-3, max_days=50.0)
+    per_axis = escape_problem(max_days=50.0)
+    cr3bp = solve(rotating, solve(per_axis, burn_coast_guess(per_axis)).as_guess())
+
+    def build(date: str):  # type: ignore[no-untyped-def]
+        path = (outside_body(CIRCLE, "MOON", 62112.0), outside_body(CIRCLE, "EARTH", 6478.0))
+        return CIRCLE, path, (beyond_barycenter(CIRCLE, 1.5e6),)
+
+    real, calls = refine.solve, []
+
+    def flaky(problem, guess, **settings):  # type: ignore[no-untyped-def]
+        calls.append(len(calls) + 1)
+        answer = real(problem, guess, **settings)
+        if calls[-1] in (2, 3):
+            return dataclasses.replace(answer, success=False, status="made to fail")
+        return answer
+
+    monkeypatch.setattr(refine, "solve", flaky)
+    sweep = departure_sweep(
+        rotating, cr3bp, ["first", "second", "third"], build, units_convention="fixed"
+    )
+    rows = sweep.rows()
+    assert [row["seeded_from"] for row in rows] == ["CR3BP", "later neighbour", "neighbour"]
+    assert len(calls) == 5
+    for row in rows:
+        assert row["converged"] and row["flown"] and row["optimal"]
+        assert row["delta_v_ms"] == pytest.approx(cr3bp.delta_v_ms, abs=0.1)
+    assert sweep.summary()["check"] == "pass"
+    # With no filling the date stays missed.
+    calls.clear()
+    bare = departure_sweep(
+        rotating, cr3bp, ["first", "second"], build, units_convention="fixed", fill=0
+    )
+    assert [row["converged"] for row in bare.rows()] == [True, False]
+
+
+@pytest.mark.slow
+def test_a_date_reached_from_neither_side_is_solved_with_the_thrust_eased(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The second date fails going forward and from the date after. With a
+    # stronger engine first and then its own, it is reached, and says how.
+    import dataclasses
+
+    import orbitect.optimize.refine as refine
+    from orbitect.optimize import burn_coast_guess, solve
+    from orbitect.optimize.dated import departure_sweep
+
+    rotating = escape_problem(single_thruster=True, a_max_ms2=math.sqrt(2.0) * 1e-3, max_days=50.0)
+    per_axis = escape_problem(max_days=50.0)
+    cr3bp = solve(rotating, solve(per_axis, burn_coast_guess(per_axis)).as_guess())
+
+    def build(date: str):  # type: ignore[no-untyped-def]
+        path = (outside_body(CIRCLE, "MOON", 62112.0), outside_body(CIRCLE, "EARTH", 6478.0))
+        return CIRCLE, path, (beyond_barycenter(CIRCLE, 1.5e6),)
+
+    real, limits = refine.solve, []
+
+    def flaky(problem, guess, **settings):  # type: ignore[no-untyped-def]
+        limits.append(float(problem.control_norm_max))
+        answer = real(problem, guess, **settings)
+        if len(limits) in (2, 3, 5):
+            return dataclasses.replace(answer, success=False, status="made to fail")
+        return answer
+
+    monkeypatch.setattr(refine, "solve", flaky)
+    sweep = departure_sweep(
+        rotating,
+        cr3bp,
+        ["first", "second", "third"],
+        build,
+        units_convention="fixed",
+        ease=(1.2,),
+    )
+    rows = sweep.rows()
+    assert rows[1]["seeded_from"] == "first, with the thrust eased from 1.2 times its own"
+    own = float(rotating.control_norm_max)
+    # Five solves as posed, one with the stronger engine, and the last as posed.
+    assert limits[:5] == pytest.approx([own] * 5)
+    assert limits[5:] == pytest.approx([1.2 * own, own])
+    for row in rows:
+        assert row["converged"] and row["flown"] and row["optimal"]
+        assert row["delta_v_ms"] == pytest.approx(cr3bp.delta_v_ms, abs=0.1)

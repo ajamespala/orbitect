@@ -45,6 +45,7 @@ designs from the CR3BP into an ephemeris model.
 from __future__ import annotations
 
 import dataclasses
+import datetime
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -353,7 +354,11 @@ class SweepPoint:
     solution : Solution or None
         The answer in the dated model; None if the model could not be built.
     seeded_from : str
-        ``"neighbour"`` or ``"CR3BP"``: where the solve that is kept started.
+        Where the solve that is kept started: ``"neighbour"`` (the date
+        before), ``"CR3BP"``, ``"later neighbour"`` for a date filled in
+        afterwards from the date after it, with the dates stepped through on
+        the way if there were any, or a neighbour's date "with the thrust
+        eased" and the levels passed through.
     flown, optimal : bool or None
         The feasibility and Pontryagin reports' verdicts, for a converged answer.
     """
@@ -448,6 +453,65 @@ class DepartureSweep:
         }
 
 
+def _days_before(date: str, days: int) -> str | None:
+    """Return the ISO date a number of days before another, or None for a label."""
+    try:
+        return (datetime.date.fromisoformat(date) - datetime.timedelta(days=days)).isoformat()
+    except ValueError:
+        return None
+
+
+def _days_between(early: str, late: str) -> int | None:
+    try:
+        return (datetime.date.fromisoformat(late) - datetime.date.fromisoformat(early)).days
+    except ValueError:
+        return None
+
+
+def _walk_back(
+    target: str,
+    later: str,
+    attempt: Callable[[str, str], bool],
+    max_solves: int,
+) -> tuple[bool, list[str]]:
+    """Reach a date from a later one that converged, in steps that shrink where one fails.
+
+    ``attempt(date, start)`` solves ``date`` from the answer at ``start`` and
+    says whether it converged. The first step goes all the way. A step that
+    fails is halved, down to one day; a step that works is repeated from
+    where it landed.
+
+    Returns
+    -------
+    reached : bool
+        Whether the target converged.
+    by_way_of : list of str
+        The dates stepped through on the way, later first.
+    """
+    gap = _days_between(target, later)
+    by_way_of: list[str] = []
+    if gap is None or gap <= 0:
+        # Labels, not dates: only the one step can be tried.
+        return (attempt(target, later) if max_solves > 0 else False), by_way_of
+    step, here, left, solves = gap, later, gap, 0
+    while solves < max_solves:
+        step = min(step, left)
+        date = _days_before(here, step)
+        assert date is not None
+        solves += 1
+        if attempt(date, here):
+            left -= step
+            if left == 0:
+                return True, by_way_of
+            by_way_of.append(date)
+            here = date
+        elif step == 1:
+            break
+        else:
+            step = max(step // 2, 1)
+    return False, by_way_of
+
+
 def departure_sweep(
     problem: Problem,
     seed: Solution,
@@ -456,6 +520,8 @@ def departure_sweep(
     *,
     units_convention: str = "pulsating",
     solve_seconds: float = 900.0,
+    fill: int = 6,
+    ease: Sequence[float] = (),
     max_seconds: float | None = None,
     progress: ProgressCallback | None = None,
 ) -> DepartureSweep:
@@ -465,6 +531,12 @@ def departure_sweep(
     starts from the CR3BP answer; each next one from its neighbour's answer,
     brought back to rotating coordinates (:func:`to_rotating_guess`) and
     carried to the new date. If that solve fails, the CR3BP answer is tried.
+
+    A date that neither start reaches is then tried again from the other
+    side: from the next later date that converged, and if that step is too
+    long, through dates in between, the step halved wherever it fails, down to
+    one day. Where the cost changes quickly with the date, a neighbour four
+    days away is too far and one a day away is not.
 
     Parameters
     ----------
@@ -482,6 +554,20 @@ def departure_sweep(
         As for :func:`carry_problem`.
     solve_seconds : float
         Time limit for each solve.
+    fill : int
+        Most further solves spent on each date that did not converge, working
+        back from the next later date that did. Zero leaves such dates as
+        they are. Stepping between dates needs ISO dates; with other labels
+        only the one step from the later date is tried.
+    ease : sequence of float
+        For a date still not reached: thrust levels to pass through, as
+        multiples of the problem's own, largest first, such as
+        ``(1.4, 1.25, 1.13, 1.03)``. The date is solved with the strongest
+        engine from its nearest converged neighbour, then with each weaker
+        one from the last that converged, and at last as posed. A date at the
+        edge of what the engine can do is reached this way where the steps in
+        date are not; one beyond the edge is left not converged. Empty, the
+        default, tries none: each level is a solve.
     max_seconds : float, optional
         Time limit for the whole sweep.
     progress : callable, optional
@@ -504,21 +590,15 @@ def departure_sweep(
         left = watch.remaining
         return solve_seconds if left is None else min(solve_seconds, left)
 
-    for k, date in enumerate(dates):
-        if watch.expired:
-            complete = False
-            break
+    def solve_from(
+        date: str, starts: list[tuple[str, Solution | Guess]], posed: Problem = problem
+    ) -> tuple[SweepPoint, Any]:
+        """Solve one date from each start in turn until one converges, and check it."""
         model, path, terminal = build(date)
-        starts: list[tuple[str, Solution | Guess]] = []
-        if previous is not None:
-            starts.append(
-                ("neighbour", to_rotating_guess(*previous, units_convention=units_convention))
-            )
-        starts.append(("CR3BP", seed))
         kept: SweepPoint | None = None
         for origin, start in starts:
             dated, guess = carry_problem(
-                problem,
+                posed,
                 model,
                 start,
                 path=path,
@@ -537,11 +617,101 @@ def departure_sweep(
                 flown=feasibility_report(kept.solution).passed,
                 optimal=pontryagin_report(kept.solution).passed,
             )
-            solved = kept.solution
-            assert solved is not None
-            previous = (solved, model)
+        return kept, model
+
+    for k, date in enumerate(dates):
+        if watch.expired:
+            complete = False
+            break
+        starts: list[tuple[str, Solution | Guess]] = []
+        if previous is not None:
+            starts.append(
+                ("neighbour", to_rotating_guess(*previous, units_convention=units_convention))
+            )
+        starts.append(("CR3BP", seed))
+        kept, model = solve_from(date, starts)
+        if kept.converged:
+            assert kept.solution is not None
+            previous = (kept.solution, model)
         points.append(kept)
         watch.tell(k + 1, len(dates), f"solved departing {date}")
+
+    # Dates not reached from before are tried from after.
+    solved: dict[str, tuple[Solution, Any]] = {}
+    for k in range(len(points) - 1, -1, -1):
+        point = points[k]
+        if point.converged or fill <= 0 or watch.expired:
+            continue
+        later = next((p for p in points[k + 1 :] if p.converged), None)
+        if later is None or later.solution is None:
+            continue
+        solved[later.date] = (later.solution, build(later.date)[0])
+        reached: dict[str, SweepPoint] = {}
+
+        def attempt(
+            date: str,
+            start: str,
+            solved: dict[str, tuple[Solution, Any]] = solved,
+            reached: dict[str, SweepPoint] = reached,
+        ) -> bool:
+            if watch.expired:
+                return False
+            guess = to_rotating_guess(*solved[start], units_convention=units_convention)
+            found, model = solve_from(date, [("later neighbour", guess)])
+            if found.converged and found.solution is not None:
+                solved[date] = (found.solution, model)
+                reached[date] = found
+            return found.converged
+
+        done, by_way_of = _walk_back(point.date, later.date, attempt, fill)
+        if done:
+            origin = "later neighbour"
+            if by_way_of:
+                origin += ", by way of " + " and ".join(by_way_of)
+            points[k] = dataclasses.replace(reached[point.date], seeded_from=origin)
+        watch.tell(len(dates), len(dates), f"tried {point.date} again from {later.date}")
+
+    # Dates reached from neither side: a stronger engine first, then back down.
+    levels = sorted((float(level) for level in ease if level > 1.0), reverse=True)
+    for k, point in enumerate(points):
+        if point.converged or not levels or watch.expired:
+            continue
+        near = sorted(
+            (j for j, other in enumerate(points) if other.converged), key=lambda j: abs(j - k)
+        )
+        if not near:
+            continue
+        neighbour = points[near[0]]
+        assert neighbour.solution is not None
+        start: Solution | Guess = to_rotating_guess(
+            neighbour.solution, build(neighbour.date)[0], units_convention=units_convention
+        )
+        passed_through: list[float] = []
+        final: SweepPoint | None = None
+        for level in (*levels, 1.0):
+            if watch.expired:
+                break
+            eased = problem.replace(
+                control_lower=problem.control_lower * level,
+                control_upper=problem.control_upper * level,
+                control_norm_max=None
+                if problem.control_norm_max is None
+                else problem.control_norm_max * level,
+            )
+            found, model = solve_from(point.date, [("eased", start)], eased)
+            if not found.converged or found.solution is None:
+                continue
+            start = to_rotating_guess(found.solution, model, units_convention=units_convention)
+            if level == 1.0:
+                final = found
+            else:
+                passed_through.append(level)
+        if final is not None:
+            origin = f"{neighbour.date}, with the thrust eased from " + ", ".join(
+                f"{level:g}" for level in passed_through
+            )
+            points[k] = dataclasses.replace(final, seeded_from=origin + " times its own")
+        watch.tell(len(dates), len(dates), f"tried {point.date} with the thrust eased")
     return DepartureSweep(
         points, float(seed.delta_v_ms), float(seed.duration_days), complete and not watch.expired
     )
