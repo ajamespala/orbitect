@@ -152,6 +152,12 @@
 .. automodule:: orbitect.apps.orbit_transfers
 ```
 
+## The least thrust a flight needs
+
+```{eval-rst}
+.. automodule:: orbitect.apps.least_thrust
+```
+
 ## Model interface
 
 ```{eval-rst}
