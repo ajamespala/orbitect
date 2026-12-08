@@ -893,14 +893,82 @@ the work, and the status says whether the solve finished.
   and are a different shape; shooting refines whichever it is given.
 - **Held thrust is coarse.** A long burn whose direction turns needs several
   arcs: `shooting_mesh(..., burn_arcs=8)`.
-- **No costates.** The result has no multipliers mapped to costates, so the
-  Pontryagin report does not apply. `optimality` is the check it has.
+- **Costates as good as the answer.** The result carries costates and prices
+  (`duals`), read from the multipliers of the conditions that make the arcs
+  join, so the Pontryagin report applies. The multipliers are fitted to the
+  answer, and the solve stops when its first-order conditions hold to a part
+  in a thousand, so on a long flight the costate equation closes to about
+  that and not to the report's default of a millionth: pass
+  `costate_tol=5e-3, transversality_tol=5e-4`. With a thrust held over each
+  arc the report's thrust law compares a staircase with the continuous
+  optimum, and fails unless the arcs are short.
 - **Slower per iteration than collocation.** Every evaluation flies every arc
   with its sensitivities: a minute or two for a two-month flight.
 - **An instant-burn answer does not yet start an engine.** A solution can be
   the guess for another problem, and the solver turns each instant burn into a
   short arc of thrust. On the 56-day flight the arcs of that guess could not be
   made to join. Start an engine from a scan's guess, which that engine flew.
+
+#### Costates of a shooting answer
+
+**The idea.** At a local optimum of the shooting problem the cost's gradient
+is a combination of the gradients of the constraints that hold with equality,
+
+$$
+\nabla J = \sum_i a_i^{\mathsf T}\, \nabla d_i + \sum_k b_k \nabla c_k ,
+\qquad d_i = \varphi\bigl(x_i^+, u_i;\ t_i, t_{i+1}\bigr) - x_{i+1},
+$$
+
+with $d_i$ the gap between arc $i$ and the node after it and $c_k$ the active
+limits. The coefficient $a_i$ says what the cost would change by if the next
+arc started that much short of where arc $i$ ends, with everything before
+left alone. Starting short by $\varepsilon$ is moving the state at node
+$i + 1$ by $-\varepsilon$, so
+
+$$
+\lambda(t_{i+1}^+) = -a_i ,
+$$
+
+the gradient of the remaining cost with respect to the state just after the
+node: the costate, in this package's convention. Nothing is derived by hand:
+the $a_i$ are fitted to the gradients the solver already has, which come from
+the propagator's state transition matrices. A path constraint active at a
+point of an arc kicks the costate there by its coefficient times its
+gradient, and the first arc's sensitivities carry the costate from node 1
+back to the start. The result is the same `duals` a collocation answer
+carries, so `pontryagin_report` reads either.
+
+```python
+from orbitect.verify.pontryagin import pontryagin_report
+
+print(pontryagin_report(refined, costate_tol=5e-3, transversality_tol=5e-4))
+```
+
+**What it checks.** Between two nodes the report flies the costate equation
+with the model's own Jacobian and compares the result with the next node's
+multipliers, which is an independent check of the fit. For instant burns it
+also follows the primer vector between the nodes, where no burn holds it
+down: a burn held at the wrong node shows as a primer vector longer than one
+somewhere along a coast.
+
+**Pitfalls.**
+
+- *As good as the answer.* The fit's leftover is the solve's own `optimality`
+  measure, a part in a thousand when the solve stops, and a long flight grows
+  it. The report's default of a millionth on the costate equation is for
+  collocation; loosen it as above.
+- *A thrust held over an arc is a staircase.* The costates are those of the
+  staircase problem. They approach the continuous ones as the arcs shorten
+  (40 arcs give a double integrator's to a few parts in a thousand), and the thrust law
+  fails on long arcs because the staircase is not the continuous optimum.
+- *No costates without a trajectory.* An answer whose arcs do not join has
+  no `duals`.
+
+Reference: W. Grimm and A. Markl, "Adjoint estimation from a direct multiple
+shooting method", *Journal of Optimization Theory and Applications* 92 (1997),
+263-283: the multipliers of the matching conditions converge to the costates
+as the arcs are refined. The citation was checked against the journal's
+record; the paper itself was not read here.
 
 Reference: Bock and Plitt, "A multiple shooting algorithm for direct solution
 of optimal control problems", IFAC Proceedings 17 (1984).
