@@ -213,6 +213,7 @@ def mission_document(mission: Mission) -> dict[str, Any]:
             "real_system": mission.real_system,
             "hold_band": mission.hold_band,
             "moon_field_degree": mission.moon_field_degree,
+            "on_off": mission.on_off,
         },
     }
 
@@ -466,6 +467,58 @@ SAME_ROUTE_KM = 100.0
 SAME_ROUTE_FRACTION = 0.1
 
 
+def _on_off_document(result: MissionResult) -> dict[str, Any] | None:
+    """Return the answer solved again with the engine only on or off, or None if not asked."""
+    asked = result.on_off
+    if asked is None:
+        return None
+    throttled = float(result.solution.delta_v_ms)
+    switched = asked.result
+    if switched is None or switched.switched is None or not switched.success:
+        return {"found": False, "note": asked.note, "throttled_delta_v_ms": throttled}
+    flown = switched.switched
+    vehicle = result.mission.vehicle
+    delta_v = float(flown.summary()["delta_v_ms"])
+    phases = flown.summary()["phases"]
+    rows = switched.rows()
+    level_of = {
+        phase["name"]: float(level) for phase, level in zip(phases, switched.levels, strict=True)
+    }
+    passed = bool(asked.feasible) and asked.optimal is not False
+    gap = switched.gap
+    return {
+        "found": True,
+        "note": asked.note,
+        "throttled_delta_v_ms": throttled,
+        "delta_v_ms": delta_v,
+        "change_ms": delta_v - throttled,
+        # What switching costs over the throttled bound, in percent.
+        "gap_pct": None if gap is None else 100.0 * gap,
+        "propellant_kg": propellant_mass(delta_v, vehicle.mass_kg, vehicle.exhaust_velocity_ms),
+        "switches": int(switched.levels.size - 1),
+        "burn_days": float(sum(p["flight_days"] for p in phases if level_of[p["name"]] > 0.0)),
+        "flight_days": float(flown.summary()["flight_days"]),
+        "phases": [
+            {"name": p["name"], "engine_on": level_of[p["name"]] > 0.0, "days": p["flight_days"]}
+            for p in phases
+        ],
+        "passed": passed,
+        "verdict": (
+            "It can be flown and is a local optimum"
+            if passed
+            else "It can be flown, but is not shown to be a local optimum"
+            if asked.feasible
+            else "It cannot be flown as solved"
+        ),
+        "path": {
+            "frame": _FRAME,
+            "t_days": _rows(np.round([row["t_days"] for row in rows], 4)),
+            "position_km": _rows(np.round([row["position_km"] for row in rows], 1)),
+            "engine_on": [level_of[row["phase"]] > 0.0 for row in rows],
+        },
+    }
+
+
 def _moon_field_document(result: MissionResult) -> dict[str, Any] | None:
     """Return the answer solved again with the Moon's measured gravity, or None if not asked."""
     lumpy = result.moon_field
@@ -661,6 +714,8 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
         "real_system": _real_system_document(result),
         # The answer solved again with the Moon's measured gravity, when asked for.
         "moon_field": _moon_field_document(result),
+        # The answer solved again with the engine only on or off, when asked for.
+        "on_off": _on_off_document(result),
         "stops": [
             {
                 "day": round(stop.day, 3),

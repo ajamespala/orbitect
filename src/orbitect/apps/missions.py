@@ -129,6 +129,7 @@ from orbitect.optimize.multishoot import shooting_mesh, solve_shooting
 from orbitect.optimize.phases import PhasedSolution, Phases, solve_phases
 from orbitect.optimize.problem import Constraint, Cost, EndCost, Problem
 from orbitect.optimize.qlaw import qlaw
+from orbitect.optimize.switching import SwitchedSolution, solve_switching
 from orbitect.optimize.whole import solve_whole
 from orbitect.orbits.atlas import ATLAS_FAMILIES, compute_family
 from orbitect.orbits.bifurcation import Bifurcation, branch_family, find_bifurcations
@@ -607,6 +608,10 @@ class Mission:
         one of :data:`MOON_FIELD_DEGREES`, side by side with the answer for a
         point-mass Moon; 0 leaves it out. The Earth and the Moon alone, without
         the band held. Under a minute at degree 4.
+    on_off : bool
+        One engine that cannot throttle: solve the answer again with the
+        engine only on or off, beside the throttled answer, which is a lower
+        bound on its cost. The Earth and the Moon alone. A minute or two.
 
     Raises
     ------
@@ -630,6 +635,7 @@ class Mission:
     real_system: bool = False
     hold_band: bool = False
     moon_field_degree: int = 0
+    on_off: bool = False
 
     def __post_init__(self) -> None:
         if self.model not in MODELS:
@@ -666,6 +672,12 @@ class Mission:
             _check_real_system(self)
         if self.moon_field_degree:
             _check_moon_field(self)
+        if self.on_off and (self.engine != "single" or self.model != "cr3bp"):
+            raise MissionError(
+                "invalid_value",
+                "An engine that cannot throttle is solved for one engine that points "
+                "anywhere, with the Earth and the Moon alone.",
+            )
         if self.hold_band and self.engine != "electric":
             raise MissionError(
                 "invalid_value", "Only the electric engine has a band of specific impulse to hold."
@@ -1367,6 +1379,60 @@ def solve_in_real_system(
 
 
 @dataclass(frozen=True)
+class OnOff:
+    """The answer solved again for an engine that is only on or off.
+
+    Attributes
+    ----------
+    result : SwitchedSolution or None
+        The engine's answer: the throttled bound and the switched flight.
+    note : str
+        What was done, or why it failed, in plain words.
+    feasible, optimal : bool or None
+        The switched flight's phased feasibility and Pontryagin reports.
+    """
+
+    result: SwitchedSolution | None
+    note: str
+    feasible: bool | None = None
+    optimal: bool | None = None
+
+
+def solve_on_off(mission: Mission, answer: Solution, left: Callable[[], float | None]) -> OnOff:
+    """Solve the answer again with :func:`solve_switching`, the engine only on or off.
+
+    The throttled problem is solved again from the answer, its throttle rounded
+    to on or off, and the switching times chosen by solving each stretch as a
+    phase. A minute and a half for the escape at 1.41 N.
+    """
+    problem = mission.problem(sun=False, tank=mission.carries_mass)
+    try:
+        switched = solve_switching(
+            problem, answer.as_guess(), levels=(0.0, 1.0), max_seconds=left()
+        )
+    except ValueError as error:
+        return OnOff(None, f"Not solved on or off: {error}.")
+    if not switched.success or switched.switched is None:
+        return OnOff(
+            switched,
+            "The engine on or off did not converge in the time allowed; the throttled "
+            "answer above is the lower bound it would approach.",
+        )
+    feasible = bool(phased_feasibility_report(switched.switched).passed)
+    try:
+        optimal: bool | None = bool(phased_pontryagin_report(switched.switched).passed)
+    except ValueError:
+        optimal = None
+    return OnOff(
+        switched,
+        "Solved again with the engine only on or off: the throttled answer rounded to "
+        "on or off, then the moments of switching chosen by the solver.",
+        feasible,
+        optimal,
+    )
+
+
+@dataclass(frozen=True)
 class MoonField:
     """The answer solved again with the Moon's measured gravity, beside the point-mass Moon.
 
@@ -1563,6 +1629,8 @@ class MissionResult:
         The electric engine held to its band inside the solve, when asked for.
     moon_field : MoonField or None
         The answer solved again with the Moon's measured gravity, when asked for.
+    on_off : OnOff or None
+        The answer solved again with the engine only on or off, when asked for.
     """
 
     mission: Mission
@@ -1576,6 +1644,7 @@ class MissionResult:
     real_system: RealSystem | None = None
     band: BandHold | None = None
     moon_field: MoonField | None = None
+    on_off: OnOff | None = None
 
     @property
     def delta_v_ms(self) -> float:
@@ -1941,8 +2010,23 @@ def fly(
     if mission.moon_field_degree:
         tell(Progress("optimize", "Solving it again with the Moon's measured gravity"))
         lumpy = solve_with_moon_field(mission, solution, optimize)
+    switched = None
+    if mission.on_off:
+        tell(Progress("optimize", "Solving it again with the engine only on or off"))
+        switched = solve_on_off(mission, solution, left)
     return MissionResult(
-        mission, solution, report, optimality, checked, coasts, stops, dated, real, band, lumpy
+        mission,
+        solution,
+        report,
+        optimality,
+        checked,
+        coasts,
+        stops,
+        dated,
+        real,
+        band,
+        lumpy,
+        switched,
     )
 
 
