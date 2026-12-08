@@ -154,7 +154,7 @@ _SUCCESS = ("Solve_Succeeded", "Solved_To_Acceptable_Level")
 # at its nodes only.
 _MAX_BERNSTEIN_DEGREE = 10
 
-ENGINES = ("ipopt", "sleqp")
+ENGINES = ("ipopt", "sleqp", "scp")
 """The nonlinear programming engines a solve can use; see :func:`solve_on_mesh`."""
 
 TIMED_OUT = "Maximum_WallTime_Exceeded"
@@ -1820,15 +1820,38 @@ def _solve_program(
         }
         if max_seconds is not None:
             options["max_wall_time"] = float(max_seconds)
+
+    def run(
+        nlp: dict[str, Any], x0: Any, lbx: Any, ubx: Any, lbg: Any, ubg: Any
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], str, int]:
+        if engine == "scp":
+            return _sequential_convex(
+                nlp,
+                (x0, lbx, ubx, lbg, ubg),
+                tol=tol,
+                max_iter=max_iter,
+                max_seconds=max_seconds,
+                expand=expand,
+                verbose=verbose,
+            )
+        solver = ca.nlpsol("collocation", engine, nlp, options)
+        result = solver(x0=x0, lbx=lbx, ubx=ubx, lbg=lbg, ubg=ubg)
+        stats = solver.stats()
+        status = str(stats["return_status"])
+        if engine != "ipopt":
+            status = _in_ipopts_words(status)
+        return (
+            np.array(result["x"]).ravel(),
+            np.array(result["lam_x"]).ravel(),
+            np.array(result["lam_g"]).ravel(),
+            status,
+            int(stats["iter_count"]),
+        )
+
     try:
         if np.all(sizes == 1.0):
             nlp = {"x": w, "f": objective, "g": constraints}
-            solver = ca.nlpsol("collocation", engine, nlp, options)
-            result = solver(x0=initial, lbx=lbw, ubx=ubw, lbg=lbg, ubg=ubg)
-            stats = solver.stats()
-            values = np.array(result["x"]).ravel()
-            lam_w = np.array(result["lam_x"]).ravel()
-            lam_g = np.array(result["lam_g"]).ravel()
+            values, lam_w, lam_g, status, iterations = run(nlp, initial, lbw, ubw, lbg, ubg)
         else:
             # The solver's unknowns are the program's divided by their sizes.
             program = ca.Function("program", [w], [objective, constraints])
@@ -1851,24 +1874,173 @@ def _solve_program(
                 if top > high or 0.0 < top < low:
                     cost_size = top
             nlp = {"x": scaled, "f": f / cost_size, "g": g / ca.DM(row_sizes)}
-            solver = ca.nlpsol("collocation", engine, nlp, options)
-            result = solver(
-                x0=initial / sizes,
-                lbx=lbw / sizes,
-                ubx=ubw / sizes,
-                lbg=lbg / row_sizes,
-                ubg=ubg / row_sizes,
+            values, lam_w, lam_g, status, iterations = run(
+                nlp, initial / sizes, lbw / sizes, ubw / sizes, lbg / row_sizes, ubg / row_sizes
             )
-            stats = solver.stats()
-            values = np.array(result["x"]).ravel() * sizes
-            lam_w = np.array(result["lam_x"]).ravel() * cost_size / sizes
-            lam_g = np.array(result["lam_g"]).ravel() * cost_size / row_sizes
+            values = values * sizes
+            lam_w = lam_w * cost_size / sizes
+            lam_g = lam_g * cost_size / row_sizes
     except RuntimeError as error:
         raise SolverError(str(error)) from error
-    status = str(stats["return_status"])
-    if engine != "ipopt":
-        status = _in_ipopts_words(status)
-    return values, lam_w, lam_g, status, int(stats["iter_count"])
+    return values, lam_w, lam_g, status, iterations
+
+
+def _sequential_convex(
+    nlp: dict[str, Any],
+    start: tuple[Any, Any, Any, Any, Any],
+    *,
+    tol: float,
+    max_iter: int,
+    max_seconds: float | None,
+    expand: bool,
+    verbose: bool,
+    radius: float = 0.1,
+    penalty: float = 10.0,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], str, int]:
+    """Solve a nonlinear program as a sequence of convex ones.
+
+    At each iterate the rows are replaced by their linearization and the cost
+    by its linear part, plus its own curvature when that is convex; the step
+    minimizes this model inside a box of half-width ``radius`` around the
+    iterate. Rows may be missed at the price ``penalty`` per unit, so every
+    subproblem has an answer, and a step is kept when the true cost plus
+    priced misses fell by a fair share of what the model promised. The box
+    grows after a good step and shrinks after a poor one. Each subproblem is
+    a linear or convex quadratic program, solved by HiGHS.
+
+    Returns the unknowns, the multipliers of their bounds and of the rows,
+    the status in IPOPT's words and the number of accepted steps.
+    """
+    x, f, g = nlp["x"], nlp["f"], nlp["g"]
+    n, m = x.numel(), g.numel()
+    x0, lbx, ubx, lbg, ubg = (np.asarray(part, dtype=float).ravel() for part in start)
+    jacobian = ca.jacobian(g, x)
+    hessian = ca.hessian(f, x)[0]
+    values = ca.Function("values", [x], [f, g])
+    slopes = ca.Function("slopes", [x], [ca.gradient(f, x), jacobian, hessian])
+    if expand:
+        values, slopes = values.expand(), slopes.expand()
+    free = ca.diag(ca.DM((ubx > lbx).astype(float)))
+    # The step, then what each row is missed by, above and below.
+    rows = ca.horzcat(jacobian.sparsity(), ca.Sparsity.diag(m), ca.Sparsity.diag(m))
+    quiet: dict[str, Any] = {"error_on_fail": False, "highs": {"output_flag": False}}
+    linear = ca.conic("linear", "highs", {"a": rows}, quiet)
+    curved = ca.diagcat(
+        (free @ ca.DM(hessian.sparsity()) @ free).sparsity(), ca.Sparsity(2 * m, 2 * m)
+    )
+    # HiGHS is dependable on linear programs; its quadratic solver stalls on
+    # some of these, so a subproblem with curvature goes to an interior-point
+    # method, tightly converged.
+    inner: dict[str, Any] = {"print_level": 0, "sb": "yes", "tol": 1e-11, "max_iter": 500}
+    quadratic = ca.conic(
+        "quadratic",
+        "nlpsol",
+        {"a": rows, "h": curved},
+        {
+            "error_on_fail": False,
+            "nlpsol": "ipopt",
+            "nlpsol_options": {"ipopt": inner, "print_time": False},
+        },
+    )
+    eye = ca.DM.eye(m)
+
+    def missed(at: NDArray[np.float64]) -> float:
+        return float(np.sum(np.maximum(lbg - at, 0.0) + np.maximum(at - ubg, 0.0)))
+
+    def worst(at: NDArray[np.float64]) -> float:
+        return float(np.max(np.maximum(np.maximum(lbg - at, 0.0), at - ubg), initial=0.0))
+
+    def evaluate(at: NDArray[np.float64]) -> tuple[float, NDArray[np.float64]]:
+        cost, row_values = values(at)
+        return float(cost), np.array(row_values).ravel()
+
+    z = np.clip(x0, lbx, ubx)
+    cost, at_rows = evaluate(z)
+    lam_x, lam_g = np.zeros(n), np.zeros(m)
+    started = time.monotonic()
+    convex: bool | None = None
+    # A stationary point leaves nothing on the box: the multipliers of the
+    # box's own sides are what is left of the gradient.
+    stationary = 10.0 * max(tol, 1e-6)
+    for iteration in range(1, max_iter + 1):
+        if max_seconds is not None and time.monotonic() - started > max_seconds:
+            return z, lam_x, lam_g, TIMED_OUT, iteration - 1
+        slope_values = slopes(z)
+        gradient = np.array(slope_values[0]).ravel()
+        slope, curvature = slope_values[1], slope_values[2]
+        # An unknown held at one value (a fixed flight time, say) cannot move,
+        # so the cost's curvature along it is no part of the model.
+        curvature = free @ curvature @ free
+        if convex is None:
+            # The cost's own curvature is kept only if it is convex: a cost
+            # that bends the other way would make the subproblem nonconvex.
+            convex = bool(
+                hessian.nnz() > 0
+                and n <= 4000
+                and np.linalg.eigvalsh(np.array(curvature)).min() >= -1e-10
+            )
+        before = missed(at_rows)
+        while True:
+            if not np.isfinite(gradient).all() or radius < 1e-9:
+                return z, lam_x, lam_g, "Not_Solved (no step improves the model)", iteration - 1
+            program: dict[str, Any] = {
+                "g": np.concatenate([gradient, np.full(2 * m, penalty)]),
+                "a": ca.horzcat(slope, eye, -eye),
+                "lbx": np.concatenate([np.maximum(lbx - z, -radius), np.zeros(2 * m)]),
+                "ubx": np.concatenate([np.minimum(ubx - z, radius), np.full(2 * m, np.inf)]),
+                "lba": lbg - at_rows,
+                "uba": ubg - at_rows,
+            }
+            if convex:
+                answer = quadratic(h=ca.diagcat(curvature, ca.DM(2 * m, 2 * m)), **program)
+            else:
+                answer = linear(**program)
+            full = np.array(answer["x"]).ravel()
+            if not np.isfinite(full).all():
+                raise RuntimeError("the convex subproblem was not solved")
+            step, still_missed = full[:n], float(full[n:].sum())
+            if still_missed > tol and penalty < 1e7:
+                # Is the price too low, or can no step this short do better?
+                program["g"] = np.concatenate([np.zeros(n), np.ones(2 * m)])
+                least = float(np.array(linear(**program)["x"]).ravel()[n:].sum())
+                if still_missed - least > 0.1 * (before - least) + tol:
+                    penalty *= 10.0
+                    continue
+            trial = np.clip(z + step, lbx, ubx)
+            step = trial - z
+            # What the linear rows say of the step taken, not what the inner
+            # solver reports: its answer is only as exact as its tolerance.
+            still_missed = missed(at_rows + np.array(slope @ step).ravel())
+            bend = 0.5 * float(step @ np.array(curvature @ step).ravel()) if convex else 0.0
+            promised = -(float(gradient @ step) + bend) + penalty * (before - still_missed)
+            trial_cost, trial_rows = evaluate(trial)
+            gained = cost + penalty * before - trial_cost - penalty * missed(trial_rows)
+            share = gained / promised if promised > 0.0 else (1.0 if gained >= 0.0 else -1.0)
+            longest = float(np.abs(step).max())
+            bounds = np.array(answer["lam_x"]).ravel()[:n]
+            on_box = ((step <= -radius * (1 - 1e-9)) & (lbx - z < -radius)) | (
+                (step >= radius * (1 - 1e-9)) & (ubx - z > radius)
+            )
+            left = float(np.abs(bounds[on_box]).max()) if on_box.any() else 0.0
+            if verbose:
+                print(
+                    f"{iteration:5d} cost {cost:.8e} missed {before:.1e} promised {promised:.1e}"
+                    f" share {share:5.2f} step {longest:.1e} radius {radius:.1e} left {left:.1e}"
+                )
+            # A promise within rounding of nothing is no step at all.
+            if promised <= 1e-11 * (1.0 + abs(cost)) or share >= 1e-4:
+                break
+            radius *= 0.25
+        z, cost, at_rows = trial, trial_cost, trial_rows
+        lam_x, lam_g = bounds, np.array(answer["lam_a"]).ravel()
+        if share > 0.75 and longest >= radius * (1 - 1e-9):
+            radius = min(2.0 * radius, 10.0)
+        elif share < 0.25:
+            radius *= 0.5
+        settled = longest <= np.sqrt(tol) or promised <= 1e-2 * tol * (1.0 + abs(cost))
+        if worst(at_rows) <= tol and left <= stationary and settled:
+            return z, lam_x, lam_g, "Solve_Succeeded", iteration
+    return z, lam_x, lam_g, "Maximum_Iterations_Exceeded", max_iter
 
 
 def _in_ipopts_words(status: str) -> str:
@@ -2484,8 +2656,10 @@ def solve_on_mesh(
         unit size; None turns scaling off.
     engine : str or sequence of str
         The nonlinear programming engine: ``"ipopt"``, an interior-point
-        method with a line search, or ``"sleqp"``, a trust-region method that
-        limits the size of every step. Several, as a sequence, are tried in
+        method with a line search; ``"sleqp"``, a trust-region method that
+        limits the size of every step; or ``"scp"``, sequential convex
+        programming, which solves a linear or convex quadratic model of the
+        program inside a box it adapts. Several, as a sequence, are tried in
         order from the same start until one converges, sharing ``max_seconds``:
         ``("ipopt", "sleqp")`` retries a solve that IPOPT did not finish. The
         answer's ``status`` names the engine when it is not the first. SLEQP
