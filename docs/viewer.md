@@ -1783,6 +1783,10 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `sun_earth_gateway(model)` | Shown. Leave for good: the gateway each margin is measured from |
 | `judge_disposal(t, x)` | Shown. Leave for good: each ending coasted ten years at eight Sun angles, listed one per angle; the gateway as a measure, no badge |
 | `plan_departure()` | Shown. Leave for good: every way out from the chosen orbit, its cost and how its coasts ended, drawn in 3D |
+| `least_thrust(problem, guess)` | Planned, F5. Plan a flight: where no trajectory is found for an engine, *The least thrust this flight needs* beside the engine's own, in newtons |
+| `least_thrust_problem(problem)` | Stays out. The problem behind `least_thrust`, for custom solves |
+| `least.summary` | Planned, F5. Plan a flight: the least thrust, whether the engine has it, and how long it runs flat out |
+| `least.rows` | Planned, F5. Plan a flight: the least-thrust flight drawn, amber where the engine is flat out |
 | `verdict.summary` | Shown. Leave for good: how many Sun angles came back, in the line for each way out |
 | `verdict.rows` | Shown. Leave for good: one line per Sun angle |
 | `departure.summary` | Shown. Leave for good: in the document; the lines say the cheapest themselves |
