@@ -117,3 +117,45 @@ def test_stop_early_can_be_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
     problem, guess = smooth_problem()
     assert solve(problem, guess, 4, mesh_tol=1e-11).refinement == "stop"
     assert solve(problem, guess, 4, mesh_tol=1e-11, stop_early=False).refinement == ""
+
+
+# --- The case that ran on for half an hour ---------------------------------------------
+
+
+@pytest.mark.slow
+def test_a_ceiling_solve_whose_error_falls_slowly_stops_after_two_passes() -> None:
+    # The electric engine on the reference escape: 1.41 N, 3 kW at 60%, 120 days,
+    # its exhaust velocity held below 29,420 m/s, from the answer with no
+    # ceiling. The thrust passes the engine's floor, where its law has a kink,
+    # and the error there falls at an order near one: 60 to 225 intervals took
+    # it from 3.3e-6 only to 7.8e-7. Refinement used to go on to 733 intervals,
+    # which did not converge in half an hour; it now stops on 225 and says why.
+    from pathlib import Path
+
+    from orbitect.verify.benchmarks import escape_problem
+    from orbitect.verify.feasibility import feasibility_report
+
+    stored = np.load(Path(__file__).resolve().parents[1] / "data" / "refine_stop_start.npz")
+    guess = Guess(stored["t"], stored["x"], stored["u"])
+    problem = escape_problem(
+        a_max_ms2=1.41e-3,
+        max_days=120.0,
+        power_w=3000.0,
+        efficiency=0.6,
+        initial_mass_kg=1000.0,
+        propellant_kg=200.0,
+        exhaust_velocity_range_ms=(0.8 * 2.0 * 0.6 * 3000.0 / 1.41, 29420.0),
+    )
+    log = RefinementLog()
+    solution = solve(problem, guess, callback=log, max_seconds=1200)
+    assert solution.success, solution.status
+    assert [p.intervals for p in log.passes] == [60, 225]
+    assert solution.refinement.startswith("Mesh refinement stopped on 225 intervals")
+    assert "an order of 1.1" in solution.refinement
+    assert solution.delta_v_ms == pytest.approx(250.6, abs=0.3)
+    # Honest about what it is worth: the mesh is not accurate, and flown
+    # through the propagator over 120 days the answer drifts off it.
+    report = accuracy_report(solution, log)
+    assert not report.passed and report.stopped == solution.refinement
+    assert report.observed_orders()[0] == pytest.approx(1.3, abs=0.2)
+    assert not feasibility_report(solution).passed

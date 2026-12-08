@@ -214,8 +214,10 @@ does so for several limits on flight time.
 | `mesh_tol` | 1e-9 | Every interval must match the propagator this closely |
 | `switch_resolution` | 0.001 | Thrust switches are narrowed to this fraction of the flight |
 | `max_refinements` | 10 | Refinement passes allowed |
+| `max_intervals` | 5,000 | Largest mesh to solve on |
+| `stop_early` | on | Stop refining once the error falls too slowly to reach `mesh_tol` within `max_intervals`, or stops falling; the answer's `refinement` says why |
 | `tol`, `max_iter` | 1e-8, 3000 | IPOPT's convergence tolerance and iteration limit |
-| `max_seconds` | none | Wall-clock limit on the whole solve. If it runs out, the result is marked as failed with the status `Maximum_WallTime_Exceeded` |
+| `max_seconds` | none | Wall-clock limit on the whole solve. If it runs out, the result is marked as failed with the status `Maximum_WallTime_Exceeded`, and holds the last answer that converged, on its mesh |
 | `warm_start` | off | For a guess that already solves a nearby problem, such as the same trajectory for another vehicle. The first solve then stays close to it. Pass the guess's own mesh too: `solve(problem, other.as_guess(), mesh=other.mesh, warm_start=True)` |
 | `starts` | 3 for instant burns, 1 otherwise | How many different starts to solve from, keeping the cheapest answer that can be flown. Worth raising for any hard problem. It takes that many times as long |
 
@@ -815,6 +817,24 @@ smooth problem at degree 3 that is 5 for Hermite-Simpson, 6 for Radau and 7
 for Birkhoff. An order well below the method's says a switch or a corner, not
 the degree, is what limits the accuracy.
 
+**When refinement stops early.** Each pass cuts the intervals that are over
+`mesh_tol` in proportion to the method's order. Where the answer has a corner
+the mesh treats as smooth, such as a thrust passing an engine's floor, where
+its law has a kink, the error falls far more slowly than that, and the next
+mesh can be thousands of intervals that the solver no longer converges on.
+So from the second refinement on, `solve` measures the order the largest error
+actually falls with, $p = \log(e_{j-1}/e_j) / \log(N_j / N_{j-1})$ for $N$
+intervals, and stops when reaching `mesh_tol` at that rate would need more
+than `max_intervals`, or when the error does not fall at all. A pass that
+does not converge keeps the answer before it. Either way the answer is the
+converged one on its mesh, its `refinement` says why refinement stopped, and
+the accuracy report prints it. It is not a promise that the answer is
+accurate: on the electric escape at 120 days with its exhaust velocity held
+below 29,420 m/s, refinement stops after 97 s on 225 intervals at 250.6 m/s,
+where it used to run on for half an hour, and the feasibility report then
+finds the flown path 222 km off at the end. The reports are what say what an
+answer is worth.
+
 **Pitfall.** The error is local. Small errors on every interval do not bound
 how far a whole flight drifts in an unstable model; the feasibility report
 checks that, by flying the whole control from the start. And the report is for
@@ -894,7 +914,7 @@ straight into JSON.
 | `shooting_mesh(problem, guess)` | Node times as fractions of the flight, from 0 to 1 | About 1 s |
 | `feasibility_report(solution)` | A `FeasibilityReport`: `passed`, `rows()`, `summary()`, and the flown `t` and `x` | 0.3 s |
 | `pontryagin_report(solution)` | A `PontryaginReport`: `passed`, `rows()`, `price_rows()`, `summary()`, and `switching` | 0.5 s |
-| `accuracy_report(solution, log)` | An `AccuracyReport`: `passed`, `verdict`, `worst`, `to_split`, `to_raise`, `rows()` (one per interval: `interval`, `start_days`, `end_days`, `error`, `position_km`, `velocity_ms`, `switch`, `width_fraction`, `advice`), `pass_rows()` (one per refinement pass: `pass`, `intervals`, `widest_fraction`, `error`, `cost`, `elapsed_s`, `observed_order`) and `summary()` | As long as the feasibility report: one flight per interval, 0.3 s for the escape |
+| `accuracy_report(solution, log)` | An `AccuracyReport`: `passed`, `verdict`, `worst`, `to_split`, `to_raise`, `rows()` (one per interval: `interval`, `start_days`, `end_days`, `error`, `position_km`, `velocity_ms`, `switch`, `width_fraction`, `advice`), `pass_rows()` (one per refinement pass: `pass`, `intervals`, `widest_fraction`, `error`, `cost`, `elapsed_s`, `observed_order`), `stopped` (why refinement stopped early, or empty) and `summary()` | As long as the feasibility report: one flight per interval, 0.3 s for the escape |
 | `RefinementLog()` | A recorder to pass to `solve` as `callback`; its `passes` hold the history | Instant |
 
 Times are for one core of a current laptop-class machine.
@@ -903,7 +923,7 @@ Times are for one core of a current laptop-class machine.
 
 | Call | Keys |
 | --- | --- |
-| `solution.summary()` | `converged`, `status`, `iterations`, `nodes`, `mesh_intervals`, `cost`, `minimized`, `delta_v_ms`, `per_axis_effort_ms`, `thrust_energy_m2s3`, `flight_days`, `departure_days`; with a mass `propellant_fraction`; for instant burns `burns`, each with `t_days`, `delta_v_ms` and `size_ms` |
+| `solution.summary()` | `converged`, `status`, `refinement` (why mesh refinement stopped early, or empty), `iterations`, `nodes`, `mesh_intervals`, `cost`, `minimized`, `delta_v_ms`, `per_axis_effort_ms`, `thrust_energy_m2s3`, `flight_days`, `departure_days`; with a mass `propellant_fraction`; for instant burns `burns`, each with `t_days`, `delta_v_ms` and `size_ms` |
 | `shooting.summary()` | Everything in `solution.summary()`, and `arcs`, `defect_km`, `defect_ms`, `optimality`, `largest_arc_growth` |
 | `solution.rows()` | One per node: `t_days`, `state`, `control`, `acceleration_ms2`, `position_km`, `velocity_kms`; with a mass `mass_fraction`. These are the solver's nodes. Draw the flown trajectory from the feasibility report's `t` and `x` |
 | `report.rows()` | One per check: `name` (with its unit in square brackets), `desired`, `value`, `passed` |
