@@ -167,17 +167,14 @@ the solve. *Hold the engine to its band inside the solve*, under advanced
 settings, makes the solver keep to it: above the band's top the engine pulses,
 on and off, at its smallest thrust, and the cost becomes the propellant itself.
 
-These solves are not robust, so the page reaches the band's top by steps: from
-the answer without a top, a top of 8,000 m/s, then steps of at most a factor
-of 1.9 and then 1.35, each started from the last answer. A top below the
-band's floor cannot be posed, so these steps run with the floor relaxed to what
-the thrust alone allows; once the top is reached, one more step applies the
-floor too. A progress line names each step and says whether the floor applied. If a step does
-not settle, the page says so in plain words and shows the last answer that
-did, with the top it holds to; it never falls back silently. For the escape
-with 1.41 N and 1.8 W/kg of jet power, the engine's own runs reach 29,400 m/s
-(3,000 s) this way, the band costing under a kilogram of propellant. Several
-minutes in all.
+The page holds the band in one more solve, started from the answer without a
+top. A top below the band's floor cannot be posed; where the floor is no
+higher than what the thrust alone allows, it is left to the thrust limit. If
+the solve does not settle, the page says so in plain words and shows the
+answer without the band, checked after the solve; it never falls back
+silently. For the escape with 1.41 N and 1.8 W/kg of jet power, the band's
+top of 29,400 m/s (3,000 s) is reached in one solve of about two minutes, the
+band costing under a kilogram of propellant.
 
 #### After the engine is off
 

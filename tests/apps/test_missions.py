@@ -1,6 +1,5 @@
 """Missions: plain choices become a problem, a solve and a checked answer."""
 
-import itertools
 import json
 import math
 from dataclasses import replace
@@ -683,23 +682,17 @@ def test_the_escape_solved_again_in_the_real_solar_system() -> None:
     assert real["path"]["frame"] == "rotating" and len(real["path"]["position_km"]) > 50
 
 
-def test_the_band_is_reached_by_a_ladder_of_ceilings() -> None:
-    # The engine's own sequence for the escape: 8,000 m/s from no ceiling, then
-    # warm steps of at most 1.9 and then 1.35 to the band's top (3,000 s), all
-    # with the band's floor relaxed to what the thrust allows.
+def test_the_band_is_held_in_one_solve_at_its_top() -> None:
+    # The engine's ceiling converges from far away: one solve at the band's top
+    # (3,000 s), the floor left to the thrust where it is the thrust's own.
     vehicle = Vehicle(thrust_n=1.41, isp_min_s=260.0, isp_max_s=3000.0)
     rungs = Mission(engine="electric", hold_band=True, vehicle=vehicle).band_ladder()
-    ceilings = [ceiling for ceiling, _ in rungs]
-    assert ceilings[0] == 8000.0 and ceilings[-1] == pytest.approx(3000.0 * 9.80665)
-    assert all(b / a <= 1.9 for a, b in itertools.pairwise(ceilings))
-    assert not any(floor for _, floor in rungs)  # its floor is the thrust's own
-    # The default spacecraft's floor, 1,500 s, is above 8,000 m/s: the rungs
-    # climb with it relaxed, and a last one at the top applies it.
+    assert len(rungs) == 1 and rungs[0][0] == pytest.approx(3000.0 * 9.80665)
+    assert rungs[0][1] is False  # its floor is the thrust's own
+    # The default spacecraft's floor, 1,500 s, is above what its thrust allows: it applies.
     default = Mission(engine="electric", hold_band=True)
     assert default.vehicle.band_floor_ms == pytest.approx(1500.0 * 9.80665)
-    rungs = default.band_ladder()
-    assert rungs[0] == (8000.0, False) and rungs[-1][1] is True
-    assert rungs[-1][0] == rungs[-2][0] == pytest.approx(3000.0 * 9.80665)
+    assert default.band_ladder() == ((pytest.approx(3000.0 * 9.80665), True),)
     with pytest.raises(MissionError, match="Only the electric engine"):
         Mission(engine="single", hold_band=True)
 
@@ -786,6 +779,19 @@ def test_the_escape_solved_again_with_the_moons_measured_gravity() -> None:
     assert field["found"] and field["passed"] and field["same_route"]
     assert field["delta_v_ms"] == pytest.approx(document["summary"]["delta_v_ms"], abs=0.01)
     assert document["request"]["options"]["moon_field_degree"] == 4
+
+
+@pytest.mark.slow
+def test_the_escape_holds_the_band_in_one_solve() -> None:
+    # About five minutes. The engine's case (1.41 N, 1.8 W/kg of jet power, 60
+    # days): the band's top, 29,420 m/s, in one solve, 70.07 kg as the ladder gave.
+    vehicle = Vehicle(
+        thrust_n=1.41, isp_min_s=260.0, isp_max_s=3000.0, power_w=1800.0, efficiency=1.0
+    )
+    result = fly(Mission(engine="electric", hold_band=True, vehicle=vehicle, max_days=60.0))
+    assert result.band is not None and result.band.held
+    assert len(result.band.steps) == 1
+    assert result.band.steps[0][2] == pytest.approx(70.07, abs=0.05)
 
 
 @pytest.mark.parametrize(

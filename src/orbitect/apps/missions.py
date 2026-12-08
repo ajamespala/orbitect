@@ -396,8 +396,6 @@ RELAXED_FLOOR = 0.8
 """With the band's floor relaxed, the range's floor as a share of what the thrust allows:
 below it, so the thrust limit alone holds."""
 
-BAND_START_MS = 8000.0
-"""The first ceiling on exhaust velocity, m/s: the one a solve reaches from no ceiling."""
 """Standard gravity, which turns an exhaust velocity into a specific impulse."""
 
 
@@ -596,8 +594,8 @@ class Mission:
         time axis.
     hold_band : bool
         The electric engine only: hold its exhaust velocity to the specific
-        impulse band inside the solve, reached step by step from 8,000 m/s.
-        Without it the band is checked after the solve. Minutes.
+        impulse band inside the solve, in one solve from the answer without it.
+        Without it the band is checked after the solve. A few minutes.
     real_system : bool
         Solve the answer again in the real solar system at that date (JPL's
         DE440), side by side with the answer without it. Needs the optional
@@ -836,24 +834,15 @@ class Mission:
         )
 
     def band_ladder(self) -> tuple[tuple[float, bool], ...]:
-        """Return the rungs by which the band is reached: (ceiling in m/s, floor applied).
+        """Return the solves by which the band is held: (ceiling in m/s, floor applied).
 
-        A ceiling solve converges only from a nearby one: from the answer without
-        a ceiling, 8,000 m/s; from there, steps of at most a factor of 1.9, then
-        1.35, to the band's top. These rungs run with the band's floor relaxed
-        to what the thrust alone allows, since a ceiling below the floor cannot
-        be posed; a last rung at the top then applies the floor too.
+        One solve at the band's top, started from the answer without a ceiling:
+        the engine's ceiling now converges from far away. The band's floor
+        applies when it is above what the thrust alone allows; otherwise it is
+        relaxed below the thrust limit, so the limit alone holds.
         """
         top = self.vehicle.isp_max_s * STANDARD_GRAVITY_MS2
-        ceiling = max(BAND_START_MS, 1.05 * self.vehicle.thrust_floor_ms)
-        rungs: list[tuple[float, bool]] = []
-        while ceiling < 0.999 * top:
-            rungs.append((ceiling, False))
-            ceiling *= 1.875 if ceiling < 9000.0 else 1.35
-        rungs.append((top, False))
-        if self.vehicle.band_floor_ms > 1.001 * self.vehicle.thrust_floor_ms:
-            rungs.append((top, True))
-        return tuple(rungs)
+        return ((top, self.vehicle.band_floor_ms > 1.001 * self.vehicle.thrust_floor_ms),)
 
     def smooth_problem(self) -> Problem:
         """Pose the electric engine's flight without its mass: one engine, least thrust energy.
@@ -1549,10 +1538,10 @@ def _hold_band(
     tell: Callable[[Progress], None],
     tank: bool,
 ) -> tuple[Solution, BandHold]:
-    """Reach the band's top by continuation, each ceiling started from the last answer.
+    """Hold the band inside the solve, started from the answer without a ceiling.
 
-    A step that does not converge ends the ladder: the last converged answer is
-    kept and said, never a silent fallback.
+    A solve that does not converge is said, and the answer without the band is
+    kept and shown as such, never a silent fallback.
     """
     rungs = mission.band_ladder()
     top = rungs[-1][0]
@@ -1579,7 +1568,7 @@ def _hold_band(
     whole = rungs[-1][1] == floored and reached is not None and reached >= 0.999 * top
     if reached is None:
         note = (
-            f"Did not converge at {rungs[0][0]:,.0f} m/s, the first ceiling. The answer shown "
+            f"Did not converge with the band held up to {top:,.0f} m/s. The answer shown "
             "holds to no ceiling: its band is checked after the solve."
         )
     elif whole:

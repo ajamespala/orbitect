@@ -198,7 +198,7 @@ class OptionsRequest(BaseModel):
         default=False,
         description=(
             "The electric engine only: hold its exhaust velocity to the band inside the "
-            "solve, reached step by step from 8,000 m/s. Minutes."
+            "solve, in one solve from the answer without it. A few minutes."
         ),
     )
     real_system: bool = Field(
