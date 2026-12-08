@@ -213,6 +213,27 @@ class OptionsRequest(BaseModel):
             "Needs the ephemeris extra and one engine that points anywhere. Minutes."
         ),
     )
+    robust: bool = Field(
+        default=False,
+        description=(
+            "Find one thrust plan that survives the spread of errors below, beside the plan "
+            "as solved. Thrusters or one engine. About five minutes."
+        ),
+    )
+    robust_thrust_pct: float = Field(
+        default=1.0, ge=0.0, le=20.0, description="Thrust off by up to this, percent."
+    )
+    robust_pointing_deg: float = Field(
+        default=0.5, ge=0.0, le=10.0, description="Pointing off by up to this, degrees."
+    )
+    robust_delay_hours: float = Field(
+        default=1.0, ge=0.0, description="A start up to this late, hours."
+    )
+    robust_outage_hours: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="An engine outage this long, anywhere in the burn, hours.",
+    )
     on_off: bool = Field(
         default=False,
         description=(

@@ -97,6 +97,11 @@ def test_options_defaults_pose_the_default_mission() -> None:
             "hold_band": False,
             "moon_field_degree": 0,
             "on_off": False,
+            "robust": False,
+            "robust_thrust_pct": 1.0,
+            "robust_pointing_deg": 0.5,
+            "robust_delay_hours": 1.0,
+            "robust_outage_hours": 0.0,
         },
     }
     custom = Mission(

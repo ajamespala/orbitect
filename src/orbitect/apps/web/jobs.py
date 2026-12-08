@@ -187,6 +187,8 @@ def solve_task(mission: Mission, solver: Solver = fly) -> Task:
     factor += MOON_FIELD_TIME_FACTOR if mission.moon_field_degree else 0.0
     # The engine on or off is the throttled solve again and a phased one.
     factor += ON_OFF_TIME_FACTOR if mission.on_off else 0.0
+    # A robust plan: margin solves, then two plans flown in 112 test cases each.
+    factor += ROBUST_TIME_FACTOR if mission.robust else 0.0
     return Task("solve", mission_document(mission), run, time_factor=factor)
 
 
@@ -195,6 +197,9 @@ ELECTRIC_TIME_FACTOR = 3.0
 
 REAL_SYSTEM_TIME_FACTOR = 3.0
 """How many more of the queue's time limits solving again in the real solar system may take."""
+
+ROBUST_TIME_FACTOR = 4.0
+"""How many more of the queue's time limits finding a robust plan may take."""
 
 ON_OFF_TIME_FACTOR = 2.0
 """How many more of the queue's time limits solving again on or off may take."""
