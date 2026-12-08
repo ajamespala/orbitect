@@ -55,6 +55,19 @@ def test_an_error_that_does_not_fall_stops() -> None:
     assert "did not fall" in reason
 
 
+def test_on_a_mesh_that_does_not_yet_resolve_the_trajectory_the_rate_is_not_trusted() -> None:
+    # A pass whose answer is still far from flying says nothing about what
+    # more points would do: refining once more is how such answers recover.
+    assert _hopeless([(60, 1e-3), (200, 0.9)], 1e-9, 5000) == ""
+    assert _hopeless([(60, 3e-4), (225, 7.8e-5)], 1e-9, 5000) == ""
+
+
+def test_a_pass_that_only_narrowed_a_switch_is_not_judged() -> None:
+    # Already within the tolerance, refined to pin a thrust switch down: its
+    # error rising a little to just over says nothing about the rate.
+    assert _hopeless([(40, 3e-11), (48, 1.1e-9)], 1e-9, 5000) == ""
+
+
 # --- On a solve ----------------------------------------------------------------------
 
 

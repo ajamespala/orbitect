@@ -27,7 +27,9 @@ Refinement can also stop short of these, and then says why in the solution's
 error actually falls with as the mesh grows,
 :math:`p = \log(e_{j-1}/e_j) / \log(N_j/N_{j-1})` for :math:`N` intervals, and
 predicts the mesh that would reach the tolerance,
-:math:`N_j (e_j / \text{tol})^{1/p}`. Where that is more than ``max_intervals``,
+:math:`N_j (e_j / \text{tol})^{1/p}`. It does so only once both passes match
+the propagator to 1e-5 on every interval: on a coarser mesh the trajectory is
+still moving from pass to pass. Where that is more than ``max_intervals``,
 or the error did not fall at all, another pass would not pay for itself:
 the error is set by something no number of points removes at this rate, such
 as a thrust law with a kink. The answer on the current mesh is returned. And a
@@ -96,6 +98,13 @@ STOPPED = "Refinement_Stopped"
 # The status of a solve whose answer the propagator could not fly, so its
 # accuracy could not be checked: it is returned as it stands, not as an answer.
 UNFLOWN = "Not_Flown"
+
+# The rate at which refinement lowers the error is only measured, to decide
+# whether another pass would pay for itself, once both passes compared match the
+# propagator this closely on every interval, nondimensional. Coarser than that,
+# the trajectory itself is still moving from pass to pass, and an error that
+# rises or falls slowly says nothing about what more points would do.
+_RESOLVED = 1e-5
 
 # With several starts: an answer counts as one that can be flown if the propagator
 # reproduces every mesh interval this closely, nondimensional.
@@ -466,12 +475,15 @@ def _hopeless(history: list[tuple[int, float]], mesh_tol: float, max_intervals: 
     """Say why another pass would not pay for itself, or return an empty string.
 
     From the last two passes, the order the largest error falls with as the mesh
-    grows, and the mesh that order would need to reach ``mesh_tol``.
+    grows, and the mesh that order would need to reach ``mesh_tol``. Only once
+    both passes match the propagator to ``_RESOLVED`` on every interval.
     """
     if len(history) < 2:
         return ""
     (n0, e0), (n1, e1) = history[-2], history[-1]
-    if n1 <= n0:
+    # Both passes must be over the tolerance: a pass refined only to narrow a
+    # thrust switch says nothing about the rate, and its error can rise a little.
+    if n1 <= n0 or max(e0, e1) > _RESOLVED or min(e0, e1) <= mesh_tol:
         return ""
     if e1 >= e0:
         return (
