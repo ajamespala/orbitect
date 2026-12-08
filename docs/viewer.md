@@ -1714,6 +1714,13 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `scan.rows` | Shown. Compare routes: each point's delta-v, flight time and burn |
 | `map_departures` | Shown. Compare routes: *A small burn, aimed* |
 | `solve_indirect` | Shown. Plan a flight: *Check the answer again by the indirect method*, under advanced settings |
+| `solve_robust` | Planned, F5. Plan a flight: *Make it robust*, with the spread as four sliders, both plans drawn together and the price in a sentence |
+| `robust_result.summary` | Planned, F5. The two plans side by side: delta-v, days, propellant, and how many test cases each survives |
+| `robust_result.rows` | Planned, F5. The certificate as a table, one row a case, with a pass or fail for each plan |
+| `certify` | Planned, F5. A plan flown in a set of cases, each path drawn faintly round the plan's own |
+| `fly_case` | Planned, F5. One case flown and drawn: what a late start or a weak engine does to this plan |
+| `robust_problem` | Stays out. The stacked problem behind the robust solve, for solving another way |
+| `tightened` | Stays out. A problem with limits drawn in, a step of the robust solve |
 | `solve_shooting` | Shown. Compare routes: *A small burn, optimized*, the scanned burn refined to a local optimum |
 | `shooting_mesh` | Shown. Compare routes: under *Advanced settings*, how finely the flight is cut, and the arcs of the optimized small burn as a strip |
 | `shooting.summary` | Shown. Compare routes: the optimized burn's numbers, arcs and first-order measure |
