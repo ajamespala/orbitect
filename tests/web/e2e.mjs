@@ -953,14 +953,18 @@ try {
 
   await step("an engine that cannot throttle is offered for one engine only", async () => {
     await page.click("#tab-mission");
-    await page.click("#advanced summary");
+    await page.evaluate(() => {
+      document.getElementById("advanced").open = true;
+    });
     assert.ok(await page.isHidden("#on-off-field"));
     await page.selectOption("#engine", "single");
     assert.ok(await page.isVisible("#on-off-field"));
     await page.selectOption("#engine", "electric");
     assert.ok(await page.isHidden("#on-off-field"));
     await page.selectOption("#engine", "thrusters");
-    await page.click("#advanced summary");
+    await page.evaluate(() => {
+      document.getElementById("advanced").open = false;
+    });
   });
 
   await step("Keep station flies the trials live, and adds a leg to the budget", async () => {
