@@ -284,6 +284,30 @@ from the point-mass flight. Most of that is the orbit's own instability
 growing a small difference, which is the point: near an unstable orbit, small
 forces do not stay small. Under a second.
 
+**The least thrust a flight needs.** Some escapes cannot be flown below a
+certain thrust, however long they are given. Leaving the reference halo past
+the 62,112 km keep-out zone is one: the orbit carries the spacecraft back
+inside the zone within days, so it must push itself clear in the first week.
+When the electric engine finds no trajectory, the page asks the engine for
+the least thrust the same escape needs, with the thrust level a constant the
+solver chooses and minimizes,
+
+$$
+\min_{\kappa,\, w(\cdot)} \ \kappa \qquad \text{with} \qquad u = \kappa\, w ,\quad |w| \le 1 ,
+$$
+
+under everything else in the problem. The message then says what it needs
+beside what the engine has, how long it runs flat out, and what lowers it: a
+smaller keep-out zone or a lighter spacecraft (the level is a thrust per
+kilogram), or more power. *Draw the least-thrust flight* shows that flight,
+amber where the engine is flat out. Pitfalls: the level is found on a
+constant mass, slightly on the safe side, because with the mass in the model
+the cheapest way to a low level is to burn propellant only to grow lighter;
+and it is a local answer from its seed, so a route of another shape may need
+less. The default spacecraft's Hall thruster gives 0.245 N on 1,000 kg, and
+the engine's own runs put this escape at 0.526 N, flat out for 5.7 days.
+Reference: Bryson and Ho, *Applied Optimal Control* (1975), section 3.4.
+
 **An engine that cannot throttle.** Many engines are on or off: a small
 thruster or a cold-gas jet has one thrust, not a dial. *The engine cannot
 throttle*, under advanced settings for one engine that points anywhere, solves
@@ -1783,10 +1807,10 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `sun_earth_gateway(model)` | Shown. Leave for good: the gateway each margin is measured from |
 | `judge_disposal(t, x)` | Shown. Leave for good: each ending coasted ten years at eight Sun angles, listed one per angle; the gateway as a measure, no badge |
 | `plan_departure()` | Shown. Leave for good: every way out from the chosen orbit, its cost and how its coasts ended, drawn in 3D |
-| `least_thrust(problem, guess)` | Planned, F5. Plan a flight: where no trajectory is found for an engine, *The least thrust this flight needs* beside the engine's own, in newtons |
+| `least_thrust(problem, guess)` | Shown. Plan a flight: where the electric engine finds no trajectory, the least thrust this escape needs beside the engine's own, in newtons, with what lowers it |
 | `least_thrust_problem(problem)` | Stays out. The problem behind `least_thrust`, for custom solves |
-| `least.summary` | Planned, F5. Plan a flight: the least thrust, whether the engine has it, and how long it runs flat out |
-| `least.rows` | Planned, F5. Plan a flight: the least-thrust flight drawn, amber where the engine is flat out |
+| `least.summary` | Shown. Plan a flight: the least thrust, whether the engine has it, and how long it runs flat out, in the message and under it |
+| `least.rows` | Shown. Plan a flight: *Draw the least-thrust flight*, amber where the engine is flat out |
 | `verdict.summary` | Shown. Leave for good: how many Sun angles came back, in the line for each way out |
 | `verdict.rows` | Shown. Leave for good: one line per Sun angle |
 | `departure.summary` | Shown. Leave for good: in the document; the lines say the cheapest themselves |
