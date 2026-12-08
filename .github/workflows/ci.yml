@@ -35,8 +35,11 @@ jobs:
     # one job passed two hours on busy runners, so it is split. A solve that
     # wanders should still fail the job, not hold a runner for hours. The Linux
     # 3.13 quick job also measures coverage, which reached 66 to 75 minutes on
-    # busy runners, so quick jobs get 100.
-    timeout-minutes: ${{ matrix.part == 'slow' && 120 || 100 }}
+    # busy runners, so quick jobs get 100. The slow tests reached 64 to 77
+    # minutes in one job and a slow runner ran them twice as long, past the
+    # limit, so they are split in two halves of about 40 minutes: the solver and
+    # design tests, and the rest.
+    timeout-minutes: ${{ startsWith(matrix.part, 'slow') && 120 || 100 }}
     strategy:
       fail-fast: false
       matrix:
@@ -46,7 +49,10 @@ jobs:
         include:
           - os: ubuntu-latest
             python-version: "3.13"
-            part: slow
+            part: slow solvers
+          - os: ubuntu-latest
+            python-version: "3.13"
+            part: slow rest
           - os: macos-latest
             python-version: "3.13"
             part: quick
@@ -57,8 +63,12 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - run: pip install -e ".[dev,web]"
-      - if: matrix.part == 'slow'
-        run: pytest -m slow
+      # tests/apps/conftest.py marks some tests in other folders slow, so the
+      # solver half collects tests/apps too and then deselects it.
+      - if: matrix.part == 'slow solvers'
+        run: pytest -m slow tests/optimize tests/design tests/apps --deselect tests/apps
+      - if: matrix.part == 'slow rest'
+        run: pytest -m slow --ignore=tests/optimize --ignore=tests/design
       - if: matrix.part == 'quick' && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
         run: pytest -m "not slow" --cov=orbitect --cov-report=term-missing
       - if: matrix.part == 'quick' && !(matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13')
