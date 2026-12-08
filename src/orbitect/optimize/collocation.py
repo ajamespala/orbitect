@@ -1263,7 +1263,7 @@ def _throttle_controls(problem: Problem, N: int) -> _Controls:
         # The direction needs no bounds of its own: the unit-length constraint
         # confines it. Bounds at +-1 would coincide with that constraint whenever
         # the direction lies along an axis, which stalls an interior-point solver.
-        lower=[np.zeros(N + 1), np.full((N + 1) * m, -np.inf)],
+        lower=[np.full(N + 1, problem.control_norm_min or 0.0), np.full((N + 1) * m, -np.inf)],
         upper=[np.full(N + 1, limit), np.full((N + 1) * m, np.inf)],
         initial=initial,
         decode=decode,
@@ -1318,6 +1318,11 @@ def _controls(problem: Problem, N: int) -> _Controls:
         )
     if m > 1 and (problem.cost is Cost.DELTA_V or paid == "magnitude"):
         return _throttle_controls(problem, N)
+    if problem.control_norm_min:
+        raise ValueError(
+            "a lowest thrust magnitude needs one engine that can point anywhere: "
+            "the delta-v cost, or a model that pays for the thrust's magnitude"
+        )
     if problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V) or paid is not None:
         # With one control component the magnitude is the absolute value.
         controls = _split_controls(problem, N)
