@@ -1748,6 +1748,8 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `station_keeping(orbit)` | Shown. Keep station: pick an orbit and the errors; the delta-v a revolution and a year over the trials as a chart and in words, with the uncontrolled orbit drawn drifting away |
 | `crossing_sensitivity(model, t0, x0, count, span)` | Shown. Keep station: inside every burn of the run; nothing of its own to draw |
 | `target_burn(model, t0, x0, count, span)` | Shown. Keep station: each burn of the run; their sum per trial is the chart |
+| `carry_reference(orbit, model, revolutions)` | Planned, F5. Keep station: *With the Sun*, the orbit carried into the model drawn beside the original, and how far it moved |
+| `carried.summary` | Planned, F5. Keep station: how far the Sun moves the orbit and its speed along x at the far crossings |
 | `mission_budget(legs)` | Shown. Mission budget: legs as rows, propellant per leg, the totals and a pass or fail against the propellant on board |
 | `station_keeping_leg(result, years)` | Shown. Keep station: *Add to the mission budget*, the delta-v a year at the 95th percentile times the years |
 | `Leg(name, delta_v_ms)` | Shown. Mission budget: one editable row, with its margin and where its number came from |
