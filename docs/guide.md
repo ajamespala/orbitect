@@ -363,11 +363,31 @@ $$
 $$
 
 a fixed exhaust velocity $c_{max}$ below $F_{min}$ and the usual energy law
-above. It is convex in $a$, and exact on average. The solver carries the paid
-energy $E$ as an unknown above both pieces, $E \ge a^2/2$ and
-$E \ge F_{min} a / 2$, and the Pontryagin report minimizes the Hamiltonian
-over the same piecewise law: zero, $F_{min}$, the largest thrust, or where the
-parabola is flat.
+above. It is convex in $a$, and exact on average.
+
+The solver carries the throttle in two parts, $a = p + r$ with
+$0 \le p \le F_{min}$ and $r \ge 0$, and pays
+
+$$
+E = \tfrac12 F_{min}\, p + F_{min}\, r + \tfrac12 r^2 .
+$$
+
+A unit of $p$ costs $F_{min}/2$ and a unit of $r$ at least $F_{min}$, so the
+first part fills before the second starts, and $E$ is then the law exactly:
+$\tfrac12 F_{min} a$ below the floor and $\tfrac12 a^2$ above. It is smooth,
+and its only limits are bounds on separate unknowns. The Pontryagin report
+minimizes the Hamiltonian over the same piecewise law: zero, $F_{min}$, the
+largest thrust, or where the parabola is flat.
+
+Why two parts and not the obvious form. The law is the upper envelope of its
+two pieces, so it can also be carried as an unknown $E$ with two rows,
+$E \ge a^2/2$ and $E \ge F_{min} a / 2$. That is correct, and it was the
+first form used here. But wherever the engine is off, both rows and the
+bound $a \ge 0$ are active at once on the two unknowns $(a, E)$. Three active
+limits on two unknowns cannot have independent gradients, the multipliers are
+not unique, and an interior-point method converges through that only from
+close by. An optimal flight coasts most of the time, so most nodes were
+degenerate. The two-part form has the same answers and none of that.
 
 **Pitfalls.** The flow is no longer the thrust energy, so the cost must be the
 propellant itself: `Cost.END` with minus the final mass (or the time). Where
@@ -389,31 +409,35 @@ jet power, keepout sphere, 60 days), solved without a ceiling, spends 70.00 kg
 but runs at exhaust velocities up to 3.3 million m/s where it barely thrusts.
 With a ceiling:
 
-| Exhaust velocity allowed | Propellant | Pulsing | Checks | Started from |
+| Exhaust velocity allowed | Propellant | Checks | Started from | Time |
 | --- | --- | --- | --- | --- |
-| 2,546 m/s and up (no ceiling) | 70.00 kg | | both pass | the thrust-energy answer |
-| up to 8,000 m/s | 70.68 kg | 14 of 490 nodes | both pass | the answer without a ceiling, 3 to 5 minutes |
-| up to 7,000 m/s | 70.97 kg | 14 of 490 nodes | both pass | the 8,000 m/s answer, warm on its mesh: 51 s |
-| up to 6,000 m/s | not converged in 400 s | | | the 7,000 m/s answer, warm |
-| up to 11,000 m/s | not converged in 300 s | | | the 8,000 m/s answer, warm |
-| up to 15,000 m/s | 70.14 kg | | | the 8,000 m/s answer, warm: 98 s |
-| up to 20,000 m/s | 70.08 kg | | | the 15,000 m/s answer, warm: 56 s |
-| up to 29,400 m/s | 70.05 kg | | | the 20,000 m/s answer, warm: 63 s |
-| up to 12,000 or 20,000 m/s | diverged, over 1,000 kg | | | the answer without a ceiling, cold: 400 s |
+| 2,546 m/s and up (no ceiling) | 70.00 kg | both pass | the thrust-energy answer | 20 s |
+| up to 8,000 m/s | 70.67 kg | both pass | the answer without a ceiling | 8 minutes |
+| up to 12,000 m/s | 70.24 kg | both pass | the answer without a ceiling | 8 minutes |
+| up to 20,000 m/s | 70.08 kg | both pass | the answer without a ceiling | 6 minutes |
+| up to 29,420 m/s | 70.06 kg | both pass | the answer without a ceiling | 2 minutes |
+| up to 5,000 m/s | not converged in 15 minutes | | the answer without a ceiling | |
+| up to 7,000 m/s | 70.97 kg | both pass | the 8,000 m/s answer, warm on its mesh | 100 s |
+| up to 6,000 m/s | 71.47 kg | | the 8,000 m/s answer, warm | 13 minutes |
+| up to 11,000 m/s | 70.29 kg | both pass | the 8,000 m/s answer, warm | 150 s |
+| up to 15,000 m/s | 70.14 kg | | the 8,000 m/s answer, warm | 135 s |
+| up to 20,000 m/s | 70.08 kg | | the 8,000 m/s answer, warm | 103 s |
+| up to 4,000 m/s | not converged in 15 minutes | | the 8,000 m/s answer, warm | |
 
-The ceiling costs 0.05 to 1.0 kg here. These solves are not robust. Started
-cold from the answer without a ceiling, only 8,000 m/s converged: 12,000 and
-20,000 m/s diverged. From the 8,000 m/s answer, warm on its mesh, 15,000,
-20,000 and 29,400 m/s converge in a minute or two, but 11,000 m/s did not. On
-a CI runner even the 8,000 m/s solve has run on without settling. Treat a
-ceiling as a continuation from a converged one, and check the answer.
+The ceiling costs 0.05 to 1.5 kg here. Times are on a machine sharing its
+processors with other solves. With the law carried as an unknown above two
+rows, 11,000 m/s did not converge from 8,000, 12,000 and 20,000 m/s diverged
+from the answer without a ceiling, and the band's top was reached only by a
+ladder of five solves. A ceiling close to the engine's lowest exhaust velocity
+(4,000 or 5,000 m/s against 2,546) is still hard from far away: step down to
+it through converged ceilings, and check the answer.
 
 An electric engine at constant power with no ceiling is not a real engine. Its
 optimum always wants an endless exhaust velocity where it thrusts little, as
 here, millions of m/s, and no thruster does that. Give it the band its
 thrusters work in. A specific impulse of 1,500 to 3,000 s (the front end's
-default) is 14,700 to 29,400 m/s. On the escape that band is reached by
-continuation from 8,000 m/s (table above), not directly.
+default) is 14,700 to 29,400 m/s. On the escape the top of that band is
+solved directly from the answer without a ceiling.
 
 ### The check: `feasibility_report`
 
@@ -926,17 +950,14 @@ result has `success` False and the status `Maximum_WallTime_Exceeded`, and
 
 ## Known limits
 
-- Solves with an exhaust-velocity ceiling are not robust. On the escape, a
-  ceiling near the engine's lowest (6,000 m/s against 2,546) has not
-  converged at all. Others converge only from a neighboring converged
-  ceiling, warm on its mesh, and not every neighbor works. The relaxation is
-  exact on average; the difficulty is the solve. Even the 8,000 m/s ceiling,
-  solved cold from the answer without one, converges in three to five minutes
-  on one machine and does not settle within six on a loaded CI runner. So the
-  test suite starts from a stored 8,000 m/s answer and checks one
-  continuation step; the cold solve is an opt-in benchmark
-  (`ORBITECT_BENCHMARKS=1`, and `ORBITECT_STORE=1` to rewrite the stored
-  answer).
+- A ceiling on exhaust velocity close to the engine's lowest is hard to reach
+  from far away. On the escape, 5,000 m/s (against a lowest of 2,546) did not
+  converge in fifteen minutes from the answer without a ceiling, and 6,000 m/s
+  took thirteen from the 8,000 m/s answer. Higher ceilings solve in minutes
+  from the answer without one. The test suite checks a step down and a step
+  up from a stored 8,000 m/s answer; the cold 8,000 m/s solve is an opt-in
+  benchmark (`ORBITECT_BENCHMARKS=1`, and `ORBITECT_STORE=1` to rewrite the
+  stored answer), because it takes minutes.
 - A failed integration while the mesh is checked between refinements stops
   `solve` with a `PropagationError` instead of returning an unconverged
   answer.

@@ -23,7 +23,7 @@ import {
   splitUnit,
   tankHint,
 } from "./format.js";
-import { ephemerisView, moonFieldView, realSystemView } from "./ephemeris.js";
+import { ephemerisView, moonFieldView, onOffView, realSystemView } from "./ephemeris.js";
 import { describeHill } from "./hill.js";
 import { parseView, viewKey } from "./ribbon.js";
 import { Viewer } from "./scene.js";
@@ -159,6 +159,10 @@ function readMission() {
       ...(state.options.real_system_available !== undefined
         ? { real_system: !$("real-system-field").hidden && $("real_system").checked }
         : {}),
+      // Always sent where offered, false where hidden: the demo matches answers on every option.
+      ...(state.options.defaults.options.on_off !== undefined
+        ? { on_off: !$("on-off-field").hidden && $("on_off").checked }
+        : {}),
       ...(state.options.moon_field_degrees
         ? { moon_field_degree: $("moon-field-field").hidden ? 0 : Number($("moon_field_degree").value) }
         : {}),
@@ -222,6 +226,8 @@ function settleEngine() {
   $("electric-hint").hidden = !electric;
   if (electric) describeElectric();
   $("exhaust-field").hidden = electric;
+  // An engine that cannot throttle: one engine that points anywhere, live only.
+  $("on-off-field").hidden = !(api && api.mode === "live" && $("engine").value === "single");
   $("tank-hint").textContent = tankHint($("track_mass").checked);
   const find = (list, id) => list.find((entry) => entry.id === id);
   const engine = find(state.options.engines ?? [], $("engine").value);
@@ -516,6 +522,25 @@ function showResult(solve, { reveal = true } = {}) {
               const draw = element("button", "draw", "Draw");
               draw.type = "button";
               draw.addEventListener("click", () => viewer?.showStop(solve.real_system.path));
+              row.append(draw);
+            }
+            return row;
+          })(),
+        ]
+      : []),
+  );
+  // The answer solved again with the engine only on or off, beside this one.
+  const switched = onOffView(solve.on_off);
+  $("on-off").hidden = !switched;
+  $("on-off-row").replaceChildren(
+    ...(switched
+      ? [
+          (() => {
+            const row = verdictRow({ model: "on-off", ...switched });
+            if (solve.on_off.path) {
+              const draw = element("button", "draw", "Draw");
+              draw.type = "button";
+              draw.addEventListener("click", () => viewer?.showStop(solve.on_off.path));
               row.append(draw);
             }
             return row;

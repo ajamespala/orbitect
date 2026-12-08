@@ -182,6 +182,8 @@ def solve_task(mission: Mission, solver: Solver = fly) -> Task:
     factor += REAL_SYSTEM_TIME_FACTOR if mission.real_system else 0.0
     # The Moon's measured gravity adds a solve of up to a few minutes at degree 16.
     factor += MOON_FIELD_TIME_FACTOR if mission.moon_field_degree else 0.0
+    # The engine on or off is the throttled solve again and a phased one.
+    factor += ON_OFF_TIME_FACTOR if mission.on_off else 0.0
     return Task("solve", mission_document(mission), run, time_factor=factor)
 
 
@@ -190,6 +192,9 @@ ELECTRIC_TIME_FACTOR = 3.0
 
 REAL_SYSTEM_TIME_FACTOR = 3.0
 """How many more of the queue's time limits solving again in the real solar system may take."""
+
+ON_OFF_TIME_FACTOR = 2.0
+"""How many more of the queue's time limits solving again on or off may take."""
 
 MOON_FIELD_TIME_FACTOR = 2.0
 """How many more of the queue's time limits solving again with the Moon's field may take."""
