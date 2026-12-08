@@ -264,7 +264,10 @@ limit on the final mass is the tank.
 
 **Pitfalls.** The rate must be smooth. To stay inside what the Pontryagin
 report covers it must also be linear in the thrust and in the thrust paid for,
-which the throttle is and its square is not. A total that nothing limits and
+as the throttle is. One square is covered, for a model without a mass: half
+the thrust squared, weighing every direction alike, which is how a running
+cost that depends on the state is carried (see the hypersensitive problem on
+the [benchmarks page](benchmarks.md)). A total that nothing limits and
 nothing minimizes only adds unknowns.
 
 Reference: Bryson and Ho, *Applied Optimal Control* (1975), section 3.3.
@@ -614,14 +617,19 @@ end in their unit.
 - Every solve is local, and so is each branch of a whole-number search.
 - Burns that act in an instant cannot be combined with `Extended`: a constant
   or a total has no place in a state that only jumps.
-- The indirect solver and multiple shooting take a model with extra states,
-  but not free start values, a cost at the end or phases.
+- Multiple shooting takes a model with extra states, free start values and a
+  cost at the end (see the [transfers page](transfers.md)), but not phases.
+  Under a cost at the end it settles more slowly than under the delta-v
+  cost. The indirect solver takes a model with extra states, but not free
+  start values, a cost at the end or phases.
 - `solve_whole` takes one problem, not phases.
 - `size_constant` chooses one constant. On the escape without the keepout
   sphere its fixed levels do not converge, as no direct exit with the
   vehicle's mass has there.
 - A total's rate must be linear in the thrust for the Pontryagin report to
-  apply; the feasibility report has no such limit.
+  apply, or add to that only a square of the thrust that weighs every
+  direction alike, on a model without a mass; the feasibility report has no
+  such limit.
 - Phases share one transcription and one tolerance. Refinement is phase by
   phase, with no refinement of where the junctions fall beyond the solver's
   own choice of their times.

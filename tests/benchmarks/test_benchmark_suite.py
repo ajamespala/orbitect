@@ -71,8 +71,8 @@ def test_the_whole_suite_scores_as_the_docs_state() -> None:
     assert run.complete
     for result in run.results:
         assert result.solved and result.agrees and result.feasibility == "pass", result.verdict
-    # The Pontryagin report covers every row but two: the hypersensitive cost
-    # depends on the state, and multiple shooting carries no multipliers.
+    # The Pontryagin report covers every row but one: multiple shooting
+    # carries no multipliers.
     uncovered = {r.benchmark.name for r in run.results if r.pontryagin == "not covered"}
-    assert uncovered == {"hypersensitive", "escape_low_energy"}
+    assert uncovered == {"escape_low_energy"}
     assert all(r.pontryagin == "pass" for r in run.results if r.benchmark.name not in uncovered)

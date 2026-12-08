@@ -9,7 +9,16 @@ from orbitect.core import units
 from orbitect.core.progress import ProgressUpdate
 from orbitect.models.thrust import ImpulsiveControl, ThrustWithMass
 from orbitect.models.two_body import TwoBody
-from orbitect.optimize import TIMED_OUT, Constraint, Cost, Guess, Problem, scan_burns
+from orbitect.optimize import (
+    TIMED_OUT,
+    Constraint,
+    Cost,
+    EndCost,
+    Guess,
+    Problem,
+    scan_burns,
+    solve,
+)
 from orbitect.optimize.multishoot import (
     ShootingSolution,
     _Transcription,
@@ -21,7 +30,7 @@ from orbitect.propagate import propagate
 from orbitect.verify.benchmarks import escape_problem
 from orbitect.verify.feasibility import feasibility_report
 
-from toy_models import DoubleIntegrator, FreeParticle
+from toy_models import DoubleIntegrator, FreeParticle, FreePlane
 
 MS = float(units.velocity_to_nd(1e-3))
 HALO = load_orbit("halo_l2_southern")
@@ -464,3 +473,117 @@ def test_what_does_not_fit_is_refused(direct_guess: Guess) -> None:
     energy, hop_guess = hop(Cost.CONTROL_ENERGY)
     with pytest.raises(ValueError, match="fuel cost"):
         solve_shooting(energy, hop_guess, [0.0, 0.5, 1.0])
+
+
+# --- A start the solver chooses, and a cost at the end --------------------------------
+
+
+def _slopes_match(work: _Transcription, z: np.ndarray) -> tuple[float, float, float]:
+    """Compare the transcription's slopes with central differences at a point."""
+    value = work.evaluate(z)
+    jac, gradient = value["g_jac"].copy(), value["gradient"].copy()
+    step = 1e-6
+    worst = worst_cost = 0.0
+    for j in range(work.size):
+        d = np.zeros(work.size)
+        d[j] = step
+        ahead = work.evaluate(z + d)
+        ahead_rows, ahead_cost = ahead["g"].copy(), ahead["objective"]
+        behind = work.evaluate(z - d)
+        worst = max(
+            worst, float(np.abs((ahead_rows - behind["g"]) / (2 * step) - jac[:, j]).max())
+        )
+        worst_cost = max(
+            worst_cost, abs((ahead_cost - behind["objective"]) / (2 * step) - gradient[j])
+        )
+    return worst, worst_cost, float(np.abs(jac).max())
+
+
+def plane_with_mass(cost: Cost, **changes: object) -> tuple[Problem, Guess]:
+    """Rest to rest across a plane on one engine, with the vehicle's mass."""
+    settings: dict = {
+        "model": ThrustWithMass(FreePlane(), 3.0, "single"),
+        "x0": [0.0, 0.0, 0.0, 0.0, 1.0],
+        "xf": [1.0, 0.5, 0.0, 0.0, np.nan],
+        "cost": cost,
+        "control_lower": [-2.0, -2.0],
+        "control_upper": [2.0, 2.0],
+        "control_norm_max": 2.0,
+        "tf_bounds": (2.0, 2.0),
+    }
+    if cost is Cost.END:
+        settings["end_cost"] = EndCost("Propellant", lambda x: -x[4])
+    t = np.linspace(0.0, 2.0, 21)
+    x = np.column_stack(
+        [0.5 * t, 0.25 * t, np.full(21, 0.5), np.full(21, 0.25), np.linspace(1.0, 0.7, 21)]
+    )
+    u = np.column_stack([np.where(t < 0.5, 1.0, np.where(t > 1.5, -1.0, 0.0)), 0.0 * t])
+    return Problem(**(settings | changes)), Guess(t, x, u)
+
+
+def test_slopes_with_a_free_start_and_a_cost_at_the_end_match_finite_differences() -> None:
+    # The start's height and the mass on board are the solver's to choose, a
+    # path constraint reads the start, and the cost is the mass at the end.
+    low, high = np.full(5, np.nan), np.full(5, np.nan)
+    low[[1, 4]], high[[1, 4]] = [-1.0, 0.5], [1.0, 1.5]
+    ceiling = Constraint("Height", lambda x: x[1], -2.0, 2.0, lambda x: 2.0 - np.abs(x[..., 1]))
+    problem, guess = plane_with_mass(Cost.END, start_lower=low, start_upper=high, path=(ceiling,))
+    work = _Transcription(problem, np.array([0.0, 0.2, 0.5, 1.0]), 2, 1e-12, 1e-14)
+    assert work.form == "throttle"
+    assert work.free.tolist() == [1, 4] and work.first_state == work.first_free + 2
+    rng = np.random.default_rng(4)
+    z = work.start(guess)
+    z = z + 1e-2 * rng.standard_normal(work.size)
+    z[work.first_control : work.first_control + work.controls] = 0.3 + 0.1 * rng.random(3)
+    worst, worst_cost, largest = _slopes_match(work, z)
+    assert worst < 1e-7 * max(1.0, largest)
+    assert worst_cost < 1e-7
+
+
+def test_a_start_the_solver_may_choose_is_moved_to_where_the_flight_is_cheapest() -> None:
+    # A hop to (1, 0.5) with instant burns, from anywhere on the line x = 0
+    # between heights -1 and 1. The cheapest start is level with the target.
+    problem = Problem(
+        model=ImpulsiveControl(FreePlane()),
+        x0=[0.0, 0.0, 0.0, 0.0],
+        xf=[1.0, 0.5, 0.0, 0.0],
+        cost=Cost.DELTA_V,
+        control_lower=[-5.0, -5.0],
+        control_upper=[5.0, 5.0],
+        tf_bounds=(T, T),
+        start_lower=[np.nan, -1.0, np.nan, np.nan],
+        start_upper=[np.nan, 1.0, np.nan, np.nan],
+    )
+    t = np.linspace(0.0, T, 11)
+    guess = Guess(t, np.column_stack([t / T, 0.5 * t / T, 0.0 * t, 0.0 * t]), np.zeros((11, 2)))
+    mesh = [0.0, 0.25, 0.5, 0.75, 1.0]
+    held = solve_shooting(problem.replace(start_lower=None, start_upper=None), guess, mesh)
+    assert held.success, held.status
+    sol = solve_shooting(problem, guess, mesh)
+    assert sol.success, sol.status
+    assert sol.x[0] == pytest.approx([0.0, 0.5, 0.0, 0.0], abs=1e-7)
+    assert sol.cost == pytest.approx(2.0 / T, rel=1e-9)
+    assert held.cost == pytest.approx(2.0 * math.hypot(1.0, 0.5) / T, rel=1e-9)
+    assert feasibility_report(sol).passed
+    # The same answer as collocation gives for the same problem.
+    assert solve(problem, guess, 8).cost == pytest.approx(sol.cost, rel=1e-6)
+
+
+@pytest.mark.slow
+def test_propellant_as_a_cost_at_the_end_agrees_with_the_thrust_paid_for() -> None:
+    # With the mass in the model, the cost called delta-v is the thrust paid
+    # for, which is the exhaust velocity times the propellant, so least
+    # delta-v and least propellant are one flight. The cost at the end is found through every
+    # arc and is slower to settle; here it starts from the delta-v answer on
+    # a weaker engine and must not end dearer than that problem's own optimum
+    # by more than a part in a thousand.
+    paid, guess = plane_with_mass(Cost.DELTA_V)
+    mesh = np.linspace(0.0, 1.0, 21)
+    first = solve_shooting(paid, guess, mesh)
+    assert first.success, first.status
+    assert 1.0 - first.x[-1, 4] == pytest.approx(first.cost / 3.0, rel=1e-9)
+    ended, _ = plane_with_mass(Cost.END)
+    sol = solve_shooting(ended, first.as_guess(), mesh, max_seconds=60.0)
+    assert sol.infeasibility < 1e-8
+    assert sol.cost == pytest.approx(-first.x[-1, 4], abs=1e-4)
+    assert feasibility_report(sol).passed

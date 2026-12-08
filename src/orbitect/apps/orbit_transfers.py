@@ -66,8 +66,15 @@ from orbitect.core.systems import EARTH_MOON, System
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.extended import Extended
 from orbitect.models.tables import Table1D
-from orbitect.models.thrust import ImpulsiveControl, exhaust_velocity, propellant_mass
+from orbitect.models.thrust import (
+    AccelerationControl,
+    ImpulsiveControl,
+    ThrustWithMass,
+    exhaust_velocity,
+    propellant_mass,
+)
 from orbitect.optimize.collocation import Guess, Solution, SolverError
+from orbitect.optimize.multishoot import shooting_mesh, solve_shooting
 from orbitect.optimize.problem import Constraint, Cost, Problem, outside_sphere
 from orbitect.optimize.refine import solve
 from orbitect.orbits.catalog import PeriodicOrbit
@@ -795,14 +802,14 @@ def orbit_tables(model: CR3BP, orbit: PeriodicOrbit, *, refine: int = 4) -> list
     return [Table1D(fine, states[:, i]) for i in range(6)]
 
 
-def _on_orbit(name: str, table: Table1D, index: int, factor: float) -> Constraint:
-    """Hold one state component on an orbit's table at the arrival point (state 6)."""
+def _on_orbit(name: str, table: Table1D, index: int, factor: float, point: int = 6) -> Constraint:
+    """Hold one state component on an orbit's table at the arrival point (state ``point``)."""
 
     def gap(x: Any) -> Any:
-        return x[index] - table(x[6])
+        return x[index] - table(x[point])
 
     def margin(x: NDArray[np.float64]) -> NDArray[np.float64]:
-        return np.asarray(-np.abs(x[..., index] - table(x[..., 6])) * factor)
+        return np.asarray(-np.abs(x[..., index] - table(x[..., point])) * factor)
 
     return Constraint(
         name,
@@ -815,65 +822,112 @@ def _on_orbit(name: str, table: Table1D, index: int, factor: float) -> Constrain
     )
 
 
-def refine_two_burn(
+def transfer_problem(
     model: CR3BP,
     departure: PeriodicOrbit,
-    arrival: PeriodicOrbit,
+    arrival: PeriodicOrbit | CircularOrbit,
     seed: TwoBurn,
     *,
-    mesh: int = 30,
-    method: str = "radau",
     max_burn: float = 2.0,
+    thrust_n: float | None = None,
+    mass_kg: float = 1000.0,
+    isp_s: float | None = None,
+    flight_slack: float = 0.0,
+    flight_bounds: tuple[float, float] | None = None,
     system: System = EARTH_MOON,
     floor_km: float | None = None,
-    max_seconds: float | None = None,
-) -> Solution:
-    """Turn a two-burn coast into a local optimum over where to leave and arrive.
+    points: int = 81,
+) -> tuple[Problem, Guess]:
+    """Pose a transfer between two orbits with both ends free, starting from a coast.
 
-    Least delta-v with instant burns for the seed's flight time. The departure
-    point may slide half a period either way along the first orbit and the
-    arrival point half a period either way along the second.
+    The departure point may slide half a period either way along the first
+    orbit. On a periodic orbit the arrival point is a constant the solver
+    chooses, half a period either way along the second; on a circular orbit
+    any point at the radius and circular speed will do.
 
     Parameters
     ----------
     model : CR3BP
         The dynamics.
-    departure, arrival : PeriodicOrbit
-        The two orbits.
+    departure : PeriodicOrbit
+        The orbit to leave.
+    arrival : PeriodicOrbit or CircularOrbit
+        The orbit to reach.
     seed : TwoBurn
-        The coast to start from.
-    mesh : int
-        Starting mesh intervals.
-    method : str
-        The transcription.
+        The coast to start from: its ends, its flight time and its two burns.
     max_burn : float
-        Largest size of any one burn, nondimensional velocity.
+        For instant burns: largest size of any one burn, nondimensional velocity.
+    thrust_n : float, optional
+        Thrust of one engine that can point anywhere, in N. Without it the
+        burns act in an instant.
+    mass_kg : float
+        Vehicle mass at the start, in kg; used with ``thrust_n``.
+    isp_s : float, optional
+        Specific impulse of the engine, in s. With it the vehicle's mass is
+        carried through the dynamics; without it the thrust acts on a
+        constant mass.
+    flight_slack : float
+        How much longer or shorter than the seed the flight may be, as a
+        fraction of the seed's flight time. Zero holds the flight time.
+    flight_bounds : tuple of float, optional
+        Shortest and longest flight, nondimensional, in place of
+        ``flight_slack``: the way to let a flight grow longer where that is
+        cheaper.
     system : System
         Units for the results.
     floor_km : float, optional
         Keep the flight at least this far from the smaller body's center.
-    max_seconds : float, optional
-        Wall-clock limit on the solve.
+    points : int
+        Points of the starting guess along the seed's coast.
 
     Returns
     -------
-    Solution
-        Its model carries the arrival point as a constant, ``"Arrival point"``,
-        in time along the second orbit.
+    problem : Problem
+        Least delta-v, which with a mass in the model is least propellant.
+        On a periodic orbit its model carries the arrival point as a
+        constant, ``"Arrival point"``, in time along the second orbit.
+    guess : Guess
+        The seed's coast with its two burns as instant ones; multiple
+        shooting spreads them over the arcs an engine needs.
     """
-    tables = orbit_tables(model, arrival)
-    flying = Extended(model=ImpulsiveControl(model), constants={"Arrival point": seed.arrival})
-    n = flying.state_dim
-    low, high = np.full(n, np.nan), np.full(n, np.nan)
-    low[6], high[6] = seed.arrival - 0.5 * arrival.period, seed.arrival + 0.5 * arrival.period
+    engine: Any
+    start = [1.0] if thrust_n is not None and isp_s is not None else []
+    if thrust_n is None:
+        engine = ImpulsiveControl(model)
+        reach = max_burn
+    else:
+        reach = float(units.accel_to_nd(1e-3 * thrust_n / mass_kg, system))
+        if isp_s is None:
+            engine = AccelerationControl(model)
+        else:
+            speed = float(units.velocity_to_nd(1e-3 * exhaust_velocity(isp_s), system))
+            engine = ThrustWithMass(model, speed, "single")
     (leave,) = _along(model, departure, np.array([seed.departure]))
-    names = ("x", "y", "z", "vx", "vy", "vz")
     to_km = float(units.length_to_km(1.0, system))
     to_ms = 1e3 * float(units.velocity_to_kms(1.0, system))
-    terminal = [
-        _on_orbit(f"On the second orbit, {name}", tables[i], i, to_km if i < 3 else to_ms)
-        for i, name in enumerate(names)
-    ]
+    flying: Any = engine
+    x0 = np.concatenate([leave, start])
+    free: dict[str, Any] = {}
+    constants: list[float] = []
+    if isinstance(arrival, CircularOrbit):
+        terminal = list(arrival.conditions(model, system))
+    else:
+        tables = orbit_tables(model, arrival)
+        flying = Extended(model=engine, constants={"Arrival point": seed.arrival})
+        point = flying.index("Arrival point")
+        low, high = np.full(flying.state_dim, np.nan), np.full(flying.state_dim, np.nan)
+        low[point] = seed.arrival - 0.5 * arrival.period
+        high[point] = seed.arrival + 0.5 * arrival.period
+        free = {"start_lower": low, "start_upper": high}
+        x0 = flying.start(x0)
+        constants = [seed.arrival]
+        names = ("x", "y", "z", "vx", "vy", "vz")
+        terminal = [
+            _on_orbit(
+                f"On the second orbit, {name}", tables[i], i, to_km if i < 3 else to_ms, point
+            )
+            for i, name in enumerate(names)
+        ]
     path = []
     if floor_km is not None:
         path.append(
@@ -887,25 +941,140 @@ def refine_two_burn(
     half = 0.5 * departure.period
     problem = Problem(
         model=flying,
-        x0=flying.start(leave),
+        x0=x0,
         cost=Cost.DELTA_V,
-        control_lower=np.full(3, -max_burn),
-        control_upper=np.full(3, max_burn),
+        control_lower=np.full(3, -reach),
+        control_upper=np.full(3, reach),
+        control_norm_max=None if thrust_n is None else reach,
         departure_window=(-half, half),
-        tf_bounds=(seed.flight_time, seed.flight_time),
+        tf_bounds=flight_bounds
+        or ((1.0 - flight_slack) * seed.flight_time, (1.0 + flight_slack) * seed.flight_time),
         terminal=tuple(terminal),
         path=tuple(path),
-        start_lower=low,
-        start_upper=high,
         scales=system,
+        **free,
     )
-    grid = np.linspace(0.0, seed.flight_time, 81)
+    grid = np.linspace(0.0, seed.flight_time, points)
     flown = propagate(model, seed.start, (0.0, seed.flight_time), t_eval=grid)
-    x = np.column_stack([flown.x, np.full(grid.size, seed.arrival)])
+    tail = [np.full(grid.size, value) for value in (*start, *constants)]
+    x = np.column_stack([flown.x, *tail])
     x[0, 3:6] = leave[3:]
     impulses = np.zeros((grid.size, 3))
     impulses[0], impulses[-1] = seed.burns
-    guess = Guess(grid, x, np.zeros((grid.size, 3)), 0.0, impulses)
+    return problem, Guess(grid, x, np.zeros((grid.size, 3)), 0.0, impulses)
+
+
+def refine_two_burn(
+    model: CR3BP,
+    departure: PeriodicOrbit,
+    arrival: PeriodicOrbit | CircularOrbit,
+    seed: TwoBurn,
+    *,
+    mesh: int = 30,
+    method: str = "radau",
+    max_burn: float = 2.0,
+    system: System = EARTH_MOON,
+    floor_km: float | None = None,
+    max_seconds: float | None = None,
+    progress: ProgressCallback | None = None,
+    start: Solution | None = None,
+    burn_arcs: int = 4,
+    **engine: Any,
+) -> Solution:
+    """Turn a two-burn coast into a local optimum over where to leave and arrive.
+
+    Least delta-v for the seed's flight time, with instant burns or with an
+    engine. The departure point may slide half a period either way along the
+    first orbit and the arrival point half a period either way along the
+    second.
+
+    Parameters
+    ----------
+    model : CR3BP
+        The dynamics.
+    departure : PeriodicOrbit
+        The orbit to leave.
+    arrival : PeriodicOrbit or CircularOrbit
+        The orbit to reach.
+    seed : TwoBurn
+        The coast to start from.
+    mesh : int
+        Starting mesh intervals of a collocation method.
+    method : str
+        A collocation transcription, or ``"shooting"`` for multiple shooting
+        (:func:`orbitect.optimize.solve_shooting`), which is the one to use
+        for a long coast, a close pass of the Moon, or an engine: it flies
+        every arc with the propagator and may burn at any node.
+    max_burn : float
+        Largest size of any one burn, nondimensional velocity.
+    system : System
+        Units for the results.
+    floor_km : float, optional
+        Keep the flight at least this far from the smaller body's center.
+    max_seconds : float, optional
+        Wall-clock limit on the solve.
+    progress : callable, optional
+        Handed a :class:`orbitect.core.progress.ProgressUpdate` as a shooting
+        solve goes.
+    start : Solution, optional
+        An earlier answer for the same seed to start from in place of the
+        seed's coast, such as the instant-burn optimum when an engine is
+        given: each of its burns is spread over the arcs the engine needs.
+    burn_arcs : int
+        With an engine: arcs of held thrust for each burn of the starting
+        point.
+    **engine
+        ``thrust_n``, ``mass_kg``, ``isp_s``, ``flight_slack`` and ``flight_bounds`` of
+        :func:`transfer_problem`, for an engine in place of instant burns;
+        with shooting only.
+
+    Returns
+    -------
+    Solution
+        On a periodic orbit its model carries the arrival point as a constant,
+        ``"Arrival point"``, in time along the second orbit.
+    """
+    shooting = method == "shooting"
+    if engine.get("thrust_n") is not None and not shooting:
+        raise ValueError("an engine in place of instant burns is refined by shooting only")
+    problem, guess = transfer_problem(
+        model,
+        departure,
+        arrival,
+        seed,
+        max_burn=max_burn,
+        system=system,
+        floor_km=floor_km,
+        points=max(81, 40 * math.ceil(seed.flight_time)) if shooting else 81,
+        **engine,
+    )
+    if start is not None:
+        x = start.x
+        if x.shape[1] == problem.model.state_dim - 1:
+            # The earlier answer carried no mass: it starts full.
+            x = np.insert(x, 6, 1.0, axis=1)
+        guess = Guess(
+            start.t, x, np.zeros((start.t.size, 3)), start.departure_phase, start.impulses
+        )
+    if shooting:
+        # A thrust is held over an arc, so a long burn that must turn needs several.
+        arcs = 1 if engine.get("thrust_n") is None else burn_arcs
+        watch = Watch(max_seconds, progress)
+        mesh_fractions = shooting_mesh(problem, guess, burn_arcs=arcs)
+        shot = solve_shooting(
+            problem, guess, mesh_fractions, max_seconds=watch.remaining, progress=progress
+        )
+        if not shot.success and shot.status.startswith("feasible") and not watch.expired:
+            # Close to settled: one more solve from where it stopped usually
+            # balances what was left of the cost's gradient.
+            shot = solve_shooting(
+                problem,
+                shot.as_guess(),
+                mesh_fractions,
+                max_seconds=watch.remaining,
+                progress=progress,
+            )
+        return shot
     return solve(problem, guess, mesh=mesh, method=method, starts=1, max_seconds=max_seconds)
 
 
@@ -1056,6 +1225,8 @@ def design_transfer(
     manifold_days: float = 30.0,
     mass_kg: float | None = None,
     isp_s: float = 320.0,
+    method: str = "radau",
+    thrust_n: float | None = None,
     floor_km: float | None = None,
     max_seconds: float | None = None,
     progress: ProgressCallback | None = None,
@@ -1091,6 +1262,17 @@ def design_transfer(
         Vehicle mass at the start. With it every option gets its propellant.
     isp_s : float
         Specific impulse of the engine that makes the burns.
+    method : str
+        How each direct route is refined: a collocation transcription, checked
+        by both reports, or ``"shooting"`` for multiple shooting, which is
+        quicker on flights of a week and more, handles a close pass of the
+        Moon and is what an engine needs. A shooting answer is flown and
+        checked, but has no costates for the Pontryagin report.
+    thrust_n : float, optional
+        Thrust of one engine, in N. With it, ``mass_kg`` and
+        ``method="shooting"``, every refined direct route is solved again
+        with that engine and the vehicle's mass in the dynamics, starting from
+        the instant-burn answer, and set beside it.
     floor_km : float, optional
         Keep every direct route at least this far from the smaller body's center.
     max_seconds : float, optional
@@ -1104,10 +1286,69 @@ def design_transfer(
     -------
     OrbitTransferTrade
     """
+    if thrust_n is not None and (mass_kg is None or method != "shooting"):
+        raise ValueError('an engine needs the vehicle\'s mass_kg and method="shooting"')
     model = CR3BP(system.mu)
     to_ms = 1e3 * float(units.velocity_to_kms(1.0, system))
     watch = Watch(max_seconds, progress)
     complete = True
+
+    def with_engine(seed: TwoBurn, instant: Solution, name: str) -> TransferOption | None:
+        """Solve a refined route again with the engine and the vehicle's mass."""
+        if thrust_n is None or mass_kg is None or watch.expired:
+            return None
+        label = f"{name}, {thrust_n:g} N engine"
+        try:
+            flown = refine_two_burn(
+                model,
+                departure,
+                arrival,
+                seed,
+                method="shooting",
+                system=system,
+                floor_km=floor_km,
+                max_seconds=watch.remaining,
+                start=instant,
+                thrust_n=thrust_n,
+                mass_kg=mass_kg,
+                isp_s=isp_s,
+            )
+        except (SolverError, PropagationError, ValueError) as error:
+            return TransferOption(
+                "direct", label, math.nan, math.nan, 0, note=f"The engine's solve failed: {error}"
+            )
+        spent = flown.propellant_fraction
+        if not flown.success or spent is None:
+            return TransferOption(
+                "direct",
+                label,
+                math.nan,
+                math.nan,
+                0,
+                note=f"The engine's solve stopped with {flown.status}",
+            )
+        # What the rocket equation makes of the propellant: comparable with
+        # the instant burns' delta-v, and above it by the engine's losses.
+        equivalent = -exhaust_velocity(isp_s) * math.log(1.0 - spent)
+        firing = np.linalg.norm(flown.u[:-1], axis=1) > 0.0
+        stretches = int(np.count_nonzero(np.diff(np.concatenate([[False], firing])) > 0))
+        return TransferOption(
+            "direct",
+            label,
+            equivalent,
+            flown.duration_days,
+            stretches,
+            float(spent * mass_kg),
+            feasibility_report(flown).passed,
+            None,
+            instant.delta_v_ms,
+            note=(
+                "With the engine and the vehicle's mass in the dynamics, from the "
+                "instant-burn answer; the delta-v is what the rocket equation makes "
+                "of the propellant"
+            ),
+            solution=flown,
+        )
 
     def propellant(delta_v_ms: float) -> float | None:
         if mass_kg is None:
@@ -1121,6 +1362,38 @@ def design_transfer(
             if watch.expired:
                 complete = False
                 break
+            if refine and method == "shooting":
+                shot = refine_two_burn(
+                    model,
+                    departure,
+                    arrival,
+                    descent,
+                    method="shooting",
+                    system=system,
+                    max_seconds=watch.remaining,
+                )
+                if shot.success:
+                    name = f"Descent, {shot.duration_days:.1f} days"
+                    options.append(
+                        TransferOption(
+                            "direct",
+                            name,
+                            shot.delta_v_ms,
+                            shot.duration_days,
+                            len(shot.burns()),
+                            propellant(shot.delta_v_ms),
+                            feasibility_report(shot).passed,
+                            None,
+                            descent.delta_v * to_ms,
+                            note="Optimized by multiple shooting over where to leave and arrive",
+                            solution=shot,
+                        )
+                    )
+                    engine_row = with_engine(descent, shot, name)
+                    if engine_row is not None:
+                        options.append(engine_row)
+                    watch.tell(index + 1, len(seeds), name)
+                    continue
             best = (
                 optimize_descent(model, departure, arrival, descent, system=system)
                 if refine
@@ -1154,7 +1427,9 @@ def design_transfer(
             watch.tell(index + 1, len(seeds), options[-1].name)
         # Several places can lead to one and the same optimum: keep it once.
         unique: list[TransferOption] = []
-        for option in sorted(options, key=lambda option: option.flight_days):
+        for option in sorted(
+            options, key=lambda option: (math.isnan(option.flight_days), option.flight_days)
+        ):
             same = any(
                 abs(option.delta_v_ms - other.delta_v_ms) < 0.05
                 and abs(option.flight_days - other.flight_days) < 0.01
@@ -1204,6 +1479,7 @@ def design_transfer(
                 departure,
                 arrival,
                 seed,
+                method=method,
                 system=system,
                 floor_km=floor_km,
                 max_seconds=watch.remaining,
@@ -1235,11 +1511,20 @@ def design_transfer(
                 len(solution.burns()),
                 propellant(delta_v_ms),
                 feasibility_report(solution).passed,
-                pontryagin_report(solution).passed,
+                None if method == "shooting" else pontryagin_report(solution).passed,
                 seed_ms,
+                note=(
+                    "A local optimum of the shooting problem; it has no costates "
+                    "for the Pontryagin report"
+                    if method == "shooting"
+                    else ""
+                ),
                 solution=solution,
             )
         )
+        engine_row = with_engine(seed, solution, name)
+        if engine_row is not None:
+            options.append(engine_row)
         watch.tell(index + 1, len(flight_days), name)
 
     notes: list[str] = []
