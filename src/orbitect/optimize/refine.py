@@ -28,15 +28,17 @@ error actually falls with as the mesh grows,
 :math:`p = \log(e_{j-1}/e_j) / \log(N_j/N_{j-1})` for :math:`N` intervals, and
 predicts the mesh that would reach the tolerance,
 :math:`N_j (e_j / \text{tol})^{1/p}`. It does so only once both passes match
-the propagator to 1e-5 on every interval, and both are more than 100 times over
-the tolerance: on a coarser mesh the trajectory is still moving from pass to
-pass, and on a mesh that is nearly there the error moves by small amounts that
-say nothing about the rate. Where that is more than ``max_intervals``,
+the propagator to 1e-5 on every interval, both are more than 100 times over
+the tolerance, and their costs agree to 1e-5: otherwise the trajectory is still
+moving from pass to pass, or the mesh is nearly there and its error moves by
+small amounts, and the two errors say nothing about the rate. Where that is
+more than ``max_intervals``,
 or the error did not fall at all, another pass would not pay for itself:
 the error is set by something no number of points removes at this rate, such
-as a thrust law with a kink. The answer on the current mesh is returned. And a
-refinement pass that does not converge no longer throws away the answer before
-it: that answer is returned, with the reason.
+as a corner in the answer that the mesh treats as smooth. The answer on the
+current mesh is returned. And a refinement pass that does not converge no
+longer throws away the answer before it: that answer is returned, with the
+reason.
 """
 
 from __future__ import annotations
@@ -113,6 +115,15 @@ _RESOLVED = 1e-5
 # reach the last decade, and its error moves up and down by small amounts that
 # say nothing about the rate.
 _OVER_TOL = 100.0
+
+# And only once the answer has settled: the cost of the two passes agrees to
+# this fraction. Between passes the solver can move to a different trajectory,
+# such as one that runs closer to the Moon, where the dynamics are faster and
+# the error larger at the same mesh, and then the two errors say nothing about
+# the rate. The electric escape at 120 days does this: its cost moves by 7e-4
+# from 60 to 225 intervals, and the error looks to fall at an order of 1.1
+# while each trajectory on its own errs at the method's fifth order.
+_SETTLED = 1e-5
 
 # With several starts: an answer counts as one that can be flown if the propagator
 # reproduces every mesh interval this closely, nondimensional.
@@ -356,7 +367,8 @@ def _solve_once(
         warm_start=warm_start,
         scaling=scaling,
     )
-    history: list[tuple[int, float]] = []  # intervals and largest error of each pass
+    # Intervals, largest interval error and cost of each pass.
+    history: list[tuple[int, float, float]] = []
     held: Solution | None = None  # the last pass that converged
     for remaining in range(max_refinements, -1, -1):
         if not solution.success:
@@ -382,7 +394,7 @@ def _solve_once(
             return replace(solution, success=False, status=UNFLOWN)
         largest = float(errors.max())
         intervals = solution.mesh.size - 1
-        history.append((intervals, largest))
+        history.append((intervals, largest, float(solution.cost)))
         if callback is not None:
             callback(solution, largest)
         refined = refine_mesh(
@@ -479,7 +491,7 @@ def _stopped(solution: Solution, reason: str, largest: float, mesh_tol: float) -
     )
 
 
-def _hopeless(history: list[tuple[int, float]], mesh_tol: float, max_intervals: int) -> str:
+def _hopeless(history: list[tuple[int, float, float]], mesh_tol: float, max_intervals: int) -> str:
     """Say why another pass would not pay for itself, or return an empty string.
 
     From the last two passes, the order the largest error falls with as the mesh
@@ -488,7 +500,11 @@ def _hopeless(history: list[tuple[int, float]], mesh_tol: float, max_intervals: 
     """
     if len(history) < 2:
         return ""
-    (n0, e0), (n1, e1) = history[-2], history[-1]
+    (n0, e0, c0), (n1, e1, c1) = history[-2], history[-1]
+    # The rate says what more points do to one trajectory. If the answer itself
+    # moved between the passes, the two errors belong to different trajectories.
+    if abs(c1 - c0) > _SETTLED * max(abs(c0), abs(c1), 1e-12):
+        return ""
     # Both passes must be well over the tolerance: a mesh refined only to narrow
     # a thrust switch, or nearly there, says nothing about the rate.
     if n1 <= n0 or max(e0, e1) > _RESOLVED or min(e0, e1) <= _OVER_TOL * mesh_tol:

@@ -35,42 +35,49 @@ def smooth_problem() -> tuple[Problem, Guess]:
 
 def test_an_error_falling_at_the_methods_order_keeps_refining() -> None:
     # Hermite-Simpson's fifth order: 4 times the points, 1,000 times less error.
-    assert _hopeless([(60, 1e-5), (240, 1e-8)], 1e-9, 5000) == ""
+    assert _hopeless([(60, 1e-5, 1.0), (240, 1e-8, 1.0)], 1e-9, 5000) == ""
     # One pass is not enough to measure a rate.
-    assert _hopeless([(60, 1e-5)], 1e-9, 5000) == ""
+    assert _hopeless([(60, 1e-5, 1.0)], 1e-9, 5000) == ""
 
 
 def test_an_order_collapsed_near_one_stops_and_says_why() -> None:
-    # The case that ran for half an hour: 60 to 225 intervals took the largest
-    # error from 3.3e-6 only to 7.8e-7, an order of about 1.1.
-    reason = _hopeless([(60, 3.3e-6), (225, 7.8e-7)], 1e-9, 5000)
+    # An error that falls at an order near one on a settled answer: 60 to 225
+    # intervals take it from 3.3e-6 only to 7.8e-7.
+    reason = _hopeless([(60, 3.3e-6, 1.0), (225, 7.8e-7, 1.0)], 1e-9, 5000)
     assert reason.startswith("Mesh refinement stopped on 225 intervals")
     assert "an order of 1.1" in reason and "max_intervals (5000)" in reason
     # The same rate would be worth following with room for the mesh it needs.
-    assert _hopeless([(60, 3.3e-6), (225, 7.8e-7)], 1e-6, 5000) == ""
+    assert _hopeless([(60, 3.3e-6, 1.0), (225, 7.8e-7, 1.0)], 1e-6, 5000) == ""
 
 
 def test_an_error_that_does_not_fall_stops() -> None:
-    reason = _hopeless([(60, 1e-6), (200, 2e-6)], 1e-9, 5000)
+    reason = _hopeless([(60, 1e-6, 1.0), (200, 2e-6, 1.0)], 1e-9, 5000)
     assert "did not fall" in reason
     # Within a hundred times the tolerance it is not judged.
-    assert _hopeless([(60, 1e-8), (200, 2e-8)], 1e-9, 5000) == ""
+    assert _hopeless([(60, 1e-8, 1.0), (200, 2e-8, 1.0)], 1e-9, 5000) == ""
 
 
 def test_on_a_mesh_that_does_not_yet_resolve_the_trajectory_the_rate_is_not_trusted() -> None:
     # A pass whose answer is still far from flying says nothing about what
     # more points would do: refining once more is how such answers recover.
-    assert _hopeless([(60, 1e-3), (200, 0.9)], 1e-9, 5000) == ""
-    assert _hopeless([(60, 3e-4), (225, 7.8e-5)], 1e-9, 5000) == ""
+    assert _hopeless([(60, 1e-3, 1.0), (200, 0.9, 1.0)], 1e-9, 5000) == ""
+    assert _hopeless([(60, 3e-4, 1.0), (225, 7.8e-5, 1.0)], 1e-9, 5000) == ""
+
+
+def test_an_answer_that_moved_between_passes_is_not_judged() -> None:
+    # The electric escape at 120 days: the same errors as above, but the cost
+    # moved by 7e-4 between the passes, to a trajectory nearer the Moon. Each
+    # trajectory errs at fifth order on its own; the rate across them is not one.
+    assert _hopeless([(60, 3.3e-6, -0.928598), (225, 7.8e-7, -0.929250)], 1e-9, 5000) == ""
 
 
 def test_a_pass_that_only_narrowed_a_switch_is_not_judged() -> None:
     # Already within the tolerance, refined to pin a thrust switch down: its
     # error rising a little to just over says nothing about the rate.
-    assert _hopeless([(40, 3e-11), (48, 1.1e-9)], 1e-9, 5000) == ""
+    assert _hopeless([(40, 3e-11, 1.0), (48, 1.1e-9, 1.0)], 1e-9, 5000) == ""
     # Nor is a mesh that is nearly there: the escape at constant power went
     # from 4.1e-9 to 5.9e-9 on its way to the tolerance.
-    assert _hopeless([(237, 4.1e-9), (292, 5.9e-9)], 1e-9, 5000) == ""
+    assert _hopeless([(237, 4.1e-9, 1.0), (292, 5.9e-9, 1.0)], 1e-9, 5000) == ""
 
 
 # --- On a solve ----------------------------------------------------------------------
@@ -141,13 +148,14 @@ def test_stop_early_can_be_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.slow
-def test_a_ceiling_solve_whose_error_falls_slowly_stops_after_two_passes() -> None:
+def test_a_pass_that_runs_out_of_time_returns_the_answer_before_it() -> None:
     # The electric engine on the reference escape: 1.41 N, 3 kW at 60%, 120 days,
     # its exhaust velocity held below 29,420 m/s, from the answer with no
-    # ceiling. The thrust passes the engine's floor, where its law has a kink,
-    # and the error there falls at an order near one: 60 to 225 intervals took
-    # it from 3.3e-6 only to 7.8e-7. Refinement used to go on to 733 intervals,
-    # which did not converge in half an hour; it now stops on 225 and says why.
+    # ceiling. Refinement goes from 60 to 225 intervals in about 100 s, then
+    # cuts every interval in four, and the solver does not converge on the
+    # 733 intervals. When the time ran out it used to return that unfinished
+    # pass, at thousands of m/s; now it returns the 225-interval answer, still
+    # marked as not finished, and says so.
     from pathlib import Path
 
     from orbitect.verify.benchmarks import escape_problem
@@ -165,15 +173,14 @@ def test_a_ceiling_solve_whose_error_falls_slowly_stops_after_two_passes() -> No
         exhaust_velocity_range_ms=(0.8 * 2.0 * 0.6 * 3000.0 / 1.41, 29420.0),
     )
     log = RefinementLog()
-    solution = solve(problem, guess, callback=log, max_seconds=1200)
-    assert solution.success, solution.status
+    solution = solve(problem, guess, callback=log, max_seconds=600)
+    assert not solution.success and solution.status == TIMED_OUT
     assert [p.intervals for p in log.passes] == [60, 225]
-    assert solution.refinement.startswith("Mesh refinement stopped on 225 intervals")
-    assert "an order of 1.1" in solution.refinement
+    assert solution.mesh.size - 1 == 225
+    assert solution.refinement.startswith("Time ran out while refining from 225 to 733")
     assert solution.delta_v_ms == pytest.approx(250.6, abs=0.3)
-    # Honest about what it is worth: the mesh is not accurate, and flown
-    # through the propagator over 120 days the answer drifts off it.
+    # Honest about what it is worth: not accurate, and flown over 120 days it
+    # drifts off its own path.
     report = accuracy_report(solution, log)
     assert not report.passed and report.stopped == solution.refinement
-    assert report.observed_orders()[0] == pytest.approx(1.3, abs=0.2)
     assert not feasibility_report(solution).passed

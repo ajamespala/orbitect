@@ -819,26 +819,31 @@ the degree, is what limits the accuracy.
 
 **When refinement stops early.** Each pass cuts the intervals that are over
 `mesh_tol` in proportion to the method's order. Where the answer has a corner
-the mesh treats as smooth, such as a thrust passing an engine's floor, where
-its law has a kink, the error falls far more slowly than that, and the next
-mesh can be thousands of intervals that the solver no longer converges on.
-So from the second refinement on, `solve` measures the order the largest error
-actually falls with, $p = \log(e_{j-1}/e_j) / \log(N_j / N_{j-1})$ for $N$
-intervals, and stops when reaching `mesh_tol` at that rate would need more
-than `max_intervals`, or when the error does not fall at all. It measures that
-only once both passes match the propagator to 1e-5 on every interval and are
-more than 100 times over `mesh_tol`: on a coarser mesh the trajectory is still
-moving from pass to pass, and on one that is nearly there, being refined to
-narrow a thrust switch, the error moves by small amounts that say nothing about
-the rate. A pass that
-does not converge keeps the answer before it. Either way the answer is the
-converged one on its mesh, its `refinement` says why refinement stopped, and
-the accuracy report prints it. It is not a promise that the answer is
-accurate: on the electric escape at 120 days with its exhaust velocity held
-below 29,420 m/s, refinement stops after 97 s on 225 intervals at 250.6 m/s,
-where it used to run on for half an hour, and the feasibility report then
-finds the flown path 222 km off at the end. The reports are what say what an
-answer is worth.
+the mesh treats as smooth, the error falls far more slowly than that, and the
+next mesh can be thousands of intervals that gain little. So from the second
+refinement on, `solve` measures the order the largest error actually falls
+with, $p = \log(e_{j-1}/e_j) / \log(N_j / N_{j-1})$ for $N$ intervals, and
+stops when reaching `mesh_tol` at that rate would need more than
+`max_intervals`, or when the error does not fall at all.
+
+It judges only when the measurement means something: both passes match the
+propagator to 1e-5 on every interval, both are more than 100 times over
+`mesh_tol`, and their costs agree to 1e-5. Otherwise the two errors belong to
+different trajectories, or to a mesh that is nearly there and only narrowing a
+thrust switch. The electric escape at 120 days with its exhaust velocity held
+below 29,420 m/s shows why the last condition matters: from 60 to 225
+intervals its error looks to fall at an order of 1.1, yet each trajectory on
+its own errs at the method's fifth order. The answer moved between the passes,
+to one that runs near the keepout sphere, where the dynamics are fast.
+
+A pass that does not converge keeps the answer before it, and a time limit
+reached inside a pass returns the last answer that converged, still marked as
+not finished. Either way the answer's `refinement` says why refinement
+stopped, and the accuracy report prints it. That escape is the case: the pass
+to 733 intervals does not converge, and the 225-interval answer comes back
+with the reason. It is not a promise that the answer is accurate. That one
+misses by 222 km at the end when flown, and the feasibility report says so.
+The reports are what say what an answer is worth.
 
 **Pitfall.** The error is local. Small errors on every interval do not bound
 how far a whole flight drifts in an unstable model; the feasibility report
