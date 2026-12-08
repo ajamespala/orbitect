@@ -1816,6 +1816,9 @@ def _sealing_guess(departure: Solution, sealed: Problem) -> Guess:
     return coast_guess(departure, target)
 
 
+LEAST_THRUST_DAYS = 50.0
+"""Longest flight the least thrust is found for, days: the level is set in the first week."""
+
 LEAST_THRUST_SECONDS = 240.0
 """Longest a failed electric solve spends finding the least thrust, seconds."""
 
@@ -1827,8 +1830,12 @@ def least_thrust_for(
 
     Posed for one engine that points anywhere, without the vehicle's mass (with
     it the question goes wrong: burning propellant only to grow lighter), from
-    a converged flight of the same escape. Half a minute to three minutes.
-    Returns None where it does not converge or cannot be posed.
+    a converged flight of the same escape. The point of departure is left free
+    and the flight held to :data:`LEAST_THRUST_DAYS`: a free start can only
+    lower the thrust needed, so the answer is a true lower bound for the
+    mission's own start, and the level is set in the first week, so a longer
+    flight does not buy it down. Half a minute for the escape from the
+    reference halo. Returns None where it does not converge or cannot be posed.
     """
     vehicle = mission.vehicle
     # The level is searched up to twice the problem's own, so pose it at the
@@ -1837,9 +1844,9 @@ def least_thrust_for(
         orbit=mission.start,
         a_max_ms2=max(vehicle.thrust_n, vehicle.electric_max_thrust_n) / vehicle.mass_kg,
         keepout_km=mission.keepout_km,
-        max_days=mission.max_days,
+        max_days=min(mission.max_days, LEAST_THRUST_DAYS),
         close_corridor=DESTINATIONS[mission.destination].close_corridor,
-        free_departure=mission.free_departure,
+        free_departure=True,
         single_thruster=True,
     )
     limit = LEAST_THRUST_SECONDS if max_seconds is None else min(max_seconds, LEAST_THRUST_SECONDS)

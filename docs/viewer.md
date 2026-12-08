@@ -296,7 +296,11 @@ $$
 \min_{\kappa,\, w(\cdot)} \ \kappa \qquad \text{with} \qquad u = \kappa\, w ,\quad |w| \le 1 ,
 $$
 
-under everything else in the problem. The message then says what it needs
+under everything else in the problem. It is found with the point of
+departure free and at most 50 days: a free start can only lower the thrust
+needed, so the answer is a true "at least" for the marked start too, and the
+level is set in the first week, so more days do not buy it down; posed that
+way it takes half a minute. The message then says what it needs
 beside what the engine has, how long it runs flat out, and what lowers it: a
 smaller keep-out zone or a lighter spacecraft (the level is a thrust per
 kilogram), or more power. *Draw the least-thrust flight* shows that flight,
