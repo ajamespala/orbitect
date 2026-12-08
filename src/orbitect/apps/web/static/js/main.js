@@ -23,7 +23,7 @@ import {
   splitUnit,
   tankHint,
 } from "./format.js";
-import { ephemerisView, moonFieldView, onOffView, realSystemView } from "./ephemeris.js";
+import { ephemerisView, moonFieldView, onOffView, realSystemView, robustView } from "./ephemeris.js";
 import { describeHill } from "./hill.js";
 import { parseView, viewKey } from "./ribbon.js";
 import { Viewer } from "./scene.js";
