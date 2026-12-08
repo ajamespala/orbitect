@@ -779,7 +779,7 @@ the two seeds collocation cannot refine:
 | Instant burns, 56 days | 5 m/s | 3.23 m/s | Local optimum |
 | Instant burns, 42 days past the Moon | 50 m/s | 13.3 m/s | Local optimum |
 | One 1 N engine, 56 days | 5 m/s | 3.90 m/s | Flies; three passes, not finished |
-| The same engine with its mass, 66 days | 5 m/s | 3.29 m/s, 1.1 kg of 1,000 kg | Flies; three passes, not finished |
+| The same engine with its mass, 56 days | 5 m/s | 3.90 m/s, 1.3 kg of 1,000 kg | Flies; three passes, not finished |
 
 The last two rows are the honest state of an engine of limited thrust on these
 flights. The solver joins the seed's arcs and lowers its cost, and every answer

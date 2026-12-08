@@ -38,6 +38,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from orbitect.core import units
 from orbitect.core.progress import ProgressCallback, Watch
+from orbitect.models.extended import position_dim
 from orbitect.models.thrust import OpenLoop
 from orbitect.optimize.collocation import Guess
 from orbitect.optimize.problem import Problem
@@ -566,8 +567,8 @@ def scan_burns(
         a departure window they must lie inside it.
     directions : "velocity" or array_like, shape (k, m)
         ``"velocity"`` burns along and against the velocity at the start of the
-        burn (the second half of the state). Otherwise, a list of directions fixed
-        in the frame of the state; they need not be unit length.
+        burn (the state components that follow the positions). Otherwise, a list
+        of directions fixed in the frame of the state; they need not be unit length.
     max_flight_time : float, optional
         Longest flight to allow, nondimensional. Defaults to the problem's own
         limit. Cheap trajectories are often slow: raising this is the first thing
@@ -624,7 +625,8 @@ def scan_burns(
         if fixed is None:
             # The velocity where the burn begins sets the two directions to try.
             at_burn = problem.start_state(float(wait))
-            velocity = at_burn[-m:]
+            half = position_dim(problem.model)
+            velocity = at_burn[half : half + m]
             speed = float(np.linalg.norm(velocity))
             options = np.array([velocity, -velocity]) / speed if speed > 0.0 else np.empty((0, m))
         else:
