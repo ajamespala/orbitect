@@ -320,6 +320,20 @@ def feasibility_report(
             )
         )
 
+    if problem.control_norm_min and solution.impulses is None:
+        # An engine that cannot throttle below a level: the thrust at the
+        # solver's nodes must not be under it.
+        sizes = np.linalg.norm(solution.u[: solution.t.size - (not solution.closed)], axis=1)
+        under = float((sizes - problem.control_norm_min).min())
+        checks.append(
+            Check(
+                "Thrust magnitude: smallest margin above its lowest [m/s^2]",
+                f">= {-_BOUND_TOL * to_ms2:.2g}",
+                under * to_ms2,
+                under >= -_BOUND_TOL,
+            )
+        )
+
     for constraint in problem.path:
         margin = float(constraint.margin(x).min())
         label = f"{constraint.name}: smallest margin{_unit(constraint)}"

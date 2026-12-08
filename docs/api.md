@@ -194,6 +194,12 @@
 .. automodule:: orbitect.optimize.whole
 ```
 
+## Engines that only switch
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.switching
+```
+
 ## Starting guesses
 
 ```{eval-rst}

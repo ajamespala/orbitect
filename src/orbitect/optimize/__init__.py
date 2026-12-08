@@ -39,6 +39,12 @@ from orbitect.optimize.problem import (
 )
 from orbitect.optimize.refine import solve
 from orbitect.optimize.scan import BurnCandidate, BurnScan, ScanError, scan_burns
+from orbitect.optimize.switching import (
+    SwitchedSolution,
+    solve_switching,
+    sum_up_rounding,
+    switching_phases,
+)
 from orbitect.optimize.whole import WholeSolution, solve_whole
 
 __all__ = [
@@ -63,6 +69,7 @@ __all__ = [
     "ShootingSolution",
     "Solution",
     "SolverError",
+    "SwitchedSolution",
     "WholeSolution",
     "auto_scaling",
     "burn_coast_guess",
@@ -77,7 +84,10 @@ __all__ = [
     "solve_phases",
     "solve_phases_on_mesh",
     "solve_shooting",
+    "solve_switching",
     "solve_whole",
     "state_limit",
+    "sum_up_rounding",
     "surface_floors",
+    "switching_phases",
 ]

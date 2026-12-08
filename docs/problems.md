@@ -339,6 +339,101 @@ print(search.summary()["values"], [row["kept"] for row in search.rows()])
 is the real-valued answer, and the difference in cost is what whole numbers
 cost.
 
+## Engines that only switch
+
+**The idea.** Many engines cannot throttle: they are on or off, or have a few
+fixed steps. The thrust is $u = \omega(t)\, T\, d$ with a direction $d$ and a
+level $\omega$ that takes only a few values. A gradient method cannot choose
+between values at every instant, so the problem is solved in three steps.
+
+1. *Relax.* Let the level be anything between the lowest and the highest,
+   $\alpha(t) \in [0, 1]$. The dynamics are linear in the level, so this is an
+   ordinary problem, and its optimum is a lower bound on every switched answer.
+2. *Round.* On a grid of cells of length $h_k$, with $a_k$ the relaxed level
+   averaged over cell $k$, sum-up rounding switches on when the thrust owed so
+   far exceeds half a cell:
+
+   $$
+   \omega_k = 1 \quad \text{if} \quad
+   \sum_{j \le k} a_j h_j - \sum_{j < k} \omega_j h_j \ge \tfrac12 h_k ,
+   \qquad \text{else } 0 .
+   $$
+
+   The integral of $\omega - \alpha$ then never exceeds one cell, so on a finer
+   grid the switched flight tends to the relaxed one.
+3. *Time the switches.* Rounding fixes the order of the levels. Each stretch
+   at one level then becomes a phase whose length the solver chooses, with the
+   thrust held at that level (`control_norm_min` equal to `control_norm_max`)
+   and only its direction free.
+
+**Pitfalls.** The bound is approached only when the cost is linear in the
+level too: delta-v, propellant or time. Thrust energy is not and is refused.
+A fuel optimum is nearly always on-or-off already, so rounding changes nothing
+and the third step only confirms the switching times. Rounding matters where
+the relaxed answer throttles, as under a constraint that holds the thrust back.
+There the switched engine pulses, more often on a finer grid, and the engine's
+own shortest pulse is what says when to stop refining. One engine that can
+point anywhere is covered, not a thruster per axis.
+
+Reference: Sager, Bock and Diehl, "The integer approximation error in
+mixed-integer optimal control", *Mathematical Programming* 133 (2012).
+
+The climb above on an engine that is on or off, at a fixed exhaust velocity:
+
+```python
+from orbitect.optimize import solve_switching
+from orbitect.verify.phased import phased_feasibility_report, phased_pontryagin_report
+
+THRUST = 0.2  # with the engine on, per unit of initial mass, canonical units
+on_or_off = Problem(
+    model=ThrustWithMass(TwoBody(1.0), 2.0, "single"),
+    x0=[RADIUS, 0.0, 0.0, 0.0, SPEED, 0.0, 1.0],
+    cost=Cost.DELTA_V,
+    control_lower=[-THRUST] * 3,
+    control_upper=[THRUST] * 3,
+    control_norm_max=THRUST,
+    tf_bounds=(DURATION, DURATION),
+    xf=[0.0, WIDER * RADIUS, 0.0, -SPEED / math.sqrt(WIDER), 0.0, 0.0, np.nan],
+    scales=EARTH,
+)
+push = 0.3 * THRUST * np.column_stack([-np.sin(angle), np.cos(angle), 0.0 * t])
+answer = solve_switching(on_or_off, Guess(t, x[:, :7], push), 30, levels=(0.0, 1.0), cells=30)
+summary = answer.summary()
+print(summary["levels"], f"{summary['switching_gap']:.1e}")
+print(
+    phased_feasibility_report(answer.switched).passed,
+    phased_pontryagin_report(answer.switched).passed,
+)
+```
+
+It prints the levels 1, 0, 1: a burn, a coast and a burn, 13.50% of the mass
+either way. The throttled answer already switched, so the gap is a few parts
+in a hundred thousand, the difference between a ramp over one mesh interval
+and a clean switch. `answer.relaxed` is an ordinary solution and
+`answer.switched` an ordinary phased one, for the reports of each kind.
+
+Rounding does real work where the throttled answer holds the thrust back. The
+example in the tests crosses a plane against gravity inside a thin band of
+height, on an engine of twice the weight. Throttled, the engine runs at about
+half. On or off, it pulses:
+
+| Rounding grid | Phases | Cost over the relaxed bound |
+| --- | --- | --- |
+| 20 cells | 19 | 0.012 percent |
+| 40 cells | 35 | 0.002 percent |
+
+Both pass the feasibility and Pontryagin reports, with and without the
+vehicle's mass. On the reference escape with one engine the relaxed answer
+already switches, and the switched solve returns the same cost.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `levels` | `(0.0, 1.0)` | The engine's throttle steps as fractions of `control_norm_max` |
+| `cells` | 60 | Cells of the uniform grid the throttle is rounded on |
+| `phase_mesh` | 8 | Starting mesh intervals of each phase of the switched solve |
+| `min_duration` (`switching_phases`) | a tenth of a cell | Shortest length a phase may shrink to |
+| `control_norm_min` (`Problem`) | None | Lowest thrust magnitude at every instant, for one engine |
+
 ## Several phases
 
 **The idea.** A flight is often several problems end to end: a chemical burn,
@@ -597,6 +692,9 @@ end in their unit.
 | `escape_sizing_problem()` | The reference escape with the exhaust velocity free, as a `Problem` | Instant |
 | `escape_sizing_seed(problem)` | A seed for each fixed level | Instant to build; each seed a fraction of a second |
 | `solve_whole(problem, guess)` | A `WholeSolution`: `solution`, `relaxed`, `success`, `complete`, `rows()`, `summary()` | A few solves: 4 to 10 s here. Takes `max_seconds` and `progress` |
+| `solve_switching(problem, guess)` | A `SwitchedSolution`: `relaxed` (a `Solution`), `switched` (a `PhasedSolution`, or None if the time ran out first), `levels`, `success`, `gap`, `summary()`, `rows()` | The relaxed solve and a phased one: 10 s for the hover, two minutes for the escape. Takes `max_seconds` and `progress` |
+| `switching_phases(solution)` | The rounded stretches as `Phases`, a guess for each and each one's level, to solve with `solve_phases` | Instant |
+| `sum_up_rounding(shares, durations)` | The mode chosen for each cell | Instant |
 
 **What the dictionaries hold.**
 
@@ -607,6 +705,8 @@ end in their unit.
 | `phased.rows()` | Each phase's rows in order, with `phase` and `t_days` counted from the start of the flight |
 | `phased_report.summary()` | `passed`, `verdict`, `checks`, `phases` (each phase's own report summary) and, for Pontryagin, `prices` |
 | `whole.summary()` | `found`, `complete`, `problems_solved`, `relaxed_cost`, `cost`, `rounding_cost`, `values`, `solution` |
+| `switched.summary()` | `converged`, `relaxed_cost`, `relaxed` (that solution's summary) and, once rounded, `switched_cost`, `switching_gap` (a fraction), `switches`, `levels` (one per phase) and `switched` (the phased summary) |
+| `switched.rows()` | The switched flight's rows, as `phased.rows()` |
 | `whole.rows()` | One per problem solved: `bounds`, `cost`, `values`, `kept` (`whole`, `split`, `dearer` or `failed`) |
 | `scaling.summary()` | `state`, `control`, `time`, `rows` |
 | `trade.summary()` | `constant`, `unit`, `chosen`, `bracket_low`, `bracket_high`, `propellant_fraction`, `propellant_kg`, `best_fixed`, `best_fixed_propellant_fraction`, `best_fixed_propellant_kg`, `confirmed`, `on_edge`, `complete`, `check` ("pass" or "fail") |
@@ -623,6 +723,10 @@ end in their unit.
   cost. The indirect solver takes a model with extra states, but not free
   start values, a cost at the end or phases.
 - `solve_whole` takes one problem, not phases.
+- `solve_switching` takes one problem, not phases, one engine, and a cost
+  that is linear in the throttle. It solves by collocation, so flights too
+  long and sensitive for collocation are out of its reach. No shortest pulse
+  is enforced beyond `min_duration`.
 - `size_constant` chooses one constant. On the escape without the keepout
   sphere its fixed levels do not converge, as no direct exit with the
   vehicle's mass has there.
