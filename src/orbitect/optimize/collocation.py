@@ -286,6 +286,12 @@ class Duals:
         For a phase followed by another: the pull of the linkage on this
         phase's final state, shape (n,), which the costate at the end must
         balance together with the end conditions.
+    path_stops : tuple
+        For a solver that imposes path constraints at points that are neither
+        nodes nor interval midpoints, as multiple shooting does along its
+        arcs: for each such point with an active constraint, its time, the
+        mesh interval it lies in, the multiplier of each path constraint
+        there and the state there. Empty for collocation.
     """
 
     costate_before: NDArray[np.float64]
@@ -306,6 +312,7 @@ class Duals:
     start: NDArray[np.float64] | None = None
     linked_time: float = 0.0
     linked_end: NDArray[np.float64] | None = None
+    path_stops: tuple[tuple[float, int, tuple[float, ...], tuple[float, ...]], ...] = ()
 
     @property
     def costate(self) -> NDArray[np.float64]:

@@ -500,8 +500,8 @@ def _fly_costates(
     Each interval starts from the solver's state and costate at its first mesh
     point and is flown by the propagator along the solver's control. A path
     constraint active at a point inside the interval (a node between mesh points,
-    or Hermite-Simpson's midpoint) kicks the costate there by its multiplier
-    times its gradient.
+    Hermite-Simpson's midpoint, or a point along a shooting arc) kicks the
+    costate there by its multiplier times its gradient.
 
     Returns
     -------
@@ -547,6 +547,8 @@ def _fly_costates(
         if any(m.size for m in duals.path_mid):
             middle = 0.5 * float(t[first] + t[last])
             stops.append((middle, None, [float(m[k]) for m in duals.path_mid]))
+        # Points along a shooting arc where a path constraint is active.
+        stops += [(stop[0], None, list(stop[2])) for stop in duals.path_stops if stop[1] == k]
         z = np.concatenate([solution.interval_start(k), duals.costate_after[k], [drift[first]]])
         now = float(t[first])
         for time, node, kicks in sorted(stops, key=lambda stop: stop[0]):
@@ -762,12 +764,18 @@ def _prices(
     if midpoints:
         when = np.concatenate([t, 0.5 * (t[:-1] + t[1:])])
         where = np.vstack([x, _midpoint_states(solution)])
+    if duals.path_stops:
+        # Points along a shooting arc where a constraint is active.
+        when = np.concatenate([when, [stop[0] for stop in duals.path_stops]])
+        where = np.vstack([where, [stop[3] for stop in duals.path_stops]])
     order = np.argsort(when, kind="stable")
     when, where = when[order], where[order]
-    for constraint, gradient, at_nodes, at_mid in zip(
-        problem.path, path_gradients, duals.path, duals.path_mid, strict=True
+    for which, (constraint, gradient, at_nodes, at_mid) in enumerate(
+        zip(problem.path, path_gradients, duals.path, duals.path_mid, strict=True)
     ):
-        multipliers = (np.concatenate([at_nodes, at_mid]) if midpoints else at_nodes)[order]
+        along = np.array([stop[2][which] for stop in duals.path_stops], dtype=np.float64)
+        pieces = [at_nodes, at_mid, along] if midpoints else [at_nodes, along]
+        multipliers = np.concatenate(pieces)[order]
         slack = _slack(constraint, where, multipliers)
         products.append(_product(multipliers, slack))
         reached = _reached(multipliers, slack)
