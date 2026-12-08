@@ -264,7 +264,10 @@ limit on the final mass is the tank.
 
 **Pitfalls.** The rate must be smooth. To stay inside what the Pontryagin
 report covers it must also be linear in the thrust and in the thrust paid for,
-which the throttle is and its square is not. A total that nothing limits and
+as the throttle is. One square is covered, for a model without a mass: half
+the thrust squared, weighing every direction alike, which is how a running
+cost that depends on the state is carried (see the hypersensitive problem on
+the [benchmarks page](benchmarks.md)). A total that nothing limits and
 nothing minimizes only adds unknowns.
 
 Reference: Bryson and Ho, *Applied Optimal Control* (1975), section 3.3.
@@ -621,7 +624,9 @@ end in their unit.
   sphere its fixed levels do not converge, as no direct exit with the
   vehicle's mass has there.
 - A total's rate must be linear in the thrust for the Pontryagin report to
-  apply; the feasibility report has no such limit.
+  apply, or add to that only a square of the thrust that weighs every
+  direction alike, on a model without a mass; the feasibility report has no
+  such limit.
 - Phases share one transcription and one tolerance. Refinement is phase by
   phase, with no refinement of where the junctions fall beyond the solver's
   own choice of their times.
