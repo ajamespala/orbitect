@@ -285,7 +285,8 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
     /** Station-keeping, where the demo ships the run: the default settings only. */
     async keeping(request, { onUpdate = () => {} } = {}) {
       manifest ??= await read("manifest.json");
-      const entry = (manifest.keeping ?? {})[request.orbit];
+      const sunny = request.sun_phase_deg !== null && request.sun_phase_deg !== undefined;
+      const entry = (manifest.keeping ?? {})[sunny ? `${request.orbit}|sun` : request.orbit];
       const asShipped = entry && same(request, entry.request);
       if (!asShipped) throw new ApiError("not_in_demo", KEEPING_NOT_IN_DEMO);
       const result = await read(entry.file);

@@ -31,8 +31,13 @@ export function keepingLines(doc) {
   const passed = s.check === "pass";
   const days = s.period_days * s.revolutions;
   const lost = s.uncontrolled_median_revolutions;
+  const sun = doc.sun;
+  const carried = sun && sun.carried;
   return {
     passed,
+    sun: carried
+      ? `With the Sun at ${formatNumber(sun.sun_phase_deg, 0)} degrees: the orbit carried into that model moves up to ${formatNumber(carried.moved_km, 0)} km from the original, and crosses its plane at up to ${speed(carried.largest_vx_ms)} along x`
+      : "",
     verdict: passed
       ? `Held in all ${s.trials} trials for ${s.revolutions} revolutions (${formatNumber(days, 0)} days)`
       : `Held in ${s.held} of ${s.trials} trials${s.complete ? "" : "; the time limit cut the run short"}`,

@@ -371,6 +371,12 @@ try {
     await page.waitForSelector("#keep-error:not([hidden])");
     assert.match(await text("#keep-error"), /not in the demo|is in the demo/);
     await page.fill("#keep-trials", "10");
+    // With the Sun at 30 degrees: the orbit carried into that model, shipped too.
+    await page.check("#keep-sun");
+    await page.click("#keep-go");
+    await page.waitForFunction(() => /With the Sun at 30 degrees/.test(document.querySelector("#keep-lines")?.textContent ?? ""), null, { timeout: 15_000 });
+    assert.match(await text("#keep-lines"), /moves up to [\d,]+ km from the original/);
+    await page.uncheck("#keep-sun");
   });
 
   await step("Mission budget works in the demo: the Gateway mission, edits and the tank", async () => {

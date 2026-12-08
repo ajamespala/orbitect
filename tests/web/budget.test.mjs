@@ -92,3 +92,15 @@ test("the histogram counts every trial once", () => {
   assert.deepEqual(histogram([2, 2]), [{ low: 2, high: 2, count: 2 }]);
   assert.deepEqual(histogram([]), []);
 });
+
+test("station-keeping with the Sun says how far the carried orbit moved", () => {
+  const sunny = {
+    ...KEEPING,
+    sun: { sun_phase_deg: 30, carried: { moved_km: 3674.2, largest_vx_ms: 1.2 }, carried_path: null },
+  };
+  assert.equal(
+    keepingLines(sunny).sun,
+    "With the Sun at 30 degrees: the orbit carried into that model moves up to 3,674 km from the original, and crosses its plane at up to 1.20 m/s along x",
+  );
+  assert.equal(keepingLines(KEEPING).sun, "");
+});
