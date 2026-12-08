@@ -37,6 +37,7 @@ from orbitect.apps.documents import (
     family_request_document,
     gateway_document,
     keeping_document,
+    learned_document,
     manifold_document,
     manifold_request_document,
     member_document,
@@ -77,6 +78,7 @@ from orbitect.apps.missions import (
     earth_trade,
     family_infos,
     family_orbits,
+    find_from_learned,
     fly,
     fly_tubes,
     gateway_mission,
@@ -534,6 +536,17 @@ def gateway_task(request: dict[str, Any]) -> Task:
         )
 
     return Task("gateway", dict(request), run, 4.0)
+
+
+def learned_task(thrust_mms2: float, keepout_km: float, dataset_path: Any) -> Task:
+    """Return the task that finds the escape from learned starts: about half a minute."""
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        progress(Progress("optimize", "Refining each learned start, and checking it"))
+        return learned_document(find_from_learned(thrust_mms2, keepout_km, dataset_path))
+
+    request = {"thrust_mms2": thrust_mms2, "keepout_km": keepout_km}
+    return Task("learned", request, run, 1.0)
 
 
 _CANCELLED = {"code": "cancelled", "message": "The work was set aside before it finished."}

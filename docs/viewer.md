@@ -900,6 +900,41 @@ the free choice, found after solving three problems. The pitfall is the powers: 
 built to solve in seconds. The trades it shows are the real ones; the numbers
 are a toy's. Each question takes 3 to 9 seconds.
 
+### Start from learned answers
+
+A solve spends most of its time getting from a rough first guess to the
+neighbourhood of the answer. Across escapes that differ only in a few
+numbers, here the thrust on each axis (0.9 to 1.5 mm/s²) and the keep-out
+zone (54,000 to 64,000 km), the answers change smoothly with those numbers.
+So answers already found can propose a start much closer than the usual
+guess of a burn and a coast. The page ships forty such escapes, each solved,
+flown and checked, and three ways to propose a start from them:
+
+- the nearest example, the escape whose numbers are closest;
+- an interpolant, which blends the examples by radial basis functions,
+  $\hat x(p) = \sum_i w_i\, \phi(\lVert p - p_i \rVert)$, passing through
+  every one;
+- a small neural network fitted to them, where the optional extra is
+  installed: `pip install "orbitect[learn]"`. Without it the page says so,
+  and the other two work.
+
+Nothing learned is trusted. *Find the escape from learned starts* takes a
+thrust and keep-out zone, refines every proposal (and the usual guess, for
+comparison) with the solver, and checks each by both reports; the table says
+which converged, which fly and which are a local optimum, and how long each
+took, and the cheapest that flies is the answer. Above it, a shipped table
+gives the same twelve held-out escapes solved from each kind of start. The
+saving is in the tail: a typical solve is a little faster, but the usual
+guess sometimes lands where refinement has to work hard, and a learned start
+does not. Pitfalls: a proposal is only as good as the examples around it, so
+the numbers must stay inside the range they cover, which the page enforces;
+the forty examples cost about ten minutes to solve, and pay for themselves
+only over many solves of the same family; and with two numbers and forty
+examples the nearest example does about as well as anything cleverer.
+Reference: D. Izzo and E. Öztürk, "Real-time guidance for low-thrust
+transfers using deep neural networks", *Journal of Guidance, Control, and
+Dynamics* (2021), the one the engine's [learned starts page](learn.md) cites.
+
 ## Between orbits
 
 The sixth tab is the transfer designer. Pick an orbit to leave and one to
@@ -1677,6 +1712,11 @@ two gateways, at 21 samples: five files, 2.0 MB (0.7 MB compressed) and under a
 second of the export. The page shows the one for the range the energy falls in
 and says so.
 
+It carries the comparison of kinds of start and one escape found from
+learned starts (1.2 mm/s², a 60,000 km keep-out zone), two files of 11 kB in
+all. The forty examples themselves, 177 kB, ship with the package for the
+live server and stay out of the demo, which has nothing to solve.
+
 It carries the default mission solved again with the Moon's measured gravity
 to degree 4, one file of 259 kB (119 kB compressed), shipped precomputed so the
 export does not spend the minute it takes. Other degrees say they are not in
@@ -1704,14 +1744,14 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 
 | Engine call | In the viewer |
 | --- | --- |
-| `collect` | Planned, F6. A family of problems solved ahead of time, so that the ones a person asks for start close to their answers |
+| `collect` | Shown. Size the engine: *Start from learned answers*, forty escapes solved and checked ahead of time and shipped, so a new one starts close to its answer |
 | `Dataset.load` | Stays out. Stored examples read back; the viewer uses what was fitted to them |
 | `nearest_start` | Stays out. A starting trajectory for the solver, with nothing of its own to show |
 | `Interpolant` | Stays out. A starting trajectory for the solver |
 | `NeuralWarmStart.fit` | Stays out. A starting trajectory for the solver; fitted ahead of time |
 | `solve_from_proposal` | Stays out. The solve behind a learned start |
-| `compare_starts` | Planned, F6. A small table: how long the same solves take from each kind of start |
-| `find_trajectory` | Planned, F6. Orbit discovery: proposals for a new problem, each refined and checked, the best shown with its two reports |
+| `compare_starts` | Shown. Size the engine: the shipped table of the same twelve escapes solved from each kind of start, with the time saved |
+| `find_trajectory` | Shown. Size the engine: *Find the escape from learned starts*, each proposal refined and checked, the best with its two reports |
 | `list_families` | Shown. Browse orbits: the family menu |
 | `sample_family` | Shown. Browse orbits: a family from JPL's catalog, in order along the family |
 | `floquet` | Shown. Browse orbits: each orbit's color, and its stability in plain words |
