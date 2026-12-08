@@ -826,8 +826,11 @@ So from the second refinement on, `solve` measures the order the largest error
 actually falls with, $p = \log(e_{j-1}/e_j) / \log(N_j / N_{j-1})$ for $N$
 intervals, and stops when reaching `mesh_tol` at that rate would need more
 than `max_intervals`, or when the error does not fall at all. It measures that
-only once both passes match the propagator to 1e-5 on every interval: on a
-coarser mesh the trajectory is still moving from pass to pass. A pass that
+only once both passes match the propagator to 1e-5 on every interval and are
+more than 100 times over `mesh_tol`: on a coarser mesh the trajectory is still
+moving from pass to pass, and on one that is nearly there, being refined to
+narrow a thrust switch, the error moves by small amounts that say nothing about
+the rate. A pass that
 does not converge keeps the answer before it. Either way the answer is the
 converged one on its mesh, its `refinement` says why refinement stopped, and
 the accuracy report prints it. It is not a promise that the answer is

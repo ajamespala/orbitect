@@ -28,8 +28,10 @@ error actually falls with as the mesh grows,
 :math:`p = \log(e_{j-1}/e_j) / \log(N_j/N_{j-1})` for :math:`N` intervals, and
 predicts the mesh that would reach the tolerance,
 :math:`N_j (e_j / \text{tol})^{1/p}`. It does so only once both passes match
-the propagator to 1e-5 on every interval: on a coarser mesh the trajectory is
-still moving from pass to pass. Where that is more than ``max_intervals``,
+the propagator to 1e-5 on every interval, and both are more than 100 times over
+the tolerance: on a coarser mesh the trajectory is still moving from pass to
+pass, and on a mesh that is nearly there the error moves by small amounts that
+say nothing about the rate. Where that is more than ``max_intervals``,
 or the error did not fall at all, another pass would not pay for itself:
 the error is set by something no number of points removes at this rate, such
 as a thrust law with a kink. The answer on the current mesh is returned. And a
@@ -105,6 +107,12 @@ UNFLOWN = "Not_Flown"
 # the trajectory itself is still moving from pass to pass, and an error that
 # rises or falls slowly says nothing about what more points would do.
 _RESOLVED = 1e-5
+
+# And only while both passes are well over ``mesh_tol``, by this factor: a mesh
+# that is nearly there is still being refined to narrow a thrust switch or
+# reach the last decade, and its error moves up and down by small amounts that
+# say nothing about the rate.
+_OVER_TOL = 100.0
 
 # With several starts: an answer counts as one that can be flown if the propagator
 # reproduces every mesh interval this closely, nondimensional.
@@ -481,9 +489,9 @@ def _hopeless(history: list[tuple[int, float]], mesh_tol: float, max_intervals: 
     if len(history) < 2:
         return ""
     (n0, e0), (n1, e1) = history[-2], history[-1]
-    # Both passes must be over the tolerance: a pass refined only to narrow a
-    # thrust switch says nothing about the rate, and its error can rise a little.
-    if n1 <= n0 or max(e0, e1) > _RESOLVED or min(e0, e1) <= mesh_tol:
+    # Both passes must be well over the tolerance: a mesh refined only to narrow
+    # a thrust switch, or nearly there, says nothing about the rate.
+    if n1 <= n0 or max(e0, e1) > _RESOLVED or min(e0, e1) <= _OVER_TOL * mesh_tol:
         return ""
     if e1 >= e0:
         return (

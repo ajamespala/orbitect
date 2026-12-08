@@ -53,6 +53,8 @@ def test_an_order_collapsed_near_one_stops_and_says_why() -> None:
 def test_an_error_that_does_not_fall_stops() -> None:
     reason = _hopeless([(60, 1e-6), (200, 2e-6)], 1e-9, 5000)
     assert "did not fall" in reason
+    # Within a hundred times the tolerance it is not judged.
+    assert _hopeless([(60, 1e-8), (200, 2e-8)], 1e-9, 5000) == ""
 
 
 def test_on_a_mesh_that_does_not_yet_resolve_the_trajectory_the_rate_is_not_trusted() -> None:
@@ -66,6 +68,9 @@ def test_a_pass_that_only_narrowed_a_switch_is_not_judged() -> None:
     # Already within the tolerance, refined to pin a thrust switch down: its
     # error rising a little to just over says nothing about the rate.
     assert _hopeless([(40, 3e-11), (48, 1.1e-9)], 1e-9, 5000) == ""
+    # Nor is a mesh that is nearly there: the escape at constant power went
+    # from 4.1e-9 to 5.9e-9 on its way to the tolerance.
+    assert _hopeless([(237, 4.1e-9), (292, 5.9e-9)], 1e-9, 5000) == ""
 
 
 # --- On a solve ----------------------------------------------------------------------
