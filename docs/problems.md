@@ -526,8 +526,8 @@ def phase(begin, finish, exhaust, limit, last=False):
 
 parts = [
     phase(0.0, 0.2, exhaust=0.4, limit=0.6),
-    phase(0.2, 0.7, exhaust=0.4, limit=0.0),  # a coast: no thrust allowed
-    phase(0.7, 1.0, exhaust=2.5, limit=0.12, last=True),
+    phase(0.2, 0.3, exhaust=0.4, limit=0.0),  # a coast: no thrust allowed
+    phase(0.3, 1.0, exhaust=2.5, limit=0.12, last=True),
 ]
 flight = Phases(
     tuple(problem for problem, _ in parts),
@@ -547,6 +547,13 @@ flight's 0.47 hours. On a climb this short the weak engine needs all the time it
 get, and the chemical burn only makes up what it cannot do. The feasibility
 report flies the three phases as one flight, each from where the flown one
 before it ended, so an error cannot hide at a junction.
+
+The guess matters here. It gives the coast a tenth of the flight; from a
+guess that coasts for half of it, the solver settles on a second answer that
+spends 29.2%, with a long coast and a short electric burn, and both reports
+pass it too. Each is a local optimum, and the reports check an answer, not
+that no better one exists. A guess shaped like the answer you expect, or a
+few different guesses, is the defense.
 
 **On the reference escape.** The departure from the L2 halo with the keepout
 sphere, for the reference vehicle carrying its mass (1,000 kg, 1 mm/s^2 on
