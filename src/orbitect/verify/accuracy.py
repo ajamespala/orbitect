@@ -179,6 +179,9 @@ class AccuracyReport:
         The transcription, as the caller named it.
     passes : tuple of RefinementPass
         The refinement's history, if a log was given; empty otherwise.
+    stopped : str
+        Why refinement stopped short of its tolerance, from the solution's
+        ``refinement``; empty if it did not.
     """
 
     intervals: tuple[IntervalAccuracy, ...]
@@ -186,6 +189,7 @@ class AccuracyReport:
     switch_resolution: float = 1e-3
     method: str = ""
     passes: tuple[RefinementPass, ...] = field(default=())
+    stopped: str = ""
 
     @property
     def worst(self) -> IntervalAccuracy:
@@ -291,10 +295,13 @@ class AccuracyReport:
             "to_split": list(self.to_split),
             "to_raise": list(self.to_raise),
             "passes": len(self.passes),
+            "stopped": self.stopped,
         }
 
     def __str__(self) -> str:
         lines = [self.verdict]
+        if self.stopped:
+            lines.append(self.stopped)
         flagged = [i for i in self.intervals if i.advice != FINE]
         shown = sorted(flagged or [self.worst], key=lambda i: -i.error)[:10]
         lines.append(f"{'Interval':>8} {'Days':>21} {'Error':>9} {'km':>9} {'m/s':>9}  Advice")
@@ -396,7 +403,12 @@ def accuracy_report(
         )
     passes = tuple(log.passes) if log is not None else ()
     return AccuracyReport(
-        tuple(intervals), float(tolerance), float(switch_resolution), method, passes
+        tuple(intervals),
+        float(tolerance),
+        float(switch_resolution),
+        method,
+        passes,
+        str(getattr(solution, "refinement", "")),
     )
 
 

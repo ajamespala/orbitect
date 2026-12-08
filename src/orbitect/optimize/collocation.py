@@ -385,6 +385,13 @@ class Solution:
         mesh point, shape (mesh points, m), nondimensional velocity; zero where
         there is no burn. ``x`` then holds the state on arrival at each node,
         before any burn there, and ``u`` is zero. See :meth:`burns`.
+    refinement : str
+        Empty when mesh refinement reached its tolerance, or was not asked for.
+        Otherwise a plain sentence saying why it stopped early and on what mesh,
+        for example that the error was falling too slowly to reach the
+        tolerance within the largest allowed mesh. The answer is then the
+        converged one on that mesh; the feasibility and accuracy reports say
+        what it is worth.
     """
 
     problem: Problem
@@ -401,6 +408,7 @@ class Solution:
     closed: bool = True
     paid: NDArray[np.float64] | None = None
     impulses: NDArray[np.float64] | None = None
+    refinement: str = ""
 
     @property
     def tf(self) -> float:
@@ -762,7 +770,8 @@ class Solution:
         -------
         dict
             Everything :meth:`measures` reports, and with it: ``converged`` and
-            ``status`` (the solver's own account), ``iterations``, ``nodes`` and
+            ``status`` (the solver's own account), ``refinement`` (empty, or why
+            mesh refinement stopped early; see the attribute), ``iterations``, ``nodes`` and
             ``mesh_intervals``, ``cost`` (the minimized quantity, nondimensional),
             ``departure_days``, and for burns that act in an instant ``burns``,
             a list of ``t_days``, ``delta_v_ms`` (the velocity change on each
@@ -774,6 +783,7 @@ class Solution:
         summary: dict[str, Any] = {
             "converged": bool(self.success),
             "status": self.status,
+            "refinement": self.refinement,
             "iterations": int(self.iterations),
             "nodes": int(self.t.size),
             "mesh_intervals": int(self.mesh.size - 1),
