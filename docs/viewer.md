@@ -1792,6 +1792,7 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `robust_result.rows` | Shown. Plan a flight: *Each test case*, one row a case with a pass or fail for each plan |
 | `certify` | Shown. Plan a flight: both plans flown in the test cases; *Draw* shows the robust plan's flights faintly round it |
 | `fly_case` | Shown. Plan a flight: each faint flight on the drawing is one case flown |
+| `flow_expansion` | Stays out. State transition tensors, a building block for how a spread of starts flows; the viewer shows robust plans through `solve_robust` and `certify` |
 | `robust_problem` | Stays out. The stacked problem behind the robust solve, for solving another way |
 | `tightened` | Stays out. A problem with limits drawn in, a step of the robust solve |
 | `solve_shooting` | Shown. Compare routes: *A small burn, optimized*, the scanned burn refined to a local optimum |
