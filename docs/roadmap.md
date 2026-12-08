@@ -415,7 +415,7 @@ What it took, each part added because the simpler version failed:
 
 What is still open:
 
-- **An engine of limited thrust on these flights.** With a thrust held over each arc, with or without the vehicle's mass, the solver joins the seed and lowers its cost, and every answer flies: 5 m/s becomes 3.90 m/s, and 3.29 m/s (1.1 kg of 1,000 kg) with the mass. It had not reached a local optimum in ten minutes. A burn at perilune is a few arcs of minutes at full thrust beside arcs of weeks, and the optimizer makes slow work of the mix.
+- **An engine of limited thrust on these flights.** With a thrust held over each arc, with or without the vehicle's mass, the solver joins the seed and lowers its cost, and every answer flies: 5 m/s becomes 3.90 m/s, and the same with the mass (1.3 kg of 1,000 kg). It had not reached a local optimum in ten minutes. A burn at perilune is a few arcs of minutes at full thrust beside arcs of weeks, and the optimizer makes slow work of the mix.
 - **From the instant-burn optimum to the engine.** Turning each instant burn into a short arc of thrust and solving from there fails on the 56-day flight: the arcs of that guess could not be made to join, in a box of any size.
 - **The better flights of a different shape.** Refinement is local. It turns the 56-day seed into the best 56-day flight, not into the 0.014 m/s flight that leaves revolutions later; the scan's trade and the departure map find those. Choosing among them is the global search of Phase 7.
 - **No costates.** A shooting solution has no multipliers mapped to costates, so the Pontryagin report does not apply to it. Its own first-order measure stands in.
