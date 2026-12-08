@@ -1684,6 +1684,11 @@ two gateways, at 21 samples: five files, 2.0 MB (0.7 MB compressed) and under a
 second of the export. The page shows the one for the range the energy falls in
 and says so.
 
+It carries the comparison of kinds of start and one escape found from
+learned starts (1.2 mm/s², a 60,000 km keep-out zone), two files of 11 kB in
+all. The forty examples themselves, 177 kB, ship with the package for the
+live server and stay out of the demo, which has nothing to solve.
+
 It carries the default mission solved again with the Moon's measured gravity
 to degree 4, one file of 259 kB (119 kB compressed), shipped precomputed so the
 export does not spend the minute it takes. Other degrees say they are not in
