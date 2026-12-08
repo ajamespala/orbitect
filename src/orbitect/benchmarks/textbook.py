@@ -308,8 +308,8 @@ def hypersensitive(final_time: float = 10_000.0, start: float = 1.0, end: float 
     The running cost :math:`\tfrac12(x^2 + u^2)` depends on the state, which a
     :class:`Problem` does not take directly, so it is carried as a second state
     :math:`q` with :math:`\dot q = \tfrac12(x^2 + u^2)`, and :math:`q(t_f)` is
-    minimized. The Pontryagin report then declines the problem, because the
-    dynamics are no longer linear in the control.
+    minimized. The dynamics then hold a square of the control, which the
+    Pontryagin report covers as it does the energy cost.
 
     The first mesh is graded towards both ends, where the boundary layers are,
     and the guess is the two layers of the linearized problem.
