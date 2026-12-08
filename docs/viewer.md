@@ -1754,6 +1754,7 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `robust_result.summary` | Planned, F5. The two plans side by side: delta-v, days, propellant, and how many test cases each survives |
 | `robust_result.rows` | Planned, F5. The certificate as a table, one row a case, with a pass or fail for each plan |
 | `certify` | Planned, F5. A plan flown in a set of cases, each path drawn faintly round the plan's own |
+| `flow_expansion` | Stays out. State transition tensors, a building block for how a spread of starts flows; the viewer shows robust plans through `solve_robust` and `certify` |
 | `fly_case` | Planned, F5. One case flown and drawn: what a late start or a weak engine does to this plan |
 | `robust_problem` | Stays out. The stacked problem behind the robust solve, for solving another way |
 | `tightened` | Stays out. A problem with limits drawn in, a step of the robust solve |

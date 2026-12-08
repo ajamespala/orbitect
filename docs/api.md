@@ -256,6 +256,12 @@
 .. automodule:: orbitect.propagate.propagator
 ```
 
+## State transition tensors
+
+```{eval-rst}
+.. automodule:: orbitect.propagate.tensors
+```
+
 ## Controlled propagation
 
 ```{eval-rst}
