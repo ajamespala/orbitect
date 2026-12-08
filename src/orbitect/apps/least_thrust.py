@@ -69,7 +69,9 @@ __all__ = ["LeastThrust", "least_thrust", "least_thrust_problem"]
 _NAME = "Thrust level"
 
 
-def least_thrust_problem(problem: Problem, *, lowest: float = 1e-3) -> Problem:
+def least_thrust_problem(
+    problem: Problem, *, lowest: float = 1e-3, highest: float = 2.0
+) -> Problem:
     """Pose a problem again with its thrust level free and minimized.
 
     Parameters
@@ -79,16 +81,19 @@ def least_thrust_problem(problem: Problem, *, lowest: float = 1e-3) -> Problem:
         one engine with a limit on the thrust's size (``control_norm_max``),
         or a thruster per axis with the same limit on every axis, on a model
         without the vehicle's mass. Its own cost is not used.
-    lowest : float
-        Lower bound on the thrust level, as a fraction of the problem's own.
+    lowest, highest : float
+        Bounds on the thrust level, as multiples of the problem's own.
 
     Returns
     -------
     Problem
         The same flight with the control a throttle of size at most one and
         the thrust level a constant, ``"Thrust level"``, free between
-        ``lowest`` and twice the problem's own. The cost is that constant.
+        ``lowest`` and ``highest`` times the problem's own. The cost is that
+        constant.
     """
+    if not 0.0 < lowest < highest:
+        raise ValueError(f"need 0 < lowest < highest, got {lowest!r} and {highest!r}")
     model = problem.model
     if getattr(model, "impulsive", False):
         raise ValueError("burns that act in an instant have no thrust level to choose")
@@ -119,7 +124,7 @@ def least_thrust_problem(problem: Problem, *, lowest: float = 1e-3) -> Problem:
     n = wrapped.state_dim
     chosen = wrapped.index(_NAME)
     low, high = np.full(n, np.nan), np.full(n, np.nan)
-    low[chosen], high[chosen] = lowest * level, 2.0 * level
+    low[chosen], high[chosen] = lowest * level, highest * level
     factor = 1e6 * float(units.accel_to_kms2(1.0, problem.scales))
     one = np.ones(model.control_dim)
     return problem.replace(
@@ -152,6 +157,9 @@ class LeastThrust:
     flyable, optimal : bool or None
         Verdicts of the feasibility and Pontryagin reports; None if the solve
         did not converge.
+    capped : bool
+        True if the level ended at the top of the range searched, converged
+        or not: the least thrust is then at or above ``level``.
     """
 
     solution: Solution
@@ -159,11 +167,12 @@ class LeastThrust:
     own_level: float
     flyable: bool | None
     optimal: bool | None
+    capped: bool = False
 
     @property
     def success(self) -> bool:
-        """True if the solve converged and both reports pass."""
-        return bool(self.solution.success and self.flyable and self.optimal)
+        """True if the solve converged below the top of the range and both reports pass."""
+        return bool(self.solution.success and self.flyable and self.optimal and not self.capped)
 
     @property
     def enough(self) -> bool:
@@ -235,6 +244,8 @@ def least_thrust(
     mesh: Any = 60,
     *,
     lowest: float = 1e-3,
+    highest: float = 2.0,
+    ceiling: float = 32.0,
     max_seconds: float | None = None,
     progress: ProgressCallback | None = None,
     **settings: Any,
@@ -244,15 +255,22 @@ def least_thrust(
     Parameters
     ----------
     problem : Problem
-        The problem, posed for an engine that can fly it; see
-        :func:`least_thrust_problem`.
+        The problem, posed for any engine of the right kind, strong enough
+        to fly it or not; see :func:`least_thrust_problem`.
     guess : Guess
-        A flight of the problem as posed, such as its own solution. Its thrust
-        becomes the throttle's starting point.
+        A flight to start from: a solution of the problem as posed, or of the
+        same problem with a stronger engine when its own cannot fly it. Its
+        thrust becomes the throttle's starting point.
     mesh : array_like or int
         Starting mesh.
     lowest : float
         Lower bound on the thrust level, as a fraction of the problem's own.
+    highest, ceiling : float
+        The level is first searched up to ``highest`` times the problem's
+        own. If that solve does not converge, or stops at the top, the top
+        is doubled and the solve repeated, up to ``ceiling`` times the
+        problem's own, so an engine posed too weak still finds the answer
+        above it. At the ceiling the answer is returned as ``capped``.
     max_seconds : float, optional
         Wall-clock limit on the solve and its two reports.
     progress : callable, optional
@@ -266,20 +284,40 @@ def least_thrust(
     LeastThrust
         Check ``success``; ``enough`` says whether the problem's own engine
         is at or above the least thrust.
+
+    Notes
+    -----
+    The start matters more than the range. Leaving the reference halo past
+    its keep-out sphere, a start that is free to choose its point on the
+    orbit with 50 days allowed converges in about 30 s; from the marked
+    start with 120 days allowed it had not converged in 4 minutes.
     """
+    if not highest <= ceiling:
+        raise ValueError(f"need highest <= ceiling, got {highest!r} and {ceiling!r}")
     watch = Watch(max_seconds, progress)
-    posed = least_thrust_problem(problem, lowest=lowest)
-    chosen = posed.model.index(_NAME)  # type: ignore[attr-defined]
-    own = float(posed.x0[chosen])
-    states = guess.x
-    if states.shape[1] == problem.model.state_dim:
-        states = np.column_stack([states, np.full(guess.t.size, own)])
-    start = Guess(guess.t, states, guess.u / own, guess.phase)
-    solution = solve(posed, start, mesh, max_seconds=watch.remaining, **settings)
+    top = highest
+    while True:
+        posed = least_thrust_problem(problem, lowest=lowest, highest=top)
+        chosen = posed.model.index(_NAME)  # type: ignore[attr-defined]
+        own = float(posed.x0[chosen])
+        # Start the level where the guess's own thrust fits, inside the range.
+        size = np.linalg.norm(guess.u, axis=1) if problem.control_norm_max is not None else None
+        largest = float(np.max(size if size is not None else np.abs(guess.u), initial=0.0))
+        level = float(np.clip(max(own, largest), lowest * own, top * own))
+        states = guess.x
+        if states.shape[1] == problem.model.state_dim:
+            states = np.column_stack([states, np.full(guess.t.size, level)])
+        start = Guess(guess.t, states, guess.u / level, guess.phase)
+        solution = solve(posed, start, mesh, max_seconds=watch.remaining, **settings)
+        at_top = bool(solution.x[0, chosen] >= top * own * (1.0 - 1e-6))
+        if (solution.success and not at_top) or top >= ceiling or watch.expired:
+            break
+        top = min(2.0 * top, ceiling)
+    capped = at_top
     watch.tell(1, 2, "least thrust solved")
     flyable = optimal = None
     if solution.success:
         flyable = bool(feasibility_report(solution).passed)
         optimal = bool(pontryagin_report(solution).passed)
     watch.tell(2, 2, "checked")
-    return LeastThrust(solution, float(solution.x[0, chosen]), own, flyable, optimal)
+    return LeastThrust(solution, float(solution.x[0, chosen]), own, flyable, optimal, capped)
