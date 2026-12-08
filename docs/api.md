@@ -230,6 +230,14 @@
 .. automodule:: orbitect.optimize.indirect
 ```
 
+## Robust plans
+
+```{eval-rst}
+.. automodule:: orbitect.models.scenarios
+
+.. automodule:: orbitect.optimize.robust
+```
+
 ## Mesh refinement
 
 ```{eval-rst}

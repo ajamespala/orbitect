@@ -2029,6 +2029,17 @@ def keeping_document(run: KeepingRun) -> dict[str, Any]:
             "days": run.drift_days,
             "position_km": _rows(np.round(run.drift_km, 1)),
         },
+        # With the Sun: the orbit carried into that model, how far it moved and
+        # its speed along x at the far crossings (zero for a symmetric orbit).
+        "sun": None
+        if run.sun_phase_deg is None
+        else {
+            "sun_phase_deg": run.sun_phase_deg,
+            "carried": _finite(dict(run.carried or {})),
+            "carried_path": None
+            if run.carried_km is None
+            else {"frame": _FRAME, "position_km": _rows(np.round(run.carried_km, 1))},
+        },
     }
 
 

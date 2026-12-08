@@ -81,7 +81,7 @@ from orbitect.apps.sizing import (
     escape_sizing_seed,
     size_constant,
 )
-from orbitect.apps.stationkeeping import StationKeeping, station_keeping
+from orbitect.apps.stationkeeping import StationKeeping, carry_reference, station_keeping
 from orbitect.core import units
 from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.progress import ProgressUpdate, TimeLimitReachedError
@@ -396,8 +396,6 @@ RELAXED_FLOOR = 0.8
 """With the band's floor relaxed, the range's floor as a share of what the thrust allows:
 below it, so the thrust limit alone holds."""
 
-BAND_START_MS = 8000.0
-"""The first ceiling on exhaust velocity, m/s: the one a solve reaches from no ceiling."""
 """Standard gravity, which turns an exhaust velocity into a specific impulse."""
 
 
@@ -596,8 +594,8 @@ class Mission:
         time axis.
     hold_band : bool
         The electric engine only: hold its exhaust velocity to the specific
-        impulse band inside the solve, reached step by step from 8,000 m/s.
-        Without it the band is checked after the solve. Minutes.
+        impulse band inside the solve, in one solve from the answer without it.
+        Without it the band is checked after the solve. A few minutes.
     real_system : bool
         Solve the answer again in the real solar system at that date (JPL's
         DE440), side by side with the answer without it. Needs the optional
@@ -836,24 +834,15 @@ class Mission:
         )
 
     def band_ladder(self) -> tuple[tuple[float, bool], ...]:
-        """Return the rungs by which the band is reached: (ceiling in m/s, floor applied).
+        """Return the solves by which the band is held: (ceiling in m/s, floor applied).
 
-        A ceiling solve converges only from a nearby one: from the answer without
-        a ceiling, 8,000 m/s; from there, steps of at most a factor of 1.9, then
-        1.35, to the band's top. These rungs run with the band's floor relaxed
-        to what the thrust alone allows, since a ceiling below the floor cannot
-        be posed; a last rung at the top then applies the floor too.
+        One solve at the band's top, started from the answer without a ceiling:
+        the engine's ceiling now converges from far away. The band's floor
+        applies when it is above what the thrust alone allows; otherwise it is
+        relaxed below the thrust limit, so the limit alone holds.
         """
         top = self.vehicle.isp_max_s * STANDARD_GRAVITY_MS2
-        ceiling = max(BAND_START_MS, 1.05 * self.vehicle.thrust_floor_ms)
-        rungs: list[tuple[float, bool]] = []
-        while ceiling < 0.999 * top:
-            rungs.append((ceiling, False))
-            ceiling *= 1.875 if ceiling < 9000.0 else 1.35
-        rungs.append((top, False))
-        if self.vehicle.band_floor_ms > 1.001 * self.vehicle.thrust_floor_ms:
-            rungs.append((top, True))
-        return tuple(rungs)
+        return ((top, self.vehicle.band_floor_ms > 1.001 * self.vehicle.thrust_floor_ms),)
 
     def smooth_problem(self) -> Problem:
         """Pose the electric engine's flight without its mass: one engine, least thrust energy.
@@ -1549,10 +1538,10 @@ def _hold_band(
     tell: Callable[[Progress], None],
     tank: bool,
 ) -> tuple[Solution, BandHold]:
-    """Reach the band's top by continuation, each ceiling started from the last answer.
+    """Hold the band inside the solve, started from the answer without a ceiling.
 
-    A step that does not converge ends the ladder: the last converged answer is
-    kept and said, never a silent fallback.
+    A solve that does not converge is said, and the answer without the band is
+    kept and shown as such, never a silent fallback.
     """
     rungs = mission.band_ladder()
     top = rungs[-1][0]
@@ -1579,7 +1568,7 @@ def _hold_band(
     whole = rungs[-1][1] == floored and reached is not None and reached >= 0.999 * top
     if reached is None:
         note = (
-            f"Did not converge at {rungs[0][0]:,.0f} m/s, the first ceiling. The answer shown "
+            f"Did not converge with the band held up to {top:,.0f} m/s. The answer shown "
             "holds to no ceiling: its band is checked after the solve."
         )
     elif whole:
@@ -4859,6 +4848,13 @@ class KeepingRun:
     reference_km: NDArray[np.float64]
     drift_km: NDArray[np.float64]
     drift_days: float
+    sun_phase_deg: float | None = None
+    carried: dict[str, Any] | None = None
+    carried_km: NDArray[np.float64] | None = None
+
+
+SUN_CARRY_EXTRA = 12
+"""Revolutions the orbit is carried past those flown: each burn aims six and a half on."""
 
 
 def keep_station(
@@ -4871,6 +4867,7 @@ def keep_station(
     execution_pct: float = 1.5,
     mass_kg: float = 1000.0,
     exhaust_velocity_ms: float = 3000.0,
+    sun_phase_deg: float | None = None,
     max_seconds: float | None = None,
     progress: Callable[[Progress], None] | None = None,
 ) -> KeepingRun:
@@ -4878,7 +4875,10 @@ def keep_station(
 
     A burn at each apolune aims for a square crossing of the x-z plane six and
     a half revolutions on; each trial draws new navigation and execution
-    errors. About 2 s a trial-revolution: four minutes for the defaults.
+    errors. About 2 s a trial-revolution: four minutes for the defaults. With
+    ``sun_phase_deg`` the flights are in the bicircular model with the Sun at
+    that angle, and the orbit is first carried into it
+    (:func:`carry_reference`), a minute and a half more.
     """
     if orbit not in KEEPING_ORBITS:
         names = ", ".join(KEEPING_ORBITS)
@@ -4894,13 +4894,39 @@ def keep_station(
             raise MissionError("invalid_value", f"The {what} must not be negative.")
     if not (mass_kg > 0.0 and exhaust_velocity_ms > 0.0):
         raise MissionError("invalid_value", "The mass and exhaust velocity must be positive.")
+    if sun_phase_deg is not None and not math.isfinite(sun_phase_deg):
+        raise MissionError("invalid_value", "The Sun's angle must be a number of degrees.")
     tell = progress or (lambda update: None)
 
     def relay(update: ProgressUpdate) -> None:
         tell(Progress("optimize", update.message, fraction=update.fraction))
 
+    truth: Any = None
+    carried = None
+    if sun_phase_deg is not None:
+        truth = BCR4BP.from_system(sun_phase_deg=sun_phase_deg % 360.0)
+        tell(Progress("optimize", "Carrying the orbit into the model with the Sun"))
+        try:
+            carried = carry_reference(
+                orbit,
+                truth,
+                revolutions + SUN_CARRY_EXTRA,
+                max_seconds=max_seconds,
+                progress=relay,
+            )
+        except ValueError as error:
+            raise MissionError(
+                "no_family",
+                f"The orbit could not be carried into the model with the Sun: {error}.",
+            ) from error
+        if not carried.converged:
+            raise MissionError(
+                "no_family", "The orbit could not be carried into the model with the Sun."
+            )
     result = station_keeping(
         orbit,
+        model=truth,
+        reference=carried,
         trials=trials,
         revolutions=revolutions,
         nav_position_km=nav_position_km,
@@ -4913,9 +4939,9 @@ def keep_station(
     )
     reference = load_orbit(orbit)
     scales = reference.system
-    model = CR3BP(EARTH_MOON.mu)
+    model = truth if truth is not None else CR3BP(EARTH_MOON.mu)
     period = float(reference.period)
-    x0 = np.asarray(reference.x0, dtype=np.float64)
+    x0 = np.asarray(reference.x0 if carried is None else carried.states[0], dtype=np.float64)
     one = propagate(
         model, x0, (0.0, period), t_eval=np.linspace(0.0, period, 241), rtol=1e-12, atol=1e-12
     )
@@ -4941,7 +4967,12 @@ def keep_station(
         "execution_pct": execution_pct,
         "mass_kg": mass_kg,
         "exhaust_velocity_ms": exhaust_velocity_ms,
+        "sun_phase_deg": sun_phase_deg,
     }
+    chain = None
+    if carried is not None:
+        nodes = np.asarray(carried.trajectory.x, dtype=np.float64)[:, :3]
+        chain = np.asarray(units.length_to_km(nodes[:: max(1, len(nodes) // 2000)], scales))
     return KeepingRun(
         orbit,
         result,
@@ -4949,6 +4980,9 @@ def keep_station(
         np.asarray(units.length_to_km(one.x[:, :3], scales), dtype=np.float64),
         np.asarray(units.length_to_km(drift.x[:, :3], scales), dtype=np.float64),
         float(units.time_to_days(drift.t[-1], scales)),
+        sun_phase_deg,
+        None if carried is None else carried.summary(),
+        chain,
     )
 
 

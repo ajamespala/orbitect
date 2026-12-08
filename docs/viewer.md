@@ -167,17 +167,14 @@ the solve. *Hold the engine to its band inside the solve*, under advanced
 settings, makes the solver keep to it: above the band's top the engine pulses,
 on and off, at its smallest thrust, and the cost becomes the propellant itself.
 
-These solves are not robust, so the page reaches the band's top by steps: from
-the answer without a top, a top of 8,000 m/s, then steps of at most a factor
-of 1.9 and then 1.35, each started from the last answer. A top below the
-band's floor cannot be posed, so these steps run with the floor relaxed to what
-the thrust alone allows; once the top is reached, one more step applies the
-floor too. A progress line names each step and says whether the floor applied. If a step does
-not settle, the page says so in plain words and shows the last answer that
-did, with the top it holds to; it never falls back silently. For the escape
-with 1.41 N and 1.8 W/kg of jet power, the engine's own runs reach 29,400 m/s
-(3,000 s) this way, the band costing under a kilogram of propellant. Several
-minutes in all.
+The page holds the band in one more solve, started from the answer without a
+top. A top below the band's floor cannot be posed; where the floor is no
+higher than what the thrust alone allows, it is left to the thrust limit. If
+the solve does not settle, the page says so in plain words and shows the
+answer without the band, checked after the solve; it never falls back
+silently. For the escape with 1.41 N and 1.8 W/kg of jet power, the band's
+top of 29,400 m/s (3,000 s) is reached in one solve of about two minutes, the
+band costing under a kilogram of propellant.
 
 #### After the engine is off
 
@@ -1003,6 +1000,21 @@ the number of trials; under advanced settings the revolutions each trial
 flies, how well the position and velocity are known, how far off each burn
 is, and the spacecraft's mass and exhaust velocity.
 
+**With the Sun.** The Sun pulls the orbit out of shape, so in a model with
+the Sun the catalog orbit is no longer periodic, and keeping station on it
+would mean fighting the Sun. *With the Sun* first carries the orbit into the
+bicircular model with the Sun at the angle chosen: the orbit is laid down as
+a chain of revolutions and made continuous in that model, with the Sun's mass
+raised in stages. Each burn then aims for the carried orbit's own speed along
+$x$ at the crossing downstream, not zero. The page says how far the carried
+orbit moved from the original and its largest speed along $x$ at a far
+crossing, and draws it beside the original. Pitfalls: the carried orbit
+depends on where the Sun is at the start, so try more than one angle; and a
+long chain wanders, so it is carried only twelve revolutions past those
+flown. On the Gateway's orbit at 30 degrees the engine's runs move the orbit
+by about 3,700 km, and keeping station costs about the same as without the
+Sun, a metre per second a year.
+
 **What you get.** PASS if every trial held the orbit for every revolution;
 the delta-v a year and a revolution, mean and 95th percentile; the propellant
 a year; and how many revolutions the same start lasts without burns. A chart
@@ -1646,7 +1658,8 @@ It carries station-keeping on the Gateway's orbit with the default settings
 and the Gateway mission built on it, two files of 177 kB (68 kB compressed), shipped
 precomputed: the run takes minutes. Other settings say they are not in the
 demo; the budget's legs can still be edited there, since the rocket equation
-needs no solver.
+needs no solver. The same station-keeping run with the Sun at 30 degrees is a
+third file of 89 kB (38 kB compressed), shipped too: it takes ten minutes.
 
 And it carries the trade for the reference trip, one file of 6 kB that takes
 about eight minutes of the export to make. `--trade ORBIT` chooses other start
@@ -1708,6 +1721,13 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `scan.rows` | Shown. Compare routes: each point's delta-v, flight time and burn |
 | `map_departures` | Shown. Compare routes: *A small burn, aimed* |
 | `solve_indirect` | Shown. Plan a flight: *Check the answer again by the indirect method*, under advanced settings |
+| `solve_robust` | Planned, F5. Plan a flight: *Make it robust*, with the spread as four sliders, both plans drawn together and the price in a sentence |
+| `robust_result.summary` | Planned, F5. The two plans side by side: delta-v, days, propellant, and how many test cases each survives |
+| `robust_result.rows` | Planned, F5. The certificate as a table, one row a case, with a pass or fail for each plan |
+| `certify` | Planned, F5. A plan flown in a set of cases, each path drawn faintly round the plan's own |
+| `fly_case` | Planned, F5. One case flown and drawn: what a late start or a weak engine does to this plan |
+| `robust_problem` | Stays out. The stacked problem behind the robust solve, for solving another way |
+| `tightened` | Stays out. A problem with limits drawn in, a step of the robust solve |
 | `solve_shooting` | Shown. Compare routes: *A small burn, optimized*, the scanned burn refined to a local optimum |
 | `shooting_mesh` | Shown. Compare routes: under *Advanced settings*, how finely the flight is cut, and the arcs of the optimized small burn as a strip |
 | `shooting.summary` | Shown. Compare routes: the optimized burn's numbers, arcs and first-order measure |
@@ -1801,8 +1821,8 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `station_keeping(orbit)` | Shown. Keep station: pick an orbit and the errors; the delta-v a revolution and a year over the trials as a chart and in words, with the uncontrolled orbit drawn drifting away |
 | `crossing_sensitivity(model, t0, x0, count, span)` | Shown. Keep station: inside every burn of the run; nothing of its own to draw |
 | `target_burn(model, t0, x0, count, span)` | Shown. Keep station: each burn of the run; their sum per trial is the chart |
-| `carry_reference(orbit, model, revolutions)` | Planned, F5. Keep station: *With the Sun*, the orbit carried into the model drawn beside the original, and how far it moved |
-| `carried.summary` | Planned, F5. Keep station: how far the Sun moves the orbit and its speed along x at the far crossings |
+| `carry_reference(orbit, model, revolutions)` | Shown. Keep station: *With the Sun*, the orbit carried into the model drawn beside the original, and how far it moved |
+| `carried.summary` | Shown. Keep station: how far the Sun moves the orbit and its largest speed along x at a far crossing, in words |
 | `mission_budget(legs)` | Shown. Mission budget: legs as rows, propellant per leg, the totals and a pass or fail against the propellant on board |
 | `station_keeping_leg(result, years)` | Shown. Keep station: *Add to the mission budget*, the delta-v a year at the 95th percentile times the years |
 | `Leg(name, delta_v_ms)` | Shown. Mission budget: one editable row, with its margin and where its number came from |
