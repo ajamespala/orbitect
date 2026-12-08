@@ -1338,12 +1338,27 @@ def _controls(problem: Problem, N: int) -> _Controls:
 
 
 def _pulsed_controls(problem: Problem, N: int) -> _Controls:
-    r"""Use a throttle, a direction and the thrust energy paid for, for an engine with a floor.
+    r"""Use a throttle in two parts and a direction, for an engine with a floor.
 
     The engine pays :math:`E = a \max(a, F) / 2` for a thrust of size
-    :math:`a` and a floor :math:`F`. As two smooth rows, :math:`E \ge a^2 / 2`
-    and :math:`E \ge F a / 2`, each convex in the throttle, the paid energy is
-    their upper envelope wherever propellant is worth saving.
+    :math:`a` and a floor :math:`F`: a straight line up to the floor and a
+    parabola above it. The throttle is carried as :math:`a = p + r` with
+    :math:`0 \le p \le F` and :math:`r \ge 0`, and
+
+    .. math::
+
+        E = \tfrac12 F p + F r + \tfrac12 r^2 .
+
+    A unit of :math:`p` costs :math:`F / 2` and a unit of :math:`r` at least
+    :math:`F`, so wherever propellant is worth saving the first part fills
+    before the second starts, and then :math:`E` is the engine's law exactly:
+    :math:`\tfrac12 F a` below the floor and :math:`\tfrac12 a^2` above. It is
+    smooth, and its only limits are bounds on separate unknowns, so nothing
+    is degenerate where the engine is off or sits on the floor. (Carried as an
+    unknown :math:`E` above two rows, :math:`E \ge a^2 / 2` and
+    :math:`E \ge F a / 2`, the same law has three limits active on two
+    unknowns wherever the engine is off, and an interior-point method
+    converges through that only from close by.)
     """
     floor = float(getattr(problem.model, "min_thrust", 0.0))
     if problem.cost not in (Cost.END, Cost.TIME):
@@ -1354,33 +1369,59 @@ def _pulsed_controls(problem: Problem, N: int) -> _Controls:
     m = problem.model.control_dim
     base = _throttle_controls(problem, N)
     G = base.parts[0]
-    E = ca.MX.sym("E", 1, N + 1)
-    rows = dict(base.rows)
-    rows["energy"] = (E.T - 0.5 * (G * G).T, np.zeros(N + 1), np.full(N + 1, np.inf))
-    rows["floor"] = (E.T - 0.5 * floor * G.T, np.zeros(N + 1), np.full(N + 1, np.inf))
-    count = (N + 1) * (1 + m)
+    # The sharp law, exactly and smoothly: the throttle in two parts, the part
+    # up to the floor and the part above it, each paid for at its own rate.
+    limit = float(base.upper[0][0])
+    within = min(floor, limit)
+    P = ca.MX.sym("P", 1, N + 1)
+    R = ca.MX.sym("R", 1, N + 1)
+    D = base.parts[1]
+    U = ca.substitute(base.U, G, P + R)
+    rows = {
+        name: (ca.substitute(expression, G, P + R), low, high)
+        for name, (expression, low, high) in base.rows.items()
+    }
+    E = 0.5 * floor * P + R * (floor + 0.5 * R)
 
     def initial(u: NDArray[np.float64]) -> list[NDArray[np.float64]]:
-        size = np.linalg.norm(u, axis=1)
-        return [*base.initial(u), 0.5 * size * np.maximum(size, floor)]
+        size, direction = base.initial(u)
+        below = np.minimum(size, within)
+        return [below, size - below, direction]
+
+    def parts_of(values: NDArray[np.float64]) -> tuple[Any, Any, Any]:
+        points = values.size // (2 + m)
+        return values[:points], values[points : 2 * points], values[2 * points :]
+
+    def decode(values: NDArray[np.float64]) -> NDArray[np.float64]:
+        below, above, direction = parts_of(values)
+        return np.asarray(base.decode(np.concatenate([below + above, direction])))
+
+    def paid(values: NDArray[np.float64]) -> NDArray[np.float64]:
+        below, above, _ = parts_of(values)
+        return np.asarray(0.5 * floor * below + above * (floor + 0.5 * above))
 
     def multipliers(
         u: NDArray[np.float64],
         variables: NDArray[np.float64],
         rows: dict[str, NDArray[np.float64]],
     ) -> tuple[NDArray[np.float64], NDArray[np.float64] | None]:
-        return base.multipliers(u, variables[:count], rows)
+        below, above, direction = parts_of(variables)
+        # The limit on the thrust's size is the upper bound of whichever part
+        # reaches it: the part above the floor, or the first if the limit is
+        # no higher than the floor.
+        reaching = above if limit > floor else below
+        return base.multipliers(u, np.concatenate([reaching, direction]), rows)
 
     return _Controls(
-        U=base.U,
-        parts=[*base.parts, E],
-        variables=[*base.variables, ca.vec(E)],
-        lower=[*base.lower, np.zeros(N + 1)],
-        upper=[*base.upper, np.full(N + 1, np.inf)],
+        U=U,
+        parts=[P, R, D],
+        variables=[ca.vec(P), ca.vec(R), ca.vec(D)],
+        lower=[np.zeros(N + 1), np.zeros(N + 1), base.lower[1]],
+        upper=[np.full(N + 1, within), np.full(N + 1, limit - within), base.upper[1]],
         initial=initial,
-        decode=lambda values: base.decode(values[:count]),
+        decode=decode,
         effort=E,
-        paid=lambda values: np.asarray(values[count:]),
+        paid=paid,
         rows=rows,
         multipliers=multipliers,
     )
