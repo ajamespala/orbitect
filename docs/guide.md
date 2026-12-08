@@ -215,6 +215,7 @@ does so for several limits on flight time.
 | `switch_resolution` | 0.001 | Thrust switches are narrowed to this fraction of the flight |
 | `max_refinements` | 10 | Refinement passes allowed |
 | `max_intervals` | 5,000 | Largest mesh to solve on |
+| `max_growth` | 2 | Largest factor by which one pass may grow the mesh for accuracy; past it, intervals are halved and the next pass cuts again. A much finer mesh is a much larger program, and on hard problems the solver stops converging on it. `None` for no limit |
 | `stop_early` | on | Stop refining once the error falls too slowly to reach `mesh_tol` within `max_intervals`, or stops falling; the answer's `refinement` says why |
 | `tol`, `max_iter` | 1e-8, 3000 | IPOPT's convergence tolerance and iteration limit |
 | `max_seconds` | none | Wall-clock limit on the whole solve. If it runs out, the result is marked as failed with the status `Maximum_WallTime_Exceeded`, and holds the last answer that converged, on its mesh |

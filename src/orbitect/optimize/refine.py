@@ -258,6 +258,7 @@ def refine_mesh(
     switch_resolution: float = 0.0,
     max_pieces: int = 4,
     order: int = 5,
+    max_growth: float | None = None,
 ) -> NDArray[np.float64]:
     """Subdivide the intervals of a mesh that need it.
 
@@ -282,6 +283,12 @@ def refine_mesh(
     order : int
         Power of the interval length that the interval's error scales with: 5 for
         Hermite-Simpson, twice the degree for Radau.
+    max_growth : float, optional
+        Largest factor by which cutting intervals for their error may grow the
+        mesh in one pass. Where more would be cut, each such interval is cut in
+        two instead, and the next pass cuts again if it must. Cuts for path
+        constraints and thrust switches are not limited. None, the default here,
+        sets no limit; :func:`solve` passes its own.
 
     Returns
     -------
@@ -299,6 +306,11 @@ def refine_mesh(
     over = err > tol
     pieces[over] = np.minimum(max_pieces, np.ceil((err[over] / tol) ** (1.0 / order))).astype(int)
     pieces[over] = np.maximum(pieces[over], 2)
+    if max_growth is not None and pieces.sum() > max_growth * err.size:
+        # A much finer mesh is a much larger program, started from the coarse
+        # answer interpolated onto it: halving the intervals keeps each pass
+        # close enough to the last for the solver to converge.
+        pieces[over] = 2
     if violations is not None:
         ratio = np.asarray(violations, dtype=np.float64)
         if ratio.shape != err.shape:
@@ -332,6 +344,7 @@ def _solve_once(
     max_refinements: int = 10,
     max_intervals: int = 5000,
     stop_early: bool = True,
+    max_growth: float | None = 2.0,
     tol: float = 1e-8,
     max_iter: int = 3000,
     max_seconds: float | None = None,
@@ -405,6 +418,7 @@ def _solve_once(
             switches=switch_intervals(solution) if idle < _BURN_IDLE_PASSES else None,
             switch_resolution=switch_resolution,
             order={"radau": 2 * degree, "birkhoff": 2 * degree + 1}.get(method, 5),
+            max_growth=max_growth,
         )
         if refined.size == solution.mesh.size:
             return solution
@@ -539,6 +553,7 @@ def solve(
     max_refinements: int = 10,
     max_intervals: int = 5000,
     stop_early: bool = True,
+    max_growth: float | None = 2.0,
     tol: float = 1e-8,
     max_iter: int = 3000,
     max_seconds: float | None = None,
@@ -577,6 +592,14 @@ def solve(
         falling so slowly that reaching ``mesh_tol`` would need more than this
         many intervals (see ``stop_early``). It guards against a mesh that keeps
         growing without its errors falling.
+    max_growth : float or None
+        Largest factor by which one pass may grow the mesh to cut intervals for
+        their error; past it, each such interval is cut in two and the next pass
+        cuts again. A much finer mesh is a much larger program started from the
+        coarse answer, and on hard problems the solver stops converging: the
+        electric escape at 120 days goes from 225 intervals to 733 in one pass
+        and does not converge in half an hour, but to 450 in 79 s and then to
+        898, where it meets ``mesh_tol``. Default 2; None sets no limit.
     stop_early : bool
         Stop refining once the measured rate at which the error falls says
         ``mesh_tol`` cannot be reached within ``max_intervals``, or the error
@@ -648,6 +671,7 @@ def solve(
         "max_refinements": max_refinements,
         "max_intervals": max_intervals,
         "stop_early": stop_early,
+        "max_growth": max_growth,
         "tol": tol,
         "max_iter": max_iter,
         "verbose": verbose,
