@@ -51,6 +51,9 @@ ephemeris = [
 gmat = [
     "gmatpy>=0.2",  # the GMAT engine, for cross-checks only
 ]
+learn = [
+    "jax>=0.4.30",  # automatic differentiation for the neural warm start; nothing else needs it
+]
 docs = [
     "sphinx>=7.3",
     "furo>=2024.8",
@@ -123,7 +126,14 @@ module = "casadi.*"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-# The optional ephemeris extra: untyped, and absent unless it is installed.
+# The optional extras: untyped, and absent unless they are installed.
 module = ["spiceypy.*", "naif_de440.*", "naif_leapseconds.*", "gmatpy.*"]
 ignore_missing_imports = true
 follow_untyped_imports = false
+
+[[tool.mypy.overrides]]
+# The optional learn extra. Skipped whether or not it is installed, so that
+# the check reads the same with and without it.
+module = ["jax", "jax.*"]
+ignore_missing_imports = true
+follow_imports = "skip"

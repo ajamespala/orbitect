@@ -230,6 +230,12 @@
 .. automodule:: orbitect.optimize.refine
 ```
 
+## Learned warm starts
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.learn
+```
+
 ## Symbolic dynamics
 
 ```{eval-rst}
