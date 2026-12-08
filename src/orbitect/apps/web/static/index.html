@@ -507,6 +507,11 @@
           <label for="keep-trials">Trials</label>
           <input type="number" id="keep-trials" min="1" max="50" step="1" value="10" />
         </div>
+        <div class="field wide">
+          <label class="check"><input type="checkbox" id="keep-sun" /> With the Sun</label>
+          <span class="unit inline"><input type="number" id="keep-sun-angle" min="0" max="360" step="15" value="30" aria-label="The Sun's angle at the start, degrees" /><span>degrees</span></span>
+          <p class="hint">The Sun pulls the orbit out of shape. With it, the orbit is first carried into the model with the Sun, then each burn keeps to that. The Sun's angle at the start changes the answer: try more than one. A minute and a half more.</p>
+        </div>
         <details class="advanced" id="keep-advanced">
           <summary>Advanced settings</summary>
           <fieldset class="grid">

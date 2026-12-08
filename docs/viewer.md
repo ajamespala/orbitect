@@ -1003,6 +1003,21 @@ the number of trials; under advanced settings the revolutions each trial
 flies, how well the position and velocity are known, how far off each burn
 is, and the spacecraft's mass and exhaust velocity.
 
+**With the Sun.** The Sun pulls the orbit out of shape, so in a model with
+the Sun the catalog orbit is no longer periodic, and keeping station on it
+would mean fighting the Sun. *With the Sun* first carries the orbit into the
+bicircular model with the Sun at the angle chosen: the orbit is laid down as
+a chain of revolutions and made continuous in that model, with the Sun's mass
+raised in stages. Each burn then aims for the carried orbit's own speed along
+$x$ at the crossing downstream, not zero. The page says how far the carried
+orbit moved from the original and its largest speed along $x$ at a far
+crossing, and draws it beside the original. Pitfalls: the carried orbit
+depends on where the Sun is at the start, so try more than one angle; and a
+long chain wanders, so it is carried only twelve revolutions past those
+flown. On the Gateway's orbit at 30 degrees the engine's runs move the orbit
+by about 3,700 km, and keeping station costs about the same as without the
+Sun, a metre per second a year.
+
 **What you get.** PASS if every trial held the orbit for every revolution;
 the delta-v a year and a revolution, mean and 95th percentile; the propellant
 a year; and how many revolutions the same start lasts without burns. A chart
@@ -1790,8 +1805,8 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `station_keeping(orbit)` | Shown. Keep station: pick an orbit and the errors; the delta-v a revolution and a year over the trials as a chart and in words, with the uncontrolled orbit drawn drifting away |
 | `crossing_sensitivity(model, t0, x0, count, span)` | Shown. Keep station: inside every burn of the run; nothing of its own to draw |
 | `target_burn(model, t0, x0, count, span)` | Shown. Keep station: each burn of the run; their sum per trial is the chart |
-| `carry_reference(orbit, model, revolutions)` | Planned, F5. Keep station: *With the Sun*, the orbit carried into the model drawn beside the original, and how far it moved |
-| `carried.summary` | Planned, F5. Keep station: how far the Sun moves the orbit and its speed along x at the far crossings |
+| `carry_reference(orbit, model, revolutions)` | Shown. Keep station: *With the Sun*, the orbit carried into the model drawn beside the original, and how far it moved |
+| `carried.summary` | Shown. Keep station: how far the Sun moves the orbit and its largest speed along x at a far crossing, in words |
 | `mission_budget(legs)` | Shown. Mission budget: legs as rows, propellant per leg, the totals and a pass or fail against the propellant on board |
 | `station_keeping_leg(result, years)` | Shown. Keep station: *Add to the mission budget*, the delta-v a year at the 95th percentile times the years |
 | `Leg(name, delta_v_ms)` | Shown. Mission budget: one editable row, with its margin and where its number came from |

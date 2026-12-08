@@ -84,6 +84,7 @@ export function createKeepingPage({ api, viewer, orbits, onAddLeg }) {
       execution_pct: Number($("keep-execution").value),
       mass_kg: Number($("keep-mass").value),
       exhaust_velocity_ms: Number($("keep-exhaust").value),
+      sun_phase_deg: $("keep-sun").checked ? Number($("keep-sun-angle").value) : null,
     };
   }
 
@@ -100,6 +101,7 @@ export function createKeepingPage({ api, viewer, orbits, onAddLeg }) {
     viewer.setDesign({
       from: doc.reference.position_km,
       fromLabel: "The orbit",
+      ...(doc.sun && doc.sun.carried_path ? { to: doc.sun.carried_path.position_km, toLabel: "With the Sun" } : {}),
       route: doc.drift.position_km,
     });
     viewer.fit("design");
@@ -112,7 +114,7 @@ export function createKeepingPage({ api, viewer, orbits, onAddLeg }) {
     $("keep-mark").textContent = lines.passed ? "PASS" : "FAIL";
     $("keep-verdict").textContent = lines.verdict;
     $("keep-lines").replaceChildren(
-      ...[lines.perYear, lines.perRevolution, lines.propellant, lines.uncontrolled].filter(Boolean).map((text) => element("li", "", text)),
+      ...[lines.sun, lines.perYear, lines.perRevolution, lines.propellant, lines.uncontrolled].filter(Boolean).map((text) => element("li", "", text)),
     );
     drawChart(doc);
     $("keep-result").hidden = false;

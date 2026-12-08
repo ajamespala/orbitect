@@ -574,6 +574,13 @@ class KeepingRequest(BaseModel):
     exhaust_velocity_ms: float = Field(
         default=3000.0, gt=0.0, description="The engine's exhaust velocity, m/s."
     )
+    sun_phase_deg: float | None = Field(
+        default=None,
+        description=(
+            "Fly with the Sun at this angle in degrees, the orbit carried into that model "
+            "first; null for the Earth and the Moon alone."
+        ),
+    )
 
 
 class KeepingJob(BaseModel):
