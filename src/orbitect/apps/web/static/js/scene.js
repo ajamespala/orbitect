@@ -349,7 +349,15 @@ export class Viewer {
       this.stop = null;
     }
     if (path && path.t_days.length > 1) {
-      const style = { color: COLOR.stop, width: 1.6, opacity: 0.85 };
+      // A path that says where its engine is on is drawn amber there.
+      let colors = null;
+      if (path.engine_on) {
+        const burn = new THREE.Color(COLOR.burn);
+        const other = new THREE.Color(COLOR.stop);
+        colors = new Float32Array(path.t_days.length * 3);
+        path.engine_on.forEach((on, i) => (on ? burn : other).toArray(colors, 3 * i));
+      }
+      const style = colors ? { width: 2.2, colors } : { color: COLOR.stop, width: 1.6, opacity: 0.85 };
       this.stop = {
         rotating: this.makeLine(flat(path.position_km), style),
         inertial: this.makeLine(flat(pathToInertial(path.position_km, path.t_days, this.rate)), style),

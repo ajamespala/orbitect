@@ -96,6 +96,7 @@ def test_options_defaults_pose_the_default_mission() -> None:
             "real_system": False,
             "hold_band": False,
             "moon_field_degree": 0,
+            "on_off": False,
         },
     }
     custom = Mission(

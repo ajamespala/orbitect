@@ -349,6 +349,10 @@ between values at every instant, so the problem is solved in three steps.
 1. *Relax.* Let the level be anything between the lowest and the highest,
    $\alpha(t) \in [0, 1]$. The dynamics are linear in the level, so this is an
    ordinary problem, and its optimum is a lower bound on every switched answer.
+   The bound is the exact relaxed optimum's. The solved one is a local
+   optimum on a mesh, where the thrust ramps over an interval at each switch,
+   so a switched answer can come out below it by that mesh's error: about
+   0.02 percent on the reference escape.
 2. *Round.* On a grid of cells of length $h_k$, with $a_k$ the relaxed level
    averaged over cell $k$, sum-up rounding switches on when the thrust owed so
    far exceeds half a cell:

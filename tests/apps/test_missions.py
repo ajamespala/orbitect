@@ -792,3 +792,43 @@ def test_the_escape_holds_the_band_in_one_solve() -> None:
     assert result.band is not None and result.band.held
     assert len(result.band.steps) == 1
     assert result.band.steps[0][2] == pytest.approx(70.07, abs=0.05)
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [{"engine": "thrusters"}, {"engine": "electric"}, {"engine": "single", "model": "sun"}],
+)
+def test_an_engine_that_cannot_throttle_is_refused_where_it_does_not_apply(
+    settings: dict,
+) -> None:
+    with pytest.raises(MissionError, match="one engine that points anywhere"):
+        Mission(on_off=True, **settings)
+
+
+def test_an_on_off_solve_that_fails_says_why(result: MissionResult) -> None:
+    from orbitect.apps.missions import OnOff
+
+    document = solve_document(replace(result, on_off=OnOff(None, "Not solved on or off: x.")))
+    assert document["on_off"] == {
+        "found": False,
+        "note": "Not solved on or off: x.",
+        "throttled_delta_v_ms": result.solution.delta_v_ms,
+    }
+    assert solve_document(result)["on_off"] is None
+
+
+@pytest.mark.slow
+def test_the_escape_with_an_engine_only_on_or_off() -> None:
+    # About three minutes. The throttled escape at 1.41 N already burns and then
+    # coasts, so on or off it is the same flight: one switch, the same delta-v.
+    mission = Mission(
+        engine="single", max_days=50.0, vehicle=Vehicle(thrust_n=2**0.5), on_off=True
+    )
+    document = solve_document(fly(mission))
+    switched = document["on_off"]
+    assert switched["found"] and switched["passed"]
+    assert switched["switches"] == 1 and switched["phases"][0]["engine_on"]
+    assert switched["delta_v_ms"] == pytest.approx(document["summary"]["delta_v_ms"], abs=0.1)
+    assert switched["burn_days"] == pytest.approx(1.87, abs=0.05)
+    path = switched["path"]
+    assert path["frame"] == "rotating" and len(path["engine_on"]) == len(path["t_days"])

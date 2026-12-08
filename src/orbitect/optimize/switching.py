@@ -10,6 +10,9 @@ instant is not one a gradient method can solve directly. Two steps make it one.
 the convex hull of the allowed choices (*outer convexification*), and the
 relaxed problem is an ordinary one. Its optimum cannot be dearer than any
 switched answer: it is a lower bound.
+That holds for the exact relaxed optimum. The solved one
+is a local optimum on a mesh, with a ramp of one interval at each switch, so
+a switched answer can undercut it by the mesh's error (2e-4 has been seen).
 
 **Round.** On a grid of cells of length :math:`h_k`, with :math:`a_k` the
 relaxed level averaged over cell :math:`k`, *sum-up rounding* picks
@@ -223,7 +226,8 @@ class SwitchedSolution:
     Attributes
     ----------
     relaxed : Solution
-        The answer with the throttle free: a lower bound on the cost.
+        The answer with the throttle free: a lower bound on the cost, up to
+        its mesh's error.
     switched : PhasedSolution or None
         The answer with the engine held to its levels, one phase per stretch,
         with the switching times chosen by the solver. None if rounding was
