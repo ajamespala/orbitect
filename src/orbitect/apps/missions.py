@@ -81,7 +81,7 @@ from orbitect.apps.sizing import (
     escape_sizing_seed,
     size_constant,
 )
-from orbitect.apps.stationkeeping import StationKeeping, station_keeping
+from orbitect.apps.stationkeeping import StationKeeping, carry_reference, station_keeping
 from orbitect.core import units
 from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.progress import ProgressUpdate, TimeLimitReachedError
@@ -4848,6 +4848,13 @@ class KeepingRun:
     reference_km: NDArray[np.float64]
     drift_km: NDArray[np.float64]
     drift_days: float
+    sun_phase_deg: float | None = None
+    carried: dict[str, Any] | None = None
+    carried_km: NDArray[np.float64] | None = None
+
+
+SUN_CARRY_EXTRA = 12
+"""Revolutions the orbit is carried past those flown: each burn aims six and a half on."""
 
 
 def keep_station(
@@ -4860,6 +4867,7 @@ def keep_station(
     execution_pct: float = 1.5,
     mass_kg: float = 1000.0,
     exhaust_velocity_ms: float = 3000.0,
+    sun_phase_deg: float | None = None,
     max_seconds: float | None = None,
     progress: Callable[[Progress], None] | None = None,
 ) -> KeepingRun:
@@ -4867,7 +4875,10 @@ def keep_station(
 
     A burn at each apolune aims for a square crossing of the x-z plane six and
     a half revolutions on; each trial draws new navigation and execution
-    errors. About 2 s a trial-revolution: four minutes for the defaults.
+    errors. About 2 s a trial-revolution: four minutes for the defaults. With
+    ``sun_phase_deg`` the flights are in the bicircular model with the Sun at
+    that angle, and the orbit is first carried into it
+    (:func:`carry_reference`), a minute and a half more.
     """
     if orbit not in KEEPING_ORBITS:
         names = ", ".join(KEEPING_ORBITS)
@@ -4883,13 +4894,39 @@ def keep_station(
             raise MissionError("invalid_value", f"The {what} must not be negative.")
     if not (mass_kg > 0.0 and exhaust_velocity_ms > 0.0):
         raise MissionError("invalid_value", "The mass and exhaust velocity must be positive.")
+    if sun_phase_deg is not None and not math.isfinite(sun_phase_deg):
+        raise MissionError("invalid_value", "The Sun's angle must be a number of degrees.")
     tell = progress or (lambda update: None)
 
     def relay(update: ProgressUpdate) -> None:
         tell(Progress("optimize", update.message, fraction=update.fraction))
 
+    truth: Any = None
+    carried = None
+    if sun_phase_deg is not None:
+        truth = BCR4BP.from_system(sun_phase_deg=sun_phase_deg % 360.0)
+        tell(Progress("optimize", "Carrying the orbit into the model with the Sun"))
+        try:
+            carried = carry_reference(
+                orbit,
+                truth,
+                revolutions + SUN_CARRY_EXTRA,
+                max_seconds=max_seconds,
+                progress=relay,
+            )
+        except ValueError as error:
+            raise MissionError(
+                "no_family",
+                f"The orbit could not be carried into the model with the Sun: {error}.",
+            ) from error
+        if not carried.converged:
+            raise MissionError(
+                "no_family", "The orbit could not be carried into the model with the Sun."
+            )
     result = station_keeping(
         orbit,
+        model=truth,
+        reference=carried,
         trials=trials,
         revolutions=revolutions,
         nav_position_km=nav_position_km,
@@ -4902,9 +4939,9 @@ def keep_station(
     )
     reference = load_orbit(orbit)
     scales = reference.system
-    model = CR3BP(EARTH_MOON.mu)
+    model = truth if truth is not None else CR3BP(EARTH_MOON.mu)
     period = float(reference.period)
-    x0 = np.asarray(reference.x0, dtype=np.float64)
+    x0 = np.asarray(reference.x0 if carried is None else carried.states[0], dtype=np.float64)
     one = propagate(
         model, x0, (0.0, period), t_eval=np.linspace(0.0, period, 241), rtol=1e-12, atol=1e-12
     )
@@ -4930,7 +4967,12 @@ def keep_station(
         "execution_pct": execution_pct,
         "mass_kg": mass_kg,
         "exhaust_velocity_ms": exhaust_velocity_ms,
+        "sun_phase_deg": sun_phase_deg,
     }
+    chain = None
+    if carried is not None:
+        nodes = np.asarray(carried.trajectory.x, dtype=np.float64)[:, :3]
+        chain = np.asarray(units.length_to_km(nodes[:: max(1, len(nodes) // 2000)], scales))
     return KeepingRun(
         orbit,
         result,
@@ -4938,6 +4980,9 @@ def keep_station(
         np.asarray(units.length_to_km(one.x[:, :3], scales), dtype=np.float64),
         np.asarray(units.length_to_km(drift.x[:, :3], scales), dtype=np.float64),
         float(units.time_to_days(drift.t[-1], scales)),
+        sun_phase_deg,
+        None if carried is None else carried.summary(),
+        chain,
     )
 
 

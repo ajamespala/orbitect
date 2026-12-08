@@ -51,6 +51,7 @@ from orbitect.apps.documents import (
     family_document,
     gateway_document,
     hill_document,
+    keeping_document,
     manifold_document,
     options_document,
     orbit_document,
@@ -86,6 +87,7 @@ from orbitect.apps.missions import (
     fly,
     fly_tubes,
     gateway_mission,
+    keep_station,
     plan_disposal,
     size_escape_engine,
     solve_climb,
@@ -225,6 +227,9 @@ def _write(path: Path, document: dict[str, Any]) -> None:
     # Strict JSON: a NaN or an infinity would not load in a browser.
     path.write_text(json.dumps(document, allow_nan=False, separators=(",", ":")))
 
+
+KEEPING_SUN_SHOWN = 30.0
+"""The Sun's angle, degrees, of the station-keeping run the demo ships with the Sun."""
 
 MOON_FIELD_SHOWN = 4
 """Degree of the Moon's measured gravity the demo's default mission is solved again with."""
@@ -739,6 +744,17 @@ def export_demo(
         keeping["nrho_9_2_l2_southern"] = {
             "file": "keeping/nrho_9_2_l2_southern.json",
             "request": {"orbit": "nrho_9_2_l2_southern", **plan["keeping"]["settings"]},
+        }
+        # The same with the Sun at 30 degrees, the orbit carried into that model first.
+        shipped(
+            "keeping/nrho_9_2_l2_southern--sun30.json",
+            lambda: keeping_document(keep_station(sun_phase_deg=KEEPING_SUN_SHOWN)),
+            f"keeping nrho_9_2_l2_southern with the Sun at {KEEPING_SUN_SHOWN:g} degrees",
+        )
+        sunny = json.loads((demo / "keeping/nrho_9_2_l2_southern--sun30.json").read_text())
+        keeping["nrho_9_2_l2_southern|sun"] = {
+            "file": "keeping/nrho_9_2_l2_southern--sun30.json",
+            "request": {"orbit": "nrho_9_2_l2_southern", **sunny["settings"]},
         }
         gateway = {
             "file": "budget/gateway.json",
