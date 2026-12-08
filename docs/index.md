@@ -46,5 +46,6 @@ learn
 fidelity
 viewer
 benchmarks
+search
 api
 ```

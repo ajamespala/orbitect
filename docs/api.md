@@ -218,6 +218,12 @@
 .. automodule:: orbitect.optimize.scan
 ```
 
+## Global search
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.search
+```
+
 ## Indirect shooting
 
 ```{eval-rst}
@@ -254,6 +260,12 @@
 
 ```{eval-rst}
 .. automodule:: orbitect.propagate.propagator
+```
+
+## State transition tensors
+
+```{eval-rst}
+.. automodule:: orbitect.propagate.tensors
 ```
 
 ## Controlled propagation

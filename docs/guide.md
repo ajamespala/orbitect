@@ -220,13 +220,14 @@ does so for several limits on flight time.
 | `max_seconds` | none | Wall-clock limit on the whole solve. If it runs out, the result is marked as failed with the status `Maximum_WallTime_Exceeded`, and holds the last answer that converged, on its mesh |
 | `warm_start` | off | For a guess that already solves a nearby problem, such as the same trajectory for another vehicle. The first solve then stays close to it. Pass the guess's own mesh too: `solve(problem, other.as_guess(), mesh=other.mesh, warm_start=True)` |
 | `starts` | 3 for instant burns, 1 otherwise | How many different starts to solve from, keeping the cheapest answer that can be flown. Worth raising for any hard problem. It takes that many times as long |
-| `engine` | `"ipopt"` | The nonlinear programming engine: `"ipopt"` or `"sleqp"`, or several to try in order, such as `("ipopt", "sleqp")`; see below |
+| `engine` | `"ipopt"` | The nonlinear programming engine: `"ipopt"`, `"sleqp"` or `"scp"`, or several to try in order, such as `("ipopt", "sleqp")`; see below |
 
 ### Two engines
 
 A transcription turns the trajectory into a nonlinear program: minimize
 $f(w)$ subject to $c(w) = 0$ and bounds. What solves that program is a
-separate choice, and two engines sit behind the same call.
+separate choice. Two engines that take the program as it is sit behind the
+same call, and a third that works by convex steps has its own section below.
 
 **IPOPT** is an interior-point method. It replaces the bounds with a barrier,
 $f(w) - \mu \sum_i \ln(w_i - l_i)$, takes Newton steps on the conditions
@@ -306,6 +307,101 @@ constrained subproblems", *Mathematical Programming* 100 (2004), 27-48, for
 the method; SLEQP is an open implementation of it, called here through
 CasADi, which ships it. The citation was checked against the journal's
 record; the paper itself was not read here.
+
+### Sequential convex programming
+
+A convex program is one a solver can finish every time: one valley, no
+others, and a certificate when it is done. A trajectory problem is not
+convex, because the dynamics are nonlinear. Sequential convex programming
+(SCP) gets to an answer through convex programs only. At the iterate $w_k$
+it keeps what is already convex and replaces the rest by its linearization:
+
+$$
+\min_{d,\,s^\pm \ge 0}\ \nabla f_k^{\mathsf T} d + \tfrac12 d^{\mathsf T} H^f_k d
+ + \mu \sum_i (s_i^+ + s_i^-)
+\quad \text{subject to} \quad
+l \le c_k + J_k d + s^+ - s^- \le u, \qquad
+\lVert d \rVert_\infty \le \Delta_k ,
+$$
+
+with the bounds on $w_k + d$ kept as they are. Three things make it work.
+
+- **Only the cost's own curvature.** $H^f$ is the second derivative of the
+  cost alone, and it is used only when it is convex (thrust energy with a
+  fixed flight time is; thruster effort is linear and has none). The
+  curvature of the dynamics is left out. That is the difference from the
+  other two engines, which use the curvature of the whole problem: here
+  every subproblem is a linear or a convex quadratic program.
+- **Rows that may be missed, at a price.** A linearized row and a small box
+  can contradict each other. The slacks $s^\pm$ let any row be missed at the
+  price $\mu$ per unit, so every subproblem has an answer. The price is
+  raised when a step leaves more missed than the box made necessary. In the
+  literature the slack on the dynamics is called virtual control.
+- **A box that is earned.** The model is only good near $w_k$. The step is
+  kept when the true cost plus priced misses fell by a fair share of what
+  the model promised; the box doubles after a step that delivered three
+  quarters of its promise and halves after one that delivered less than a
+  quarter.
+
+It stops when the rows hold, the step has settled, and nothing is left on
+the sides of the box: the multipliers of the box's own sides are what
+remains of the gradient, so at zero the multipliers of the last subproblem
+are the multipliers of the program. Costates and prices come out in the same
+convention as the other engines', and both reports run on the answer.
+
+Ask for it with `engine="scp"`, alone or after another engine, as in
+`engine=("ipopt", "scp")`.
+
+**What it is good at, and what it is not.** Measured here, on one machine:
+
+| problem | IPOPT | SCP |
+|---|---|---|
+| Thrust energy, linear dynamics, 40 intervals | 6 iterations | 4 steps, the same cost to 1e-8 |
+| The same with the thrust on its limit at both ends | 11 iterations | 7 steps, the same cost to 1e-8 |
+| A push and a coast, with and without mass, refined | 16 and 17 iterations | 4 steps each, the same costs to 1e-6 |
+| A long cheap flight off an unstable ridge, refined | 15 iterations | 3 steps on the last mesh, the same cost to 1e-4 |
+| Reference escape, 60 intervals, cold start | 0.5 s, 51 iterations | 11 s, 448 steps, 0.3% dearer |
+| Reference escape, 60 intervals, from IPOPT's answer | | 1 step: it agrees, costates to 6e-6 |
+| Reference escape, 120 intervals, cold start | 0.8 s, 61 iterations | 3,000 steps in 200 s without settling, 0.9% dearer |
+| Reference escape, 120 intervals, from IPOPT's answer | | 1 step: it agrees, costates to 1e-5 |
+
+Where the problem is convex but for mild dynamics, a handful of steps do it,
+about as many as IPOPT takes iterations, and each one is a program with a
+guaranteed answer. On three-body dynamics
+from a cold start it creeps. The linear model of an unstable flow is good
+only very near the iterate, the box settles at the size where the model
+delivers about half of what it promises, and the iterates walk along the
+curved valley a box-width at a time. The interior-point engine, which
+carries the curvature of the dynamics, crosses the same ground in tens of
+iterations.
+
+**Pitfalls.**
+
+- *A stop is a stationary point, not the best one.* The cold start above
+  stops 0.3% above IPOPT's answer, at a point where no first-order step
+  helps. As with every local method, compare against another start or
+  another engine.
+- *Slow where the dynamics bend.* The iteration count grows with how
+  sensitive the flow is and how far the start is. Give it `max_seconds`.
+- *A free flight time removes the curvature.* With the flight time an
+  unknown, thrust energy is the product of two unknowns and is not convex;
+  the cost's curvature is then dropped and every subproblem is a linear
+  program, which is slower near an answer that is not at a corner.
+- *The inner solvers have tolerances.* Linear subproblems go to HiGHS and
+  quadratic ones to an interior-point method. The promise of a step is
+  measured from the step itself, not from the inner solver's report, so an
+  inexact inner answer costs a shorter step, not a wrong one.
+
+Differential dynamic programming, the other local method planned for this
+phase, is not built yet.
+
+Reference: Y. Mao, M. Szmuk and B. Açıkmeşe, "Successive convexification of
+non-convex optimal control problems and its convergence properties", *55th
+IEEE Conference on Decision and Control* (2016), 3636-3641. The citation was
+checked against the proceedings' record and the authors' preprint
+(arXiv:1608.05133); the method here follows its outline (linearize, virtual
+control, trust region, ratio test) with a box for the region and an adaptive
+price.
 
 ### Three transcriptions
 
@@ -781,7 +877,7 @@ the two seeds collocation cannot refine:
 | Instant burns, 56 days | 5 m/s | 3.23 m/s | Local optimum |
 | Instant burns, 42 days past the Moon | 50 m/s | 13.3 m/s | Local optimum |
 | One 1 N engine, 56 days | 5 m/s | 3.90 m/s | Flies; three passes, not finished |
-| The same engine with its mass, 66 days | 5 m/s | 3.29 m/s, 1.1 kg of 1,000 kg | Flies; three passes, not finished |
+| The same engine with its mass, 56 days | 5 m/s | 3.90 m/s, 1.3 kg of 1,000 kg | Flies; three passes, not finished |
 
 The last two rows are the honest state of an engine of limited thrust on these
 flights. The solver joins the seed's arcs and lowers its cost, and every answer

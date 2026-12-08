@@ -199,6 +199,130 @@ off its path a thousandfold within ten weeks. They are flown with correction
 burns, not planned open loop, and their robustness is a station-keeping
 question. The direct exit's 7 percent is the price of not navigating at all.
 
+## How a spread of starts flows: state transition tensors
+
+The scenarios above ask what happens to a plan in a handful of named cases.
+A different question is what happens to a whole cloud of starts, such as the
+navigation error at the moment of a burn. The state transition matrix
+answers it to first order: a start displaced by $\delta x_0$ arrives
+displaced by $\Phi\,\delta x_0$. On a flight that rides unstable dynamics
+that stops being true quickly, and the next terms of the same expansion say
+by how much:
+
+$$
+\delta x_i(t) = \Phi_{ia}\,\delta x_{0a}
+ + \tfrac12 \Phi_{iab}\,\delta x_{0a}\,\delta x_{0b}
+ + \tfrac16 \Phi_{iabc}\,\delta x_{0a}\,\delta x_{0b}\,\delta x_{0c} + \dots
+$$
+
+with sums over repeated indices. $\Phi_{iab}$ and $\Phi_{iabc}$ are the
+second and third derivatives of the end state by the start state: the state
+transition tensors. They are integrated beside the trajectory as the matrix
+is. With $A = \partial f / \partial x$ and its derivatives $A_{ikl}$ and
+$A_{iklm}$ along the reference,
+
+$$
+\dot\Phi_{ia} = A_{ik}\Phi_{ka}, \qquad
+\dot\Phi_{iab} = A_{ik}\Phi_{kab} + A_{ikl}\,\Phi_{ka}\Phi_{lb},
+$$
+
+$$
+\dot\Phi_{iabc} = A_{ik}\Phi_{kabc}
+ + A_{ikl}\left(\Phi_{ka}\Phi_{lbc} + \Phi_{kb}\Phi_{lac} + \Phi_{kc}\Phi_{lab}\right)
+ + A_{iklm}\,\Phi_{ka}\Phi_{lb}\Phi_{mc},
+$$
+
+from the identity and zeros. Each equation is linear in its own tensor and
+driven by the ones below it. The derivatives of the dynamics come from the
+model's own equations by automatic differentiation, and the tests compare
+every tensor with central differences of the one below.
+
+**A Gaussian cloud.** If the start is Gaussian about the reference with
+covariance $P$, then to second order the cloud at the end has
+
+$$
+m_i = x_i(t) + \tfrac12 \Phi_{iab} P_{ab}, \qquad
+P'_{ij} = \Phi_{ia} P_{ab} \Phi_{jb} + \tfrac12 \Phi_{iab} \Phi_{jcd} P_{ac} P_{bd} .
+$$
+
+The matrix alone keeps the mean on the reference and gives only the first
+term of the covariance. The second-order terms are the bend of the flow: the
+mean of the cloud leaves the reference trajectory, and the cloud is wider
+than its linear image.
+
+```python
+import numpy as np
+
+from orbitect.core import units
+from orbitect.core.systems import EARTH_MOON
+from orbitect.models.cr3bp import CR3BP
+from orbitect.propagate import flow_expansion
+from orbitect.verify.benchmarks import escape_problem
+
+model = CR3BP(EARTH_MOON.mu)
+start = escape_problem().x0[:6]  # on the reference halo, rotating frame
+span = (0.0, float(units.days_to_nd(26.0)))  # a 26-day coast
+flow = flow_expansion(model, start, span, order=2)
+
+km = float(units.length_to_km(1.0))
+off = np.array([40.0, -20.0, 12.0, 0.0, 0.0, 0.0]) / km
+print(km * (flow.predict(off) - flow.xf)[:3])  # where a start 46 km off ends, in km
+
+sigma = np.array([20.0 / km] * 3 + [2e-5 / float(units.velocity_to_kms(1.0))] * 3)
+mean, covariance = flow.gaussian(np.diag(sigma**2))
+print(km * np.linalg.norm((mean - flow.xf)[:3]))  # how far the cloud's mean has left
+```
+
+**Measured on the reference halo**, a 26-day coast of nearly two
+revolutions, against the propagator:
+
+| start displaced by | it ends displaced by | error of the matrix | second order | third order |
+|---|---|---|---|---|
+| 46 km | 565 km | 5.9 km | 0.13 km | 3 m |
+| 460 km | 5,300 km | 500 km | 108 km | 22 km |
+| 2,300 km | 24,600 km | 6,700 km | 8,800 km | 8,300 km |
+
+Each order buys one more power of the displacement, until the displacement
+is too large for any order: the last row is outside the expansion's reach
+and adding terms makes it no better. For a navigation error of 20 km and
+2 cm/s in each direction the cloud's mean ends 1.4 km off the reference and
+its 330 km spread is the linear one to four digits, so on this orbit, over
+this time, the matrix is enough for errors of that size. At ten times the
+error the mean is 144 km off and the spread is 13 km wider than the linear
+one. The second-order tensor takes 2 s to integrate here and the third 6 s,
+against 0.7 s for the matrix.
+
+**With thrust.** Give `control=` for a model with an engine and the tensors
+are those of the flow under that thrust held constant, with the vehicle's
+mass among the states when the model carries it. A plan of several arcs is
+composed arc by arc.
+
+**Pitfalls.**
+
+- *A local expansion.* It is a Taylor series about one trajectory. Its reach
+  shrinks as the flow stretches, and a close pass of the Moon shrinks it
+  sharply. Check the size of the last term against the one before it, or a
+  few propagated samples, before trusting it.
+- *The cost grows fast.* The equations number $n^{k+1}$ at order $k$: 258
+  at second order for six states, 1,554 at third. Third order with the mass
+  as a seventh state is 2,800.
+- *Tensors of the model, not of the world.* They say how the model's flow
+  bends. What the model leaves out is a separate question, answered on the
+  [higher fidelity page](fidelity.md).
+- *Second-order statistics are not the whole cloud.* A mean and a covariance
+  describe a bent cloud poorly once it is strongly curved. The scenarios
+  above, or sampled starts, are the check.
+- *Tolerances apply to every entry.* The integrator holds its relative
+  tolerance on the state and on each tensor entry, so a third-order run is
+  slower per step as well as larger.
+
+Reference: R. S. Park and D. J. Scheeres, "Nonlinear mapping of Gaussian
+statistics: theory and applications to spacecraft trajectory design",
+*Journal of Guidance, Control, and Dynamics* 29(6) (2006), 1367-1375. The
+citation was checked against the journal's record and two university
+repository records; the equations here were derived from the chain rule and
+checked numerically, not copied.
+
 ## Settings
 
 | Call | Setting | Default | Meaning |
@@ -232,3 +356,4 @@ question. The direct exit's 7 percent is the price of not navigating at all.
 | `fly_case(problem, plan, case)` | A `CaseFlight`: `margins`, `violation`, `passed`, `worst`, `end`, `propellant_fraction`, `t`, `x`, `row()` | 0.3 s |
 | `robust_problem(problem, cases)` | A `Problem` on the stacked model | Instant |
 | `tightened(problem, margins)` | A `Problem` with those limits drawn in | Instant |
+| `flow_expansion(model, x0, t_span)` | A `FlowExpansion`: `x0`, `xf`, `tensors`, `stm`, `order`, `predict(dx0)`, `gaussian(covariance)` | On a 26-day coast of six states: 0.7 s for the matrix, 2 s to second order, 6 s to third |
