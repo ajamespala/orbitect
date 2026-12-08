@@ -1676,6 +1676,14 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 
 | Engine call | In the viewer |
 | --- | --- |
+| `collect` | Planned, F6. A family of problems solved ahead of time, so that the ones a person asks for start close to their answers |
+| `Dataset.load` | Stays out. Stored examples read back; the viewer uses what was fitted to them |
+| `nearest_start` | Stays out. A starting trajectory for the solver, with nothing of its own to show |
+| `Interpolant` | Stays out. A starting trajectory for the solver |
+| `NeuralWarmStart.fit` | Stays out. A starting trajectory for the solver; fitted ahead of time |
+| `solve_from_proposal` | Stays out. The solve behind a learned start |
+| `compare_starts` | Planned, F6. A small table: how long the same solves take from each kind of start |
+| `find_trajectory` | Planned, F6. Orbit discovery: proposals for a new problem, each refined and checked, the best shown with its two reports |
 | `list_families` | Shown. Browse orbits: the family menu |
 | `sample_family` | Shown. Browse orbits: a family from JPL's catalog, in order along the family |
 | `floquet` | Shown. Browse orbits: each orbit's color, and its stability in plain words |
