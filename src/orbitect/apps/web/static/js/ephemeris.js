@@ -87,3 +87,9 @@ export function onOffView(asked) {
       `The engine switches ${times} and burns for ${asked.burn_days.toFixed(2)} days in all. ${asked.verdict}.`,
   };
 }
+
+/** A line under the least-thrust flight: amber where it runs flat out, and both checks. */
+export function leastThrustNote(least) {
+  const checks = least.check === "pass" ? "both checks pass" : "its checks do not both pass";
+  return `At ${least.least_thrust_n.toFixed(2)} N, amber where it runs flat out (${least.full_throttle_days.toFixed(1)} days); ${checks}.`;
+}

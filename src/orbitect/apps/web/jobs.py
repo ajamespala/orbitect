@@ -32,6 +32,7 @@ import numpy as np
 from orbitect.apps.documents import (
     disposal_document,
     earth_document,
+    error_details,
     family_document,
     family_request_document,
     gateway_document,
@@ -700,11 +701,12 @@ class JobQueue:
                 return
             job.status, job.started = RUNNING, time.monotonic()
         result: dict[str, Any] | None = None
-        error: dict[str, str] | None = None
+        error: dict[str, Any] | None = None
         try:
             result = job.task.run(progress, self._time_limit_s * job.task.time_factor)
         except MissionError as failure:
-            error = {"code": failure.code, "message": failure.message}
+            # Plus what the failure found on the way, such as the least thrust.
+            error = {"code": failure.code, "message": failure.message, **error_details(failure)}
         except _StoppedError:
             error = (
                 dict(_CANCELLED)
