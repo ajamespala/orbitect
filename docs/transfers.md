@@ -30,14 +30,36 @@ orbit's unstable manifold onto the second's stable one.
 | Direct, two burns | 476.0 m/s | 2 days | 140.7 kg | Both reports pass |
 | Direct, two burns | 411.6 m/s | 3 days | 122.9 kg | Both reports pass |
 | Direct, three burns | 376.1 m/s | 5 days | 112.9 kg | Both reports pass |
-| Along the halo's manifold, one burn on arrival | about 700 m/s | 44 days | | A seed only; see below |
+| Direct, three burns, by shooting | 363.7 m/s | 6 days | 109.4 kg | Flown |
+| Direct, three burns, by shooting | 289.4 m/s | 10 days | 88.1 kg | Flown |
+| Direct, three burns, by shooting | 504.6 m/s | 14 days | 148.6 kg | Flown |
+| Direct, three burns, by shooting | 505.6 m/s | 20 days | 148.9 kg | Flown |
+| Along the halo's manifold, one burn on arrival | 700 to 940 m/s | 42 to 45 days | | Seeds only; see below |
+
+The rows from 6 days on are refined by multiple shooting from a scan of six
+points an orbit; each is a local optimum from its own seed, which is why 14
+days is dearer than 10. With the flight time left free, the 10-day route
+settles at 10.4 days and 288.9 m/s: longer is not cheaper along that route.
 
 Here the slow route is no bargain. This butterfly is stable, so nothing
 arrives at it for free, and the halo's manifold passes it at high relative
 speed. The two orbits' Jacobi constants differ by 0.04, which a burn where the
 vehicle is fast could supply for tens of metres per second, so cheaper
-transfers than those found very likely exist; finding them is listed under
+transfers than those found very likely exist; what was tried is listed under
 [known limits](#known-limits).
+
+The six-day route with an engine in place of instant burns, on 1,000 kg at a
+specific impulse of 2,000 s, with the mass carried through the dynamics:
+
+| Engine | Propellant | Against instant burns | Checks |
+| --- | --- | --- | --- |
+| Instant burns, rocket equation | 18.37 kg | | Flown |
+| 10 N | 18.45 kg | 0.4% more | Flown |
+| 2 N | 18.85 kg | 2.6% more | Flown |
+
+Without the mass in the model the same engines need 365.2 and 373.3 m/s
+against 363.7. A weaker engine spreads each burn over hours, away from the
+place where it does most, and pays for it.
 
 **From the Gateway's orbit to a low lunar orbit.** From the 9:2
 near-rectilinear halo orbit to a circular orbit 100 km above the Moon, in any
@@ -47,6 +69,7 @@ plane:
 | --- | --- | --- | --- | --- | --- |
 | A day before its close pass | 75 m/s | 644 m/s | 719 m/s | 0.9 days | 204.7 kg |
 | At its far point | 27 m/s | 654 m/s | 681 m/s | 3.2 days | 195.0 kg |
+| At its far point, by multiple shooting | 15 m/s | 654 m/s | 668.5 m/s | 3.2 days | 191.9 kg |
 | Optimized by shooting | | | 668 m/s | 4.4 days | 191.7 kg |
 | Two days after the far point | 32 m/s | 649 m/s | 681 m/s | 4.8 days | 195.1 kg |
 
@@ -55,7 +78,14 @@ same whenever the vehicle leaves: it is set by the difference in energy
 between the two orbits, and no route with instant burns avoids it. Riding the
 orbit's own fall toward the Moon saves the first burn, tens of metres per
 second, and that is all the dynamics offer here. The published range for this
-transfer is 650 to 750 m/s.
+transfer is 650 to 750 m/s. There is no low-energy row for this pair: the
+insertion is the difference in energy between a fast pass and a circular
+orbit, and waiting does not shrink it.
+
+The 3.2-day descent with an engine at 320 s and its mass in the dynamics: a
+2 kN engine spends 192.1 kg and a 500 N one 195.8 kg, against 191.9 kg for
+instant burns. The insertion takes five minutes at 2 kN and twenty at 500 N,
+and the longer burn is the less efficient.
 
 ## Direct routes: a coast with a burn at each end
 
@@ -155,6 +185,78 @@ halo, has no manifold worth riding.
 Reference: Koon, Lo, Marsden and Ross, *Dynamical Systems, the Three-Body
 Problem and Space Mission Design* (2011), chapters 4 and 5.
 
+## Multiple shooting with both ends free, and engines
+
+**The idea.** Collocation with instant burns is quick for a flight of a few
+days. For a week and more, for a pass close to the Moon and for an engine, the
+refinement is done by multiple shooting (the [escape page](escape.md) has the
+method): the flight is cut into arcs, each flown by the propagator, with the
+states at the nodes as unknowns and the arcs required to join. Two things were
+added so that it can pose a transfer.
+
+- *A start the solver chooses.* The arrival point is a constant carried in the
+  state. Its starting value $c$ joins the unknowns, between its bounds. The
+  first arc starts from $x_0(\varphi, c)$, the point at phase $\varphi$ of
+  the departure window with the chosen components put in, so its end moves
+  with $c$ by the columns of the arc's state transition matrix that belong to
+  those components:
+
+  $$
+  \frac{\partial x(t_1)}{\partial c} = \Phi(t_1, t_0)\,[\,:, \text{chosen}\,] .
+  $$
+
+  Every other arc is unchanged, and the end conditions read the constant from
+  the last node like any other state.
+- *A cost at the end.* $J = \phi(x(t_f))$, with its gradient through the last
+  node.
+
+**Engines.** An instant-burn answer starts the same transfer with an engine:
+each burn is spread over the stretch the engine needs for it at four fifths of
+full thrust, cut into `burn_arcs` arcs of held thrust so that the direction
+can turn, and the solve goes on from there. With a specific impulse the mass
+is a state, and the delta-v cost is the thrust paid for, which is the exhaust
+velocity times the propellant: least delta-v is least propellant.
+
+**Pitfalls.** A shooting answer is a local optimum of its own discrete
+problem, from its seed. It is flown and checked by the feasibility report, but
+it has no costates, so there is no Pontryagin report. A burn at the very end
+of a flight needs its whole length before the end. A cost at the end is found
+through every arc and settles more slowly than the delta-v cost, which is
+exactly linear in the unknowns; for propellant, use the delta-v cost with the
+mass in the model.
+
+Reference: Bock and Plitt, "A multiple shooting algorithm for direct solution
+of optimal control problems", IFAC Proceedings 17 (1984).
+
+```python
+from orbitect.apps.orbit_transfers import refine_two_burn
+
+seed = scan.best(0)
+instant = refine_two_burn(model, halo, butterfly, seed, method="shooting")
+print(f"{instant.delta_v_ms:.0f} m/s in {instant.duration_days:.0f} days")
+```
+
+The engine's solve starts from that answer and takes a minute or more, so it
+is shown here and not run with the page:
+
+```{code-block} python
+engine = refine_two_burn(
+    model, halo, butterfly, seed, method="shooting",
+    start=instant, thrust_n=10.0, mass_kg=1000.0, isp_s=2000.0,
+)
+print(f"{1000.0 * engine.propellant_fraction:.1f} kg")
+```
+
+`design_transfer(..., method="shooting", thrust_n=10.0, mass_kg=1000.0)` does
+both for every direct route and sets the engine's row beside the instant
+burns'. The engine row's delta-v is what the rocket equation makes of its
+propellant, so the two compare directly.
+
+Times, measured: the six-day route to the butterfly refines in 12 s and the
+ten-day one in two and a half minutes, where collocation ran past fifteen
+minutes without settling; each engine solve takes 20 to 50 s; the descent to
+low lunar orbit takes 10 s with instant burns and four minutes with an engine.
+
 ## Arriving on a circular orbit about the Moon
 
 A low lunar orbit is not a periodic orbit of the three-body problem, and a
@@ -187,6 +289,11 @@ the solve did not settle in three minutes. Shooting with a fixed pair of burns
 is quick and always flyable, but it carries no costates, so these rows have no
 Pontryagin report.
 
+`refine_two_burn(..., method="shooting")` takes a circular orbit too: the
+three end conditions replace the arrival point, the departure still slides,
+and a burn may fall at any node. From the far point it finds the same 668 m/s
+as `optimize_descent`, in 10 s, and it is the way to an engine's descent.
+
 ## Settings
 
 | Where | Setting | Default | Meaning |
@@ -197,13 +304,22 @@ Pontryagin report.
 | | `section` | none | Look for manifold routes on this Poincaré section |
 | | `manifold_days` | 30 | Longest flight of either manifold leg |
 | | `mass_kg`, `isp_s` | none, 320 | The vehicle, for propellant |
+| | `method` | Radau | How direct routes are refined; `"shooting"` for multiple shooting |
+| | `thrust_n` | none | An engine to solve each refined route again with, by shooting |
 | | `floor_km` | none | Closest allowed approach to the Moon's center |
 | | `max_seconds`, `progress` | none | Time limit and progress reports |
 | `scan_two_burn` | `points`, `floor_km` | 12, none | As above |
 | `two_burn_arc` | `tol` | 1e-9 (0.4 m) | Allowed miss at the end |
 | | `max_iterations` | 12 | Newton steps |
-| `refine_two_burn` | `mesh`, `method` | 30, Radau | The transcription |
+| `refine_two_burn` | `mesh`, `method` | 30, Radau | The transcription, or `"shooting"` |
 | | `max_burn` | 2 (2 km/s) | Largest single burn |
+| | `start` | none | An earlier answer to start from, such as the instant-burn one |
+| | `burn_arcs` | 4 | Arcs of held thrust for each burn, with an engine |
+| `transfer_problem` | `thrust_n`, `mass_kg`, `isp_s` | none, 1,000, none | One engine; with `isp_s` the mass is carried |
+| | `flight_slack` | 0 | How far the flight time may move from the seed's, as a fraction |
+| | `flight_bounds` | none | Shortest and longest flight, in place of the slack |
+| | `points` | 81 | Points of the starting guess |
+| `solve_shooting` | free start values, `Cost.END` | | Taken from the problem, as collocation takes them |
 | `manifold_seeds` | `duration` | required | Longest flight along the manifold |
 | | `starts` | 24 | Points round the orbit to leave from |
 | | `offset_km` | 200 | Step off the orbit; larger leaves sooner |
@@ -220,7 +336,8 @@ Pontryagin report.
 | `design_transfer(departure, arrival)` | An `OrbitTransferTrade`: `options`, `rows()`, `summary()`, `cheapest()`, `of_kind()`, `scan`, `complete` | Minutes: the scan is 0.7 s a cell (150 s at 8 points and 3 flight times), each refinement 10 to 60 s, the manifold search 10 s. Takes `max_seconds` and `progress` |
 | `scan_two_burn(model, departure, arrival, flight_times)` | A `TwoBurnScan`: `delta_v`, `best()`, `rows()`, `complete` | 0.7 s a cell. Takes `max_seconds` and `progress` |
 | `two_burn_arc(model, start, end_position, flight_time, velocity)` | The velocity that starts the coast, or `None` | 0.1 s |
-| `refine_two_burn(model, departure, arrival, seed)` | A `Solution`; the arrival point is its constant `"Arrival point"` | 10 to 60 s |
+| `refine_two_burn(model, departure, arrival, seed)` | A `Solution`; the arrival point is its constant `"Arrival point"`. With `method="shooting"` a `ShootingSolution`, for instant burns or an engine | 10 to 60 s; by shooting 10 s to 4 minutes. Takes `max_seconds`, and `progress` by shooting |
+| `transfer_problem(model, departure, arrival, seed)` | The transfer as a `Problem` and a `Guess`, to solve another way | 0.2 s |
 | `manifold_seeds(model, departure, arrival)` | A list of `TwoBurn` coasts, cheapest first | 10 s. Takes `max_seconds` and `progress` |
 | `descent_seeds(model, departure, target)` | A list of `TwoBurn` descents | 0.5 s a place |
 | `optimize_descent(model, departure, target, seed)` | A `TwoBurn`, the seed or a cheaper one | 40 s |
@@ -243,22 +360,29 @@ the free transfers of the families page are drawn.
 
 - **Low-energy routes into a stable orbit are not found.** The manifold search
   needs both orbits unstable, at one Jacobi constant for a free transfer.
-  `manifold_seeds` finds one-burn passes into any orbit, but those found for
-  the halo and butterfly cost about 700 m/s after 44 days, dearer than the
-  direct routes, and collocation cannot refine a coast that long and that
-  sensitive (the roadmap's open problem). Multiple shooting can, but does not
-  yet take a free arrival point.
+  Three things were tried for the halo and the butterfly. `manifold_seeds`
+  finds one-burn passes that cost 700 to 940 m/s after 42 to 45 days; multiple
+  shooting from them, with a burn allowed at every node, had not joined its
+  arcs after twelve minutes, because a pass that misses the orbit by
+  thousands of kilometres is far from any transfer. Scans at 14, 20 and 28
+  days refine to 505, 506 and 762 m/s, dearer than 10 days. And the 10-day
+  route with its flight time free stops at 10.4 days.
 - **Cheaper halo to butterfly transfers very likely exist.** The orbits'
   Jacobi constants differ by 0.04, which a burn at high speed supplies for tens
-  of metres per second; the best found here is 376 m/s. The scan's two-body
-  guesses reach few long flights.
-- **Arrivals on a circular orbit are shot, not collocated**, with two burns
-  and no Pontryagin report. Five of seven descents tried were not improved by
-  the optimizer, which uses finite differences of a flown coast.
-- **Instant burns only.** A low-thrust version of each route, and so "with
-  the vehicle's mass" in the sense of a mass carried through the dynamics, is
-  not here: an instant-burn optimum does not yet start an engine's solve. For
-  instant burns the rocket equation gives the propellant exactly.
+  of metres per second; the best found here is 289 m/s. What is missing is a
+  seed of another shape, such as several revolutions with a burn at each close
+  pass of the Moon; the scan's two-body guesses do not produce one.
+- **A shooting answer has no Pontryagin report.** It is a local optimum of
+  its discrete problem and is flown by the feasibility report. Collocation
+  rows have both reports.
+- **Engines are one engine that can point anywhere**, at constant thrust and
+  specific impulse, refined by shooting only. A sub-newton engine on a
+  transfer that needs hundreds of metres per second in days cannot fly it:
+  2 N on 1,000 kg is the weakest tried on the six-day route.
+- **`optimize_descent` remains** beside multiple shooting for circular
+  arrivals: it finds the same optimum from the far point, by finite
+  differences of a flown coast, and five of seven descents tried were not
+  improved by it.
 - Every answer is local to its seed, and the model is the CR3BP: no Sun, no
   eccentricity of the Moon's orbit.
 - The scan is slow, 0.7 s a cell, because every Newton step flies the coast

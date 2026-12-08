@@ -614,8 +614,11 @@ end in their unit.
 - Every solve is local, and so is each branch of a whole-number search.
 - Burns that act in an instant cannot be combined with `Extended`: a constant
   or a total has no place in a state that only jumps.
-- The indirect solver and multiple shooting take a model with extra states,
-  but not free start values, a cost at the end or phases.
+- Multiple shooting takes a model with extra states, free start values and a
+  cost at the end (see the [transfers page](transfers.md)), but not phases.
+  Under a cost at the end it settles more slowly than under the delta-v
+  cost. The indirect solver takes a model with extra states, but not free
+  start values, a cost at the end or phases.
 - `solve_whole` takes one problem, not phases.
 - `size_constant` chooses one constant. On the escape without the keepout
   sphere its fixed levels do not converge, as no direct exit with the
