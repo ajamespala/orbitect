@@ -177,7 +177,8 @@ $\int \partial H / \partial c \, dt = 0$ with the second derivative
 positive, checked on the flown answers rather than on the solver's word.
 
 **Pitfalls.** Every solve after the first levels starts warm, from the earlier
-answer on its own mesh and with its multipliers. A cold start from the same
+answer on its own mesh, with multipliers the solver estimates for it rather
+than zero. A cold start from the same
 point is not the same: the interior-point solver sets its multipliers to zero,
 starts with a large barrier and pushes the iterate off its bounds, and on the
 reference escape that throws a free solve started at the 3,300 m/s answer

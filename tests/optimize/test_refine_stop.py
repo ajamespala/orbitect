@@ -148,14 +148,14 @@ def test_stop_early_can_be_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.slow
-def test_a_pass_that_runs_out_of_time_returns_the_answer_before_it() -> None:
+def test_the_120_day_electric_escape_refines_to_its_tolerance() -> None:
     # The electric engine on the reference escape: 1.41 N, 3 kW at 60%, 120 days,
     # its exhaust velocity held below 29,420 m/s, from the answer with no
-    # ceiling. Refinement goes from 60 to 225 intervals in about 100 s, then
-    # cuts every interval in four, and the solver does not converge on the
-    # 733 intervals. When the time ran out it used to return that unfinished
-    # pass, at thousands of m/s; now it returns the 225-interval answer, still
-    # marked as not finished, and says so.
+    # ceiling. Refinement once stalled here: every warm-started pass began with
+    # its multipliers at zero, cost as much as a cold start, and the pass to
+    # 733 intervals ran past half an hour. With the multipliers estimated, it
+    # refines to about 900 intervals in about three minutes, and the answer is
+    # accurate and flies clear of the keepout sphere.
     from pathlib import Path
 
     from orbitect.verify.benchmarks import escape_problem
@@ -173,14 +173,10 @@ def test_a_pass_that_runs_out_of_time_returns_the_answer_before_it() -> None:
         exhaust_velocity_range_ms=(0.8 * 2.0 * 0.6 * 3000.0 / 1.41, 29420.0),
     )
     log = RefinementLog()
-    solution = solve(problem, guess, callback=log, max_seconds=600)
-    assert not solution.success and solution.status == TIMED_OUT
-    assert [p.intervals for p in log.passes] == [60, 225]
-    assert solution.mesh.size - 1 == 225
-    assert solution.refinement.startswith("Time ran out while refining from 225 to 733")
-    assert solution.delta_v_ms == pytest.approx(250.6, abs=0.3)
-    # Honest about what it is worth: not accurate, and flown over 120 days it
-    # drifts off its own path.
-    report = accuracy_report(solution, log)
-    assert not report.passed and report.stopped == solution.refinement
-    assert not feasibility_report(solution).passed
+    solution = solve(problem, guess, callback=log, max_seconds=900)
+    assert solution.success, solution.status
+    assert solution.refinement == ""
+    assert solution.delta_v_ms == pytest.approx(251.1, abs=0.5)
+    assert accuracy_report(solution, log).passed
+    feasible = feasibility_report(solution)
+    assert feasible.passed, str(feasible)

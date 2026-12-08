@@ -993,11 +993,22 @@ to one that runs near the keepout sphere, where the dynamics are fast.
 A pass that does not converge keeps the answer before it, and a time limit
 reached inside a pass returns the last answer that converged, still marked as
 not finished. Either way the answer's `refinement` says why refinement
-stopped, and the accuracy report prints it. That escape is the case: the pass
-to 733 intervals does not converge, and the 225-interval answer comes back
-with the reason. It is not a promise that the answer is accurate. That one
-misses by 222 km at the end when flown, and the feasibility report says so.
-The reports are what say what an answer is worth.
+stopped, and the accuracy report prints it. It is not a promise that the
+answer is accurate: the reports are what say what an answer is worth.
+
+**Why each pass is quick.** Every pass after the first starts from the answer
+before it, interpolated onto the finer mesh, as a warm start. The answer
+carries its values but not the solver's multipliers, and IPOPT's own warm
+start takes those as zero, which is far from where an interior-point method
+wants to start. On the electric escape above, re-solving the 240-interval
+answer on its own mesh took 531 iterations that way, and each pass cost as
+much as a cold start that grew with the mesh: the pass to 733 intervals ran
+past half an hour. So a warm start lets IPOPT estimate the multipliers itself,
+from the barrier parameter for the bounds and by least squares for the
+constraints, starting the barrier at 1e-6 with the guess kept on its bounds.
+The same re-solve takes 60 iterations, and that escape refines to 909
+intervals within `mesh_tol` in about three minutes, accurate and clear of the
+keepout sphere.
 
 **Pitfall.** The error is local. Small errors on every interval do not bound
 how far a whole flight drifts in an unstable model; the feasibility report
