@@ -8,6 +8,7 @@ import pytest
 
 from orbitect.models.thrust import PowerLimitedThrust
 from orbitect.optimize import Cost, EndCost, Guess, Problem, solve
+from orbitect.optimize.collocation import _controls
 from orbitect.verify.feasibility import feasibility_report
 from orbitect.verify.pontryagin import _minimum_over_controls, pontryagin_report
 
@@ -125,13 +126,52 @@ def test_a_ceiling_on_exhaust_velocity_costs_propellant_and_passes_both_reports(
     size = np.abs(capped.u[:, 0])
     pulsing = (size > 1e-4) & (size < FLOOR - 1e-4)
     assert pulsing.any()
-    # What the solver paid is the engine's law at every node.
+    # What the solver paid is the engine's law at every node, to what an
+    # interior-point method leaves of a bound it sits on.
     law = np.array([capped.problem.model.spent(u) for u in capped.u])
-    assert capped.paid == pytest.approx(law, abs=1e-6)
+    assert capped.paid == pytest.approx(law, abs=5e-6)
     flown = feasibility_report(capped)
     assert flown.passed, str(flown)
     report = pontryagin_report(capped)
     assert report.passed, str(report)
+
+
+def test_the_throttle_in_two_parts_pays_the_engines_law_exactly() -> None:
+    # The solver's unknowns are the part of the throttle up to the floor and
+    # the part above it. Filled in that order they decode to the thrust and
+    # pay the law, below the floor, on it and above it; and their only limits
+    # are bounds, with no rows beyond the direction's unit length.
+    problem = Problem(
+        model=PowerLimitedThrust(FreePlane(), POWER, FLOOR),
+        x0=[0.0, 0.0, 0.0, 0.0, 1.0],
+        cost=Cost.END,
+        end_cost=EndCost("Propellant", lambda x: -x[4]),
+        control_lower=[-1.0, -1.0],
+        control_upper=[1.0, 1.0],
+        control_norm_max=0.9,
+        tf_bounds=(1.0, 2.0),
+    )
+    thrust = np.array(
+        [[0.0, 0.0], [0.06, 0.08], [0.0, FLOOR], [0.3, -0.4], [0.9, 0.0], [2.0, 0.0]]
+    )
+    controls = _controls(problem, thrust.shape[0] - 1)
+    assert set(controls.rows) == {"direction"}
+    below, above, direction = controls.initial(thrust)
+    np.testing.assert_allclose(below, [0.0, 0.1, FLOOR, FLOOR, FLOOR, FLOOR])
+    np.testing.assert_allclose(above, [0.0, 0.0, 0.0, 0.2, 0.6, 0.6], atol=1e-15)
+    values = np.concatenate([below, above, direction])
+    held = thrust.copy()
+    held[-1] = [0.9, 0.0]  # beyond the limit on the thrust's size: pulled back to it
+    np.testing.assert_allclose(controls.decode(values), held, atol=1e-15)
+    law = [problem.model.spent(u) for u in held]
+    np.testing.assert_allclose(controls.paid(values), law, atol=1e-15)
+    np.testing.assert_array_equal(controls.lower[0], 0.0)
+    np.testing.assert_array_equal(controls.upper[0], FLOOR)
+    np.testing.assert_allclose(controls.upper[1], 0.9 - FLOOR)
+    # A limit no higher than the floor leaves the second part nothing.
+    low = _controls(problem.replace(control_norm_max=0.2), 1)
+    np.testing.assert_array_equal(low.upper[0], 0.2)
+    np.testing.assert_array_equal(low.upper[1], 0.0)
 
 
 def test_only_a_cost_at_the_end_or_time_is_accepted() -> None:
@@ -179,20 +219,27 @@ def test_the_stored_ceiling_answer_is_the_one_documented() -> None:
 
 
 @pytest.mark.slow
-def test_a_ceiling_is_continued_from_a_converged_one_on_the_escape() -> None:
-    # How ceilings are reached (the guide's known limits): one step from a
-    # converged ceiling, warm on its mesh. From 8,000 to 7,000 m/s it costs
-    # 0.29 kg more and takes under a minute.
+@pytest.mark.parametrize(
+    ("ceiling_ms", "spent_kg"), [(7000.0, 70.97), (11000.0, 70.29)], ids=["lower", "higher"]
+)
+def test_a_ceiling_is_reached_from_another_one_on_the_escape(
+    ceiling_ms: float, spent_kg: float
+) -> None:
+    # One solve from a converged ceiling, warm on its mesh, a step down and a
+    # step up. From 8,000 to 7,000 m/s it costs 0.29 kg more. The step up to
+    # 11,000 m/s is the one that did not converge while the law was carried
+    # as an unknown above two rows; each takes two to three minutes.
     guess, mesh = stored_answer()
-    problem = escape_with_ceiling(7000.0)
-    step = solve(problem, guess, mesh=mesh, warm_start=True, max_seconds=300)
+    problem = escape_with_ceiling(ceiling_ms)
+    step = solve(problem, guess, mesh=mesh, warm_start=True, max_seconds=600)
     assert step.success, (
         f"one continuation step from the stored 8,000 m/s answer did not settle ({step.status})"
     )
     spent = 1000.0 * (1.0 - step.x[-1, -1])
-    assert spent == pytest.approx(70.97, abs=0.1) and spent > 70.675
+    assert spent == pytest.approx(spent_kg, abs=0.05)
+    assert (spent > 70.675) == (ceiling_ms < 8000.0)
     law = np.array([problem.model.spent(u) for u in step.u])
-    assert step.paid == pytest.approx(law, abs=1e-6)
+    assert step.paid == pytest.approx(law, abs=5e-6)
     assert feasibility_report(step).passed
     report = pontryagin_report(step)
     assert report.passed, str(report)
