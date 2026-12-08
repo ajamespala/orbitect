@@ -87,3 +87,26 @@ export function onOffView(asked) {
       `The engine switches ${times} and burns for ${asked.burn_days.toFixed(2)} days in all. ${asked.verdict}.`,
   };
 }
+
+/**
+ * The robust plan in plain words, or null if not asked: how many test cases each plan
+ * survives, what robustness costs, and the worst case's smallest margin.
+ */
+export function robustView(robust) {
+  if (!robust) return null;
+  if (!robust.found) return { passed: false, text: robust.note };
+  const s = robust.summary;
+  const margins = s.robust_smallest_margins ?? {};
+  const keepout = margins["Lunar keepout"];
+  const worst =
+    keepout === undefined || keepout === null
+      ? ""
+      : ` Its worst case${s.robust_worst_case ? `, ${s.robust_worst_case.toLowerCase()},` : ""} still clears the keep-out zone by ${Math.round(keepout).toLocaleString("en-US")} km.`;
+  return {
+    passed: Boolean(robust.passed),
+    text:
+      `Robust: survives ${s.robust_cases_passed} of ${s.test_cases} test cases, against ${s.nominal_cases_passed} for the plan as solved. ` +
+      `It costs ${s.price_percent.toFixed(1)}% more: ${s.robust_delta_v_ms.toFixed(1)} m/s in ${s.robust_flight_days.toFixed(1)} days, ` +
+      `against ${s.nominal_delta_v_ms.toFixed(1)} m/s in ${s.nominal_flight_days.toFixed(1)} days.${worst}`,
+  };
+}

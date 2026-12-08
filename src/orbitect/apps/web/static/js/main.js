@@ -163,6 +163,16 @@ function readMission() {
       ...(state.options.defaults.options.on_off !== undefined
         ? { on_off: !$("on-off-field").hidden && $("on_off").checked }
         : {}),
+      // The spread of errors: always sent where offered, so the demo can match on it.
+      ...(state.options.defaults.options.robust !== undefined
+        ? {
+            robust: !$("robust-field").hidden && $("robust").checked,
+            robust_thrust_pct: Number($("robust_thrust_pct").value),
+            robust_pointing_deg: Number($("robust_pointing_deg").value),
+            robust_delay_hours: Number($("robust_delay_hours").value),
+            robust_outage_hours: Number($("robust_outage_hours").value),
+          }
+        : {}),
       ...(state.options.moon_field_degrees
         ? { moon_field_degree: $("moon-field-field").hidden ? 0 : Number($("moon_field_degree").value) }
         : {}),
@@ -226,6 +236,8 @@ function settleEngine() {
   $("electric-hint").hidden = !electric;
   if (electric) describeElectric();
   $("exhaust-field").hidden = electric;
+  // A robust plan: thrusters or one engine, with the Earth and the Moon alone.
+  $("robust-field").hidden = !(state.options.defaults.options.robust !== undefined && ["thrusters", "single"].includes($("engine").value));
   // An engine that cannot throttle: one engine that points anywhere, live only.
   $("on-off-field").hidden = !(api && api.mode === "live" && $("engine").value === "single");
   $("tank-hint").textContent = tankHint($("track_mass").checked);
@@ -529,6 +541,26 @@ function showResult(solve, { reveal = true } = {}) {
         ]
       : []),
   );
+  // A plan that survives the spread of errors, beside this one, with each test case.
+  const sturdy = robustView(solve.robust);
+  $("robust-result").hidden = !sturdy;
+  $("robust-row").replaceChildren(...(sturdy ? [verdictRow({ model: "robust", ...sturdy })] : []));
+  const cases = (solve.robust && solve.robust.cases) || [];
+  $("robust-draw").hidden = !(solve.robust && solve.robust.plan_path);
+  $("robust-cases-box").hidden = cases.length === 0;
+  $("robust-cases")
+    .querySelector("tbody")
+    .replaceChildren(
+      ...cases.map((c) => {
+        const row = element("tr", c.passed ? "pass" : "fail");
+        row.append(
+          element("td", "", c.case),
+          element("td", c.nominal_passed ? "pass" : "fail", c.nominal_passed ? "PASS" : "FAIL"),
+          element("td", c.passed ? "pass" : "fail", c.passed ? "PASS" : "FAIL"),
+        );
+        return row;
+      }),
+    );
   // The answer solved again with the engine only on or off, beside this one.
   const switched = onOffView(solve.on_off);
   $("on-off").hidden = !switched;

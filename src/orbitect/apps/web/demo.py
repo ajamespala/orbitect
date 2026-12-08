@@ -53,6 +53,7 @@ from orbitect.apps.documents import (
     hill_document,
     keeping_document,
     manifold_document,
+    mission_document,
     options_document,
     orbit_document,
     orbit_transfer_document,
@@ -766,6 +767,18 @@ def export_demo(
             },
         }
 
+    # The default mission made robust against the default spread: minutes, shipped.
+    robust: dict[str, Any] = {}
+    if climbs:
+        sturdy = Mission(robust=True)
+        shipped("solves/robust.json", lambda: solve_document(fly(sturdy)), "robust default")
+        robust = {
+            "start": sturdy.start,
+            "destination": sturdy.destination,
+            "options": mission_document(sturdy)["options"],
+            "file": "solves/robust.json",
+        }
+
     manifest = {
         "schema": DEMO_SCHEMA,
         "version": __version__,
@@ -782,6 +795,7 @@ def export_demo(
         "sizings": sizings,
         "disposals": disposals,
         "moon_field": moon_field,
+        "robust": robust,
         "keeping": keeping,
         "gateway": gateway,
         "hill": {"gateways_nd": hill_region(3.0, samples=9).gateways, "regimes": regions},
