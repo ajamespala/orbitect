@@ -64,3 +64,26 @@ export function moonFieldView(field) {
       `${field.verdict}.${route}`,
   };
 }
+
+/**
+ * One line for the answer solved again with the engine only on or off, or null if not asked.
+ *
+ * Says the switched delta-v beside the throttled one, which is a lower bound,
+ * how many times the engine switches and for how long it burns.
+ */
+export function onOffView(asked) {
+  if (!asked) return null;
+  if (!asked.found) return { passed: false, text: asked.note };
+  const change = asked.change_ms;
+  const cost =
+    Math.abs(change) < 0.05
+      ? "the same as throttled, within 0.1 m/s: the throttled answer already switches"
+      : `${Math.abs(change).toFixed(1)} m/s ${change > 0 ? "more" : "less"} than throttled (${asked.gap_pct.toFixed(2)}% over the bound)`;
+  const times = asked.switches === 1 ? "once" : `${asked.switches} times`;
+  return {
+    passed: Boolean(asked.passed),
+    text:
+      `On or off: ${asked.delta_v_ms.toFixed(1)} m/s, ${cost}. ` +
+      `The engine switches ${times} and burns for ${asked.burn_days.toFixed(2)} days in all. ${asked.verdict}.`,
+  };
+}

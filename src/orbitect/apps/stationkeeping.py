@@ -31,6 +31,25 @@ revolutions in the truth model, which can be the CR3BP or the bicircular
 model with the Sun. The statistics of the delta-v per revolution and per
 year, over many trials, are the station-keeping budget.
 
+**With the Sun.** The orbit to keep must be an orbit of the model flown in.
+With the Sun the CR3BP's orbit is not one: flown in the bicircular model it
+drifts thousands of kilometres in a revolution, and burns aimed at it would
+fight the Sun and not the instability. So the orbit is first carried into the
+model (:func:`carry_reference`): laid down as a chain of nodes and made
+continuous there, as near the original as continuity allows
+(:mod:`orbitect.orbits.transition`). The carried orbit no longer crosses the
+x-z plane at right angles: the Sun gives it a :math:`v_x` of a few metres per
+second at each crossing, different every revolution. The control is the same
+with one change. Each burn aims at the carried orbit's own :math:`v_x` at the
+crossing downstream,
+
+.. math::
+
+    g(\Delta v) = v_x(t_c) - v_x^{ref}(\text{that crossing}) = 0 ,
+
+and the vehicle counts as lost when it is far from the carried orbit's state
+at the same crossing, not from one fixed point.
+
 **Pitfalls.** The target must be far enough downstream for the instability to
 show (several revolutions), and not so far that the linear step stops
 converging. A navigation error sets a floor on every burn: the budget is
@@ -45,7 +64,9 @@ x-axis crossing control on these orbits.
 
 from __future__ import annotations
 
+import dataclasses
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -56,11 +77,14 @@ from orbitect.core import units
 from orbitect.core.progress import ProgressCallback, Watch
 from orbitect.core.systems import EARTH_MOON, System
 from orbitect.models.cr3bp import CR3BP
+from orbitect.orbits.transition import RefinedTrajectory, refine_in_stages, stack_revolutions
 from orbitect.propagate import propagate
 
 __all__ = [
+    "CarriedReference",
     "StationKeeping",
     "Trial",
+    "carry_reference",
     "crossing_sensitivity",
     "station_keeping",
     "target_burn",
@@ -142,15 +166,19 @@ def target_burn(
     gap: float = 1e-9,
     tolerance: float = 1e-10,
     iterations: int = 8,
+    target: float = 0.0,
 ) -> NDArray[np.float64] | None:
-    """Return the smallest burn that makes v_x zero at a downstream crossing.
+    """Return the smallest burn that gives v_x its target value at a downstream crossing.
 
     Parameters
     ----------
     model, t0, x0, count, span, gap
         As for :func:`crossing_sensitivity`.
     tolerance : float
-        Largest |v_x| at the crossing accepted, nondimensional.
+        Largest miss in v_x at the crossing accepted, nondimensional.
+    target : float
+        The v_x to have at the crossing, nondimensional: zero for an orbit
+        symmetric about the plane, the reference's own value otherwise.
     iterations : int
         Most Newton steps.
 
@@ -167,10 +195,166 @@ def target_burn(
         if found is None:
             return None
         value, gradient = found
-        if abs(value) < tolerance:
+        miss = value - target
+        if abs(miss) < tolerance:
             return burn
-        burn = burn - value * gradient / float(gradient @ gradient)
+        burn = burn - miss * gradient / float(gradient @ gradient)
     return None
+
+
+@dataclass(frozen=True)
+class CarriedReference:
+    """A periodic orbit carried into another model, and where it crosses the x-z plane.
+
+    Attributes
+    ----------
+    trajectory : RefinedTrajectory
+        The chain of nodes made continuous in the model.
+    times : numpy.ndarray
+        Time of each crossing of the plane y = 0, shape (k,), nondimensional,
+        starting with one far from the smaller body.
+    states : numpy.ndarray
+        The state at each crossing, shape (k, 6): far and near passes in turn.
+    """
+
+    trajectory: RefinedTrajectory = field(repr=False)
+    times: NDArray[np.float64]
+    states: NDArray[np.float64]
+
+    @property
+    def converged(self) -> bool:
+        """True if the carried orbit is continuous in the model."""
+        return bool(self.trajectory.converged)
+
+    @property
+    def revolutions(self) -> int:
+        """Whole revolutions between the first and the last far crossing."""
+        return max(len(self.times) - 1, 0) // 2
+
+    def summary(self, system: System = EARTH_MOON) -> dict[str, Any]:
+        """Headline numbers of the carried orbit.
+
+        Returns
+        -------
+        dict
+            ``converged``, ``revolutions``, ``moved_km`` (farthest any node
+            moved from the original orbit), ``largest_vx_ms`` (largest speed
+            along x at a far crossing, zero for a symmetric orbit) and
+            ``far_crossing_spread_km`` (how far the far crossings scatter).
+        """
+        far = self.states[::2]
+        to_ms = 1e3 * float(units.velocity_to_kms(1.0, system))
+        to_km = float(units.length_to_km(1.0, system))
+        return {
+            "converged": self.converged,
+            "revolutions": self.revolutions,
+            "moved_km": float(self.trajectory.moved) * to_km,
+            "largest_vx_ms": float(np.abs(far[:, 3]).max(initial=0.0)) * to_ms,
+            "far_crossing_spread_km": (
+                float(np.linalg.norm(np.ptp(far[:, :3], axis=0))) * to_km if len(far) else 0.0
+            ),
+        }
+
+
+def carry_reference(
+    orbit: str,
+    model: Any,
+    revolutions: int,
+    *,
+    stages: Sequence[Any] | None = None,
+    system: System = EARTH_MOON,
+    max_seconds: float | None = None,
+    progress: ProgressCallback | None = None,
+) -> CarriedReference:
+    """Carry a shipped periodic orbit into another model of the same rotating frame.
+
+    Parameters
+    ----------
+    orbit : str
+        A shipped orbit's name, starting on the x-z plane at its far point.
+    model : Model
+        The model to carry it into, such as the bicircular model with the Sun.
+    revolutions : int
+        Revolutions wanted between the first and the last far crossing.
+    stages : sequence of Model, optional
+        Models to pass through on the way, in order. By default, for a model
+        with a ``sun_mass``, one stage at half of it.
+    system : System
+        The three-body system and its units.
+    max_seconds : float, optional
+        Wall-clock limit on the continuation.
+    progress : callable, optional
+        Handed a :class:`orbitect.core.progress.ProgressUpdate` as each stage grows.
+
+    Returns
+    -------
+    CarriedReference
+        Check ``converged``.
+
+    Raises
+    ------
+    ValueError
+        If the carried orbit's crossings of the plane do not alternate between
+        far and near passes, so it is no longer an orbit of the same kind.
+    """
+    from orbitect.orbits.catalog import load_orbit
+
+    if revolutions < 1:
+        raise ValueError("revolutions must be at least 1")
+    reference = load_orbit(orbit)
+    period = float(reference.period)
+    if stages is None:
+        heavy = getattr(model, "sun_mass", 0.0)
+        stages = (dataclasses.replace(model, sun_mass=0.5 * heavy),) if heavy > 0.0 else ()
+    watch = Watch(max_seconds, progress)
+    # Two more than asked: the first far crossing can fall just before the
+    # chain starts, and the last arc ends on one.
+    times, chain = stack_revolutions(
+        CR3BP(system.mu), reference.x0, period, revolutions=revolutions + 2
+    )
+    carried: RefinedTrajectory | None = None
+    for step in (*stages, model):
+        carried = refine_in_stages(
+            step, times, chain, max_seconds=watch.remaining, progress=progress, scales=system
+        )
+        if not carried.converged:
+            break
+        chain = carried.x
+    assert carried is not None
+    if not carried.converged:
+        # Not an orbit of the model: there are no crossings to speak of.
+        return CarriedReference(carried, np.zeros(0), np.zeros((0, 6)))
+
+    def plane(t: float, x: NDArray[np.float64]) -> float:
+        return float(x[1])
+
+    found_t: list[float] = []
+    found_x: list[NDArray[np.float64]] = []
+    for k in range(len(carried.t) - 1):
+        arc = propagate(
+            carried.model,
+            carried.x[k],
+            (float(carried.t[k]), float(carried.t[k + 1])),
+            events=[plane],
+            rtol=RTOL,
+            atol=ATOL,
+        )
+        for when, state in zip(arc.t_events[0], arc.x_events[0], strict=True):
+            if not found_t or when - found_t[-1] > 1e-3 * period:
+                found_t.append(float(when))
+                found_x.append(np.asarray(state))
+    states = np.array(found_x).reshape(-1, 6)
+    body = np.array([1.0 - system.mu, 0.0, 0.0])
+    distance = np.linalg.norm(states[:, :3] - body, axis=1)
+    far = distance > 0.5 * (distance.max(initial=0.0) + distance.min(initial=0.0))
+    first = int(np.argmax(far)) if far.any() else 0
+    far, states, when = far[first:], states[first:], np.array(found_t)[first:]
+    if len(when) < 3 or not (np.all(far[::2]) and not np.any(far[1::2])):
+        raise ValueError(
+            "the carried orbit does not cross the x-z plane at far and near passes in turn"
+        )
+    keep = 2 * min(revolutions, (len(when) - 1) // 2) + 1
+    return CarriedReference(carried, when[:keep], states[:keep])
 
 
 @dataclass(frozen=True)
@@ -222,6 +406,7 @@ class StationKeeping:
     mass_kg: float | None = None
     exhaust_velocity_ms: float | None = None
     complete: bool = True
+    reference: CarriedReference | None = field(default=None, repr=False)
 
     def _per_trial_ms(self) -> NDArray[np.float64]:
         return np.array(
@@ -273,7 +458,9 @@ class StationKeeping:
             ``p95_per_revolution_ms``, ``mean_per_year_ms``,
             ``p95_per_year_ms``, ``mean_propellant_per_year_kg`` (with a
             vehicle), ``uncontrolled_median_revolutions``, ``complete`` and
-            ``check`` ("pass" if every trial held).
+            ``check`` ("pass" if every trial held). With a model other than
+            the CR3BP also ``reference_converged``, ``reference_moved_km``
+            and ``reference_largest_vx_ms``, of the orbit carried into it.
         """
         rows = self.rows()
         per_rev = np.array([row["delta_v_per_revolution_ms"] for row in rows])
@@ -302,7 +489,15 @@ class StationKeeping:
             else float("nan")
         )
         summary["complete"] = self.complete
-        summary["check"] = "pass" if rows and held == len(rows) and self.complete else "fail"
+        carried = True
+        if self.reference is not None:
+            about = self.reference.summary()
+            carried = bool(about["converged"])
+            summary["reference_converged"] = carried
+            summary["reference_moved_km"] = about["moved_km"]
+            summary["reference_largest_vx_ms"] = about["largest_vx_ms"]
+        ok = rows and held == len(rows) and self.complete and carried
+        summary["check"] = "pass" if ok else "fail"
         return summary
 
 
@@ -322,6 +517,7 @@ def station_keeping(
     min_burn_ms: float = 0.0,
     drift_limit_km: float = 2000.0,
     model: Any | None = None,
+    reference: CarriedReference | None = None,
     mass_kg: float | None = 1000.0,
     exhaust_velocity_ms: float | None = 3000.0,
     seed: int = 0,
@@ -355,7 +551,15 @@ def station_keeping(
         farther than this from the reference's.
     model : Model, optional
         The truth model to fly in, such as the bicircular model with the Sun.
-        Defaults to the CR3BP of the system.
+        Defaults to the CR3BP of the system. With one, the orbit is first
+        carried into it (:func:`carry_reference`) and each burn aims at the
+        carried orbit's own crossing; if the carried orbit is not continuous
+        no trial is flown and the check fails.
+    reference : CarriedReference, optional
+        The orbit already carried into ``model``, to save carrying it again.
+        It must cover ``revolutions`` and the target beyond. The uncontrolled
+        baseline is flown for four times ``revolutions`` or as far as the
+        reference goes, whichever is less.
     mass_kg, exhaust_velocity_ms : float or None
         The vehicle, for propellant. None for either reports delta-v alone.
     seed : int
@@ -375,20 +579,54 @@ def station_keeping(
 
     if trials < 1 or revolutions < 1 or target_half_revolutions < 1:
         raise ValueError("trials, revolutions and target_half_revolutions must be positive")
-    reference = load_orbit(orbit)
-    x_ref = np.asarray(reference.x0, dtype=float)
+    shipped = load_orbit(orbit)
+    x_ref = np.asarray(shipped.x0, dtype=float)
     if abs(x_ref[1]) > 1e-9 or abs(x_ref[3]) > 1e-9:
         raise ValueError("the orbit must start on the x-z plane with no velocity along x")
     truth = model if model is not None else CR3BP(system.mu)
-    period = float(reference.period)
+    period = float(shipped.period)
+    watch = Watch(max_seconds, progress)
+    to_ms = 1e3 * float(units.velocity_to_kms(1.0, system))
+    vehicle = (
+        mass_kg if exhaust_velocity_ms is not None else None,
+        exhaust_velocity_ms if mass_kg is not None else None,
+    )
+    period_days = float(units.time_to_days(period, system))
+    # The last burn aims several revolutions past the end.
+    needed = revolutions + (target_half_revolutions + 1) // 2 + 1
+    if model is not None and reference is None:
+        reference = carry_reference(
+            orbit, model, needed, system=system, max_seconds=watch.remaining
+        )
+    if reference is not None and (not reference.converged or reference.revolutions < needed):
+        # No orbit of this model to keep: nothing is flown.
+        return StationKeeping(
+            [], [], period_days, revolutions, to_ms, *vehicle, complete=False, reference=reference
+        )
+    # The uncontrolled baseline flies up to four times as long, or as far as
+    # a carried reference goes: a long chain of nodes wanders from the orbit.
+    baseline = 4 * revolutions
+    if reference is not None:
+        baseline = min(baseline, reference.revolutions - 1)
+    t_start = 0.0 if reference is None else float(reference.times[0])
+    x_start = x_ref if reference is None else np.array(reference.states[0])
+
+    def place(crossing: int) -> NDArray[np.float64]:
+        """Return the reference's state at a crossing counted from the start."""
+        if reference is None:
+            return x_ref
+        return np.asarray(reference.states[crossing])
+
+    def aim(crossing: int) -> float:
+        """Return the reference's v_x at a crossing counted from the start."""
+        return 0.0 if reference is None else float(reference.states[crossing, 3])
+
     span = (0.5 * target_half_revolutions + 0.75) * period
     quarter = 0.25 * period
-    to_ms = 1e3 * float(units.velocity_to_kms(1.0, system))
     nav_r = float(units.length_to_nd(nav_position_km, system))
     nav_v = nav_velocity_ms / to_ms
     limit = float(units.length_to_nd(drift_limit_km, system))
     rng = np.random.default_rng(seed)
-    watch = Watch(max_seconds, progress)
 
     def one_revolution(
         t: float, x: NDArray[np.float64]
@@ -405,25 +643,33 @@ def station_keeping(
             break
         error = np.concatenate([rng.normal(0.0, nav_r, 3), rng.normal(0.0, nav_v, 3)])
         # The uncontrolled baseline, from the same first error.
-        t, x, flown = 0.0, x_ref + error, 0
-        while flown < 4 * revolutions:
+        t, x, flown = t_start, x_start + error, 0
+        while flown < baseline:
             found = one_revolution(t, x)
-            if found is None or _drifted(x_ref, found[1], limit):
+            if found is None or _drifted(place(2 * (flown + 1)), found[1], limit):
                 break
             t, x = found
             flown += 1
         uncontrolled.append(flown)
         # The controlled trial: the truth starts on the reference.
-        t, x = 0.0, x_ref.copy()
+        t, x = t_start, x_start.copy()
         burns: list[NDArray[np.float64]] = []
         held = True
-        for _ in range(revolutions):
+        for turn in range(revolutions):
             if watch.expired:
                 complete = False
                 held = False
                 break
             known = x + np.concatenate([rng.normal(0.0, nav_r, 3), rng.normal(0.0, nav_v, 3)])
-            planned = target_burn(truth, t, known, target_half_revolutions, span, gap=quarter)
+            planned = target_burn(
+                truth,
+                t,
+                known,
+                target_half_revolutions,
+                span,
+                gap=quarter,
+                target=aim(2 * turn + target_half_revolutions),
+            )
             if planned is None:
                 held = False
                 break
@@ -435,19 +681,12 @@ def station_keeping(
             x[3:6] += done
             burns.append(done)
             found = one_revolution(t, x)
-            if found is None or _drifted(x_ref, found[1], limit):
+            if found is None or _drifted(place(2 * (turn + 1)), found[1], limit):
                 held = False
                 break
             t, x = found
         results.append(Trial(np.array(burns).reshape(-1, 3), len(burns), held))
         watch.tell(k + 1, trials, f"trial {k + 1} of {trials}")
     return StationKeeping(
-        results,
-        uncontrolled,
-        float(units.time_to_days(period, system)),
-        revolutions,
-        to_ms,
-        mass_kg if exhaust_velocity_ms is not None else None,
-        exhaust_velocity_ms if mass_kg is not None else None,
-        complete,
+        results, uncontrolled, period_days, revolutions, to_ms, *vehicle, complete, reference
     )

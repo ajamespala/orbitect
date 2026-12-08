@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { ephemerisView, moonFieldView } from "../../src/orbitect/apps/web/static/js/ephemeris.js";
+import { ephemerisView, moonFieldView, onOffView } from "../../src/orbitect/apps/web/static/js/ephemeris.js";
 
 test("ephemerisView gives the third coast and the Moon's field in plain words", () => {
   const view = ephemerisView({
@@ -64,4 +64,29 @@ test("moonFieldView shows nothing when not asked, and the note when not solved",
   assert.equal(moonFieldView(null), null);
   assert.equal(moonFieldView(undefined), null);
   assert.deepEqual(moonFieldView({ found: false, degree: 8, note: "Not solved." }), { passed: false, text: "Not solved." });
+});
+
+test("onOffView says what an engine that cannot throttle costs", () => {
+  const base = {
+    found: true,
+    passed: true,
+    verdict: "It can be flown and is a local optimum",
+    throttled_delta_v_ms: 228.95,
+    delta_v_ms: 228.96,
+    change_ms: 0.01,
+    gap_pct: -0.0017,
+    switches: 1,
+    burn_days: 1.874,
+  };
+  const same = onOffView(base);
+  assert.equal(same.passed, true);
+  assert.equal(
+    same.text,
+    "On or off: 229.0 m/s, the same as throttled, within 0.1 m/s: the throttled answer already switches. " +
+      "The engine switches once and burns for 1.87 days in all. It can be flown and is a local optimum.",
+  );
+  const dearer = onOffView({ ...base, delta_v_ms: 231.2, change_ms: 2.25, gap_pct: 0.98, switches: 7 });
+  assert.match(dearer.text, /2\.3 m\/s more than throttled \(0\.98% over the bound\)\. The engine switches 7 times/);
+  assert.equal(onOffView(null), null);
+  assert.deepEqual(onOffView({ found: false, note: "Not converged." }), { passed: false, text: "Not converged." });
 });
