@@ -424,16 +424,17 @@ def _minimum_over_controls(
         def along(s: NDArray[np.float64]) -> NDArray[np.float64]:
             return np.asarray(0.5 * square * s * s + (magnitude - size) * s)
 
-        candidates = [along(np.zeros(count)), along(np.full(count, radius))]
+        least = problem.control_norm_min or 0.0
+        candidates = [along(np.full(count, least)), along(np.full(count, radius))]
         if curved.any():
-            candidates.append(along(np.clip((size - magnitude) / bend, 0.0, radius)))
+            candidates.append(along(np.clip((size - magnitude) / bend, least, radius)))
         return np.asarray(constant + best(candidates))
 
-    if c.any() or bend_weight is not None:
+    if c.any() or bend_weight is not None or problem.control_norm_min:
         raise ValueError(
             "the Pontryagin report does not cover this mix of cost, thrust limits and "
-            "thrusters for a model that carries mass or whose dynamics hold a square "
-            "of the control"
+            "thrusters for a model that carries mass, an engine with a lowest thrust, or "
+            "dynamics that hold a square of the control"
         )
     if not box_matters and cost is Cost.L1_CONTROL:
         assert radius is not None
