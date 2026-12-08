@@ -123,6 +123,10 @@
               <label class="check"><input type="checkbox" id="hold_band" name="hold_band" /> Hold the engine to its band inside the solve</label>
               <p class="hint">Instead of checking the specific impulse after the solve, the solver keeps to it, reached step by step from 8,000 m/s. Several minutes; a step that does not settle is said, with the last that did.</p>
             </div>
+            <div class="field wide" id="on-off-field" hidden>
+              <label class="check"><input type="checkbox" id="on_off" name="on_off" /> The engine cannot throttle</label>
+              <p class="hint">Many engines are only on or off. The answer is solved again that way, beside the throttled one, which is the least it could cost. A minute or two.</p>
+            </div>
             <div class="field wide" id="real-system-field" hidden>
               <label class="check"><input type="checkbox" id="real_system" name="real_system" /> Solve it again in the real solar system</label>
               <p class="hint">With the Earth, the Moon and the Sun where they are on the date. Needs one engine that points anywhere and the plain escape; adds five to seven minutes.</p>
@@ -192,6 +196,9 @@
         <p class="tanks" id="propellant-left" role="status" hidden></p>
         <p class="hint" id="band-held" hidden></p>
         <p class="hint" id="cross-check" hidden></p>
+        <div class="real-system" id="on-off" hidden>
+          <ul id="on-off-row"></ul>
+        </div>
         <div class="real-system" id="field-solve" hidden>
           <ul id="field-solve-row"></ul>
         </div>

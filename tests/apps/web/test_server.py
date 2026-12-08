@@ -129,6 +129,7 @@ def test_full_request_reaches_the_solver(client: TestClient, stub: StubSolver) -
             "real_system": False,
             "hold_band": False,
             "moon_field_degree": 0,
+            "on_off": False,
         },
     }
     job = client.post("/api/solves", json=body).json()

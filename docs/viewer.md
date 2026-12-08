@@ -284,6 +284,38 @@ from the point-mass flight. Most of that is the orbit's own instability
 growing a small difference, which is the point: near an unstable orbit, small
 forces do not stay small. Under a second.
 
+**An engine that cannot throttle.** Many engines are on or off: a small
+thruster or a cold-gas jet has one thrust, not a dial. *The engine cannot
+throttle*, under advanced settings for one engine that points anywhere, solves
+the answer again that way. The thrust is then $u = \omega(t)\,T\,d$ with
+$\omega \in \{0, 1\}$, a choice at every instant that a gradient solver cannot
+take directly. The engine makes it one in three steps:
+
+1. *Relax.* Let the throttle take any value from 0 to 1. Its optimum cannot
+   cost more than any on-or-off answer: it is a lower bound.
+2. *Round.* On a grid of cells, switch on whenever the thrust owed so far
+   exceeds the thrust given by half a cell,
+   $$
+   \omega_k = 1 \quad\text{if}\quad \sum_{j \le k} a_j h_j - \sum_{j<k} \omega_j h_j \ge \tfrac12 h_k ,
+   $$
+   with $a_k$ the throttled answer averaged over cell $k$ of length $h_k$.
+3. *Time the switches.* Each stretch on or off becomes a phase whose length
+   the solver chooses, with only the thrust's direction free.
+
+The page shows the on-or-off delta-v beside the throttled one, what switching
+costs over that bound in percent, how many times the engine switches and how
+long it burns, with its own pass or fail; *Draw* shows the switched flight,
+amber where the engine is on. Pitfalls: a fuel-optimal answer is nearly always
+on or off already, so the two usually agree and the page says so; switching
+costs something only where the throttled answer holds the thrust back, as
+under a constraint. For the escape at 1.41 N within 50 days the throttled
+answer burns for 1.87 days and coasts, and on or off it is the same flight, one
+switch and the same 229.0 m/s, in about a minute and a half more. It is the
+Earth and the Moon alone, and live only: the demo's default spacecraft has
+thrusters on each axis. Reference: Sager, Bock and Diehl, "The integer
+approximation error in mixed-integer optimal control", *Mathematical
+Programming* 133 (2012).
+
 **The Moon's measured gravity in the solve.** The check above flies the start
 orbit with the lumps; *The Moon's gravity*, under advanced settings, puts them
 into the solve itself. Choose a degree and the answer is solved again with the
@@ -1195,7 +1227,12 @@ answer solved again with the Moon's measured gravity: its `degree`,
 `delta_v_ms`, `change_ms` from the point Moon, `lowest_altitude_km`, `passed`,
 `verdict`, `same_route` (false when the solve settled on another route) and a
 rotating-frame `path`, with the point Moon's `delta_v_ms` and
-`lowest_altitude_km` under `point_moon`, or `found` false with a `note`; and a
+`lowest_altitude_km` under `point_moon`, or `found` false with a `note`;
+`on_off`, when the request's `on_off` is true, holds the answer solved again
+with the engine only on or off: `delta_v_ms`, `throttled_delta_v_ms`,
+`change_ms`, `gap_pct` (over the throttled bound), `switches`, `burn_days`,
+`phases`, `passed`, `verdict` and a rotating-frame `path` whose `engine_on`
+says, node by node, whether the engine is on; and a
 number that is infinite, such as an instant burn's thrust energy, is
 `null`.
 
@@ -1719,11 +1756,11 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `phased_feasibility_report(solution)` | Shown. Size the engine: the phased flight's pass or fail, flown as one flight |
 | `phased_pontryagin_report(solution)` | Shown. Size the engine: the phased flight's local-optimum pass or fail |
 | `solve_whole(problem, guess)` | Shown. Size the engine: *Only whole exhaust velocities* |
-| `solve_switching(problem, guess)` | Planned, F5. Plan a flight: *The engine cannot throttle*, the switched flight beside the throttled one and what switching costs |
+| `solve_switching(problem, guess)` | Shown. Plan a flight: *The engine cannot throttle*, the on-or-off answer beside the throttled one and what switching costs, with its own pass or fail; live only |
 | `switching_phases(solution)` | Stays out. The rounding step of `solve_switching` on its own, for tests and custom solves |
 | `sum_up_rounding(shares, durations)` | Stays out. The rounding rule inside `solve_switching` |
-| `switched.summary` | Planned, F5. Plan a flight: the cost over the throttled bound and the number of switches |
-| `switched.rows` | Planned, F5. Plan a flight: the switched flight's nodes, drawn amber where the engine is on |
+| `switched.summary` | Shown. Plan a flight: the cost over the throttled bound, in percent, and the number of switches |
+| `switched.rows` | Shown. Plan a flight: *Draw* on the on-or-off line, the switched flight amber where the engine is on |
 | `phased.summary` | Shown. Size the engine: the phased flight's propellant and each phase's length |
 | `phased.rows` | Shown. Size the engine: every phase's nodes on one time axis, drawn amber where the engine pushes |
 | `phased_report.summary` | Shown. Size the engine: each phase's own pass or fail beside the whole flight's |

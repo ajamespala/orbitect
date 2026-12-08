@@ -208,6 +208,13 @@ class OptionsRequest(BaseModel):
             "Needs the ephemeris extra and one engine that points anywhere. Minutes."
         ),
     )
+    on_off: bool = Field(
+        default=False,
+        description=(
+            "One engine that cannot throttle: solve the answer again with the engine only "
+            "on or off, beside the throttled answer. A minute or two."
+        ),
+    )
     moon_field_degree: Literal[0, 4, 8, 16] = Field(
         default=0,
         description=(
