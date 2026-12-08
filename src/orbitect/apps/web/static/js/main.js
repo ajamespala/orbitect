@@ -10,6 +10,7 @@ import { createDesignPage } from "./designpage.js";
 import { createLeavePage } from "./leavepage.js";
 import { createKeepingPage } from "./keepingpage.js";
 import { createBudgetPage } from "./budgetpage.js";
+import { createLearnPage } from "./learnpage.js";
 import {
   formatElapsed,
   formatLimit,
@@ -833,7 +834,10 @@ async function setMode(mode, view = null) {
   if (before === "mission" && mode !== "mission") showFlightHill("off");
   if (before === "routes" && mode !== "routes") state.comparer.leave();
   if (before === "earth" && mode !== "earth") state.earth.leave();
-  if (before === "problems" && mode !== "problems") state.problems.leave();
+  if (before === "problems" && mode !== "problems") {
+    state.problems.leave();
+    state.learn.leave();
+  }
   if (before === "design" && mode !== "design") state.design.leave();
   if (before === "leave" && mode !== "leave") state.leave.leave();
   if (before === "keep" && mode !== "keep") state.keep.leave();
@@ -975,6 +979,7 @@ async function start() {
     orbits: state.options.starts.map((start) => ({ id: start.id, label: start.label })),
   });
   state.budget = createBudgetPage({ api });
+  state.learn = createLearnPage({ api });
   state.keep = createKeepingPage({
     api,
     viewer,

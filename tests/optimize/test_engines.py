@@ -1,6 +1,6 @@
-"""A second nonlinear programming engine behind the same solve."""
+"""Other nonlinear programming engines behind the same solve."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import casadi as ca
 import numpy as np
@@ -23,10 +23,11 @@ from orbitect.verify.pontryagin import pontryagin_report
 
 from toy_models import DoubleIntegrator, FreeParticle, Saddle
 
-# The second engine comes with CasADi's own builds, but not with every one.
-pytestmark = pytest.mark.skipif(
+# SLEQP comes with CasADi's own builds, but not with every one.
+needs_sleqp = pytest.mark.skipif(
     not ca.has_nlpsol("sleqp"), reason="this build of CasADi does not include SLEQP"
 )
+OTHERS = [pytest.param("sleqp", marks=needs_sleqp), "scp"]
 
 
 @dataclass(frozen=True)
@@ -82,12 +83,13 @@ def dash(mass: bool) -> tuple[Problem, Guess]:
     return problem, Guess(t, x, 0.5 * np.ones((21, 1)))
 
 
+@pytest.mark.parametrize("engine", OTHERS)
 @pytest.mark.parametrize("pose", [ridge, dash], ids=["rides the dynamics", "direct"])
 @pytest.mark.parametrize("mass", [False, True], ids=["no mass", "with mass"])
-def test_the_trust_region_engine_finds_ipopts_answer(pose, mass: bool) -> None:
+def test_another_engine_finds_ipopts_answer(engine: str, pose, mass: bool) -> None:
     problem, guess = pose(mass)
     first = solve(problem, guess)
-    second = solve(problem, guess, engine="sleqp")
+    second = solve(problem, guess, engine=engine)
     assert first.success and second.success
     assert second.status == "Solve_Succeeded"
     # Two engines, one program: the same cost to what the refined meshes allow.
@@ -97,7 +99,8 @@ def test_the_trust_region_engine_finds_ipopts_answer(pose, mass: bool) -> None:
     assert report.passed, str(report)
 
 
-def test_both_engines_return_the_same_costates_and_prices() -> None:
+@pytest.mark.parametrize("engine", OTHERS)
+def test_every_engine_returns_the_same_costates_and_prices(engine: str) -> None:
     # Rest to rest on the least thrust energy, with the thrust held to 4.5 so
     # that it rides its limit at both ends. On one mesh the two engines solve
     # the same program, so costates and the multipliers of the limit agree.
@@ -113,7 +116,7 @@ def test_both_engines_return_the_same_costates_and_prices() -> None:
     t = np.linspace(0.0, 1.0, 21)
     guess = Guess(t, np.column_stack([t, np.ones(21)]), np.zeros((21, 1)))
     first = solve_on_mesh(problem, guess, 40)
-    second = solve_on_mesh(problem, guess, 40, engine="sleqp")
+    second = solve_on_mesh(problem, guess, 40, engine=engine)
     assert first.success and second.success
     assert second.cost == pytest.approx(first.cost, rel=1e-7)
     assert first.duals is not None and second.duals is not None
@@ -123,6 +126,7 @@ def test_both_engines_return_the_same_costates_and_prices() -> None:
     assert second.duals.control[0, 0] > 0.01  # on the upper limit at the start
 
 
+@needs_sleqp
 def test_a_solve_ipopt_does_not_finish_is_retried_by_the_other_engine(monkeypatch) -> None:
     problem, guess = dash(False)
     real = collocation._solve_program
@@ -149,6 +153,7 @@ def test_a_solve_ipopt_does_not_finish_is_retried_by_the_other_engine(monkeypatc
     assert refined.success and "sleqp, after ipopt" in refined.status
 
 
+@needs_sleqp
 def test_the_second_engine_is_not_called_when_the_first_converges(monkeypatch) -> None:
     problem, guess = dash(False)
     real = collocation._solve_program
@@ -166,6 +171,7 @@ def test_the_second_engine_is_not_called_when_the_first_converges(monkeypatch) -
     assert used == ["sleqp"] and other_way.success
 
 
+@needs_sleqp
 def test_when_every_engine_fails_the_first_answer_is_returned(monkeypatch) -> None:
     problem, guess = dash(False)
     real = collocation._solve_program
@@ -179,6 +185,7 @@ def test_when_every_engine_fails_the_first_answer_is_returned(monkeypatch) -> No
     assert not answer.success and answer.status == "Infeasible_Problem_Detected"
 
 
+@needs_sleqp
 def test_an_engine_that_breaks_down_is_passed_over_when_there_is_another(monkeypatch) -> None:
     problem, guess = dash(False)
     real = collocation._solve_program
@@ -204,16 +211,49 @@ def test_an_engine_that_breaks_down_is_passed_over_when_there_is_another(monkeyp
         solve_on_mesh(problem, guess, 40, engine=("ipopt", "sleqp"))
 
 
+@needs_sleqp
 def test_engine_statuses_are_read_in_one_vocabulary() -> None:
     assert _in_ipopts_words("optimal") == "Solve_Succeeded"
     assert _in_ipopts_words("iteration limit") == "Maximum_Iterations_Exceeded"
     assert _in_ipopts_words("time limit") == TIMED_OUT
     assert _in_ipopts_words("abort") == "Not_Solved (abort)"
-    assert ENGINES == ("ipopt", "sleqp")
+    assert ENGINES == ("ipopt", "sleqp", "scp")
     # An iteration limit ends a trust-region solve as it ends IPOPT's.
     problem, guess = ridge(False)
     cut = solve_on_mesh(problem, guess, 30, engine="sleqp", max_iter=1)
     assert not cut.success and cut.status == "Maximum_Iterations_Exceeded"
+
+
+def test_sequential_convex_programming_stops_at_its_limits() -> None:
+    problem, guess = ridge(False)
+    cut = solve_on_mesh(problem, guess, 30, engine="scp", max_iter=1)
+    assert not cut.success and cut.status == "Maximum_Iterations_Exceeded"
+    assert cut.iterations == 1
+    late = solve_on_mesh(problem, guess, 30, engine="scp", max_seconds=1e-9)
+    assert not late.success and late.status == TIMED_OUT
+
+
+def test_sequential_convex_programming_takes_a_linear_and_a_curved_cost() -> None:
+    # Thruster effort is linear in the unknowns, so each subproblem is a
+    # linear program; thrust energy keeps its own convex curvature, and each
+    # subproblem is a quadratic one that lands on the answer in a few steps.
+    line, start = dash(False)
+    effort = solve_on_mesh(line, start, 40, engine="scp")
+    assert effort.success and feasibility_report(effort).passed
+    energy = replace(line, cost=Cost.CONTROL_ENERGY)
+    by_ipopt = solve_on_mesh(energy, start, 40)
+    by_steps = solve_on_mesh(energy, start, 40, engine="scp")
+    assert by_steps.success
+    assert by_steps.cost == pytest.approx(by_ipopt.cost, rel=1e-6)
+    assert by_steps.iterations <= 12
+
+
+def test_sequential_convex_programming_starts_from_an_answer_and_stays() -> None:
+    problem, guess = dash(True)
+    first = solve_on_mesh(problem, guess, 40)
+    again = solve_on_mesh(problem, first.as_guess(), 40, engine="scp")
+    assert again.success and again.iterations <= 3
+    assert again.cost == pytest.approx(first.cost, rel=1e-6)
 
 
 def test_an_unknown_engine_is_refused() -> None:
@@ -226,6 +266,7 @@ def test_an_unknown_engine_is_refused() -> None:
         solve(problem, guess, engine=("ipopt", "worhp"))
 
 
+@needs_sleqp
 def test_the_reference_escape_on_a_coarse_mesh_by_both_engines() -> None:
     # 60 intervals, about 700 unknowns: within what the trust-region engine
     # takes. Two engines, one program; they stop within a part in a thousand
@@ -237,3 +278,21 @@ def test_the_reference_escape_on_a_coarse_mesh_by_both_engines() -> None:
     assert first.success and second.success
     assert second.cost == pytest.approx(first.cost, rel=2e-3)
     assert second.duals is not None and np.all(np.isfinite(second.duals.costate))
+
+
+def test_sequential_convex_programming_on_the_reference_escape() -> None:
+    # Three-body dynamics, 60 intervals. From a cold start the convex steps
+    # creep along the valley: hundreds of them, to a stationary point within
+    # a percent of IPOPT's. From IPOPT's answer one step confirms it, with the
+    # same costates.
+    problem = escape_problem()
+    first = solve_on_mesh(problem, burn_coast_guess(problem), 60)
+    cold = solve_on_mesh(problem, burn_coast_guess(problem), 60, engine="scp", max_seconds=120.0)
+    assert first.success and cold.success
+    assert cold.iterations > 100
+    assert first.cost <= cold.cost * (1 + 1e-6) and cold.cost < 1.01 * first.cost
+    again = solve_on_mesh(problem, first.as_guess(), 60, engine="scp", max_seconds=60.0)
+    assert again.success and again.iterations <= 3
+    assert again.cost == pytest.approx(first.cost, rel=1e-5)
+    assert first.duals is not None and again.duals is not None
+    np.testing.assert_allclose(again.duals.costate, first.duals.costate, atol=1e-4)

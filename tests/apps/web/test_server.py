@@ -652,3 +652,10 @@ def test_station_keeping_jobs_refuse_an_orbit_it_is_not_offered_on(client: TestC
     assert refused.status_code == 422
     assert "offered on" in refused.json()["error"]["message"]
     assert client.get("/api/options").json()["keeping_orbits"][0]["id"] == "nrho_9_2_l2_southern"
+
+
+def test_learned_starts_refuse_numbers_outside_the_examples(client: TestClient) -> None:
+    refused = client.post(
+        "/api/jobs", json={"kind": "learned", "request": {"thrust_mms2": 3.0, "keepout_km": 60000}}
+    )
+    assert refused.status_code in (404, 422)

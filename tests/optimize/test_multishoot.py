@@ -412,7 +412,9 @@ def test_a_long_departure_with_an_engine_of_limited_thrust(mass: bool) -> None:
     # 1,000 kg, with and without the mass it burns. Thrust is held over each
     # arc. One pass is allowed, which keeps the test to seconds: the answer
     # joins and flies and is cheaper than the seed, and the solver says plainly
-    # that it had not finished. Three passes reach 3.90 and 3.29 m/s.
+    # that it had not finished. Three passes reach 3.90 m/s either way. The scan
+    # burns along the velocity, so the seed is the same flight with the mass
+    # and without it.
     vehicle = {"exhaust_velocity_ms": 3000.0} if mass else {}
     wide = escape_problem(
         keepout_km=None, max_days=100.0, single_thruster=True, **vehicle
@@ -420,15 +422,15 @@ def test_a_long_departure_with_an_engine_of_limited_thrust(mass: bool) -> None:
     scan = scan_burns(wide, [5.0 * MS], np.linspace(0.4, 0.6, 9) * HALO.period)
     seed = scan.cheapest()
     days = float(units.time_to_days(seed.flight_time))
-    assert days == pytest.approx(66.4 if mass else 55.8, abs=0.1)
+    assert days == pytest.approx(55.8, abs=0.1)
     problem = wide.replace(tf_bounds=(wide.tf_bounds[0], float(units.days_to_nd(70.0))))
     sol = solve_shooting(problem, scan.guess(seed), passes=1)
     assert not sol.success and "still moving" in sol.status
     assert sol.defect < 1e-9 and sol.infeasibility < 1e-9
     report = feasibility_report(sol, samples=200)
     assert report.passed, str(report)
-    # Measured 3.40 m/s with the mass and 3.92 without, from the seed's 5.
-    assert sol.delta_v_ms == pytest.approx(3.40 if mass else 3.92, rel=0.02)
+    # Measured 3.92 m/s with the mass and without, from the seed's 5.
+    assert sol.delta_v_ms == pytest.approx(3.92, rel=0.02)
     assert sol.delta_v_ms < 0.8 * seed.delta_v / MS
     assert units.time_to_days(sol.tf) == pytest.approx(days, abs=0.3)
     # Only the arcs around perilune burn, within the engine's 1 mm/s^2.
@@ -437,12 +439,43 @@ def test_a_long_departure_with_an_engine_of_limited_thrust(mass: bool) -> None:
     assert thrust.max() <= problem.control_norm_max * (1.0 + 1e-9)
     if mass:
         # What the engine is paid for is the propellant times the exhaust
-        # velocity: 1.13 kg of 1,000 kg.
+        # velocity: 1.31 kg of 1,000 kg.
         exhaust = problem.model.exhaust_velocity
         spent = 1.0 - sol.x[-1, -1]
         assert spent == pytest.approx(sol.cost / exhaust, rel=1e-6)
-        assert 1000.0 * spent == pytest.approx(1.13, abs=0.03)
+        assert 1000.0 * spent == pytest.approx(1.31, abs=0.03)
         assert report["Endpoint mass error"].passed
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("mass", [False, True], ids=["thrust", "thrust and mass"])
+def test_a_long_departure_on_a_quarter_newton(mass: bool) -> None:
+    # The same flight for a 0.245 N engine on 1,000 kg, with and without the
+    # mass it burns at 1,500 s. The weaker engine's cheapest seed is a later
+    # one, 66.6 days. One pass keeps the test to a minute: 3.40 m/s without
+    # the mass and 3.62 m/s, 0.25 kg, with it. Three passes reach 2.84 m/s
+    # and 2.82 m/s, 0.19 kg, on one arc at two fifths of the engine's thrust,
+    # still improving.
+    vehicle = {"exhaust_velocity_ms": 1500.0 * 9.80665} if mass else {}
+    wide = escape_problem(
+        keepout_km=None, max_days=100.0, single_thruster=True, a_max_ms2=0.245e-3, **vehicle
+    ).replace(time_tiebreak=0.0)
+    scan = scan_burns(wide, [5.0 * MS], np.linspace(0.4, 0.6, 9) * HALO.period)
+    seed = scan.cheapest()
+    days = float(units.time_to_days(seed.flight_time))
+    assert days == pytest.approx(66.6, abs=0.1)
+    problem = wide.replace(tf_bounds=(wide.tf_bounds[0], float(units.days_to_nd(70.0))))
+    sol = solve_shooting(problem, scan.guess(seed), passes=1)
+    assert sol.defect < 1e-9 and sol.infeasibility < 1e-9
+    report = feasibility_report(sol, samples=200)
+    assert report.passed, str(report)
+    assert sol.delta_v_ms == pytest.approx(3.62 if mass else 3.40, rel=0.03)
+    assert units.time_to_days(sol.tf) == pytest.approx(days, abs=0.3)
+    thrust = np.linalg.norm(sol.u[:-1], axis=1)
+    assert 1 <= np.count_nonzero(thrust > 1e-9) <= 2
+    assert thrust.max() < 0.6 * problem.control_norm_max
+    if mass:
+        assert 1000.0 * (1.0 - sol.x[-1, -1]) == pytest.approx(0.246, abs=0.01)
 
 
 # --- Limits, progress and refusals ----------------------------------------------------

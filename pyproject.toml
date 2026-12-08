@@ -30,7 +30,7 @@ classifiers = [
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8",
+    "pytest>=8,!=9.1.0,!=9.1.1",  # 9.1 loses fixtures when the paths given leave a folder and come back
     "pytest-cov>=5",
     "hypothesis>=6.100",
     "ruff>=0.6",
