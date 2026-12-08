@@ -365,6 +365,12 @@ class Problem:
     control_norm_max : float, optional
         Bound on the Euclidean magnitude of the control, for a single engine that
         can point anywhere. It applies together with the component bounds.
+    control_norm_min : float, optional
+        Lowest magnitude of the control, for an engine that cannot throttle
+        down: with ``control_norm_max`` equal to it the engine is on at one
+        thrust for the whole problem, and with both zero it is off. It needs
+        ``control_norm_max`` and a single engine (the delta-v cost, or a model
+        that pays for the thrust's magnitude).
     time_tiebreak : float
         A small price on flight time, in cost units per time unit, added to what
         the solver minimizes when the cost is the delta-v or the per-axis effort.
@@ -424,6 +430,7 @@ class Problem:
     start_upper: NDArray[np.float64] | None = None
     whole: tuple[int, ...] = ()
     end_cost: EndCost | None = None
+    control_norm_min: float | None = None
 
     def __post_init__(self) -> None:
         n, m = self.model.state_dim, self.model.control_dim
@@ -442,6 +449,13 @@ class Problem:
             raise ValueError(
                 f"control_norm_max must be finite and positive, got {self.control_norm_max!r}"
             )
+        if self.control_norm_min is not None:
+            top = self.control_norm_max
+            if top is None or not 0.0 <= self.control_norm_min <= top:
+                raise ValueError(
+                    "control_norm_min needs a control_norm_max at least as large, and "
+                    f"must not be negative; got {self.control_norm_min!r} and {top!r}"
+                )
         lo, hi = (float(v) for v in self.tf_bounds)
         if not self.t0 < lo <= hi < math.inf:
             raise ValueError(f"tf_bounds must satisfy t0 < low <= high < inf, got {(lo, hi)}")
