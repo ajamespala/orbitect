@@ -966,6 +966,20 @@ try {
     await page.click("#tab-mission");
   });
 
+  await step("the default electric engine says the least thrust its escape needs, and draws it", async () => {
+    await page.click("#tab-mission");
+    await page.selectOption("#start", "halo_l2_southern");
+    await page.selectOption("#engine", "electric");
+    await page.click("#solve");
+    await page.waitForSelector("#error:not([hidden])", { timeout: 300_000 });
+    assert.match(await text("#error"), /needs at least 0\.53 N \(yours: 0\.245 N\), flat out for the first 5\.7 days/);
+    assert.match(await text("#error"), /smaller keep-out zone or a lighter spacecraft/);
+    assert.ok(await page.isVisible("#least-thrust-draw"));
+    assert.match(await text("#least-thrust-note"), /^At 0\.53 N, amber where it runs flat out/);
+    await page.click("#least-thrust-draw");
+    await page.selectOption("#engine", "thrusters");
+  });
+
   await step("an engine that cannot throttle is offered for one engine only", async () => {
     await page.click("#tab-mission");
     await page.evaluate(() => {

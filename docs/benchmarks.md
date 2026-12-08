@@ -141,8 +141,12 @@ the escape from the L2 halo with a thruster per axis, with the vehicle's
 mass, and with one engine and instant burns, against the values on the
 [problems page](problems.md); and the 56-day low-energy departure refined by
 multiple shooting, at the other end of the trade, against the same page. Its
-answer is a shooting solution, which carries no multipliers, so the
-Pontryagin report does not cover it.
+answer is a shooting solution. Its costates are read from the multipliers of
+the conditions that make its arcs join (see the [guide](guide.md)), so the
+Pontryagin report covers it too. The row holds the costate equation to 5e-3
+and the end condition to 5e-4 in place of 1e-6: the shooting solve stops when
+its first-order conditions hold to a part in a thousand, and the multipliers
+are no better than the answer they are fitted to.
 
 ## The board
 
@@ -163,11 +167,10 @@ packages with each other.
 ```{include} _generated/benchmark_board.md
 ```
 
-Every row agrees with its published value and flies. The Pontryagin report
-covers nine rows of ten and passes all nine; the tenth is solved by multiple
-shooting, which carries no multipliers. The gate asks for every textbook
-problem at its published answer with both reports passed; one thing keeps it
-open: Betts's transfer, which is not posed.
+Every row agrees with its published value, flies and passes the Pontryagin
+report, the row solved by multiple shooting included. The gate asks for every
+textbook problem at its published answer with both reports passed; one thing
+keeps it open: Betts's transfer, which is not posed.
 
 ## PSOPT, left out for now
 

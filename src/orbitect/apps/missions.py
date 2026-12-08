@@ -74,6 +74,7 @@ from orbitect.apps.budget import (
 )
 from orbitect.apps.circular import CanonicalUnits, CircularTrade, circular_transfer_trade
 from orbitect.apps.disposal import DepartureTrade, plan_departure
+from orbitect.apps.least_thrust import LeastThrust, least_thrust
 from orbitect.apps.orbit_transfers import CircularOrbit, OrbitTransferTrade, design_transfer
 from orbitect.apps.sizing import (
     SizingTrade,
@@ -1804,16 +1805,82 @@ def _sealing_guess(departure: Solution, sealed: Problem) -> Guess:
     return coast_guess(departure, target)
 
 
-def _electric_failed(mission: Mission, error: NoTrajectoryError) -> NoTrajectoryError:
-    """Say how hard the electric engine can push, and what to try, when it found no way."""
+LEAST_THRUST_DAYS = 50.0
+"""Longest flight the least thrust is found for, days: the level is set in the first week."""
+
+LEAST_THRUST_SECONDS = 240.0
+"""Longest a failed electric solve spends finding the least thrust, seconds."""
+
+
+def least_thrust_for(
+    mission: Mission, seed: Solution, max_seconds: float | None = None
+) -> LeastThrust | None:
+    """Find the least thrust that flies the mission's escape, with :func:`least_thrust`.
+
+    Posed for one engine that points anywhere, without the vehicle's mass (with
+    it the question goes wrong: burning propellant only to grow lighter), from
+    a converged flight of the same escape. The point of departure is left free
+    and the flight held to :data:`LEAST_THRUST_DAYS`: a free start can only
+    lower the thrust needed, so the answer is a true lower bound for the
+    mission's own start, and the level is set in the first week, so a longer
+    flight does not buy it down. Half a minute for the escape from the
+    reference halo. Returns None where it does not converge or cannot be posed.
+    """
     vehicle = mission.vehicle
-    return NoTrajectoryError(
-        error.detail,
+    # The level is searched up to twice the problem's own, so pose it at the
+    # larger of the two thrusts: the electric engine's may be under half the need.
+    problem = escape_problem(
+        orbit=mission.start,
+        a_max_ms2=max(vehicle.thrust_n, vehicle.electric_max_thrust_n) / vehicle.mass_kg,
+        keepout_km=mission.keepout_km,
+        max_days=min(mission.max_days, LEAST_THRUST_DAYS),
+        close_corridor=DESTINATIONS[mission.destination].close_corridor,
+        free_departure=True,
+        single_thruster=True,
+    )
+    limit = LEAST_THRUST_SECONDS if max_seconds is None else min(max_seconds, LEAST_THRUST_SECONDS)
+    try:
+        found = least_thrust(problem, seed.as_guess(), max_seconds=limit)
+    except (ValueError, RuntimeError, TimeLimitReachedError):
+        return None
+    return found if found.solution.success else None
+
+
+class LeastThrustError(NoTrajectoryError):
+    """No trajectory for the electric engine, with the least thrust the escape needs."""
+
+    def __init__(
+        self, detail: str, message: str, least: LeastThrust | None, mass_kg: float
+    ) -> None:
+        super().__init__(detail, message)
+        self.least = least
+        self.mass_kg = mass_kg
+        self.own_thrust_n: float | None = None
+
+
+def _electric_failed(
+    mission: Mission, error: NoTrajectoryError, least: LeastThrust | None = None
+) -> NoTrajectoryError:
+    """Say how hard the electric engine can push, what the escape needs, and what to try."""
+    vehicle = mission.vehicle
+    message = (
         f"No trajectory was found for this electric engine: at {vehicle.power_w:,.0f} W it "
         f"pushes at most {vehicle.electric_max_thrust_n:.3g} N "
-        f"(at {vehicle.isp_min_s:,.0f} s specific impulse). Try leaving at the best point on "
-        "the orbit, a longer flight or more power.",
+        f"(at {vehicle.isp_min_s:,.0f} s specific impulse)."
     )
+    numbers = None if least is None else least.summary(mass_kg=vehicle.mass_kg)
+    if numbers is not None and numbers["least_thrust_n"] > vehicle.electric_max_thrust_n:
+        message += (
+            f" This escape needs at least {numbers['least_thrust_n']:.2f} N "
+            f"(yours: {vehicle.electric_max_thrust_n:.3g} N), flat out for the first "
+            f"{numbers['full_throttle_days']:.1f} days, however long the flight is allowed. "
+            "A smaller keep-out zone or a lighter spacecraft lowers it; so does more power."
+        )
+    else:
+        message += " Try leaving at the best point on the orbit, a longer flight or more power."
+    failed = LeastThrustError(error.detail, message, least, vehicle.mass_kg)
+    failed.own_thrust_n = vehicle.electric_max_thrust_n
+    return failed
 
 
 def fly(
@@ -1940,7 +2007,9 @@ def fly(
             try:
                 smooth = optimize(mission.smooth_problem(), start, "Smoothing the thrust")
             except NoTrajectoryError as error:
-                raise _electric_failed(mission, error) from error
+                tell(Progress("verify", "Finding the least thrust this escape needs"))
+                least = least_thrust_for(mission, solution, left())
+                raise _electric_failed(mission, error, least) from error
             start = Guess(smooth.t, np.column_stack([smooth.x, np.ones(smooth.t.size)]), smooth.u)
         tell(Progress("optimize", label))
         try:
@@ -1949,7 +2018,10 @@ def fly(
         except NoTrajectoryError as error:
             failed = tanks_failed(error, "varied")
             if failed is error and mission.engine == "electric":
-                failed = _electric_failed(mission, error)
+                tell(Progress("verify", "Finding the least thrust this escape needs"))
+                failed = _electric_failed(
+                    mission, error, least_thrust_for(mission, solution, left())
+                )
             raise failed from error
     band = None
     if mission.hold_band:

@@ -71,8 +71,7 @@ def test_the_whole_suite_scores_as_the_docs_state() -> None:
     assert run.complete
     for result in run.results:
         assert result.solved and result.agrees and result.feasibility == "pass", result.verdict
-    # The Pontryagin report covers every row but one: multiple shooting
-    # carries no multipliers.
-    uncovered = {r.benchmark.name for r in run.results if r.pontryagin == "not covered"}
-    assert uncovered == {"escape_low_energy"}
-    assert all(r.pontryagin == "pass" for r in run.results if r.benchmark.name not in uncovered)
+    # The Pontryagin report covers every row, the one solved by multiple
+    # shooting included: its costates are read from the arcs' multipliers.
+    assert {r.benchmark.name: r.pontryagin for r in run.results if r.pontryagin != "pass"} == {}
+    assert run.passed

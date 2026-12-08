@@ -24,7 +24,7 @@ import {
   splitUnit,
   tankHint,
 } from "./format.js";
-import { ephemerisView, moonFieldView, onOffView, realSystemView } from "./ephemeris.js";
+import { ephemerisView, leastThrustNote, moonFieldView, onOffView, realSystemView } from "./ephemeris.js";
 import { describeHill } from "./hill.js";
 import { parseView, viewKey } from "./ribbon.js";
 import { Viewer } from "./scene.js";
@@ -238,9 +238,14 @@ function settleEngine() {
     .join(" ");
 }
 
-function showError(message) {
+function showError(message, details = {}) {
   $("error").textContent = message;
   $("error").hidden = !message;
+  // Where no trajectory was found, the least thrust the flight needs can be drawn.
+  const least = message ? details.least_thrust : null;
+  state.leastThrust = least && least.path ? least : null;
+  $("least-thrust").hidden = !state.leastThrust;
+  $("least-thrust-note").textContent = state.leastThrust ? leastThrustNote(state.leastThrust) : "";
 }
 
 function showStatus(message) {
@@ -748,7 +753,7 @@ async function solve() {
     state.pending = null;
     showStatus("");
     $("solve").disabled = false;
-    showError(error.message);
+    showError(error.message, error.details ?? {});
   }
 }
 
@@ -979,6 +984,12 @@ async function start() {
   $("tab-problems").addEventListener("click", () => state.mode !== "problems" && setMode("problems"));
   $("tab-design").addEventListener("click", () => state.mode !== "design" && setMode("design"));
   $("tab-leave").addEventListener("click", () => state.mode !== "leave" && setMode("leave"));
+  $("least-thrust-draw").addEventListener("click", () => {
+    if (viewer && state.leastThrust) {
+      viewer.setTrajectory(null);
+      viewer.showStop(state.leastThrust.path);
+    }
+  });
   $("tab-keep").addEventListener("click", () => state.mode !== "keep" && setMode("keep"));
   $("tab-budget").addEventListener("click", () => state.mode !== "budget" && setMode("budget"));
   $("sweep-show").addEventListener("click", () => loadSweep(false));
