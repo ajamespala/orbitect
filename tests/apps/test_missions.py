@@ -492,7 +492,8 @@ def test_verdict_separates_flyable_from_optimal(result: MissionResult) -> None:
 def test_progress_tells_the_story_in_order(updates: list[Progress], result: MissionResult) -> None:
     stages = [update.stage for update in updates]
     # One search, the optimization passes, then the two checks, the coasts and
-    # the stops, and the flight in the full ephemeris when the extra is there.
+    # the stops, the flight in the full ephemeris when the extra is there, and
+    # the low-energy baseline.
     checks = [
         "Flying it through the propagator to check",
         "Checking it against the conditions for a local optimum",
@@ -501,6 +502,8 @@ def test_progress_tells_the_story_in_order(updates: list[Progress], result: Miss
     ]
     if ephemeris_available():
         checks.append("Flying it again in the full ephemeris")
+    # Then the low-energy baseline beside the answer.
+    checks.append("Looking for the smallest burn that gets there by coasting")
     last = len(checks)
     assert stages[0] == "guess" and stages[-last:] == ["verify"] * last
     assert stages[1:-last] == ["optimize"] * (len(stages) - last - 1)

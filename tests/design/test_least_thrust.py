@@ -106,6 +106,27 @@ def _with_mass(answer: LeastThrust) -> Guess:
     return Guess(guess.t, np.column_stack([guess.x, mass]), guess.u * mass[:, None])
 
 
+def test_an_engine_posed_too_weak_still_finds_the_level_above_it() -> None:
+    # The same line with an engine a fifth of what it takes: twice its own
+    # level is not enough, so the top of the search doubles until the answer
+    # is inside it. The answer is the closed form whatever engine was posed.
+    strong, guess = line()
+    weak, _ = line(thrust=LEAST / 5.0)
+    known = least_thrust(strong, guess, 20)
+    answer = least_thrust(weak, guess, 20)
+    assert answer.success and not answer.capped and not answer.enough
+    assert answer.level == pytest.approx(known.level, rel=1e-6)
+    assert answer.own_level == pytest.approx(LEAST / 5.0)
+    # With the search stopped short the level sits at its top and says so.
+    short = least_thrust(weak, guess, 20, ceiling=2.0)
+    assert short.capped and not short.success
+    assert short.level == pytest.approx(2.0 * LEAST / 5.0, rel=1e-6)
+    with pytest.raises(ValueError, match="highest <= ceiling"):
+        least_thrust(weak, guess, 20, highest=4.0, ceiling=2.0)
+    with pytest.raises(ValueError, match="lowest < highest"):
+        least_thrust_problem(weak, lowest=1.0, highest=0.5)
+
+
 def test_what_has_no_thrust_level_is_refused() -> None:
     problem, _ = line()
     with pytest.raises(ValueError, match="act in an instant"):
@@ -152,3 +173,8 @@ def test_leaving_the_halo_past_the_keepout_sphere_takes_half_a_newton_a_tonne() 
         max_days=50.0, free_departure=True, single_thruster=True, a_max_ms2=0.245e-3
     )
     assert least_thrust_problem(weak).x0[-1] < answer.level
+    # Posed with that engine, the search widens past twice its level and
+    # arrives at the same half newton.
+    from_weak = least_thrust(weak, seed.as_guess())
+    assert from_weak.success and not from_weak.enough
+    assert from_weak.level == pytest.approx(answer.level, rel=0.01)

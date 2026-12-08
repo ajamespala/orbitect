@@ -162,7 +162,13 @@ is minimized, so the best flight burns flat out all the way just to grow
 lighter. On a constant mass the level is slightly on the safe side. The
 answer is a local optimum from its seed; a route of another shape may need
 less. And where the limit that sets the thrust is passed early, the flight
-after it is one of many.
+after it is one of many. The engine the problem is posed with does not have
+to be able to fly it: the search starts at up to twice that engine's thrust
+and doubles its top until the answer is inside, so a 0.245 N engine and a
+1 N engine posed on the same flight arrive at the same level. The start
+matters more: a start free to choose its point on the orbit, with 50 days
+allowed, converges in about half a minute, where the marked start with 120
+days allowed had not converged in four.
 
 Reference: Bryson and Ho, *Applied Optimal Control* (1975), section 3.4.
 
@@ -213,7 +219,7 @@ departure point or starting guess will find one, and a solver that reports
 Without the sphere nothing sets a least thrust: the low-energy way out above
 needs half a metre per second, and the same 0.245 N engine flies a 66-day
 departure by multiple shooting for 2.8 m/s, 0.19 kg with its mass at 1,500 s,
-with one arc of thrust at a third of what the engine has (flown and feasible;
+with one arc of thrust at two fifths of what the engine has (flown and feasible;
 stopped after three passes, still improving). The sphere is what turns a
 question of patience into a question of thrust.
 
@@ -223,6 +229,7 @@ question of patience into a question of thrust.
 | --- | --- | --- | --- |
 | `least_thrust` | `mesh` | 60 | Starting mesh intervals |
 | | `lowest` | 0.001 | Lower bound on the level, as a fraction of the problem's own thrust |
+| | `highest`, `ceiling` | 2 and 32 | The level is searched up to `highest` times the problem's own thrust; while that is not enough the top doubles, up to `ceiling` times. At the ceiling the answer is marked `capped` |
 | | `max_seconds`, `progress` | none | Time limit on the solve and its reports, and progress after each |
 | `judge_disposal` | `model` | none | The model with the Sun the flight was designed in; without it the real Sun at each angle |
 | | `sun_phases_deg` | every 45 degrees | The Sun's angles at the end of the flight to judge at |
@@ -250,7 +257,7 @@ question of patience into a question of thrust.
 | `sun_earth_gateway(model)` | A `Gateway`: `jacobi_l1`, `jacobi_l2`, `distance_l1`, `distance_l2`, `mu` | Instant |
 | `judge_disposal(t, x)` | A `DisposalVerdict`: `checks`, `gateway`, `closed`, `stayed_away`, `sealed`, `passed`, `summary()`, `rows()` | Under a second a year of coast at each angle. Takes `max_seconds` and `progress` |
 | `plan_departure()` | A `DepartureTrade`: `options`, `summary()`, `rows()` | Minutes. Takes `max_seconds` and `progress` |
-| `least_thrust(problem, guess)` | A `LeastThrust`: `solution`, `level`, `own_level`, `enough`, `flyable`, `optimal`, `success`, `as_guess()`, `summary()`, `rows()` | 30 s to 3 minutes from a converged escape. Takes `max_seconds` and `progress` |
+| `least_thrust(problem, guess)` | A `LeastThrust`: `solution`, `level`, `own_level`, `enough`, `capped`, `flyable`, `optimal`, `success`, `as_guess()`, `summary()`, `rows()` | 30 s to 3 minutes from a converged escape. Takes `max_seconds` and `progress` |
 | `least_thrust_problem(problem)` | The problem with its thrust level free and minimized, to solve another way | Instant |
 
 **What the dictionaries hold.**

@@ -2180,3 +2180,56 @@ def search_document(result: Any) -> dict[str, Any]:
         "solves": [_finite(row) for row in result.rows()],
         "baseline": baseline_document(result.baseline),
     }
+
+
+LEARNED_SCHEMA = "orbitect.learned/1"
+"""Schema tag of a trajectory found from learned starts."""
+
+START_COMPARISON_SCHEMA = "orbitect.start-comparison/1"
+"""Schema tag of the same solves timed from each kind of start."""
+
+
+def learned_document(found: Any) -> dict[str, Any]:
+    """Return a trajectory found from learned starts as an ``orbitect.learned/1`` document.
+
+    ``candidates`` has one row per proposal (``start``, ``converged``,
+    ``flies``, ``optimal``, ``cost``, ``time_s``, ``status``); ``best`` is the
+    cheapest that converged and flies, with its delta-v in m/s, flight in days
+    and a rotating-frame path in km, or None. ``network`` says whether the
+    neural network was among the proposers, and ``network_note`` how to add it.
+    """
+    from orbitect.apps.missions import LEARN_EXTRA
+
+    best = None
+    solution = found.solution
+    if solution is not None:
+        scales = solution.problem.scales
+        best = {
+            "delta_v_ms": float(solution.delta_v_ms),
+            "flight_days": float(units.time_to_days(solution.t[-1] - solution.t[0], scales)),
+            "path": {
+                "frame": _FRAME,
+                "position_km": _rows(
+                    np.round(
+                        np.asarray(units.length_to_km(np.asarray(solution.x)[:, :3], scales)), 1
+                    )
+                ),
+            },
+        }
+    return {
+        "schema": LEARNED_SCHEMA,
+        "version": __version__,
+        "request": {"thrust_mms2": found.thrust_mms2, "keepout_km": found.keepout_km},
+        "network": bool(found.network),
+        "network_note": ""
+        if found.network
+        else f"The neural network needs the optional extra: {LEARN_EXTRA}. "
+        "The nearest example and the interpolant work without it.",
+        "candidates": [_finite(dict(row)) for row in found.candidates],
+        "best": best,
+    }
+
+
+def start_comparison_document(summary: dict[str, Any]) -> dict[str, Any]:
+    """Return a ``compare_starts`` summary as an ``orbitect.start-comparison/1`` document."""
+    return {"schema": START_COMPARISON_SCHEMA, "version": __version__, **_finite(summary)}

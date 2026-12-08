@@ -152,6 +152,24 @@ try {
     await page.click("#advanced summary");
   });
 
+  await step("learned starts are in the demo: the comparison, and the shipped escape found from them", async () => {
+    await page.click("#tab-problems");
+    await page.waitForSelector("#learn:not([hidden])", { timeout: 15_000 });
+    assert.equal(await page.locator("#learn-comparison tbody tr").count(), 3);
+    assert.match(await text("#learn-comparison"), /Nearest solved example12 of 12/);
+    assert.match(await text("#learn-network"), /pip install "orbitect\[learn\]"/);
+    await page.click("#learn-go");
+    await page.waitForSelector("#learn-result:not([hidden])", { timeout: 15_000 });
+    assert.equal(await text("#learn-mark"), "PASS");
+    assert.match(await text("#learn-verdict"), /^237\.\d m\/s in 41\.\d days\. 3 of 3 starts/);
+    await page.fill("#learn-thrust", "1.0");
+    await page.click("#learn-go");
+    await page.waitForSelector("#learn-error:not([hidden])");
+    assert.match(await text("#learn-error"), /not in the demo|Only the escape at 1\.2/);
+    await page.fill("#learn-thrust", "1.2");
+    await page.click("#tab-mission");
+  });
+
   await step("the second destination is there too", async () => {
     await page.selectOption("#destination", "leave_and_stay_out");
     await page.click("#solve");

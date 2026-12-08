@@ -24,6 +24,9 @@ export class ApiError extends Error {
 
 const SEARCH_NOT_IN_DEMO =
   "Only the search for the default mission is in the demo. Install Orbitect and run orbitect-web to search others.";
+
+const LEARNED_NOT_IN_DEMO =
+  "Only the escape at 1.2 mm/s² and a 60,000 km keep-out zone is in the demo. Install Orbitect and run orbitect-web to find others.";
 const KEEPING_NOT_IN_DEMO =
   "Only station-keeping on the Gateway's orbit with the default settings is in the demo. Install Orbitect and run orbitect-web to fly others.";
 const GATEWAY_NOT_IN_DEMO =
@@ -225,6 +228,12 @@ export function createApi({
     /** A mission solved, then searched for a cheaper route, as an orbitect.search/1 document: half an hour. */
     search: (mission, watch) => run("jobs", { kind: "search", request: mission }, { ...watch, cancel: true }),
 
+    /** The same escapes solved from each kind of start, as an orbitect.start-comparison/1 document. */
+    learn: ({ signal } = {}) => request("learn", { signal }),
+
+    /** The escape found from learned starts, as an orbitect.learned/1 document: half a minute. */
+    learned: (request, watch) => run("jobs", { kind: "learned", request }, { ...watch, cancel: true }),
+
     /** Station-keeping on an orbit as a Monte Carlo, as an orbitect.keeping/1 document: minutes. */
     keeping: (request, watch) => run("jobs", { kind: "keeping", request }, { ...watch, cancel: true }),
 
@@ -301,6 +310,23 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
         same(mission.options ?? {}, defaults.options);
       if (!asShipped) throw new ApiError("not_in_demo", SEARCH_NOT_IN_DEMO);
       const result = await read(entry.file);
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
+
+    /** The shipped comparison of kinds of start. */
+    async learn() {
+      manifest ??= await read("manifest.json");
+      if (!manifest.learn) throw new ApiError("not_in_demo", LEARNED_NOT_IN_DEMO);
+      return read(manifest.learn.comparison);
+    },
+
+    /** The escape found from learned starts: the shipped thrust and keep-out zone only. */
+    async learned(request, { onUpdate = () => {} } = {}) {
+      manifest ??= await read("manifest.json");
+      const entry = manifest.learn;
+      if (!entry || !same(request, entry.request)) throw new ApiError("not_in_demo", LEARNED_NOT_IN_DEMO);
+      const result = await read(entry.found);
       onUpdate({ status: "done", progress: null, result });
       return result;
     },

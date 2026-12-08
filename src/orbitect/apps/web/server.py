@@ -54,6 +54,7 @@ from orbitect.apps.documents import (
     leg_document,
     options_document,
     orbit_document,
+    start_comparison_document,
 )
 from orbitect.apps.hill import HILL_SAMPLES, hill_region
 from orbitect.apps.missions import (
@@ -63,6 +64,8 @@ from orbitect.apps.missions import (
     KEEPING_ORBITS,
     KEEPING_REVOLUTIONS,
     KEEPING_TRIALS,
+    LEARN_KEEPOUT_KM,
+    LEARN_THRUST_MMS2,
     MOON_RADIUS_KM,
     SHOOTING_GROWTH,
     SIZING_LEVELS_MS,
@@ -82,6 +85,7 @@ from orbitect.apps.missions import (
     fly,
     fly_tubes,
     insertion_leg,
+    learn_available,
     make_leg,
 )
 from orbitect.apps.transfers import FreeTransfers, find_free_transfers
@@ -99,6 +103,7 @@ from orbitect.apps.web.jobs import (
     family_task,
     gateway_task,
     keeping_task,
+    learned_task,
     manifold_task,
     member_task,
     problem_task,
@@ -662,6 +667,26 @@ class SearchJob(BaseModel):
     request: SolveRequest = SolveRequest()
 
 
+class LearnedRequest(BaseModel):
+    """The escape with a thrust and keep-out radius the learned examples cover."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    thrust_mms2: float = Field(default=1.2, description="Thrust on each axis, mm/s^2, 0.9 to 1.5.")
+    keepout_km: float = Field(
+        default=60000.0, description="Keep-out radius, km, 54,000 to 64,000."
+    )
+
+
+class LearnedJob(BaseModel):
+    """The escape found from learned starts, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["learned"]
+    request: LearnedRequest = LearnedRequest()
+
+
 JobRequest = Annotated[
     SolveJob
     | FamilyJob
@@ -677,7 +702,8 @@ JobRequest = Annotated[
     | DisposalJob
     | KeepingJob
     | GatewayJob
-    | SearchJob,
+    | SearchJob
+    | LearnedJob,
     Field(discriminator="kind"),
 ]
 
@@ -792,6 +818,21 @@ def create_app(
             return start(task)
         if isinstance(body, SearchJob):
             return start(search_task(body.request.mission()))
+
+        if isinstance(body, LearnedJob):
+            learning = body.request
+            dataset = PRECOMPUTED_DIR / "learn" / "escape.npz"
+            if not dataset.exists():
+                return _error(404, "not_shipped", "This installation has no learned examples.")
+            low, high = LEARN_THRUST_MMS2
+            near, far = LEARN_KEEPOUT_KM
+            if not (low <= learning.thrust_mms2 <= high and near <= learning.keepout_km <= far):
+                raise MissionError(
+                    "invalid_value",
+                    f"The learned examples cover a thrust of {low:g} to {high:g} mm/s^2 and a "
+                    f"keep-out zone of {near:,.0f} to {far:,.0f} km.",
+                )
+            return start(learned_task(learning.thrust_mms2, learning.keepout_km, dataset))
         if isinstance(body, KeepingJob):
             keeping = body.request
             if keeping.orbit not in KEEPING_ORBITS:
@@ -915,6 +956,20 @@ def create_app(
     ) -> dict[str, Any]:
         # One burn at perilune from a trans-lunar arrival: under a second.
         return leg_document(insertion_leg(orbit, v_infinity_kms))
+
+    @app.get("/api/learn", response_model=None)
+    def learn() -> dict[str, Any] | JSONResponse:
+        # The same twelve escapes solved from each kind of start: shipped, as it
+        # takes a quarter of an hour.
+        shipped = PRECOMPUTED_DIR / "learn" / "comparison.json"
+        if not shipped.exists():
+            return _error(404, "not_shipped", "This installation has no start comparison.")
+        return {
+            **start_comparison_document(json.loads(shipped.read_text())),
+            "network_available": learn_available(),
+            "thrust_mms2": list(LEARN_THRUST_MMS2),
+            "keepout_km": list(LEARN_KEEPOUT_KM),
+        }
 
     @app.get("/api/sweep", response_model=None)
     def sweep() -> dict[str, Any] | JSONResponse:

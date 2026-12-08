@@ -1,0 +1,36 @@
+{
+ "problems": 12,
+ "rows": [
+  {
+   "start": "cold",
+   "problems": 12,
+   "solved": 11,
+   "same_answer": 11,
+   "time_median_s": 12.078008538000176,
+   "time_total_s": 336.82193244500013,
+   "iterations_median": 42.0
+  },
+  {
+   "start": "nearest",
+   "problems": 12,
+   "solved": 12,
+   "same_answer": 12,
+   "time_median_s": 10.523369044999981,
+   "time_total_s": 144.63274167299937,
+   "iterations_median": 41.0
+  },
+  {
+   "start": "interpolant",
+   "problems": 12,
+   "solved": 12,
+   "same_answer": 12,
+   "time_median_s": 9.838078024499907,
+   "time_total_s": 146.45334637699966,
+   "iterations_median": 41.0
+  }
+ ],
+ "time_saved_against_cold": {
+  "nearest": 0.33867542111768123,
+  "interpolant": 0.3301527687492233
+ }
+}
