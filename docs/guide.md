@@ -354,7 +354,8 @@ Ask for it with `engine="scp"`, alone or after another engine, as in
 
 | problem | IPOPT | SCP |
 |---|---|---|
-| Thrust energy, linear dynamics, 40 intervals | 13 iterations | 4 steps, the same cost to 1e-8 |
+| Thrust energy, linear dynamics, 40 intervals | 6 iterations | 4 steps, the same cost to 1e-8 |
+| The same with the thrust on its limit at both ends | 11 iterations | 7 steps, the same cost to 1e-8 |
 | A push and a coast, with and without mass, refined | 16 and 17 iterations | 4 steps each, the same costs to 1e-6 |
 | A long cheap flight off an unstable ridge, refined | 15 iterations | 3 steps on the last mesh, the same cost to 1e-4 |
 | Reference escape, 60 intervals, cold start | 0.5 s, 51 iterations | 11 s, 448 steps, 0.3% dearer |
@@ -363,7 +364,8 @@ Ask for it with `engine="scp"`, alone or after another engine, as in
 | Reference escape, 120 intervals, from IPOPT's answer | | 1 step: it agrees, costates to 1e-5 |
 
 Where the problem is convex but for mild dynamics, a handful of steps do it,
-and each one is a program with a guaranteed answer. On three-body dynamics
+about as many as IPOPT takes iterations, and each one is a program with a
+guaranteed answer. On three-body dynamics
 from a cold start it creeps. The linear model of an unstable flow is good
 only very near the iterate, the box settles at the size where the model
 delivers about half of what it promises, and the iterates walk along the
