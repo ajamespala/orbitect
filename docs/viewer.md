@@ -1719,6 +1719,11 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `phased_feasibility_report(solution)` | Shown. Size the engine: the phased flight's pass or fail, flown as one flight |
 | `phased_pontryagin_report(solution)` | Shown. Size the engine: the phased flight's local-optimum pass or fail |
 | `solve_whole(problem, guess)` | Shown. Size the engine: *Only whole exhaust velocities* |
+| `solve_switching(problem, guess)` | Planned, F5. Plan a flight: *The engine cannot throttle*, the switched flight beside the throttled one and what switching costs |
+| `switching_phases(solution)` | Stays out. The rounding step of `solve_switching` on its own, for tests and custom solves |
+| `sum_up_rounding(shares, durations)` | Stays out. The rounding rule inside `solve_switching` |
+| `switched.summary` | Planned, F5. Plan a flight: the cost over the throttled bound and the number of switches |
+| `switched.rows` | Planned, F5. Plan a flight: the switched flight's nodes, drawn amber where the engine is on |
 | `phased.summary` | Shown. Size the engine: the phased flight's propellant and each phase's length |
 | `phased.rows` | Shown. Size the engine: every phase's nodes on one time axis, drawn amber where the engine pushes |
 | `phased_report.summary` | Shown. Size the engine: each phase's own pass or fail beside the whole flight's |

@@ -33,12 +33,18 @@ solver chooses, with the thrust held at that level and only its direction
 free. The answer is an ordinary phased solution, flown and checked like any
 other, and its distance from the relaxed bound says what switching costs.
 
-Pitfalls. A relaxed answer that is already on-or-off rounds to itself, and for
-a fuel cost it nearly always is: thrust at the limit or none. Rounding earns
-its keep where the relaxed optimum throttles, as it does for a time or an
-energy cost, on a singular arc, or under a constraint that holds the thrust
-back. A coarse grid rounds badly and a fine one makes many short phases. Only
-one engine that can point anywhere is covered, not a thruster per axis.
+Pitfalls. The bound is only approached when the cost, like the dynamics, is
+linear in the level: delta-v, propellant, time. Thrust energy is not (half
+thrust for twice as long costs half as much), so it is refused; for an engine
+that only runs flat out, energy is delta-v anyway. A relaxed answer that is
+already on-or-off rounds to itself, and for a fuel cost it nearly always is:
+thrust at the limit or none. Rounding earns its keep where the relaxed optimum
+throttles: on a singular arc, or under a constraint that holds the thrust
+back, as when a vehicle must hold its height against gravity. There the
+switched engine pulses, more often on a finer grid, and nothing but the
+engine's own shortest pulse says when to stop refining. A coarse grid rounds
+badly and a fine one makes many short phases. Only one engine that can point
+anywhere is covered, not a thruster per axis.
 
 Reference: Sager, *Numerical Methods for Mixed-Integer Optimal Control
 Problems* (2005), chapter 5; Sager, Bock and Diehl, "The integer approximation
@@ -57,7 +63,7 @@ from numpy.typing import ArrayLike, NDArray
 from orbitect.core.progress import ProgressCallback, Watch
 from orbitect.optimize.collocation import Guess, Solution
 from orbitect.optimize.phases import PhasedSolution, Phases, solve_phases
-from orbitect.optimize.problem import Problem
+from orbitect.optimize.problem import Cost, Problem
 from orbitect.optimize.refine import solve
 
 __all__ = ["SwitchedSolution", "solve_switching", "sum_up_rounding", "switching_phases"]
@@ -94,6 +100,18 @@ def sum_up_rounding(shares: ArrayLike, durations: ArrayLike) -> NDArray[np.intp]
         chosen[k] = int(np.argmax(owed))
         owed[chosen[k]] -= length
     return chosen
+
+
+def _limit(problem: Problem) -> float:
+    """Return the thrust an engine that switches gives when on, or refuse plainly."""
+    if problem.control_norm_max is None:
+        raise ValueError("switching needs a limit on the thrust's magnitude (control_norm_max)")
+    if problem.cost is Cost.CONTROL_ENERGY:
+        raise ValueError(
+            "thrust energy is not linear in the throttle, so the relaxed answer is no "
+            "close bound for an engine that only switches; minimize delta-v or propellant"
+        )
+    return float(problem.control_norm_max)
 
 
 def _cells(solution: Solution, cells: int, levels: NDArray[np.float64]) -> tuple[Any, ...]:
@@ -148,9 +166,7 @@ def switching_phases(
         The level of each phase.
     """
     problem = solution.problem
-    limit = problem.control_norm_max
-    if limit is None:
-        raise ValueError("switching needs a limit on the thrust's magnitude (control_norm_max)")
+    limit = _limit(problem)
     if solution.impulses is not None:
         raise ValueError("burns that act in an instant have no throttle to round")
     steps = np.asarray(levels, dtype=np.float64)
@@ -310,6 +326,7 @@ def solve_switching(
     SwitchedSolution
         Check ``success``; ``gap`` is what switching costs over the bound.
     """
+    _limit(problem)
     watch = Watch(max_seconds, progress)
     relaxed = solve(problem, guess, mesh, max_seconds=watch.remaining, **settings)
     watch.tell(1, 2, "relaxed solve")

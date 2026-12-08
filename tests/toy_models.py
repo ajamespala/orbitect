@@ -163,3 +163,45 @@ class Spring:
 
     def equations(self, t: Any, x: Sequence[Any]) -> tuple[Any, ...]:
         return x[1], -x[0]
+
+
+GRAVITY = 1.0
+
+
+@dataclass(frozen=True)
+class Falling:
+    """A point in the plane falling under uniform gravity. A ballistic model to add thrust to."""
+
+    state_dim: int = 4
+
+    def rhs(self, t: float, x: np.ndarray) -> np.ndarray:
+        return np.array([x[2], x[3], 0.0, -GRAVITY])
+
+    def jacobian(self, t: float, x: np.ndarray) -> np.ndarray:
+        A = np.zeros((4, 4))
+        A[0, 2] = A[1, 3] = 1.0
+        return A
+
+    def equations(self, t: Any, x: Sequence[Any]) -> tuple[Any, ...]:
+        return x[2], x[3], 0.0 * x[0], -GRAVITY + 0.0 * x[0]
+
+
+@dataclass(frozen=True)
+class FallingWithThrust:
+    """A point in the plane under uniform gravity with acceleration control."""
+
+    state_dim: int = 4
+    control_dim: int = 2
+
+    def rhs(self, t: float, x: np.ndarray, u: np.ndarray) -> np.ndarray:
+        return np.array([x[2], x[3], u[0], u[1] - GRAVITY])
+
+    def jacobians(self, t: float, x: np.ndarray, u: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        A = np.zeros((4, 4))
+        A[0, 2] = A[1, 3] = 1.0
+        B = np.zeros((4, 2))
+        B[2, 0] = B[3, 1] = 1.0
+        return A, B
+
+    def equations(self, t: Any, x: Sequence[Any], u: Sequence[Any]) -> tuple[Any, ...]:
+        return x[2], x[3], u[0], u[1] - GRAVITY

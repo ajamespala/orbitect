@@ -1321,13 +1321,14 @@ def _controls(problem: Problem, N: int) -> _Controls:
             "thrust energy is not supported as a cost for a model that carries mass; "
             "minimize propellant with Cost.DELTA_V or Cost.L1_CONTROL, or time with Cost.TIME"
         )
-    if m > 1 and (problem.cost is Cost.DELTA_V or paid == "magnitude"):
-        return _throttle_controls(problem, N)
-    if problem.control_norm_min:
+    if problem.control_norm_min and (m == 1 or paid == "per_axis"):
         raise ValueError(
-            "a lowest thrust magnitude needs one engine that can point anywhere: "
-            "the delta-v cost, or a model that pays for the thrust's magnitude"
+            "a lowest thrust magnitude needs one engine that can point anywhere, "
+            "not a thruster per axis or a single control component"
         )
+    if m > 1 and (problem.cost is Cost.DELTA_V or paid == "magnitude" or problem.control_norm_min):
+        # A lowest magnitude is a bound on the throttle, whatever the cost.
+        return _throttle_controls(problem, N)
     if problem.cost in (Cost.L1_CONTROL, Cost.DELTA_V) or paid is not None:
         # With one control component the magnitude is the absolute value.
         controls = _split_controls(problem, N)
