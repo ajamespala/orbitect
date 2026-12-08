@@ -666,7 +666,9 @@ def test_direct_end_the_tank_is_respected_priced_and_enforced() -> None:
     # answer, so the two programs differ only by a limit that is not reached.
     # Comparing against the refining solve itself would mix in the mesh: two
     # refinements of this problem have landed 1.3e-4 apart between machines.
-    on_mesh = {"mesh": free.mesh, "method": "radau"}
+    # Warm, so each stays on that answer: a cold start can settle on a nearby
+    # one that dips into the keepout sphere between the nodes of this mesh.
+    on_mesh = {"mesh": free.mesh, "method": "radau", "warm_start": True}
     same = solve_on_mesh(plain, free.as_guess(), **on_mesh)
     roomy = solve_on_mesh(
         escape_problem(exhaust_velocity_ms=3000.0, propellant_kg=200.0),
