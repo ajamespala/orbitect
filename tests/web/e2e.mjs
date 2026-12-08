@@ -951,6 +951,21 @@ try {
     await page.click("#tab-mission");
   });
 
+  await step("learned starts find an escape live, and refuse numbers outside the examples", async () => {
+    await page.click("#tab-problems");
+    await page.waitForSelector("#learn:not([hidden])", { timeout: 15_000 });
+    await page.fill("#learn-thrust", "2.0");
+    await page.click("#learn-go");
+    await page.waitForSelector("#learn-error:not([hidden])");
+    assert.match(await text("#learn-error"), /cover a thrust of 0\.9 to 1\.5/);
+    await page.fill("#learn-thrust", "1.1");
+    await page.click("#learn-go");
+    await page.waitForSelector("#learn-result:not([hidden])", { timeout: 240_000 });
+    assert.equal(await text("#learn-mark"), "PASS");
+    assert.ok((await page.locator("#learn-candidates tbody tr").count()) >= 3);
+    await page.click("#tab-mission");
+  });
+
   await step("an engine that cannot throttle is offered for one engine only", async () => {
     await page.click("#tab-mission");
     await page.evaluate(() => {
