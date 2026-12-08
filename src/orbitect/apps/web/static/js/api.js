@@ -13,10 +13,12 @@ import { regimeOf } from "./hill.js";
 
 /** A failure with a short code and a sentence fit to show a person. */
 export class ApiError extends Error {
-  constructor(code, message) {
+  /** details: anything else the failure carries, such as the least thrust it found. */
+  constructor(code, message, details = {}) {
     super(message);
     this.name = "ApiError";
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -130,7 +132,7 @@ export function createApi({
         aborted();
         onUpdate(job);
         if (job.status === "done") return job.result;
-        if (job.status === "failed") throw new ApiError(job.error.code, job.error.message);
+        if (job.status === "failed") throw new ApiError(job.error.code, job.error.message, job.error);
         await sleep(pollMs);
         aborted();
         job = await request(`${path}/${job.id}`, { signal });
@@ -511,7 +513,7 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
       const asSolved =
         same(mission.vehicle ?? {}, defaults.vehicle) && same(mission.options ?? {}, defaults.options);
       if (!entry || !asSolved) throw new ApiError("not_in_demo", NOT_IN_DEMO);
-      if (entry.error) throw new ApiError(entry.error.code, entry.error.message);
+      if (entry.error) throw new ApiError(entry.error.code, entry.error.message, entry.error);
       const result = await read(entry.file);
       if (signal && signal.aborted) throw abortError();
       onUpdate({ status: "done", progress: null, result });

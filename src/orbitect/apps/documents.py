@@ -2155,3 +2155,42 @@ def gateway_document(mission: GatewayMission) -> dict[str, Any]:
         "settings": dict(mission.settings),
         "keeping": keeping_document(mission.keeping),
     }
+
+
+def error_details(failure: Exception) -> dict[str, Any]:
+    """Return what a failed solve adds to its ``{code, message}``: the least thrust, if found.
+
+    ``least_thrust`` holds the engine's summary (``least_thrust_n`` for the
+    vehicle's mass, ``own_thrust_n``, ``enough``, ``full_throttle_days``, the
+    two checks) and the least-thrust flight as a rotating-frame ``path`` in km,
+    with ``engine_on`` true where the engine is flat out.
+    """
+    least = getattr(failure, "least", None)
+    if least is None:
+        return {}
+    solution = least.solution
+    scales = solution.problem.scales
+    throttle = np.linalg.norm(np.asarray(solution.u, dtype=np.float64), axis=1)
+    numbers = _finite(least.summary(mass_kg=getattr(failure, "mass_kg", 1000.0)))
+    # The engine that failed, not the level the search was posed at.
+    own = getattr(failure, "own_thrust_n", None)
+    if own is not None:
+        numbers["own_thrust_n"] = own
+        numbers["enough"] = own >= numbers["least_thrust_n"]
+    return {
+        "least_thrust": {
+            **numbers,
+            "path": {
+                "frame": _FRAME,
+                "t_days": _rows(
+                    np.round(np.asarray(units.time_to_days(solution.t - solution.t[0], scales)), 4)
+                ),
+                "position_km": _rows(
+                    np.round(
+                        np.asarray(units.length_to_km(np.asarray(solution.x)[:, :3], scales)), 1
+                    )
+                ),
+                "engine_on": [bool(level > 0.99) for level in throttle],
+            },
+        }
+    }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { ephemerisView, moonFieldView, onOffView, robustView } from "../../src/orbitect/apps/web/static/js/ephemeris.js";
+import { ephemerisView, leastThrustNote, moonFieldView, onOffView, robustView } from "../../src/orbitect/apps/web/static/js/ephemeris.js";
 
 test("ephemerisView gives the third coast and the Moon's field in plain words", () => {
   const view = ephemerisView({
@@ -117,4 +117,12 @@ test("robustView says how many cases each plan survives and what it costs", () =
   });
   assert.equal(robustView(null), null);
   assert.deepEqual(robustView({ found: false, note: "None found." }), { passed: false, text: "None found." });
+});
+
+test("leastThrustNote says the least thrust, how long it runs flat out and the checks", () => {
+  assert.equal(
+    leastThrustNote({ least_thrust_n: 0.526, full_throttle_days: 5.7, check: "pass" }),
+    "At 0.53 N, amber where it runs flat out (5.7 days); both checks pass.",
+  );
+  assert.match(leastThrustNote({ least_thrust_n: 0.4, full_throttle_days: 6.5, check: "fail" }), /do not both pass/);
 });

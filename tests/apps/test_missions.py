@@ -235,14 +235,37 @@ def test_the_band_of_specific_impulse_must_make_sense() -> None:
         Vehicle(isp_min_s=0.0)
 
 
-def test_a_typical_hall_thruster_cannot_leave_and_says_what_to_try() -> None:
-    # At 3 kW and 1,500 to 3,000 s the engine pushes at most 0.245 N: from the
-    # marked start that cannot clear the keep-out zone, an honest answer.
+@pytest.mark.slow
+def test_a_typical_hall_thruster_cannot_leave_and_says_what_it_needs() -> None:
+    # About 45 s. At 3 kW and 1,500 to 3,000 s the engine pushes at most 0.245 N:
+    # that cannot clear the keep-out zone, and the escape needs at least 0.526 N,
+    # flat out for 5.7 days (the engine's own figures), whatever the flight time.
+    from orbitect.apps.documents import error_details
+
     with pytest.raises(NoTrajectoryError) as caught:
         fly(Mission(engine="electric"))
     said = str(caught.value)
     assert "at 3,000 W it pushes at most 0.245 N (at 1,500 s specific impulse)" in said
+    assert "needs at least 0.53 N (yours: 0.245 N), flat out for the first 5.7 days" in said
+    assert "smaller keep-out zone or a lighter spacecraft" in said
+    least = error_details(caught.value)["least_thrust"]
+    assert least["least_thrust_n"] == pytest.approx(0.526, abs=0.005)
+    assert least["check"] == "pass" and least["enough"] is False
+    assert least["own_thrust_n"] == pytest.approx(0.245, abs=0.001)
+    path = least["path"]
+    assert path["frame"] == "rotating" and any(path["engine_on"])
+
+
+def test_without_a_least_thrust_the_electric_engine_says_what_to_try() -> None:
+    from orbitect.apps.documents import error_details
+    from orbitect.apps.missions import _electric_failed
+
+    failed = _electric_failed(Mission(engine="electric"), NoTrajectoryError("x"), None)
+    said = str(failed)
+    assert "pushes at most 0.245 N" in said
     assert "leaving at the best point" in said and "more power" in said
+    assert error_details(failed) == {}
+    assert error_details(ValueError("other")) == {}
 
 
 def test_the_model_switch_reaches_the_problem_and_the_date_places_the_sun() -> None:

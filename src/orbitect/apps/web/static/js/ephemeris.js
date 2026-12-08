@@ -110,3 +110,9 @@ export function robustView(robust) {
       `against ${s.nominal_delta_v_ms.toFixed(1)} m/s in ${s.nominal_flight_days.toFixed(1)} days.${worst}`,
   };
 }
+
+/** A line under the least-thrust flight: amber where it runs flat out, and both checks. */
+export function leastThrustNote(least) {
+  const checks = least.check === "pass" ? "both checks pass" : "its checks do not both pass";
+  return `At ${least.least_thrust_n.toFixed(2)} N, amber where it runs flat out (${least.full_throttle_days.toFixed(1)} days); ${checks}.`;
+}
