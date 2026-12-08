@@ -148,6 +148,16 @@
               </select>
             </div>
           </fieldset>
+          <div class="field wide moon-field-setting" id="robust-field" hidden>
+            <label class="check"><input type="checkbox" id="robust" /> Make it robust</label>
+            <p class="hint">An optimal plan has nothing to spare, so the first thing that goes wrong breaks it. This finds one thrust plan that still arrives across the errors below, flown as written with no corrections, and says what that costs. About five minutes.</p>
+            <div class="grid robust-spread">
+              <label>Thrust off by <span class="unit"><input type="number" id="robust_thrust_pct" min="0" max="20" step="0.5" value="1" /><span>%</span></span></label>
+              <label>Pointing off by <span class="unit"><input type="number" id="robust_pointing_deg" min="0" max="10" step="0.1" value="0.5" /><span>degrees</span></span></label>
+              <label>Starting late by <span class="unit"><input type="number" id="robust_delay_hours" min="0" step="0.5" value="1" /><span>hours</span></span></label>
+              <label>An engine outage of <span class="unit"><input type="number" id="robust_outage_hours" min="0" step="0.5" value="0" /><span>hours</span></span></label>
+            </div>
+          </div>
           <div class="field wide moon-field-setting" id="moon-field-field" hidden>
             <label for="moon_field_degree">The Moon's gravity</label>
             <select id="moon_field_degree" name="moon_field_degree" aria-describedby="moon-field-hint"></select>
@@ -210,6 +220,13 @@
               <table class="budget-legs" id="search-solves"><thead><tr><th scope="col">Solve</th><th scope="col">Kind</th><th scope="col">Converged</th><th scope="col">Flies</th><th scope="col">Delta-v</th><th scope="col">Time</th></tr></thead><tbody></tbody></table>
             </details>
           </div>
+        <div class="real-system" id="robust-result" hidden>
+          <ul id="robust-row"></ul>
+          <button type="button" class="draw" id="robust-draw">Draw the robust plan and its test flights</button>
+          <details class="checks" id="robust-cases-box">
+            <summary>Each test case</summary>
+            <table class="budget-legs" id="robust-cases"><thead><tr><th>Case</th><th>Plan as solved</th><th>Robust plan</th></tr></thead><tbody></tbody></table>
+          </details>
         </div>
         <div class="real-system" id="on-off" hidden>
           <ul id="on-off-row"></ul>

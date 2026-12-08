@@ -130,6 +130,7 @@ from orbitect.optimize.multishoot import shooting_mesh, solve_shooting
 from orbitect.optimize.phases import PhasedSolution, Phases, solve_phases
 from orbitect.optimize.problem import Constraint, Cost, EndCost, Problem
 from orbitect.optimize.qlaw import qlaw
+from orbitect.optimize.robust import RobustResult, Uncertainty, solve_robust
 from orbitect.optimize.switching import SwitchedSolution, solve_switching
 from orbitect.optimize.whole import solve_whole
 from orbitect.orbits.atlas import ATLAS_FAMILIES, compute_family
@@ -527,6 +528,31 @@ def _check_real_system(mission: Any) -> None:
         )
 
 
+def _check_robust(mission: Any) -> None:
+    """Refuse, in plain words, a spread of errors that cannot be planned for."""
+    if mission.engine not in ("thrusters", "single") or mission.model != "cr3bp":
+        raise MissionError(
+            "invalid_value",
+            "A robust plan is found for thrusters or one engine, "
+            "with the Earth and the Moon alone.",
+        )
+    sizes = (
+        mission.robust_thrust_pct,
+        mission.robust_pointing_deg,
+        mission.robust_delay_hours,
+        mission.robust_outage_hours,
+    )
+    if not all(math.isfinite(v) and v >= 0.0 for v in sizes):
+        raise MissionError("invalid_value", "Each error in the spread must be zero or more.")
+    if not any(v > 0.0 for v in sizes):
+        raise MissionError("invalid_value", "Give at least one error to plan for.")
+    if mission.robust_thrust_pct > 20.0 or mission.robust_pointing_deg > 10.0:
+        raise MissionError(
+            "invalid_value",
+            "Keep the thrust within 20 percent and the pointing within 10 degrees.",
+        )
+
+
 MOON_FIELD_DEGREES = (4, 8, 16)
 """Degrees of the Moon's measured gravity a mission can be solved again with."""
 
@@ -611,6 +637,13 @@ class Mission:
         One engine that cannot throttle: solve the answer again with the
         engine only on or off, beside the throttled answer, which is a lower
         bound on its cost. The Earth and the Moon alone. A minute or two.
+    robust : bool
+        Find one thrust plan that still arrives across a spread of errors
+        (:func:`solve_robust`), beside the plan as solved: the thrust off by
+        ``robust_thrust_pct`` percent, pointing off by ``robust_pointing_deg``
+        degrees, a start up to ``robust_delay_hours`` late and an outage of
+        ``robust_outage_hours``. Thrusters or one engine, the Earth and the
+        Moon alone. About five minutes.
 
     Raises
     ------
@@ -635,6 +668,11 @@ class Mission:
     hold_band: bool = False
     moon_field_degree: int = 0
     on_off: bool = False
+    robust: bool = False
+    robust_thrust_pct: float = 1.0
+    robust_pointing_deg: float = 0.5
+    robust_delay_hours: float = 1.0
+    robust_outage_hours: float = 0.0
 
     def __post_init__(self) -> None:
         if self.model not in MODELS:
@@ -671,6 +709,8 @@ class Mission:
             _check_real_system(self)
         if self.moon_field_degree:
             _check_moon_field(self)
+        if self.robust:
+            _check_robust(self)
         if self.on_off and (self.engine != "single" or self.model != "cr3bp"):
             raise MissionError(
                 "invalid_value",
@@ -1369,6 +1409,58 @@ def solve_in_real_system(
 
 
 @dataclass(frozen=True)
+class RobustPlan:
+    """One thrust plan that survives a spread of errors, beside the plan as solved.
+
+    Attributes
+    ----------
+    result : RobustResult or None
+        The engine's answer, with both plans' certificates.
+    note : str
+        What was done, or why it failed, in plain words.
+    """
+
+    result: RobustResult | None
+    note: str
+
+
+def solve_robust_plan(
+    mission: Mission, answer: Solution, left: Callable[[], float | None]
+) -> RobustPlan:
+    """Find a plan that survives the mission's spread of errors with :func:`solve_robust`.
+
+    Started from the answer as solved. Only the first stage runs: the limits
+    are drawn in by the worst shortfall found, with a fifth to spare, until
+    every case flown keeps them; the second stage, every worst case in one
+    solve, did not improve on it for the escape and can take a quarter of an
+    hour. Both plans are then flown in 112 test cases. About five minutes.
+    """
+    spread = Uncertainty.from_units(
+        thrust_percent=mission.robust_thrust_pct,
+        pointing_deg=mission.robust_pointing_deg,
+        delay_hours=mission.robust_delay_hours,
+        outage_hours=mission.robust_outage_hours,
+    )
+    try:
+        result = solve_robust(
+            answer.problem, spread, nominal=answer, seed=0, max_cases=0, max_seconds=left()
+        )
+    except (ValueError, RuntimeError) as error:
+        return RobustPlan(None, f"No robust plan was found: {error}.")
+    if result.plan is None or not result.passed:
+        return RobustPlan(
+            result,
+            "No plan was found that survives every test case: the spread may be more than "
+            "a plan that cannot react can absorb.",
+        )
+    return RobustPlan(
+        result,
+        "Found by drawing the limits in by the worst shortfall seen, with a fifth to spare, "
+        "until every case flown kept them; then both plans were flown in the test cases.",
+    )
+
+
+@dataclass(frozen=True)
 class OnOff:
     """The answer solved again for an engine that is only on or off.
 
@@ -1621,6 +1713,8 @@ class MissionResult:
         The answer solved again with the Moon's measured gravity, when asked for.
     on_off : OnOff or None
         The answer solved again with the engine only on or off, when asked for.
+    robust : RobustPlan or None
+        A plan that survives the spread of errors, when asked for.
     baseline : Baseline or None
         The low-energy baseline beside the answer: the smallest single burn
         that reaches the goal by coasting, with every limit in force. None with
@@ -1639,6 +1733,7 @@ class MissionResult:
     band: BandHold | None = None
     moon_field: MoonField | None = None
     on_off: OnOff | None = None
+    robust: RobustPlan | None = None
     baseline: Any = None
 
     @property
@@ -2080,6 +2175,10 @@ def fly(
     if mission.on_off:
         tell(Progress("optimize", "Solving it again with the engine only on or off"))
         switched = solve_on_off(mission, solution, left)
+    sturdy = None
+    if mission.robust:
+        tell(Progress("optimize", "Finding a plan that survives the spread of errors"))
+        sturdy = solve_robust_plan(mission, solution, left)
     cheapest = None
     if mission.model == "cr3bp" and mission.engine != "electric":
         tell(Progress("verify", "Looking for the smallest burn that gets there by coasting"))
@@ -2097,6 +2196,7 @@ def fly(
         band,
         lumpy,
         switched,
+        sturdy,
         baseline=cheapest,
     )
 

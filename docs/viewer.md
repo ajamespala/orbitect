@@ -281,6 +281,39 @@ from the point-mass flight. Most of that is the orbit's own instability
 growing a small difference, which is the point: near an unstable orbit, small
 forces do not stay small. Under a second.
 
+**Making a plan robust.** An optimal trajectory meets its goal with nothing
+to spare, so the first thing that goes wrong breaks it: an engine 1 percent
+weak, a start an hour late. *Make it robust*, under advanced settings for
+thrusters or one engine, finds one thrust plan that still arrives across a
+spread of errors you set: thrust off by a percentage, pointing off by some
+degrees, a late start and an engine outage. The plan is flown as written,
+with no corrections. Each case $s$ flies the same commanded control through
+its own errors and must keep every limit,
+
+$$
+\dot x_s = f\bigl(t,\ x_s,\ w_s(t)\, G_s\, u\bigr), \qquad g(x_s(t)) \ge 0 ,
+$$
+
+with $G_s$ the thrust delivered and turned by that case's errors and $w_s$ zero
+while its engine is out. The page uses the engine's first stage: fly the plan
+in the extreme cases and a batch of random ones, draw each broken limit in by
+the worst shortfall with a fifth to spare, and solve again until every case
+keeps them. Both plans are then flown in 112 test cases. The page says how
+many each survives, what the robust plan costs over the plan as solved, and
+how much its worst case keeps in hand; *Draw* shows the robust plan with its
+test flights faintly round it, and a table gives each case's pass or fail for
+both plans. For the escape with the default spread (thrust 1 percent, pointing
+half a degree, an hour late) the plan as solved survives 5 of 112 cases and
+the robust plan all 112, for 7.1 percent more effort: 274.5 m/s in 46.7 days
+against 264.6 m/s in 42.5. About five minutes. Pitfalls: open loop is the
+pessimistic case, since a real spacecraft navigates and corrects; 112 cases
+are a sample, not a proof; and a low-energy route cannot be made robust this
+way, because it multiplies a small error a thousandfold. The second stage,
+every worst case in one solve, can lower the price but did not for the escape
+and can take a quarter of an hour, so the page leaves it out. Reference:
+Calafiore and Campi, "The scenario approach to robust control design", *IEEE
+Transactions on Automatic Control* 51 (2006).
+
 **The least thrust a flight needs.** Some escapes cannot be flown below a
 certain thrust, however long they are given. Leaving the reference halo past
 the 62,112 km keep-out zone is one: the orbit carries the spacecraft back
@@ -1739,6 +1772,10 @@ two gateways, at 21 samples: five files, 2.0 MB (0.7 MB compressed) and under a
 second of the export. The page shows the one for the range the energy falls in
 and says so.
 
+It carries the default mission made robust against the default spread, one
+file of 351 kB (154 kB compressed), shipped precomputed: it takes five minutes.
+Another spread says it is not in the demo.
+
 It carries the comparison of kinds of start and one escape found from
 learned starts (1.2 mm/s², a 60,000 km keep-out zone), two files of 11 kB in
 all. The forty examples themselves, 177 kB, ship with the package for the
@@ -1824,12 +1861,12 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `scan.rows` | Shown. Compare routes: each point's delta-v, flight time and burn |
 | `map_departures` | Shown. Compare routes: *A small burn, aimed* |
 | `solve_indirect` | Shown. Plan a flight: *Check the answer again by the indirect method*, under advanced settings |
-| `solve_robust` | Planned, F5. Plan a flight: *Make it robust*, with the spread as four sliders, both plans drawn together and the price in a sentence |
-| `robust_result.summary` | Planned, F5. The two plans side by side: delta-v, days, propellant, and how many test cases each survives |
-| `robust_result.rows` | Planned, F5. The certificate as a table, one row a case, with a pass or fail for each plan |
-| `certify` | Planned, F5. A plan flown in a set of cases, each path drawn faintly round the plan's own |
+| `solve_robust` | Shown. Plan a flight: *Make it robust*, the spread as four settings, the plan beside the one as solved and the price in a sentence; the first stage only |
+| `robust_result.summary` | Shown. Plan a flight: the two plans' delta-v and days, the price, and how many test cases each survives |
+| `robust_result.rows` | Shown. Plan a flight: *Each test case*, one row a case with a pass or fail for each plan |
+| `certify` | Shown. Plan a flight: both plans flown in the test cases; *Draw* shows the robust plan's flights faintly round it |
+| `fly_case` | Shown. Plan a flight: each faint flight on the drawing is one case flown |
 | `flow_expansion` | Stays out. State transition tensors, a building block for how a spread of starts flows; the viewer shows robust plans through `solve_robust` and `certify` |
-| `fly_case` | Planned, F5. One case flown and drawn: what a late start or a weak engine does to this plan |
 | `robust_problem` | Stays out. The stacked problem behind the robust solve, for solving another way |
 | `tightened` | Stays out. A problem with limits drawn in, a step of the robust solve |
 | `solve_shooting` | Shown. Compare routes: *A small burn, optimized*, the scanned burn refined to a local optimum |

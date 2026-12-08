@@ -130,6 +130,11 @@ def test_full_request_reaches_the_solver(client: TestClient, stub: StubSolver) -
             "hold_band": False,
             "moon_field_degree": 0,
             "on_off": False,
+            "robust": False,
+            "robust_thrust_pct": 1.0,
+            "robust_pointing_deg": 0.5,
+            "robust_delay_hours": 1.0,
+            "robust_outage_hours": 0.0,
         },
     }
     job = client.post("/api/solves", json=body).json()

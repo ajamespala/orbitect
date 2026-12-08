@@ -2167,3 +2167,14 @@ input[type="range"]::-moz-range-thumb {
   gap: 0.4rem;
   align-items: center;
 }
+
+/* The spread of errors a robust plan is found for. */
+.robust-spread {
+  margin-top: 0.4rem;
+  gap: 0.4rem 1rem;
+}
+.robust-spread label {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.85rem;
+}

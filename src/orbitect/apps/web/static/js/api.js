@@ -527,6 +527,21 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
       manifest ??= await read("manifest.json");
       if (signal && signal.aborted) throw abortError();
       const { defaults } = options;
+      // The default mission made robust, where shipped: matched on every option.
+      const sturdy = manifest.robust;
+      if (
+        mission.options?.robust &&
+        sturdy &&
+        mission.start === sturdy.start &&
+        mission.destination === sturdy.destination &&
+        same(mission.vehicle ?? {}, defaults.vehicle) &&
+        same(mission.options, sturdy.options)
+      ) {
+        const result = await read(sturdy.file);
+        if (signal && signal.aborted) throw abortError();
+        onUpdate({ status: "done", progress: null, result });
+        return result;
+      }
       // The default mission solved again with the Moon's measured gravity, where shipped.
       const lumpy = manifest.moon_field ?? {};
       const degree = Number(mission.options?.moon_field_degree ?? 0);

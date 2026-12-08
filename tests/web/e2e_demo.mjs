@@ -152,6 +152,23 @@ try {
     await page.click("#advanced summary");
   });
 
+  await step("the robust plan is in the demo: both plans' test cases, and its flights drawn", async () => {
+    await page.click("#tab-mission");
+    await page.evaluate(() => {
+      document.getElementById("advanced").open = true;
+    });
+    await page.check("#robust");
+    await page.click("#solve");
+    await page.waitForSelector("#robust-result:not([hidden])", { timeout: 15_000 });
+    assert.match(await text("#robust-row"), /^PASS\s*Robust: survives 112 of 112 test cases, against 5 for the plan as solved\. It costs 7\.\d% more/);
+    assert.equal(await page.locator("#robust-cases tbody tr").count(), 112);
+    await page.click("#robust-draw");
+    await page.uncheck("#robust");
+    await page.evaluate(() => {
+      document.getElementById("advanced").open = false;
+    });
+  });
+
   await step("learned starts are in the demo: the comparison, and the shipped escape found from them", async () => {
     await page.click("#tab-problems");
     await page.waitForSelector("#learn:not([hidden])", { timeout: 15_000 });

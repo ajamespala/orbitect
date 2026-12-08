@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { ephemerisView, leastThrustNote, moonFieldView, onOffView } from "../../src/orbitect/apps/web/static/js/ephemeris.js";
+import { ephemerisView, leastThrustNote, moonFieldView, onOffView, robustView } from "../../src/orbitect/apps/web/static/js/ephemeris.js";
 
 test("ephemerisView gives the third coast and the Moon's field in plain words", () => {
   const view = ephemerisView({
@@ -89,6 +89,34 @@ test("onOffView says what an engine that cannot throttle costs", () => {
   assert.match(dearer.text, /2\.3 m\/s more than throttled \(0\.98% over the bound\)\. The engine switches 7 times/);
   assert.equal(onOffView(null), null);
   assert.deepEqual(onOffView({ found: false, note: "Not converged." }), { passed: false, text: "Not converged." });
+});
+
+test("robustView says how many cases each plan survives and what it costs", () => {
+  const robust = {
+    found: true,
+    passed: true,
+    summary: {
+      test_cases: 112,
+      robust_cases_passed: 112,
+      nominal_cases_passed: 5,
+      price_percent: 7.14,
+      robust_delta_v_ms: 274.5,
+      robust_flight_days: 46.74,
+      nominal_delta_v_ms: 264.57,
+      nominal_flight_days: 42.49,
+      robust_worst_case: "Late start, thrust low",
+      robust_smallest_margins: { "Lunar keepout": 255.9 },
+    },
+  };
+  assert.deepEqual(robustView(robust), {
+    passed: true,
+    text:
+      "Robust: survives 112 of 112 test cases, against 5 for the plan as solved. " +
+      "It costs 7.1% more: 274.5 m/s in 46.7 days, against 264.6 m/s in 42.5 days. " +
+      "Its worst case, late start, thrust low, still clears the keep-out zone by 256 km.",
+  });
+  assert.equal(robustView(null), null);
+  assert.deepEqual(robustView({ found: false, note: "None found." }), { passed: false, text: "None found." });
 });
 
 test("leastThrustNote says the least thrust, how long it runs flat out and the checks", () => {

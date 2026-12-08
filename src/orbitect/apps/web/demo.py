@@ -54,6 +54,7 @@ from orbitect.apps.documents import (
     keeping_document,
     learned_document,
     manifold_document,
+    mission_document,
     options_document,
     orbit_document,
     orbit_transfer_document,
@@ -784,6 +785,18 @@ def export_demo(
             "file": "search/default.json",
         }
 
+    # The default mission made robust against the default spread: minutes, shipped.
+    robust: dict[str, Any] = {}
+    if climbs:
+        sturdy = Mission(robust=True)
+        shipped("solves/robust.json", lambda: solve_document(fly(sturdy)), "robust default")
+        robust = {
+            "start": sturdy.start,
+            "destination": sturdy.destination,
+            "options": mission_document(sturdy)["options"],
+            "file": "solves/robust.json",
+        }
+
     # Learned warm starts: the comparison of kinds of start, and one escape found
     # from learned starts, both shipped.
     learn: dict[str, Any] = {}
@@ -826,6 +839,7 @@ def export_demo(
         "disposals": disposals,
         "moon_field": moon_field,
         "search": search,
+        "robust": robust,
         "learn": learn,
         "keeping": keeping,
         "gateway": gateway,
