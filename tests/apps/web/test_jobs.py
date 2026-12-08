@@ -207,6 +207,9 @@ def test_tasks_with_the_same_request_are_the_same_work(stub: StubSolver) -> None
     assert solve_task(Mission(), stub).key == solve_task(Mission(), stub).key
     assert solve_task(Mission(), stub).key != solve_task(Mission(max_days=60.0), stub).key
     assert solve_task(Mission(), stub).kind == "solve"
+    # The electric engine is three solves in a row and gets three time limits.
+    assert solve_task(Mission(), stub).time_factor == 1.0
+    assert solve_task(Mission(engine="electric"), stub).time_factor == 3.0
 
 
 def test_a_computed_family_and_its_branches_are_different_work(stub_browser: StubBrowser) -> None:
@@ -272,6 +275,7 @@ def test_a_trade_is_a_job_with_a_longer_time_limit(queue: JobQueue, comparer) ->
         **mission_document(Mission()),
         "flight_days": [60.0, 150.0],
         "kinds": ["direct", "aimed"],
+        "shooting_growth": 1000.0,
     }
     done = wait_for(queue.submit(task), queue)
     assert done["kind"] == "trade" and done["status"] == "done"

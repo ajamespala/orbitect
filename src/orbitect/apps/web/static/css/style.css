@@ -211,13 +211,21 @@ body:not([data-branched]) .branch-only {
 
 body[data-mode="orbits"] .mission-only,
 body[data-mode="routes"] .mission-only,
+body[data-mode="earth"] .mission-only,
+body[data-mode="problems"] .mission-only,
+body[data-mode="design"] .mission-only,
+body[data-mode="leave"] .mission-only,
 body:not([data-mode="orbits"]) .orbits-only {
   display: none !important;
 }
 
 /* The trade view is a chart, not a scene: the view's own controls step aside. */
 body[data-mode="routes"] .viewbar,
-body[data-mode="routes"] #labels {
+body[data-mode="routes"] #labels,
+body[data-mode="earth"] .viewbar,
+body[data-mode="earth"] #labels,
+body[data-mode="problems"] .viewbar,
+body[data-mode="problems"] #labels {
   display: none;
 }
 
@@ -1732,4 +1740,430 @@ input[type="range"]::-moz-range-thumb {
 
 .tanks.fail {
   color: var(--fail);
+}
+
+.label.point.open {
+  color: var(--pass);
+}
+
+.label.point.shut {
+  color: var(--forbidden);
+}
+
+/* The forbidden region at a solved flight's own energy. */
+
+.flight-hill {
+  margin: 4px 0 12px;
+}
+
+.flight-hill .label-text {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* Orbits between the walk's own: a period to jump to. */
+
+.jump {
+  display: flex;
+  gap: 8px;
+}
+
+.jump .unit {
+  flex: 1;
+}
+
+.jump .secondary {
+  width: auto;
+  padding: 0 14px;
+}
+
+/* --- Where multiple shooting cut a flight ----------------------------------------------- */
+
+.arc-strip {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  margin-top: 12px;
+}
+
+.arc-strip i {
+  flex-basis: 0;
+  min-width: 2px;
+  background: var(--coast);
+  border-radius: 2px;
+  opacity: 0.8;
+}
+
+.arc-strip i:nth-child(odd) {
+  background: var(--accent);
+}
+
+/* After the engine is off: each coast's verdict. */
+
+.coasts h3 {
+  margin: 12px 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.coasts ul {
+  list-style: none;
+  margin: 4px 0 8px;
+  padding: 0;
+  font-size: 13px;
+}
+
+.coasts li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin: 3px 0;
+}
+
+.coasts .mark {
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.coasts .pass .mark {
+  color: var(--pass);
+}
+
+.coasts .fail .mark {
+  color: var(--fail);
+}
+
+/* If the engine stopped early: a choice of stops and their verdicts. */
+
+.coasts h4 {
+  margin: 10px 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.coasts .stops .tabs {
+  flex-wrap: wrap;
+}
+
+/* An aimed burn flown again with the Sun: a second, smaller verdict. */
+
+.badge.sun-check {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+/* A coast can be drawn on its own, and the Moon's lumps get a line of their own. */
+
+.coasts li .draw {
+  margin-left: auto;
+  font-size: 11px;
+  padding: 1px 8px;
+}
+
+/* The Earth-orbit page: a drawing seen from above the orbits, and a porkchop plot. */
+
+.earth-card #earth-view {
+  flex: 3;
+  width: 100%;
+  min-height: 0;
+}
+
+.earth-card #earth-porkchop {
+  flex: 2;
+  width: 100%;
+  min-height: 0;
+}
+
+#earth-view .earth {
+  fill: #4f8fe6;
+}
+
+#earth-view .orbit {
+  fill: none;
+  stroke: var(--muted);
+  stroke-dasharray: 3 4;
+  stroke-width: 1;
+}
+
+#earth-view .route {
+  fill: none;
+  stroke: var(--muted);
+  stroke-opacity: 0.35;
+  stroke-width: 1;
+}
+
+#earth-view .route.chosen {
+  stroke: #ffb347;
+  stroke-opacity: 1;
+  stroke-width: 2;
+}
+
+#earth-view .caption,
+#earth-porkchop .axis {
+  fill: var(--muted);
+  font-size: 11px;
+}
+
+#earth-porkchop .best {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
+.earth-headline {
+  margin: 4px 0 10px;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.earth-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.earth-table th,
+.earth-table td {
+  padding: 4px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+
+.earth-table td {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.earth-table tbody tr {
+  cursor: pointer;
+}
+
+.earth-table tbody tr[aria-selected="true"] {
+  background: rgba(255, 179, 71, 0.12);
+}
+
+.earth-table .mark {
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.earth-table .mark.pass {
+  color: var(--pass);
+}
+
+.earth-table .mark.fail {
+  color: var(--fail);
+}
+
+/* The problems page: the climb drawn, amber where the engine pushes. */
+
+.problem-card #problem-view {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+
+#problem-view .earth {
+  fill: #4f8fe6;
+}
+
+#problem-view .orbit {
+  fill: none;
+  stroke: var(--muted);
+  stroke-dasharray: 3 4;
+}
+
+#problem-view .route {
+  fill: none;
+  stroke-width: 2;
+}
+
+#problem-view .route.on {
+  stroke: #ffb347;
+}
+
+#problem-view .route.off {
+  stroke: #a9c9ff;
+}
+
+.problem-answer h3 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+}
+
+.problem-lines {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+/* The three-body porkchop of the transfer designer. */
+
+#design-scan {
+  display: block;
+  width: 100%;
+  max-width: 260px;
+  margin: 6px 0;
+}
+
+.design-scan h3 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+}
+
+/* When to leave: delta-v against departure date. */
+
+#sweep-chart {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+}
+
+#sweep-chart .reference {
+  stroke: var(--muted);
+  stroke-dasharray: 4 4;
+}
+
+#sweep-chart circle.pass {
+  fill: var(--pass);
+}
+
+#sweep-chart circle.fail {
+  fill: var(--fail);
+}
+
+#sweep-chart circle.best {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
+#sweep-chart .axis {
+  fill: var(--muted);
+  font-size: 9px;
+}
+
+#sweep-chart .gap {
+  fill: var(--fail);
+  font-size: 14px;
+}
+
+/* Sizing the escape's engine: propellant against exhaust velocity. */
+
+#sizing-chart {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+}
+
+#sizing-chart circle {
+  fill: var(--muted);
+}
+
+#sizing-chart circle.role-free {
+  fill: #ffb347;
+}
+
+#sizing-chart circle.best {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
+#sizing-chart .axis {
+  fill: var(--muted);
+  font-size: 9px;
+}
+
+/* Leave for good: the ways out and each Sun angle's coast. */
+
+.leave-options,
+.leave-angles {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+  font-size: 13px;
+}
+
+.leave-options li {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+
+.leave-options li[aria-selected="true"] {
+  background: rgba(255, 179, 71, 0.12);
+}
+
+.leave-options li.none {
+  color: var(--muted);
+}
+
+.leave-angles li.back {
+  color: var(--fail);
+}
+
+/* The Moon's gravity sits outside the locked settings, so the demo can offer its shipped degree. */
+.moon-field-setting {
+  margin-top: 0.75rem;
+}
+
+/* Keep station and the mission budget. */
+.keep-lines {
+  margin: 0.5rem 0;
+  padding-left: 1.1rem;
+}
+#keep-chart {
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+}
+#keep-chart .bar {
+  fill: var(--accent, #4a90d9);
+  opacity: 0.8;
+}
+#keep-chart .mark {
+  stroke: currentColor;
+  stroke-dasharray: 3 3;
+}
+#keep-chart text {
+  font-size: 9px;
+  fill: currentColor;
+}
+.budget-legs {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  font-size: 0.85rem;
+}
+.budget-legs th,
+.budget-legs td {
+  padding: 0.25rem 0.3rem;
+  text-align: left;
+  vertical-align: middle;
+}
+.budget-legs input {
+  width: 100%;
+  min-width: 4rem;
+}
+.budget-legs td.source {
+  font-size: 0.75rem;
+  opacity: 0.85;
+}
+.budget-legs tr.fail td.source .mark {
+  color: var(--fail, #c0392b);
+}
+.budget-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.budget-add .inline {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
 }

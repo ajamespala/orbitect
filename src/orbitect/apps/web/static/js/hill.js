@@ -7,11 +7,36 @@ import { formatNumber } from "./format.js";
 
 /** The five shapes of the forbidden region, from least energy to most. */
 export const REGIMES = [
-  { id: "closed", gate: "L1", title: "Every gateway shut" },
-  { id: "L1", gate: "L2", title: "Earth and Moon joined" },
-  { id: "L2", gate: "L3", title: "Open past the Moon" },
-  { id: "L3", gate: "L4", title: "Open on both sides" },
-  { id: "L4", gate: null, title: "Nothing in the plane forbidden" },
+  {
+    id: "closed",
+    gate: "L1",
+    title: "Every gateway shut",
+    reach: "Only the region around the Earth, or the one around the Moon, whichever the spacecraft is in.",
+  },
+  {
+    id: "L1",
+    gate: "L2",
+    title: "Earth and Moon joined",
+    reach: "The space around the Earth and the Moon together, but not beyond.",
+  },
+  {
+    id: "L2",
+    gate: "L3",
+    title: "Open past the Moon",
+    reach: "Around the Earth and the Moon, and out past the Moon to beyond Earth-Moon space.",
+  },
+  {
+    id: "L3",
+    gate: "L4",
+    title: "Open on both sides",
+    reach: "Everywhere but two regions around L4 and L5, out past either side.",
+  },
+  {
+    id: "L4",
+    gate: null,
+    title: "Nothing in the plane forbidden",
+    reach: "Everywhere in the plane of the Moon's orbit; only some space above and below it is shut.",
+  },
 ];
 
 /**
@@ -70,7 +95,7 @@ export const fromSlider = (value) => -Number(value);
  * With orbitJacobi given, the headline says how this energy compares with the orbit's.
  */
 export function describeHill(hill, orbitJacobi = null) {
-  const { title } = regime(hill.jacobi_nd, hill.gateways_nd);
+  const { title, reach } = regime(hill.jacobi_nd, hill.gateways_nd);
   let compared = "";
   if (orbitJacobi !== null) {
     const gap = orbitJacobi - hill.jacobi_nd;
@@ -83,6 +108,7 @@ export function describeHill(hill, orbitJacobi = null) {
     : "The demo shows one shape for each range between two gateways; the live viewer traces this exact energy.";
   return {
     headline,
+    reach: `Reachable without adding energy: ${reach.charAt(0).toLowerCase()}${reach.slice(1)}`,
     lines: hill.labels,
     jacobi: `Jacobi constant ${formatNumber(hill.jacobi_nd, 4)}`,
     note,

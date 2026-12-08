@@ -62,49 +62,87 @@ from orbitect.apps.missions import (
     DEFAULT_FAMILY,
     DESTINATIONS,
     ENGINES,
+    EPHEMERIS_EXTRA,
+    KEEPING_ORBITS,
+    LOW_LUNAR,
     MAX_DAYS_RANGE,
     MINIMIZE,
+    MODELS,
+    MOON_FIELD_DEGREES,
     MOON_RADIUS_KM,
+    QUESTIONS,
     ROUTE_KINDS,
+    ROUTE_POINTS,
+    SHOOTING_GROWTH,
+    ClimbAnswer,
+    ClimbResult,
+    Coast,
+    DesignedTransfer,
+    DisposalPlan,
+    EarthTrade,
+    FamilyMember,
     FamilyRibbon,
+    GatewayMission,
+    KeepingRun,
     Mission,
     MissionResult,
     RouteTrade,
+    Sweep,
     Tubes,
+    climb_power_wkg,
+    ephemeris_available,
     family_infos,
     moon_distance_km,
     orbit_path,
     start_label,
 )
+from orbitect.apps.sizing import SizingTrade
 from orbitect.apps.transfers import FreeTransfers
 from orbitect.core import units
 from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.systems import EARTH_MOON
+from orbitect.models.bcr4bp import BCR4BP
 from orbitect.models.cr3bp import CR3BP
+from orbitect.models.thrust import exhaust_velocity, propellant_mass
 from orbitect.orbits.catalog import PeriodicOrbit, list_orbits, load_orbit
 from orbitect.verify.feasibility import Check, FeasibilityReport
 from orbitect.verify.pontryagin import PontryaginReport
 
 __all__ = [
+    "DISPOSAL_SCHEMA",
+    "EARTH_SCHEMA",
     "FAMILIES_SCHEMA",
     "FAMILY_SCHEMA",
     "HILL_SCHEMA",
     "MANIFOLD_SCHEMA",
+    "MEMBER_SCHEMA",
     "OPTIONS_SCHEMA",
     "ORBIT_SCHEMA",
+    "ORBIT_TRANSFER_SCHEMA",
+    "PROBLEM_SCHEMA",
+    "SIZING_SCHEMA",
     "SOLVE_SCHEMA",
+    "SWEEP_SCHEMA",
     "TRADE_SCHEMA",
     "TRANSFERS_SCHEMA",
+    "disposal_document",
+    "earth_document",
     "families_document",
     "family_document",
     "family_request_document",
     "hill_document",
     "manifold_document",
     "manifold_request_document",
+    "member_document",
+    "member_request_document",
     "mission_document",
     "options_document",
     "orbit_document",
+    "orbit_transfer_document",
+    "problem_document",
+    "sizing_document",
     "solve_document",
+    "sweep_document",
     "trade_document",
     "trade_request_document",
     "transfers_document",
@@ -119,6 +157,7 @@ FAMILY_SCHEMA = "orbitect.family/1"
 MANIFOLD_SCHEMA = "orbitect.manifold/1"
 TRADE_SCHEMA = "orbitect.trade/1"
 HILL_SCHEMA = "orbitect.hill/1"
+MEMBER_SCHEMA = "orbitect.member/1"
 TRANSFERS_SCHEMA = "orbitect.transfers/1"
 
 _FRAME = "rotating"
@@ -168,6 +207,12 @@ def mission_document(mission: Mission) -> dict[str, Any]:
             "engine": mission.engine,
             "track_mass": mission.track_mass,
             "minimize": mission.minimize,
+            "cross_check": mission.cross_check,
+            "model": mission.model,
+            "departure_utc": mission.departure_utc,
+            "real_system": mission.real_system,
+            "hold_band": mission.hold_band,
+            "moon_field_degree": mission.moon_field_degree,
         },
     }
 
@@ -187,6 +232,12 @@ def options_document() -> dict[str, Any]:
     return {
         "schema": OPTIONS_SCHEMA,
         "version": __version__,
+        # Whether a mission can be solved again in the real solar system here.
+        "real_system_available": ephemeris_available(),
+        # Degrees of the Moon's measured gravity a mission can be solved again with.
+        "moon_field_degrees": list(MOON_FIELD_DEGREES),
+        # Orbits station-keeping is offered on, with plain labels.
+        "keeping_orbits": [{"id": key, "label": label} for key, label in KEEPING_ORBITS.items()],
         "system": {
             "name": system.name,
             "frame": _FRAME,
@@ -232,6 +283,10 @@ def options_document() -> dict[str, Any]:
         "minimize": [
             {"id": key, "label": label, "description": text}
             for key, (label, text) in MINIMIZE.items()
+        ],
+        "models": [
+            {"id": key, "label": label, "description": text}
+            for key, (label, text) in MODELS.items()
         ],
         "defaults": mission_document(Mission()),
         "limits": {
@@ -316,6 +371,212 @@ def _optimality_document(report: PontryaginReport) -> dict[str, Any]:
     }
 
 
+COAST_DRAW_KM = 3.0e6
+"""How far out a coast is drawn, in km: past that it is only the Sun's business."""
+
+COAST_DRAW_POINTS = 300
+"""Most points of a coast's drawn path, kept to 0.1 km and a thousandth of a day."""
+
+
+STOP_DRAW_POINTS = 100
+"""Most points of the drawn path of a coast after an early stop of the engine."""
+
+
+def _coast_document(
+    coast: Coast, flight_days: float, points: int = COAST_DRAW_POINTS
+) -> dict[str, Any]:
+    """Return one coast after the engine is off, with its path out to COAST_DRAW_KM."""
+    report = coast.report
+    summary = report.summary()
+    rows = report.rows()
+    t = np.array([float(row["t_days"]) for row in rows])
+    position = np.array([row["position_km"] for row in rows], dtype=np.float64)
+    if coast.rotating_km is not None:
+        # A coast in a model whose states are not rotating: drawn in the
+        # rotating frame of each date, measured from the Earth-Moon barycenter.
+        position = np.asarray(coast.rotating_km, dtype=np.float64)
+    distance = np.linalg.norm(position, axis=1)
+    near = np.flatnonzero(distance <= COAST_DRAW_KM)
+    # Up to where it first goes past the drawing's edge, thinned evenly.
+    end = int(near[-1]) + 1 if near.size else 1
+    if near.size and np.any(distance[:end] > COAST_DRAW_KM):
+        end = int(np.argmax(distance > COAST_DRAW_KM))
+    keep = np.unique(np.linspace(0, max(end - 1, 0), min(end, points)).astype(int))
+    return {
+        "model": coast.model,
+        "label": coast.label,
+        "passed": bool(report.passed),
+        "verdict": str(report.verdict),
+        "returned": bool(summary["returned"]),
+        "complete": bool(summary["complete"]),
+        "duration_days": float(summary["duration_days"]),
+        "return_days": None if summary["return_days"] is None else float(summary["return_days"]),
+        "closest_km": float(summary["closest_km"]),
+        "farthest_km": float(summary["farthest_km"]),
+        "return_radius_km": float(summary["return_radius_km"]),
+        # Days count from departure, so the coast follows the flight on the time axis.
+        "path": {
+            "frame": _FRAME,
+            "drawn_to_km": COAST_DRAW_KM,
+            "t_days": _rows(np.round(t[keep] + flight_days, 3)),
+            "position_km": _rows(np.round(position[keep], 1)),
+        },
+    }
+
+
+def _real_system_document(result: MissionResult) -> dict[str, Any] | None:
+    """Return the answer solved again in the real solar system, or None if not asked."""
+    real = result.real_system
+    if real is None:
+        return None
+    if not real.found or real.solution is None or real.report is None:
+        return {"found": False, "note": real.note}
+    solution, report, optimality = real.solution, real.report, real.optimality
+    passed = bool(report.passed) and (optimality is None or bool(optimality.passed))
+    vehicle = result.mission.vehicle
+    delta_v = float(solution.delta_v_ms)
+    assert real.rotating_km is not None and real.t_days is not None
+    return {
+        "found": True,
+        "note": real.note,
+        "delta_v_ms": delta_v,
+        "flight_days": float(real.t_days[-1]),
+        "propellant_kg": propellant_mass(delta_v, vehicle.mass_kg, vehicle.exhaust_velocity_ms),
+        "passed": passed,
+        "verdict": (
+            "It can be flown and is a local optimum"
+            if passed
+            else "It can be flown, but is not shown to be a local optimum"
+            if report.passed
+            else "It cannot be flown as solved"
+        ),
+        # Drawn in the rotating frame of each date, scaled by the Earth-Moon
+        # distance then, so the Moon stays in its place.
+        "path": {
+            "frame": _FRAME,
+            "t_days": _rows(np.round(real.t_days, 4)),
+            "position_km": _rows(np.round(real.rotating_km, 1)),
+        },
+    }
+
+
+SAME_ROUTE_KM = 100.0
+"""Closest approaches to the Moon within this many km, or the fraction below, are one route."""
+
+SAME_ROUTE_FRACTION = 0.1
+
+
+def _moon_field_document(result: MissionResult) -> dict[str, Any] | None:
+    """Return the answer solved again with the Moon's measured gravity, or None if not asked."""
+    lumpy = result.moon_field
+    if lumpy is None:
+        return None
+    point = {
+        "delta_v_ms": float(result.solution.delta_v_ms),
+        "lowest_altitude_km": lumpy.point_lowest_km,
+    }
+    if not lumpy.found or lumpy.solution is None or lumpy.report is None:
+        return {"found": False, "degree": lumpy.degree, "note": lumpy.note, "point_moon": point}
+    solution, report, optimality = lumpy.solution, lumpy.report, lumpy.optimality
+    passed = bool(report.passed) and (optimality is None or bool(optimality.passed))
+    vehicle = result.mission.vehicle
+    delta_v = float(solution.delta_v_ms)
+    scales = solution.problem.scales
+    assert lumpy.lowest_km is not None
+    # A solve started from the answer can settle on another route; its change in
+    # delta-v is then not what the field costs.
+    same_route = abs(lumpy.lowest_km - lumpy.point_lowest_km) <= max(
+        SAME_ROUTE_KM, SAME_ROUTE_FRACTION * lumpy.point_lowest_km
+    )
+    return {
+        "found": True,
+        "degree": lumpy.degree,
+        "same_route": same_route,
+        "field": "GRGM1200A",
+        "note": lumpy.note,
+        "delta_v_ms": delta_v,
+        "change_ms": delta_v - point["delta_v_ms"],
+        "propellant_kg": propellant_mass(delta_v, vehicle.mass_kg, vehicle.exhaust_velocity_ms),
+        "lowest_altitude_km": lumpy.lowest_km,
+        "flight_days": float(units.time_to_days(solution.t[-1] - solution.t[0], scales)),
+        "passed": passed,
+        "verdict": (
+            "It can be flown and is a local optimum"
+            if passed
+            else "It can be flown, but is not shown to be a local optimum"
+            if report.passed
+            else "It cannot be flown as solved"
+        ),
+        "point_moon": point,
+        "path": {
+            "frame": _FRAME,
+            "t_days": _rows(
+                np.round(np.asarray(units.time_to_days(solution.t - solution.t[0], scales)), 4)
+            ),
+            "position_km": _rows(
+                np.round(np.asarray(units.length_to_km(np.asarray(solution.x)[:, :3], scales)), 1)
+            ),
+        },
+    }
+
+
+def _ephemeris_document(result: MissionResult) -> dict[str, Any]:
+    """Return the answer flown again in the full ephemeris, or why it was not."""
+    check = result.ephemeris
+    if check is None:
+        return {
+            "available": False,
+            "note": "Not flown in the full ephemeris: that needs the optional extra, "
+            f"{EPHEMERIS_EXTRA}.",
+            "coast": None,
+            "moon_field": None,
+        }
+    field = check.moon_field
+    return {
+        "available": True,
+        "note": "The answer's ending flown again with the Sun, the Earth and the Moon where "
+        "they are on the date (JPL's DE440). The engine cannot yet solve in this model, "
+        "so this is a flight of the answer, not a new answer.",
+        # Drawn in the rotating frame of the Earth and the Moon on each date,
+        # scaled by their distance then, so the Moon stays in its place.
+        "coast": _coast_document(check.coast, result.duration_days),
+        "moon_field": None
+        if field is None
+        else {
+            "passed": field.passed,
+            "verdict": field.verdict,
+            "days": field.days,
+            "degree": field.field_degree,
+            "lowest_altitude_km": round(field.lowest_altitude_km, 1),
+            "drift_km": round(field.drift_km, 1),
+            "orientation": field.orientation,
+            "field": field.field,
+        },
+    }
+
+
+def _model_document(result: MissionResult, node_days: NDArray[np.float64]) -> dict[str, Any]:
+    """Return the model a solve was flown in, with the Sun's direction at each node if present."""
+    mission = result.mission
+    label, _ = MODELS[mission.model]
+    sun: dict[str, Any] | None = None
+    ballistic = mission.ballistic_model()
+    if isinstance(ballistic, BCR4BP):
+        angles = _rows(np.degrees(ballistic.sun_angle(result.solution.t)))
+        sun = {
+            "frame": _FRAME,
+            "t_days": _rows(node_days),
+            # Measured from the rotating x axis, toward +y, in the plane of the Moon.
+            "angle_deg": angles,
+        }
+    return {
+        "id": mission.model,
+        "label": label,
+        "sun_angle_deg": mission.sun_angle_deg,
+        "sun": sun,
+    }
+
+
 def solve_document(result: MissionResult) -> dict[str, Any]:
     """Return a solved mission as an ``orbitect.solve/1`` document.
 
@@ -355,8 +616,8 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "passed": result.passed,
             "verdict": result.verdict,
         },
-        # What the vehicle burns, and whether the tanks hold it. Checked after the
-        # solve: the solver does not yet take the propellant on board as a limit.
+        # What the vehicle burns, and whether the tanks hold it. With the mass
+        # carried the solver keeps to the tanks; otherwise this is checked after.
         "propellant": {
             "burned_kg": result.propellant_kg,
             "on_board_kg": mission.vehicle.propellant_on_board_kg,
@@ -367,8 +628,72 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             else ("delta_v" if result.spent_ms == result.delta_v_ms else "thruster_effort"),
             "thruster_effort_ms": result.solution.summary()["per_axis_effort_ms"],
             "specific_impulse_s": mission.vehicle.specific_impulse_s,
+            "enforced": mission.carries_mass,
+            "effective_exhaust_velocity_ms": result.effective_exhaust_velocity_ms,
+            # The electric engine's specific impulse while firing, and whether it
+            # stays in the band; null for any other engine.
+            "isp_range_s": None if result.isp_range_s is None else list(result.isp_range_s),
+            "isp_in_band": result.isp_in_band,
         },
         "measures": solution.measures(),
+        # After the engine is off: the flight coasted on, in its model and the other.
+        "coasts": [_coast_document(coast, result.duration_days) for coast in result.coasts],
+        # The engine stopped early: the flight coasted on from points before its
+        # end, each in both models, so a page can say how much of the thrust
+        # leaving needs. The coasts' days count from departure.
+        # The answer flown again in the full ephemeris, when the optional extra
+        # is installed: a flight of the answer, not a solve in that model.
+        "ephemeris": _ephemeris_document(result),
+        # The electric engine held to its band inside the solve, step by step.
+        "band": None
+        if result.band is None
+        else {
+            "held": result.band.held,
+            "top_ms": result.band.top_ms,
+            "reached_ms": result.band.reached_ms,
+            "note": result.band.note,
+            "steps": [
+                {"ceiling_ms": ceiling, "converged": ok, "propellant_kg": kg, "floor": floor}
+                for ceiling, ok, kg, floor in result.band.steps
+            ],
+        },
+        # The answer solved again in the real solar system, when asked for.
+        "real_system": _real_system_document(result),
+        # The answer solved again with the Moon's measured gravity, when asked for.
+        "moon_field": _moon_field_document(result),
+        "stops": [
+            {
+                "day": round(stop.day, 3),
+                "distance_km": round(stop.distance_km, 1),
+                "coasts": [
+                    _coast_document(coast, stop.day, STOP_DRAW_POINTS) for coast in stop.coasts
+                ],
+            }
+            for stop in result.stops
+        ],
+        # The model it was flown in, and the dates: the time axis counts days from
+        # the departure, which is the marked start's date plus departure_days.
+        "model": _model_document(result, node_days),
+        "dates": {
+            "scale": "UTC",
+            "marked_start_utc": mission.epoch.utc(0),
+            "departure_utc": (mission.epoch + result.departure_days * _DAY_S).utc(0),
+        },
+        "cross_check": None
+        if result.cross_check is None
+        else {
+            "ran": result.cross_check.ran,
+            "agrees": result.cross_check.agrees,
+            "direct_cost_nd": result.cross_check.direct_cost,
+            "indirect_cost_nd": result.cross_check.indirect_cost,
+            "note": result.cross_check.note,
+        },
+        # The flight's energy as it leaves and once its last burn is done: the
+        # forbidden region at the end shows whether the way back is open.
+        "jacobi_nd": {
+            "start": float(CR3BP(EARTH_MOON.mu).jacobi_constant(solution.x[0, :6])),
+            "end": float(CR3BP(EARTH_MOON.mu).jacobi_constant(solution.x[-1, :6])),
+        },
         "trajectory": {
             "frame": _FRAME,
             "source": "propagated",
@@ -381,8 +706,10 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "interpolation": "linear",
             "t_days": _rows(node_days),
             "acceleration_ms2": _rows(solution.u * to_ms2),
-            "limit_ms2": mission.vehicle.acceleration_ms2,
-            "limit_type": "per_axis",
+            "limit_ms2": mission.vehicle.electric_max_thrust_n / mission.vehicle.mass_kg
+            if mission.engine == "electric"
+            else mission.vehicle.acceleration_ms2,
+            "limit_type": "per_axis" if problem.control_norm_max is None else "magnitude",
         },
         "reports": [
             _feasibility_document(report),
@@ -471,6 +798,79 @@ def family_request_document(
     }
 
 
+def _member_document(member: FamilyMember, index: int | None) -> dict[str, Any]:
+    """Return one measured orbit of a family: where it is, its numbers and its path."""
+    system = EARTH_MOON
+    stability = member.stability
+    positions = np.asarray(units.length_to_km(member.x[:, :3], system))
+    return {
+        "index": index,
+        "arclength_nd": member.arclength,
+        "period_days": member.orbit.period_days,
+        "jacobi_nd": member.orbit.jacobi,
+        "moon_closest_km": member.moon_closest_km,
+        "closure_km": member.closure_km,
+        "stability": {
+            "stable": stability.stable,
+            "stability_index": stability.stability_index,
+            "growth_per_revolution": stability.growth,
+            "tenfold_days": _number(stability.tenfold_days),
+            "modes": [{"kind": mode.kind, "label": mode.label} for mode in stability.modes],
+        },
+        "state_nd": _rows(member.orbit.x0),
+        "t_days": _rows(np.round(np.asarray(units.time_to_days(member.t, system)), 5)),
+        "position_km": [[round(v) for v in row] for row in _rows(positions)],
+    }
+
+
+def member_request_document(
+    family_id: str,
+    branch: Sequence[int],
+    max_members: int,
+    *,
+    arclength_nd: float | None = None,
+    period_days: float | None = None,
+) -> dict[str, Any]:
+    """Return the request body that asks for orbits of a computed family between its members.
+
+    Exactly one of ``arclength_nd`` (a point of the slider) and ``period_days`` is set.
+    """
+    request: dict[str, Any] = {
+        "family": family_request_document(family_id, "computed", branch, max_members)
+    }
+    if arclength_nd is not None:
+        request["arclength_nd"] = float(arclength_nd)
+    if period_days is not None:
+        request["period_days"] = float(period_days)
+    return request
+
+
+def member_document(orbits: Sequence[FamilyMember], request: dict[str, Any]) -> dict[str, Any]:
+    """Return orbits of a family between its members as an ``orbitect.member/1`` document.
+
+    Parameters
+    ----------
+    orbits : sequence of FamilyMember
+        From :func:`orbitect.apps.missions.family_orbits`: one orbit at a point
+        of the slider, or every orbit of the family with a given period.
+    request : dict
+        The request, from :func:`member_request_document`.
+
+    Returns
+    -------
+    dict
+        ``orbits``, each in the same form as a family document's members (with
+        ``index`` null, since it lies between them), rotating frame.
+    """
+    return {
+        "schema": MEMBER_SCHEMA,
+        "version": __version__,
+        "request": request,
+        "frame": _FRAME,
+        "orbits": [_member_document(orbit, None) for orbit in orbits],
+    }
+
+
 def family_document(ribbon: FamilyRibbon) -> dict[str, Any]:
     """Return a family of orbits as an ``orbitect.family/1`` document.
 
@@ -503,30 +903,7 @@ def family_document(ribbon: FamilyRibbon) -> dict[str, Any]:
     system = EARTH_MOON
     members: list[dict[str, Any]] = []
     for index, member in enumerate(ribbon.members):
-        stability = member.stability
-        positions = np.asarray(units.length_to_km(member.x[:, :3], system))
-        members.append(
-            {
-                "index": index,
-                "arclength_nd": member.arclength,
-                "period_days": member.orbit.period_days,
-                "jacobi_nd": member.orbit.jacobi,
-                "moon_closest_km": member.moon_closest_km,
-                "closure_km": member.closure_km,
-                "stability": {
-                    "stable": stability.stable,
-                    "stability_index": stability.stability_index,
-                    "growth_per_revolution": stability.growth,
-                    "tenfold_days": _number(stability.tenfold_days),
-                    "modes": [
-                        {"kind": mode.kind, "label": mode.label} for mode in stability.modes
-                    ],
-                },
-                "state_nd": _rows(member.orbit.x0),
-                "t_days": _rows(np.round(np.asarray(units.time_to_days(member.t, system)), 5)),
-                "position_km": [[round(v) for v in row] for row in _rows(positions)],
-            }
-        )
+        members.append(_member_document(member, index))
     periods = [member.orbit.period_days for member in ribbon.members]
 
     def request(branch: Sequence[int]) -> dict[str, Any]:
@@ -823,13 +1200,21 @@ def manifold_document(tubes: Tubes, *, points: int = 200) -> dict[str, Any]:
 
 
 def trade_request_document(
-    mission: Mission, flight_days: Sequence[float], kinds: Sequence[str] = ROUTE_KINDS
+    mission: Mission,
+    flight_days: Sequence[float],
+    kinds: Sequence[str] = ROUTE_KINDS,
+    shooting_growth: float = SHOOTING_GROWTH,
 ) -> dict[str, Any]:
-    """Return the request body that asks for a trip's trade: the mission, the limits, the kinds."""
+    """Return the request body that asks for a trip's trade.
+
+    The mission, the limits on flight time in days, the kinds, and the most one
+    shooting arc may multiply a change at its start (no unit).
+    """
     return {
         **mission_document(mission),
         "flight_days": [float(days) for days in flight_days],
         "kinds": list(kinds),
+        "shooting_growth": float(shooting_growth),
     }
 
 
@@ -863,6 +1248,17 @@ def trade_document(trade: RouteTrade) -> dict[str, Any]:
             "verdict": point.verdict,
             "detail": point.detail,
             "limit_days": point.limit_days,
+            "arc_starts_days": None
+            if point.arc_starts_days is None
+            else list(point.arc_starts_days),
+            # An aimed burn flown again with the Sun at the trip's date; null otherwise.
+            "with_sun": None
+            if point.with_sun is None
+            else {
+                "passed": point.with_sun.passed,
+                "flight_days": point.with_sun.flight_days,
+                "verdict": point.with_sun.verdict,
+            },
         }
 
     def cheapest(zone: bool) -> dict[str, Any] | None:
@@ -877,7 +1273,9 @@ def trade_document(trade: RouteTrade) -> dict[str, Any]:
     return {
         "schema": TRADE_SCHEMA,
         "version": __version__,
-        "request": trade_request_document(mission, trade.flight_days, trade.kinds),
+        "request": trade_request_document(
+            mission, trade.flight_days, trade.kinds, trade.shooting_growth
+        ),
         "start": {
             "id": mission.start,
             "label": start_label(mission.start),
@@ -1098,4 +1496,533 @@ def transfers_document(found: FreeTransfers, request: dict[str, Any]) -> dict[st
                 "radius_km": MOON.radius_km,
             },
         },
+    }
+
+
+EARTH_SCHEMA = "orbitect.earth/1"
+"""Schema tag of an Earth-orbit trade document."""
+
+
+def earth_document(result: EarthTrade) -> dict[str, Any]:
+    """Return an Earth-orbit trade as an ``orbitect.earth/1`` document.
+
+    Under ``options`` every way between the two orbits with its delta-v in m/s,
+    flight time in days and propellant in kg, and, if they were solved, the
+    solved values and a pass or fail from each report. Under ``paths`` each
+    option drawn in the orbit plane, Earth-centered and inertial, in km. Under
+    ``porkchop`` two-burn transfers to a target on the second orbit by departure
+    time and flight time, with the cheapest cell.
+    """
+    trip, trade, chart = result.trip, result.trade, result.porkchop
+    total = chart.delta_v * 1e3
+    best = chart.best()
+    return {
+        "schema": EARTH_SCHEMA,
+        "version": __version__,
+        "request": {
+            "from_altitude_km": trip.from_altitude_km,
+            "to_altitude_km": trip.to_altitude_km,
+            "mass_kg": trip.mass_kg,
+            "chemical_isp_s": trip.chemical_isp_s,
+            "electric_isp_s": trip.electric_isp_s,
+            "lead_deg": trip.lead_deg,
+        },
+        "body": {"name": EARTH.name, "radius_km": EARTH.radius_km},
+        "r1_km": trip.r1_km,
+        "r2_km": trip.r2_km,
+        "summary": {
+            key: value
+            for key, value in trade.summary().items()
+            if key not in ("body", "r1_km", "r2_km")
+        },
+        # Each option, with the burns of a closed-form transfer in m/s (transfer.summary).
+        "options": [
+            {**row, "burns_ms": result.burns.get(row["name"], {}).get("burns_ms")}
+            for row in trade.rows()
+        ],
+        # A quick low-thrust flight by the Q-law: a feedback law, a preview, not an optimum.
+        "preview": None
+        if result.preview is None
+        else {
+            "name": f"Q-law at {result.preview.acceleration_ms2 * 1e3:g} mm/s^2",
+            "acceleration_ms2": result.preview.acceleration_ms2,
+            "converged": bool(result.preview.summary["converged"]),
+            "delta_v_ms": float(result.preview.summary["delta_v_ms"]),
+            "flight_days": float(result.preview.summary["flight_days"]),
+            "revolutions": float(result.preview.summary["revolutions"]),
+            "propellant_kg": float(
+                propellant_mass(
+                    float(result.preview.summary["delta_v_ms"]),
+                    trip.mass_kg,
+                    exhaust_velocity(trip.electric_isp_s),
+                )
+            ),
+            "position_km": _rows(np.round(result.preview.position_km, 1)),
+        },
+        "paths": {
+            "frame": "inertial",
+            "center": "Earth",
+            "plane": "the orbits' plane",
+            "options": [
+                {
+                    "name": path.name,
+                    "revolutions": round(path.revolutions, 2),
+                    "position_km": _rows(np.round(path.position_km, 1)),
+                }
+                for path in result.paths
+            ],
+        },
+        "porkchop": {
+            "lead_deg": trip.lead_deg,
+            "departure_days": _rows(np.round(chart.departures / 86400.0, 6)),
+            "flight_days": _rows(np.round(chart.flight_times / 86400.0, 6)),
+            # Rows by departure, columns by flight time; null where no transfer.
+            "delta_v_ms": [
+                [None if not math.isfinite(v) else round(float(v), 1) for v in row]
+                for row in total
+            ],
+            "best": {
+                "departure_days": best["departure"] / 86400.0,
+                "flight_days": best["flight_time"] / 86400.0,
+                "departure_delta_v_ms": best["departure_delta_v"] * 1e3,
+                "arrival_delta_v_ms": best["arrival_delta_v"] * 1e3,
+                "delta_v_ms": best["delta_v"] * 1e3,
+            },
+            "complete": bool(chart.complete),
+        },
+    }
+
+
+PROBLEM_SCHEMA = "orbitect.problem/1"
+"""Schema tag of a climb question's answers."""
+
+
+def problem_document(result: ClimbResult) -> dict[str, Any]:
+    """Return a climb question's answers as an ``orbitect.problem/1`` document.
+
+    Each answer has its exhaust velocity in km/s, propellant as a share of the
+    initial mass and in kg, engine-on and flight time in hours, a pass or fail
+    from each report, the price of each limit, and its path in pieces (one per
+    phase) drawn in the orbit plane, Earth-centered and inertial, in km.
+    """
+    climb = result.climb
+    label, description = QUESTIONS[climb.question]
+
+    def answer(item: ClimbAnswer) -> dict[str, Any]:
+        verdict = (
+            "It can be flown and is a local optimum"
+            if item.flyable and item.optimal
+            else "It can be flown, but is not shown to be a local optimum"
+            if item.flyable
+            else "It cannot be flown as solved"
+        )
+        return {
+            "label": item.label,
+            "exhaust_velocity_kms": item.exhaust_kms,
+            "propellant_fraction": item.propellant_fraction,
+            "propellant_kg": item.propellant_fraction * climb.mass_kg,
+            "engine_on_hours": item.engine_on_hours,
+            "flight_hours": item.flight_hours,
+            "flyable": item.flyable,
+            "optimal": item.optimal,
+            "passed": item.flyable and item.optimal,
+            "verdict": verdict,
+            "prices": [
+                {key: row.get(key) for key in ("name", "active", "value", "unit")}
+                for row in item.prices
+                if row.get("value")
+            ],
+            "pieces": [
+                {
+                    "name": piece.name,
+                    "t_hours": _rows(np.round(piece.t_hours, 5)),
+                    "position_km": _rows(np.round(piece.position_km, 1)),
+                    "throttle": _rows(np.round(piece.throttle, 4)),
+                }
+                for piece in item.pieces
+            ],
+        }
+
+    return {
+        "schema": PROBLEM_SCHEMA,
+        "version": __version__,
+        "request": {
+            "question": climb.question,
+            "power": climb.power,
+            "budget_share": climb.budget_share,
+            "mass_kg": climb.mass_kg,
+        },
+        "question": {"id": climb.question, "label": label, "description": description},
+        "power_wkg": climb_power_wkg(climb.power),
+        "frame": "inertial",
+        "center": "Earth",
+        "r1_km": 1.1 * EARTH.radius_km,
+        "r2_km": 1.32 * EARTH.radius_km,
+        "answers": [answer(item) for item in result.answers],
+        "whole": [dict(row) for row in result.whole],
+        "phases": [dict(row) for row in result.phases],
+        # What whole numbers cost: the chosen values and the extra propellant.
+        "rounding": None if result.rounding is None else dict(result.rounding),
+        "note": result.note,
+    }
+
+
+ORBIT_TRANSFER_SCHEMA = "orbitect.orbit-transfer/1"
+"""Schema tag of the transfer designer's answer."""
+
+_ORBIT_KEYS = ("id", "label", "period_days", "frame", "position_km")
+
+
+def _scan_document(scan: Any) -> dict[str, Any] | None:
+    """Return a two-burn scan as grids of delta-v in m/s, or None without one."""
+    if scan is None:
+        return None
+    to_ms = 1e3 * float(units.velocity_to_kms(1.0, EARTH_MOON))
+    to_days = float(units.time_to_days(1.0, EARTH_MOON))
+    grid = np.asarray(scan.delta_v, dtype=np.float64) * to_ms
+    return {
+        "flight_days": _rows(np.round(np.asarray(scan.flight_times) * to_days, 4)),
+        "departure_days": _rows(np.round(np.asarray(scan.departures) * to_days, 4)),
+        "arrival_days": _rows(np.round(np.asarray(scan.arrivals) * to_days, 4)),
+        "delta_v_ms": [
+            [[None if not math.isfinite(v) else round(float(v), 1) for v in row] for row in layer]
+            for layer in grid
+        ],
+        "rows": [
+            {key: round(float(value), 3) for key, value in row.items()} for row in scan.rows()
+        ],
+        "complete": bool(scan.complete),
+    }
+
+
+def orbit_transfer_document(result: DesignedTransfer) -> dict[str, Any]:
+    """Return the transfer designer's answer as an ``orbitect.orbit-transfer/1`` document.
+
+    ``options`` lists every route found, fastest first: its kind (``direct`` or
+    ``low-energy``), delta-v in m/s, flight time in days, burns, propellant in
+    kg, the two reports' verdicts and its path, rotating frame, km. ``summary``
+    gives the cheapest of each kind. ``departure`` and ``arrival`` draw the two
+    orbits.
+    """
+    pair, trade = result.pair, result.trade
+    system = EARTH_MOON
+
+    def route(points: Any) -> dict[str, Any] | None:
+        if points is None:
+            return None
+        keep = np.unique(
+            np.linspace(0, len(points) - 1, min(len(points), ROUTE_POINTS)).astype(int)
+        )
+        return {
+            "frame": _FRAME,
+            "position_km": _rows(
+                np.round(np.asarray(units.length_to_km(points[keep], system)), 1)
+            ),
+        }
+
+    if pair.arrival == LOW_LUNAR:
+        # Any plane will do; it is drawn in the plane of the Moon's orbit.
+        radius = MOON_RADIUS_KM + pair.low_lunar_altitude_km
+        angle = np.linspace(0.0, 2.0 * math.pi, 121)
+        moon_km = float(units.length_to_km(system.x_secondary, system))
+        circle = np.column_stack(
+            [moon_km + radius * np.cos(angle), radius * np.sin(angle), 0.0 * angle]
+        )
+        arrival = {
+            "id": LOW_LUNAR,
+            "label": pair.arrival_label(),
+            "radius_km": radius,
+            "frame": _FRAME,
+            "position_km": _rows(np.round(circle, 1)),
+        }
+    else:
+        drawn = orbit_document(pair.arrival, points=181)
+        arrival = {
+            key: drawn[key] for key in ("id", "label", "period_days", "frame", "position_km")
+        }
+    leaving = orbit_document(pair.departure, points=181)
+    return {
+        "schema": ORBIT_TRANSFER_SCHEMA,
+        "version": __version__,
+        "request": {
+            "departure": pair.departure,
+            "arrival": pair.arrival,
+            "low_lunar_altitude_km": pair.low_lunar_altitude_km,
+            "flight_days": list(pair.flight_days),
+            "mass_kg": pair.mass_kg,
+            "isp_s": pair.isp_s,
+        },
+        "departure": {key: leaving[key] for key in _ORBIT_KEYS},
+        "arrival": arrival,
+        "summary": trade.summary(),
+        "complete": bool(trade.complete),
+        "low_energy": result.section,
+        # The three-body porkchop the direct routes came from: for each flight
+        # time, the delta-v of the cheapest coast from each place on the first
+        # orbit (rows) to each place on the second (columns); null where none.
+        "scan": _scan_document(trade.scan),
+        # Routes found; a search the engine skipped is said in low_energy, not listed.
+        "options": [
+            {**option.row(), "path": route(points)}
+            for option, points in zip(trade.options, result.paths, strict=True)
+            if math.isfinite(option.delta_v_ms)
+        ],
+    }
+
+
+SWEEP_SCHEMA = "orbitect.sweep/1"
+"""Schema tag of a departure-date sweep in the real solar system."""
+
+
+def sweep_document(result: Sweep) -> dict[str, Any]:
+    """Return a departure-date sweep as an ``orbitect.sweep/1`` document.
+
+    ``points`` has one entry per date: ``converged``, and for a converged date
+    its ``delta_v_ms``, ``flight_days``, ``change_ms`` against the answer
+    without the real system, ``passed`` (both reports) and ``seeded_from``; a
+    value not found is null. ``reference`` is that answer, and ``summary`` the
+    cheapest and dearest dates.
+    """
+    swept = result.sweep
+
+    def number(value: Any) -> float | None:
+        return None if value is None or not math.isfinite(float(value)) else float(value)
+
+    points = []
+    for row in swept.rows():
+        converged = bool(row["converged"])
+        points.append(
+            {
+                "date": row["date"],
+                "converged": converged,
+                "delta_v_ms": number(row["delta_v_ms"]),
+                "flight_days": number(row["flight_days"]),
+                "change_ms": number(row["change_ms"]),
+                "passed": None
+                if not converged
+                else bool(row["flown"]) and row["optimal"] is not False,
+                "seeded_from": row["seeded_from"],
+            }
+        )
+    summary = swept.summary()
+    return {
+        "schema": SWEEP_SCHEMA,
+        "version": __version__,
+        "request": mission_document(result.mission),
+        "reference": {
+            "delta_v_ms": float(swept.reference_delta_v_ms),
+            "flight_days": float(swept.reference_flight_days),
+        },
+        "points": points,
+        "summary": {
+            key: (number(value) if isinstance(value, float) else value)
+            for key, value in summary.items()
+        },
+        "complete": bool(swept.complete),
+    }
+
+
+SIZING_SCHEMA = "orbitect.sizing/1"
+"""Schema tag of an engine sizing trade."""
+
+
+def sizing_document(trade: SizingTrade) -> dict[str, Any]:
+    """Return an engine sizing trade as an ``orbitect.sizing/1`` document.
+
+    ``solves`` has every solve in the order made: its ``role`` (a fixed
+    ``level``, the ``free`` choice, or the confirming solves ``below`` and
+    ``above``), the exhaust velocity in m/s, whether it converged, and its
+    propellant in kg and flight in days (null where it did not converge).
+    ``summary`` gives the choice, its propellant and a pass or fail: confirmed
+    on both sides.
+    """
+
+    def number(value: Any) -> float | None:
+        return None if value is None or not math.isfinite(float(value)) else float(value)
+
+    summary = trade.summary()
+    return {
+        "schema": SIZING_SCHEMA,
+        "version": __version__,
+        "problem": "The reference escape from the L2 halo with the keep-out zone, 45 days, "
+        "1,000 kg, an engine of fixed jet power: 1 mm/s^2 on each axis at 3,000 m/s.",
+        "summary": {
+            "chosen_ms": number(summary["chosen"]),
+            "propellant_kg": number(summary.get("propellant_kg")),
+            "bracket_low_ms": number(summary["bracket_low"]),
+            "bracket_high_ms": number(summary["bracket_high"]),
+            "best_fixed_ms": number(summary["best_fixed"]),
+            "best_fixed_propellant_kg": number(summary.get("best_fixed_propellant_kg")),
+            "confirmed": bool(summary["confirmed"]),
+            "on_edge": bool(summary["on_edge"]),
+            "complete": bool(summary["complete"]),
+            "passed": summary["check"] == "pass",
+        },
+        "solves": [
+            {
+                "role": row["role"],
+                "exhaust_velocity_ms": number(row["value"]),
+                "converged": bool(row["converged"]),
+                "propellant_kg": number(row.get("propellant_kg")) if row["converged"] else None,
+                "flight_days": number(row["flight_days"]),
+                "seeded_from": row["seeded_from"],
+            }
+            for row in trade.rows()
+        ],
+    }
+
+
+DISPOSAL_SCHEMA = "orbitect.disposal/1"
+"""Schema tag of a departure and disposal plan."""
+
+
+def disposal_document(plan: DisposalPlan) -> dict[str, Any]:
+    """Return a departure and disposal plan as an ``orbitect.disposal/1`` document.
+
+    ``options`` lists each way out: its delta-v in m/s, propellant in kg and
+    flight in days, and its ending coasted ten years with the real Sun at each
+    of eight angles (``coasts``: whether it stayed away, when it came back,
+    and its margin to the Sun-Earth gateway, a measure, not a verdict). Paths
+    are rotating, km.
+    """
+    trade = plan.trade
+
+    def number(value: Any) -> float | None:
+        if value is None or isinstance(value, bool):
+            return value
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            return None
+        return value if math.isfinite(value) else None
+
+    def clean(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            key: number(value) if isinstance(value, float) else value for key, value in row.items()
+        }
+
+    options = []
+    for option, row, points in zip(trade.options, trade.rows(), plan.paths, strict=True):
+        verdict = option.verdict
+        options.append(
+            {
+                **clean(row),
+                # One ten-year coast per Sun angle: stayed away or came back, and
+                # the margin to the Sun-Earth gateway, a measure, not a verdict.
+                "coasts": None if verdict is None else [clean(angle) for angle in verdict.rows()],
+                "gateway": None
+                if verdict is None
+                else {
+                    "jacobi_l1": float(verdict.gateway.jacobi_l1),
+                    "jacobi_l2": float(verdict.gateway.jacobi_l2),
+                },
+                "path": None
+                if points is None
+                else {
+                    "frame": _FRAME,
+                    "position_km": _rows(
+                        np.round(
+                            np.asarray(units.length_to_km(points[:: max(1, len(points) // 240)])),
+                            1,
+                        )
+                    ),
+                },
+            }
+        )
+    return {
+        "schema": DISPOSAL_SCHEMA,
+        "version": __version__,
+        "summary": clean(trade.summary()),
+        "options": options,
+        "complete": bool(trade.complete),
+    }
+
+
+KEEPING_SCHEMA = "orbitect.keeping/1"
+"""Schema tag of a station-keeping run."""
+
+BUDGET_SCHEMA = "orbitect.budget/1"
+"""Schema tag of a mission budget."""
+
+
+def keeping_document(run: KeepingRun) -> dict[str, Any]:
+    """Return a station-keeping run as an ``orbitect.keeping/1`` document.
+
+    ``summary`` is the engine's: the mean and 95th percentile of the delta-v
+    per revolution and per year (m/s), the propellant a year (kg), how many
+    trials held and the median revolutions until the uncontrolled orbit is
+    lost, with ``check`` "pass" if every trial held. ``rows`` has one trial
+    each. ``reference`` and ``drift`` are paths in the rotating frame, km: one
+    revolution of the orbit, and the same start with a navigation error and no
+    burns.
+    """
+    summary = {key: _finite(value) for key, value in run.result.summary().items()}
+    return {
+        "schema": KEEPING_SCHEMA,
+        "version": __version__,
+        "orbit": run.orbit,
+        "label": KEEPING_ORBITS.get(run.orbit, run.orbit),
+        "settings": dict(run.settings),
+        "summary": summary,
+        "rows": [{key: _finite(value) for key, value in row.items()} for row in run.result.rows()],
+        "reference": {
+            "frame": _FRAME,
+            "position_km": _rows(np.round(run.reference_km, 1)),
+        },
+        "drift": {
+            "frame": _FRAME,
+            "days": run.drift_days,
+            "position_km": _rows(np.round(run.drift_km, 1)),
+        },
+    }
+
+
+def leg_document(leg: Any) -> dict[str, Any]:
+    """Return one leg as a plain dictionary: its name, delta-v in m/s and where it came from."""
+    return {
+        "name": leg.name,
+        "delta_v_ms": float(leg.delta_v_ms),
+        "margin_pct": 100.0 * float(leg.margin),
+        "exhaust_velocity_ms": leg.exhaust_velocity_ms,
+        "source": leg.source,
+        "check": leg.check,
+        "note": leg.note,
+    }
+
+
+def budget_document(plan: Any, *, title: str = "Mission budget") -> dict[str, Any]:
+    """Return a mission budget as an ``orbitect.budget/1`` document.
+
+    ``legs`` are the legs as given (``margin_pct`` in percent), so a front end
+    can edit them; ``rows`` are the engine's, in the order flown: delta-v with
+    its margin (m/s), the mass before and after and the propellant (kg).
+    ``summary`` has the totals and ``check``: "pass" if the propellant on board
+    covers the legs (or none was given) and no leg's own check failed.
+    """
+    return {
+        "schema": BUDGET_SCHEMA,
+        "version": __version__,
+        "title": title,
+        "vehicle": {
+            "mass_kg": float(plan.mass_kg),
+            "exhaust_velocity_ms": float(plan.exhaust_velocity_ms),
+            "propellant_kg": None if plan.propellant_kg is None else float(plan.propellant_kg),
+        },
+        "legs": [leg_document(leg) for leg in plan.legs],
+        "rows": [{key: _finite(value) for key, value in row.items()} for row in plan.rows()],
+        "summary": {key: _finite(value) for key, value in plan.summary().items()},
+    }
+
+
+def gateway_document(mission: GatewayMission) -> dict[str, Any]:
+    """Return the Gateway-orbit mission: a budget document with its station-keeping run.
+
+    The budget's keys, plus ``settings`` (arrival speed in km/s, years,
+    percentile) and ``keeping``, the ``orbitect.keeping/1`` document its middle
+    leg comes from.
+    """
+    return {
+        **budget_document(mission.budget, title="A mission on the Gateway's orbit"),
+        "settings": dict(mission.settings),
+        "keeping": keeping_document(mission.keeping),
     }

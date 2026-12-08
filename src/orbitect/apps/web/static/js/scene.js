@@ -16,7 +16,7 @@ import { OrbitControls } from "../vendor/three/OrbitControls.js";
 import { frameAngle, pathToInertial } from "./frames.js";
 import { farthestPoint, lapsToDraw, repeatPath, stabilityColor } from "./ribbon.js";
 import { ending, endingColor, pointsToDraw, pushArrows } from "./tubes.js";
-import { bracket, interpolate, levelsAt } from "./track.js";
+import { bracket, interpolate, levelsAt, sunDirection } from "./track.js";
 
 const KM = 1e-3;
 const BURNING_ABOVE = 0.01;
@@ -35,7 +35,12 @@ const COLOR = {
   parent: 0x7d8798,
   forbidden: 0xc8b07e,
   target: 0xff9ad5,
+  sun: 0xffd27a,
+  stop: 0xb48cff,
 };
+
+// How far out the Sun's direction is drawn, in km: past the L2 point.
+const SUN_RAY_KM = 600000;
 
 // Looking from the -y side and above, so the Moon is to the right of the Earth.
 const VIEW_DIRECTION = new THREE.Vector3(-0.12, -0.78, 0.61).normalize();
@@ -111,6 +116,8 @@ export class Viewer {
     this.keepout = null;
     this.target = null;
     this.track = null;
+    this.stop = null; // the coast after an early stop of the engine, when one is chosen
+    this.design = null; // a designed transfer between two orbits
     this.ribbon = null;
     this.tubes = null;
     this.hill = null;
@@ -214,11 +221,12 @@ export class Viewer {
       this.addLabel(body.name, group, "body", body.name === "Moon" ? 46 : 0);
     }
     this.neighborhood = new THREE.Box3();
+    this.pointLabels = {};
     for (const point of system.lagrange_points) {
       const dot = this.makeDot(COLOR.guide, 4);
       dot.position.fromArray(point.position_km.map((v) => v * KM));
       this.rotating.add(dot);
-      this.addLabel(point.name, dot, "point", 220);
+      this.pointLabels[point.name] = this.addLabel(point.name, dot, "point", 220);
       // L1 and L2, either side of the Moon, belong in the opening view.
       if (point.name === "L1" || point.name === "L2") this.neighborhood.expandByPoint(dot.position);
     }
@@ -244,6 +252,39 @@ export class Viewer {
     this.rotating.add(group);
     const box = new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(positions, 3));
     this.startOrbit = { group, box, label: this.addLabel("Start", start, "start", 150) };
+  }
+
+  /**
+   * Draw a designed transfer: the orbit left, the orbit reached and one route
+   * between them, each a list of [x, y, z] km in the rotating frame. Null clears it.
+   */
+  setDesign(design) {
+    if (this.design) {
+      for (const label of this.design.labels) this.removeLabel(label);
+      dispose(this.design.group);
+      this.design = null;
+    }
+    if (!design) return;
+    const group = new THREE.Group();
+    const labels = [];
+    const box = new THREE.Box3();
+    const add = (points, style, text) => {
+      if (!points || points.length < 2) return;
+      const positions = flat(points);
+      group.add(this.makeLine(positions, style));
+      box.union(new THREE.Box3().setFromBufferAttribute(new THREE.BufferAttribute(positions, 3)));
+      if (text) {
+        const anchor = new THREE.Object3D();
+        anchor.position.fromArray(positions.slice(0, 3));
+        group.add(anchor);
+        labels.push(this.addLabel(text, anchor, "point"));
+      }
+    };
+    add(design.from, { color: COLOR.orbit, width: 1.6, opacity: 0.9 }, design.fromLabel ?? "Leave");
+    add(design.to, { color: COLOR.target, width: 1.6, opacity: 0.9 }, design.toLabel ?? "Arrive");
+    add(design.route, { color: COLOR.burn, width: 2.6 });
+    this.rotating.add(group);
+    this.design = { group, labels, box };
   }
 
   /** Draw the keep-out zone around a center, both in km. */
@@ -297,12 +338,39 @@ export class Viewer {
     this.target = { group, label: this.addLabel(text, anchor, "point") };
   }
 
+  /**
+   * Draw the coast after an early stop of the engine from a coast's path
+   * (rotating frame, km, days from departure), or clear it with null.
+   */
+  showStop(path) {
+    if (this.stop) {
+      dispose(this.stop.rotating);
+      dispose(this.stop.inertial);
+      this.stop = null;
+    }
+    if (path && path.t_days.length > 1) {
+      const style = { color: COLOR.stop, width: 1.6, opacity: 0.85 };
+      this.stop = {
+        rotating: this.makeLine(flat(path.position_km), style),
+        inertial: this.makeLine(flat(pathToInertial(path.position_km, path.t_days, this.rate)), style),
+      };
+      this.rotating.add(this.stop.rotating);
+      this.scene.add(this.stop.inertial);
+    }
+    this.applyFrame();
+  }
+
   /** Draw a solved trajectory from an orbitect.solve/1 document, or clear it with null. */
   setTrajectory(solve) {
+    this.showStop(null);
     if (this.track) {
       dispose(this.track.rotating);
       dispose(this.track.inertial);
       dispose(this.track.craft);
+      if (this.track.coast) {
+        dispose(this.track.coast.rotating);
+        dispose(this.track.coast.inertial);
+      }
       this.track = null;
     }
     this.time = 0;
@@ -325,7 +393,19 @@ export class Viewer {
     craft.renderOrder = 11;
     this.rotating.add(craft);
     const box = new THREE.Box3().setFromBufferAttribute(rotating.geometry.attributes.instanceStart);
-    this.track = { times, positions, control, rotating, inertial, craft, box };
+    // After the engine is off: the coast in the model it was solved in, dimmer.
+    const path = solve.coasts && solve.coasts[0] ? solve.coasts[0].path : null;
+    let after = null;
+    if (path && path.t_days.length > 1) {
+      const dim = { color: COLOR.guide, width: 1.4, opacity: 0.7 };
+      after = {
+        rotating: this.makeLine(flat(path.position_km), dim),
+        inertial: this.makeLine(flat(pathToInertial(path.position_km, path.t_days, this.rate)), dim),
+      };
+      this.rotating.add(after.rotating);
+      this.scene.add(after.inertial);
+    }
+    this.track = { times, positions, control, rotating, inertial, craft, box, coast: after };
     this.applyFrame();
     this.setReveal(times[times.length - 1]);
     this.setTime(0);
@@ -340,11 +420,46 @@ export class Viewer {
     const count = tDays >= end ? segments : tDays <= 0 ? 0 : bracket(times, tDays) + 1;
     rotating.geometry.instanceCount = count;
     inertial.geometry.instanceCount = count;
+    // The coast after the engine is off appears once the flight is drawn.
+    const { coast } = this.track;
+    if (coast) {
+      for (const line of [coast.rotating, coast.inertial]) {
+        line.geometry.instanceCount = count === segments ? Infinity : 0;
+      }
+    }
+  }
+
+  /**
+   * Draw the Sun's direction from a solve's model.sun block, or clear it with null.
+   * It is a ray from the Earth-Moon center of mass that turns with time.
+   */
+  setSun(sun) {
+    if (this.sun) {
+      this.removeLabel(this.sun.label);
+      dispose(this.sun.group);
+      this.sun = null;
+    }
+    if (!sun) return;
+    const group = new THREE.Group();
+    group.add(this.makeLine([0, 0, 0, SUN_RAY_KM * KM, 0, 0], { color: COLOR.sun, width: 1.6, opacity: 0.8 }));
+    const anchor = new THREE.Object3D();
+    anchor.position.set(SUN_RAY_KM * KM, 0, 0);
+    group.add(anchor);
+    this.rotating.add(group);
+    this.sun = { group, data: sun, label: this.addLabel("To the Sun", anchor, "point") };
+    this.placeSun();
+  }
+
+  placeSun() {
+    if (!this.sun) return;
+    const direction = sunDirection(this.sun.data, this.time);
+    if (direction) this.sun.group.rotation.z = Math.atan2(direction[1], direction[0]);
   }
 
   /** Move the spacecraft to a time, in days. Returns whether it is thrusting then. */
   setTime(tDays) {
     this.time = tDays;
+    this.placeSun();
     if (!this.track) return false;
     const { times, positions, control, craft } = this.track;
     craft.position.fromArray(interpolate(times, positions, tDays).map((v) => v * KM));
@@ -534,6 +649,14 @@ export class Viewer {
       dispose(this.hill.group);
       this.hill = null;
     }
+    // Each libration point says whether its gateway is open at this energy.
+    for (const [name, label] of Object.entries(this.pointLabels ?? {})) {
+      const open = hill ? hill.open[name] : undefined;
+      label.element.textContent = open === undefined ? name : `${name} ${open ? "open" : "shut"}`;
+      label.element.classList.toggle("open", open === true);
+      label.element.classList.toggle("shut", open === false);
+      label.hideBelow = hill ? 0 : 220;
+    }
     if (!hill) return;
     const group = new THREE.Group();
     const { vertices_km: vertices, triangles } = hill.surface;
@@ -619,6 +742,14 @@ export class Viewer {
     if (this.track) {
       this.track.rotating.visible = !inertial;
       this.track.inertial.visible = inertial;
+      if (this.track.coast) {
+        this.track.coast.rotating.visible = !inertial;
+        this.track.coast.inertial.visible = inertial;
+      }
+    }
+    if (this.stop) {
+      this.stop.rotating.visible = !inertial;
+      this.stop.inertial.visible = inertial;
     }
     if (this.hill) this.hill.group.visible = !inertial;
     if (this.transfer) {
@@ -656,6 +787,9 @@ export class Viewer {
     const box = new THREE.Box3();
     if (what === "tubes" && this.tubes) {
       box.copy(this.tubes.box);
+    } else if (what === "design" && this.design) {
+      box.copy(this.design.box);
+      if (this.bodies.Moon) box.expandByPoint(this.bodies.Moon.position);
     } else if (what === "family" && this.ribbon) {
       box.copy(this.ribbon.box);
       if (this.bodies.Moon) box.expandByPoint(this.bodies.Moon.position);

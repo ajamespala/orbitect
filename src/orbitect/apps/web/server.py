@@ -33,6 +33,7 @@ Everything else is the viewer's static files. Errors come back as
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -46,39 +47,68 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from orbitect import __version__
 from orbitect.apps.documents import (
+    budget_document,
+    earth_document,
     families_document,
     hill_document,
+    leg_document,
     options_document,
     orbit_document,
 )
 from orbitect.apps.hill import HILL_SAMPLES, hill_region
 from orbitect.apps.missions import (
+    CLIMB_POWERS,
     DEFAULT_FAMILY,
     DEFAULT_MEMBERS,
+    KEEPING_ORBITS,
+    KEEPING_REVOLUTIONS,
+    KEEPING_TRIALS,
+    MOON_RADIUS_KM,
+    SHOOTING_GROWTH,
+    SIZING_LEVELS_MS,
+    SIZING_RANGE_MS,
+    Climb,
+    EarthTrip,
     Mission,
     MissionError,
+    OrbitPair,
     RouteTrade,
     Tubes,
     Vehicle,
     browse_family,
+    budget,
     compare_routes,
+    earth_trade,
     fly,
     fly_tubes,
+    insertion_leg,
+    make_leg,
 )
 from orbitect.apps.transfers import FreeTransfers, find_free_transfers
 from orbitect.apps.web import STATIC_DIR
+from orbitect.apps.web.demo import PRECOMPUTED_DIR
 from orbitect.apps.web.jobs import (
     Browser,
     JobQueue,
     QueueFullError,
     Solver,
     Task,
+    design_task,
+    disposal_task,
+    earth_task,
     family_task,
+    gateway_task,
+    keeping_task,
     manifold_task,
+    member_task,
+    problem_task,
+    sizing_task,
     solve_task,
+    sweep_task,
     trade_task,
     transfers_task,
 )
+from orbitect.orbits.catalog import list_orbits
 
 __all__ = ["STATIC_DIR", "FamilyRequest", "SolveRequest", "create_app"]
 
@@ -98,7 +128,26 @@ class VehicleRequest(BaseModel):
     )
     propellant_on_board_kg: float = Field(
         default=_DEFAULT.vehicle.propellant_on_board_kg,
-        description="Propellant in the tanks at the start, kg, part of the mass.",
+        description=(
+            "Propellant in the tanks at the start, kg, part of the mass. A limit the "
+            "solver keeps to whenever the mass is carried."
+        ),
+    )
+    power_w: float = Field(
+        default=_DEFAULT.vehicle.power_w,
+        description="Electrical power of the electric engine, W. Electric engine only.",
+    )
+    efficiency: float = Field(
+        default=_DEFAULT.vehicle.efficiency,
+        description="Share of the electrical power that reaches the jet, 0 to 1. Electric only.",
+    )
+    isp_min_s: float = Field(
+        default=_DEFAULT.vehicle.isp_min_s,
+        description="Lowest specific impulse of the electric engine, s. Sets its largest thrust.",
+    )
+    isp_max_s: float = Field(
+        default=_DEFAULT.vehicle.isp_max_s,
+        description="Highest specific impulse of the electric engine, s. Each answer is checked.",
     )
 
 
@@ -115,16 +164,56 @@ class OptionsRequest(BaseModel):
         default=_DEFAULT.free_departure,
         description="Let the solver choose where on the start orbit to leave from.",
     )
-    engine: Literal["thrusters", "single", "instant"] = Field(
+    engine: Literal["thrusters", "single", "electric", "instant"] = Field(
         default="thrusters",
-        description="Thrusters on each axis, one engine that points anywhere, or instant burns.",
+        description=(
+            "Thrusters on each axis, one engine that points anywhere, an electric engine "
+            "at constant power, or instant burns."
+        ),
     )
     track_mass: bool = Field(
         default=False,
-        description="Carry the mass in the dynamics as propellant burns. Not for instant burns.",
+        description=(
+            "Carry the mass in the dynamics as propellant burns, which makes the propellant "
+            "on board a limit. Not for instant burns or thrust energy; always on for the "
+            "electric engine."
+        ),
+    )
+    cross_check: bool = Field(
+        default=False,
+        description="Solve the answer again by the indirect method and compare the two.",
     )
     minimize: Literal["propellant", "energy", "time"] = Field(
         default="propellant", description="What to minimize. Thrusters only."
+    )
+    model: Literal["cr3bp", "sun"] = Field(
+        default="cr3bp",
+        description="Fly in the Earth-Moon model alone, or with the Sun.",
+    )
+    departure_utc: str = Field(
+        default=_DEFAULT.departure_utc,
+        description="The date at the orbit's marked start, UTC, e.g. 2027-01-01T06:30:00.",
+    )
+    hold_band: bool = Field(
+        default=False,
+        description=(
+            "The electric engine only: hold its exhaust velocity to the band inside the "
+            "solve, reached step by step from 8,000 m/s. Minutes."
+        ),
+    )
+    real_system: bool = Field(
+        default=False,
+        description=(
+            "Solve the answer again in the real solar system at that date (JPL's DE440). "
+            "Needs the ephemeris extra and one engine that points anywhere. Minutes."
+        ),
+    )
+    moon_field_degree: Literal[0, 4, 8, 16] = Field(
+        default=0,
+        description=(
+            "Solve the answer again with the Moon's measured gravity to this degree, beside "
+            "the point-mass Moon; 0 leaves it out. Under a minute at degree 4."
+        ),
     )
 
 
@@ -241,6 +330,29 @@ class TransfersRequest(BaseModel):
     )
 
 
+class MemberRequest(BaseModel):
+    """Orbits of a computed family between the members its walk found."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    family: FamilyRequest = Field(description="The computed family, as a family job asks for it.")
+    arclength_nd: float | None = Field(
+        default=None, description="A place along the family, as the slider holds it."
+    )
+    period_days: float | None = Field(
+        default=None, description="Or a period: every orbit of the family that has it, days."
+    )
+
+
+class MemberJob(BaseModel):
+    """Orbits between a family's members, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["member"]
+    request: MemberRequest
+
+
 class TransfersJob(BaseModel):
     """An orbit's free transfers, as a job."""
 
@@ -250,8 +362,8 @@ class TransfersJob(BaseModel):
     request: TransfersRequest
 
 
-RouteKind = Literal["direct", "instant", "scanned", "aimed"]
-_ALL_KINDS: tuple[RouteKind, ...] = ("direct", "instant", "scanned", "aimed")
+RouteKind = Literal["direct", "instant", "scanned", "shooting", "aimed"]
+_ALL_KINDS: tuple[RouteKind, ...] = ("direct", "instant", "scanned", "shooting", "aimed")
 
 
 class TradeRequest(SolveRequest):
@@ -268,6 +380,13 @@ class TradeRequest(SolveRequest):
         min_length=1,
         description="Which kinds of answer to look for.",
     )
+    shooting_growth: float = Field(
+        default=SHOOTING_GROWTH,
+        description=(
+            "The most one multiple-shooting arc may multiply a change at its start. "
+            "Smaller cuts the flight into more, shorter arcs."
+        ),
+    )
 
 
 class TradeJob(BaseModel):
@@ -279,8 +398,262 @@ class TradeJob(BaseModel):
     request: TradeRequest = TradeRequest()
 
 
+class EarthRequest(BaseModel):
+    """A transfer between two circular Earth orbits; anything left out takes its default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    from_altitude_km: float = Field(default=400.0, description="Height of the first orbit, km.")
+    to_altitude_km: float = Field(default=35_786.0, description="Height of the second orbit, km.")
+    mass_kg: float = Field(default=1000.0, description="The vehicle's mass at the start, kg.")
+    chemical_isp_s: float = Field(default=320.0, description="Specific impulse for burns, s.")
+    electric_isp_s: float = Field(default=1800.0, description="Electric engine's, s.")
+    lead_deg: float = Field(default=0.0, description="A target's lead on the second orbit, deg.")
+
+    def trip(self) -> EarthTrip:
+        return EarthTrip(**self.model_dump())
+
+
+class EarthJob(BaseModel):
+    """Every option of an Earth-orbit trade solved and checked, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["earth"]
+    request: EarthRequest = EarthRequest()
+
+
+class ProblemRequest(BaseModel):
+    """One question about the problems page's climb; anything left out takes its default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question: Literal["choose", "budget", "whole", "phases"] = "choose"
+    power: Literal["lower", "standard", "higher"] = Field(
+        default="standard", description="The engine's power, in words."
+    )
+    budget_share: float = Field(
+        default=0.8, description="Engine-on time allowed, as a share of the free answer's."
+    )
+    mass_kg: float = Field(default=1000.0, description="The vehicle's mass at the start, kg.")
+
+    def climb(self) -> Climb:
+        return Climb(
+            question=self.question,
+            power=CLIMB_POWERS[self.power][1],
+            budget_share=self.budget_share,
+            mass_kg=self.mass_kg,
+        )
+
+
+class ProblemJob(BaseModel):
+    """A question about a climb, answered and checked, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["problem"]
+    request: ProblemRequest = ProblemRequest()
+
+
+class DesignRequest(BaseModel):
+    """A transfer between two orbits to design; anything left out takes its default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    departure: str = Field(default="halo_l2_southern", description="A shipped orbit's name.")
+    arrival: str = Field(
+        default="butterfly_northern",
+        description='A shipped orbit\'s name, or "low_lunar" for a circular orbit about the Moon.',
+    )
+    low_lunar_altitude_km: float = Field(default=100.0, description="That orbit's height, km.")
+    flight_days: list[float] = Field(
+        default_factory=lambda: [3.0, 6.0, 10.0],
+        min_length=1,
+        max_length=5,
+        description="Flight times of the direct routes, days.",
+    )
+    mass_kg: float = Field(default=1000.0, description="The vehicle's mass, kg.")
+    isp_s: float = Field(default=320.0, description="Specific impulse of the burns, s.")
+
+    def pair(self) -> OrbitPair:
+        asked = self.model_dump()
+        asked["flight_days"] = tuple(asked["flight_days"])
+        return OrbitPair(**asked)
+
+
+class DesignJob(BaseModel):
+    """A transfer between two orbits, designed and checked, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["design"]
+    request: DesignRequest = DesignRequest()
+
+
+class SweepJob(BaseModel):
+    """A month of departure dates in the real solar system, for one escape, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["sweep"]
+    request: SolveRequest = SolveRequest()
+
+
+class SizingRequest(BaseModel):
+    """The exhaust velocities to try first when sizing the escape's engine."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    levels_ms: list[float] = Field(
+        default_factory=lambda: list(SIZING_LEVELS_MS),
+        min_length=2,
+        max_length=6,
+        description="Exhaust velocities tried first, m/s, between 2,000 and 6,000.",
+    )
+
+
+class SizingJob(BaseModel):
+    """The reference escape's engine sized for the least propellant, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["sizing"]
+    request: SizingRequest = SizingRequest()
+
+
+class DisposalRequest(BaseModel):
+    """An orbit to leave for good; anything left out takes its default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    orbit: str = Field(default="halo_l2_southern", description="A shipped orbit's name.")
+    keepout_km: float | None = Field(
+        default=62112.0, description="Keep-out zone around the Moon, km; null for none."
+    )
+    mass_kg: float = Field(default=1000.0, description="The vehicle's mass, kg.")
+
+
+class DisposalJob(BaseModel):
+    """Every way out from an orbit, each ending judged, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["disposal"]
+    request: DisposalRequest = DisposalRequest()
+
+
+class KeepingRequest(BaseModel):
+    """Station-keeping on an orbit; anything left out takes its default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    orbit: str = Field(
+        default="nrho_9_2_l2_southern", description="nrho_9_2_l2_southern or halo_l2_southern."
+    )
+    trials: int = Field(default=KEEPING_TRIALS, ge=1, le=50, description="Monte Carlo trials.")
+    revolutions: int = Field(
+        default=KEEPING_REVOLUTIONS, ge=1, le=40, description="Revolutions each trial flies."
+    )
+    nav_position_km: float = Field(
+        default=1.0, ge=0.0, description="Navigation error in position, km, one sigma per axis."
+    )
+    nav_velocity_ms: float = Field(
+        default=0.01, ge=0.0, description="Navigation error in velocity, m/s, one sigma per axis."
+    )
+    execution_pct: float = Field(
+        default=1.5, ge=0.0, description="Error in each burn, percent of its size, one sigma."
+    )
+    mass_kg: float = Field(default=1000.0, gt=0.0, description="The vehicle's mass, kg.")
+    exhaust_velocity_ms: float = Field(
+        default=3000.0, gt=0.0, description="The engine's exhaust velocity, m/s."
+    )
+
+
+class KeepingJob(BaseModel):
+    """Station-keeping on an orbit as a Monte Carlo, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["keeping"]
+    request: KeepingRequest = KeepingRequest()
+
+
+class GatewayRequest(BaseModel):
+    """The Gateway-orbit mission; anything left out takes its default."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    v_infinity_kms: float = Field(
+        default=0.9, ge=0.0, le=3.0, description="Arrival speed relative to the Moon, km/s."
+    )
+    years: float = Field(default=1.0, gt=0.0, le=30.0, description="Years on station.")
+    percentile: Literal["mean", "p95"] = Field(
+        default="p95", description="Station-keeping at the mean or the 95th percentile."
+    )
+    mass_kg: float = Field(default=1000.0, gt=0.0, description="The vehicle's mass, kg.")
+    exhaust_velocity_ms: float = Field(
+        default=3000.0, gt=0.0, description="The engine's exhaust velocity, m/s."
+    )
+
+
+class GatewayJob(BaseModel):
+    """The Gateway-orbit mission budgeted, station-keeping first, as a job."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["gateway"]
+    request: GatewayRequest = GatewayRequest()
+
+
+class LegRequest(BaseModel):
+    """One leg of a mission budget."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(default="Leg", max_length=120, description="A plain label.")
+    delta_v_ms: float = Field(description="Delta-v before any margin, m/s.")
+    margin_pct: float = Field(default=0.0, ge=0.0, description="Margin on the delta-v, percent.")
+    exhaust_velocity_ms: float | None = Field(
+        default=None, description="This leg's exhaust velocity, m/s; null for the vehicle's."
+    )
+    source: str = Field(default="given", max_length=200, description="Where the number came from.")
+    check: Literal["pass", "fail"] | None = Field(
+        default=None, description="The leg's own verdict, from the app that made it."
+    )
+    note: str = Field(default="", max_length=400, description="What to know about the leg.")
+
+
+class BudgetRequest(BaseModel):
+    """A mission's legs and vehicle, to budget."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    legs: list[LegRequest] = Field(max_length=30, description="The legs in the order flown.")
+    mass_kg: float = Field(default=1000.0, description="The vehicle's mass at the start, kg.")
+    exhaust_velocity_ms: float = Field(
+        default=3000.0, description="Exhaust velocity for legs that name none, m/s."
+    )
+    propellant_kg: float | None = Field(
+        default=None, description="Propellant on board, kg, to check against; null for none."
+    )
+
+
 JobRequest = Annotated[
-    SolveJob | FamilyJob | ManifoldJob | TradeJob | TransfersJob, Field(discriminator="kind")
+    SolveJob
+    | FamilyJob
+    | ManifoldJob
+    | TradeJob
+    | TransfersJob
+    | MemberJob
+    | EarthJob
+    | ProblemJob
+    | DesignJob
+    | SweepJob
+    | SizingJob
+    | DisposalJob
+    | KeepingJob
+    | GatewayJob,
+    Field(discriminator="kind"),
 ]
 
 
@@ -384,8 +757,68 @@ def create_app(
     def start_job(body: JobRequest) -> dict[str, Any] | JSONResponse:
         if isinstance(body, TradeJob):
             trip = body.request
-            task = trade_task(trip.mission(), trip.flight_days, comparer, kinds=trip.kinds)
+            task = trade_task(
+                trip.mission(),
+                trip.flight_days,
+                comparer,
+                kinds=trip.kinds,
+                shooting_growth=trip.shooting_growth,
+            )
             return start(task)
+        if isinstance(body, KeepingJob):
+            keeping = body.request
+            if keeping.orbit not in KEEPING_ORBITS:
+                names = ", ".join(KEEPING_ORBITS)
+                raise MissionError("unknown_start", f"Station-keeping is offered on {names}.")
+            return start(keeping_task(keeping.model_dump()))
+        if isinstance(body, GatewayJob):
+            return start(gateway_task(body.request.model_dump()))
+        if isinstance(body, DisposalJob):
+            leaving = body.request
+            if leaving.orbit not in list_orbits():
+                raise MissionError("unknown_start", f"There is no orbit named {leaving.orbit!r}.")
+            if leaving.keepout_km is not None and leaving.keepout_km < MOON_RADIUS_KM:
+                raise MissionError(
+                    "invalid_value",
+                    "The keep-out zone must be at least the Moon's radius, "
+                    f"{MOON_RADIUS_KM:,.1f} km.",
+                )
+            if not leaving.mass_kg > 0.0:
+                raise MissionError("invalid_value", "The mass must be positive.")
+            return start(disposal_task(leaving.orbit, leaving.keepout_km, leaving.mass_kg))
+        if isinstance(body, SizingJob):
+            levels = body.request.levels_ms
+            low, high = SIZING_RANGE_MS
+            if not all(low <= v <= high for v in levels):
+                raise MissionError(
+                    "invalid_value",
+                    f"Give two or more exhaust velocities between {low:,.0f} and {high:,.0f} m/s.",
+                )
+            return start(sizing_task(levels))
+        if isinstance(body, SweepJob):
+            return start(sweep_task(body.request.mission()))
+        if isinstance(body, DesignJob):
+            return start(design_task(body.request.pair()))
+        if isinstance(body, ProblemJob):
+            return start(problem_task(body.request.climb()))
+        if isinstance(body, EarthJob):
+            return start(earth_task(body.request.trip()))
+        if isinstance(body, MemberJob):
+            wanted_member = body.request
+            if wanted_member.family.source != "computed":
+                raise MissionError(
+                    "invalid_value",
+                    "Orbits between the members come from a family computed from the model.",
+                )
+            return start(
+                member_task(
+                    wanted_member.family.id,
+                    branch=wanted_member.family.branch,
+                    max_members=wanted_member.family.max_members or DEFAULT_MEMBERS,
+                    arclength_nd=wanted_member.arclength_nd,
+                    period_days=wanted_member.period_days,
+                )
+            )
         if isinstance(body, TransfersJob):
             pair = body.request
             return start(
@@ -425,6 +858,65 @@ def create_app(
                 )
             )
         return start(solve_task(body.request.mission(), solver))
+
+    @app.post("/api/budget")
+    def mission_budget_now(body: BudgetRequest) -> dict[str, Any]:
+        # The rocket equation leg by leg: instant, so answered at once.
+        legs = [
+            make_leg(
+                leg.name,
+                leg.delta_v_ms,
+                margin_pct=leg.margin_pct,
+                exhaust_velocity_ms=leg.exhaust_velocity_ms,
+                source=leg.source,
+                check=leg.check,
+                note=leg.note,
+            )
+            for leg in body.legs
+        ]
+        plan = budget(
+            legs,
+            mass_kg=body.mass_kg,
+            exhaust_velocity_ms=body.exhaust_velocity_ms,
+            propellant_kg=body.propellant_kg,
+        )
+        return budget_document(plan)
+
+    @app.get("/api/insertion")
+    def insertion(
+        orbit: str = "nrho_9_2_l2_southern", v_infinity_kms: float = 0.9
+    ) -> dict[str, Any]:
+        # One burn at perilune from a trans-lunar arrival: under a second.
+        return leg_document(insertion_leg(orbit, v_infinity_kms))
+
+    @app.get("/api/sweep", response_model=None)
+    def sweep() -> dict[str, Any] | JSONResponse:
+        # The one-engine escape over a month of dates: an hour to compute, so shipped.
+        shipped = PRECOMPUTED_DIR / "sweeps" / "escape--single.json"
+        if not shipped.exists():
+            return _error(404, "not_shipped", "This installation has no precomputed sweep.")
+        result: dict[str, Any] = json.loads(shipped.read_text())
+        return result
+
+    @app.get("/api/earth", response_model=None)
+    def earth(
+        from_altitude_km: float = 400.0,
+        to_altitude_km: float = 35_786.0,
+        mass_kg: float = 1000.0,
+        chemical_isp_s: float = 320.0,
+        electric_isp_s: float = 1800.0,
+        lead_deg: float = 0.0,
+    ) -> dict[str, Any]:
+        # The closed forms and the porkchop: a fraction of a second, so no job.
+        trip = EarthRequest(
+            from_altitude_km=from_altitude_km,
+            to_altitude_km=to_altitude_km,
+            mass_kg=mass_kg,
+            chemical_isp_s=chemical_isp_s,
+            electric_isp_s=electric_isp_s,
+            lead_deg=lead_deg,
+        ).trip()
+        return earth_document(earth_trade(trip))
 
     @app.get("/api/hill", response_model=None)
     def hill(jacobi_nd: float, samples: int = HILL_SAMPLES) -> dict[str, Any]:

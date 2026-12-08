@@ -10,6 +10,9 @@ import {
   formatUnit,
   splitUnit,
   propellantBasis,
+  tankHint,
+  electricThrust,
+  ispWords,
 } from "../../src/orbitect/apps/web/static/js/format.js";
 
 test("formatNumber groups thousands and fixes the decimals", () => {
@@ -98,4 +101,41 @@ test("the propellant line says what the chosen engine spends it on", () => {
   assert.equal(propellantBasis({ engine: "single" }, measures), "One engine spends propellant on the delta-v itself.");
   assert.equal(propellantBasis({ engine: "instant" }, measures), "One engine spends propellant on the delta-v itself.");
   assert.match(propellantBasis({ engine: "thrusters", track_mass: true }, measures), /getting lighter/);
+});
+
+test("the electric engine's propellant follows its thrust energy", () => {
+  const measures = { per_axis_effort_ms: 337.0 };
+  const said = propellantBasis({ engine: "electric", track_mass: false }, measures);
+  assert.match(said, /constant power spends propellant on thrust energy/);
+  assert.match(said, /getting lighter/);
+});
+
+test("the tanks are a limit only when the mass is carried, and the hint says which", () => {
+  assert.match(tankHint(true), /limit the solver keeps to/);
+  assert.match(tankHint(false), /Checked after the solve/);
+  assert.match(tankHint(false), /get lighter as it burns/);
+});
+
+test("the electric engine's thrust follows from its power and band: T = 2 eta P / (g0 Isp)", () => {
+  // 3 kW at 60 percent is 1,800 W of jet power: 0.122 N at 3,000 s, 0.245 N at 1,500 s.
+  const range = electricThrust(3000, 0.6, 1500, 3000);
+  assert.ok(Math.abs(range.low_n - 0.12236) < 1e-4);
+  assert.ok(Math.abs(range.high_n - 0.24473) < 1e-4);
+  assert.equal(electricThrust(3000, 0.6, 3000, 1500), null);
+  assert.equal(electricThrust(0, 0.6, 1500, 3000), null);
+});
+
+test("an electric result says the specific impulse it fired at", () => {
+  assert.equal(ispWords({ isp_range_s: [1500.2, 2999.6] }), ", firing at 1,500 to 3,000 s");
+  assert.equal(ispWords({ isp_range_s: [1800.1, 1799.9] }), ", firing at 1,800 s");
+  assert.equal(ispWords({ isp_range_s: null }), "");
+  assert.equal(ispWords(undefined), "");
+});
+
+test("formatDate counts days on from a UTC date, as a person writes it", async () => {
+  const { formatDate } = await import("../../src/orbitect/apps/web/static/js/format.js");
+  assert.equal(formatDate("2027-01-01T00:00:00", 0), "1 Jan 2027");
+  assert.equal(formatDate("2027-01-01T00:00:00", 42.5), "12 Feb 2027");
+  assert.equal(formatDate("2026-12-31T18:00:00", 0.5), "1 Jan 2027");
+  assert.equal(formatDate("soon", 1), "");
 });

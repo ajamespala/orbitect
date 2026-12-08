@@ -189,6 +189,8 @@ The tools people actually use, built on Phases 1 to 5.
 
 - Station-keeping Monte Carlo using x-axis crossing control.
 
+- End of life for Earth orbits, from low Earth and sun-synchronous orbits to geostationary: a controlled deorbit to a low perigee, a lowered perigee left to the atmosphere for a chosen lifetime, a graveyard orbit, and escape from the Earth-Moon system (direct, by a lunar flyby, or through a Sun-Earth gateway), side by side in delta-v, kg and years for a chemical and an electric engine. It needs a drag model: an exponential atmosphere first, a standard model behind the same interface later. Two analytic checks: a direct escape costs less than a deorbit to a 50 km perigee only above about 24,700 km altitude, and about 19,500 km when a lunar flyby supplies the escape; from a sun-synchronous orbit at 550 to 1,500 km escape costs about 2.9 to 3.1 km/s against 140 to 370 m/s for a deorbit. An escape is reported with its return: a minimum-energy escape stays near the Earth's orbit around the Sun and comes back to the Earth's neighbourhood within decades.
+
 - Orbit-to-orbit transfer designer: from any orbit to any other, as a trade of delta-v and propellant against flight time and kind of engine. Low Earth orbit to geostationary; a transfer orbit to a lunar orbit; one libration-point orbit to another; a lunar orbit out of the Earth-Moon system. Each with a direct route and, where the dynamics offer one, a low-energy route.
 
 - Transfers between cislunar orbit families: from any member of one family in the atlas to any member of another, such as a near-rectilinear halo orbit to a low lunar orbit, a halo to a butterfly, a distant retrograde orbit to a halo, or a cycler to a butterfly once Phase 8 finds cyclers. The search is over where to leave the first orbit, where to arrive on the second, and, where the mission allows, which members of the two families to use. It is seeded by the invariant manifolds of both orbits and their crossings on Poincaré sections, and by direct burns. It is refined by multiple shooting and collocation into local optima that pass both reports. It reports the most efficient path found for each flight time and each kind of engine, with the free or nearly free connections the dynamics offer beside the direct ones. Phase 7's global search widens it beyond local optima.
@@ -197,19 +199,21 @@ The tools people actually use, built on Phases 1 to 5.
 
 - Many-revolution low-thrust transfers: modified equinoctial elements with an angle as the independent variable, seeded by Edelbaum or Q-law guesses, so months-long continuous burns stay tractable.
 
-- [ ] Each app has a README, a worked example and a published notebook
+- [x] Each app has a README, a worked example and a published notebook (six apps: transfers between circular orbits, transfers between orbits, sizing an engine, departures and disposals, flights in the real solar system, station-keeping and mission budgets; each has its README section, a worked example on its docs page and a notebook that the docs build publishes under notebooks/)
+
+- [ ] End of life for a satellite in a dawn-dusk sun-synchronous orbit at 550 to 1,500 km: deorbit, drag-assisted decay and escape set side by side for a chemical and an electric engine, with the escape crossover altitude reproduced
 
 - [ ] Trade calculator reproduces a published NRHO transfer and maintenance cost
 
-- [ ] Low Earth orbit to geostationary: the designer reproduces the Hohmann and bi-elliptic delta-v with instant burns and Edelbaum's delta-v with low thrust, and shows the three as one trade against time
+- [x] Low Earth orbit to geostationary: the designer reproduces the Hohmann and bi-elliptic delta-v with instant burns and Edelbaum's delta-v with low thrust, and shows the three as one trade against time (from 200 km: Hohmann 3,932 m/s in 5.3 hours, bi-elliptic by way of 84,328 km 4,242 m/s in 35.4 hours, Edelbaum 4,710 m/s; the bi-elliptic transfer is flown through the propagator, not solved as an optimum, because for these two orbits it is not one)
 
-- [ ] One transfer between two libration-point orbits found both ways, direct and low-energy, with propellant and flight time for each
+- [x] One transfer between two libration-point orbits found both ways, direct and low-energy, with propellant and flight time for each (L1 to L2 Lyapunov at a Jacobi constant of 3.15: direct 300.0, 144.4 and 78.3 m/s in 4, 6 and 9 days, each a local optimum of the scan it starts from; free along the manifolds in about 28.2 days)
 
 - [ ] A near-rectilinear halo orbit to a low lunar orbit, and a halo to a butterfly, each optimized over the departure and arrival points, both direct and low-energy, with and without the vehicle's mass, and set as one trade of propellant against flight time
 
-- [ ] One transfer solved as several phases, with a coast, two kinds of engine and a propellant budget shared between them, agreeing with the one-phase answer where the two overlap
+- [x] One transfer solved as several phases, with a coast, two kinds of engine and a propellant budget shared between them, agreeing with the one-phase answer where the two overlap (the reference escape with the vehicle's mass and the keep-out sphere: one phase 102.89 kg; a burn, a coast and a burn on one engine 102.90 kg; a chemical burn, a coast and an electric engine on one 150 kg tank 99.48 kg, 96.14 chemical and 3.34 electric, both reports passing in every phase and the roomy tank priced at zero)
 
-- [ ] One sizing trade: the thrust level chosen by the solver for the least propellant within a flight-time limit, confirmed by solving at fixed thrust levels on either side
+- [x] One sizing trade: the thrust level chosen by the solver for the least propellant within a flight-time limit, confirmed by solving at fixed thrust levels on either side (the reference escape with a constant-power engine, where the exhaust velocity sets the thrust: fixed levels of 2,700, 3,300 and 4,000 m/s give 105.65, 102.55 and 106.16 kg; the solver chooses 3,193 m/s for 102.35 kg, both reports passing; fixed solves 3% either side give 102.48 and 102.51 kg. Started cold, the free solve can climb to a dearer optimum, so the sizing app starts it warm from the best fixed answer)
 
 ### Phase 7 · Global search, robustness and learning (~105 h)
 
@@ -217,7 +221,7 @@ Find better answers than local solvers do, and test new ideas fairly.
 
 - Benchmark suite with published scores: halo escape variants, classic transfers, low-thrust spirals, and textbook optimal control problems with published answers (Bryson-Denham, the Goddard rocket, the hypersensitive problem, Betts's low-thrust orbit transfer), so the engine is scored on the same problems as other packages.
 
-- PSOPT as an optional outside cross-check on the benchmark problems, as GMAT is for propagation. Its Python interface takes the same symbolic dynamics the engine uses, so a difference between the two is a difference between solvers, never between models. It is never required.
+- PSOPT as an optional outside cross-check on the benchmark problems, as GMAT is for propagation. Its Python interface takes the same symbolic dynamics the engine uses, so a difference between the two is a difference between solvers, never between models. It is never required. Left out for now: its Python interface is built from source with a C++ toolchain, and it is on no public package registry, so it is not in CI (see the [benchmarks page](benchmarks.md)).
 
 - Global search: multi-start, monotonic basin hopping, evolutionary hybrids.
 
@@ -265,6 +269,8 @@ Describe what a mission needs and get orbits and trajectories that fit it, inclu
 
 - A trade for the whole mission, not for one transfer. For a repeating transport orbit that means the delta-v each visiting vehicle spends to join and to leave, the timing and relative speed of each meeting, the cycle time and the yearly upkeep, set beside direct transfers of the same cargo over the same number of trips.
 
+- Worked case beside the cycler, an orbital data center: a mission that asks for steady sunlight, a cold sky for its radiators (the Earth's heat in view), little time in the radiation belts, a stated light time and link margin to the ground, low upkeep and a cheap disposal. The candidates span low Earth, geostationary and cislunar orbits (dawn-dusk sun-synchronous, geostationary, distant retrograde, Earth-Moon L4 and L5, near-rectilinear halo, Sun-Earth L1 and L2), each with its delivery, upkeep and disposal cost. The spec gains those needs as named settings: fraction of time in sunlight, the Earth's share of the radiators' view, time inside the belts, light time and link loss.
+
 - Novelty check: each candidate is compared with the atlas and the catalog by energy, period, stability and shape. The report names the known family it belongs to, or says that none of the sources checked lists it. It never claims more than that.
 
 - [ ] With the catalog hidden, the search recovers known orbits from a description alone: a near-rectilinear halo orbit from a lunar-station description and a published Earth-Moon cycler from a transport description
@@ -276,6 +282,8 @@ Describe what a mission needs and get orbits and trajectories that fit it, inclu
 - [ ] One candidate that neither the catalog nor the atlas lists, periodic to the corrector's tolerance, with its stability reported
 
 - [ ] One mission answered both ways, with a fast, high-energy orbit and a slow, low-energy one, each with and without the vehicles' mass
+
+- [ ] The orbital data center answered: ranked candidates from low Earth orbit to the Sun-Earth libration points, each with sunlight fraction, radiator view, belt time, light time, delivery, upkeep and disposal cost, with a plain statement of which wins for a latency-bound workload and which for a bulk one
 
 - [ ] One Python call takes a mission spec and returns ranked, verified candidates with the trade table, ready for the front end
 
@@ -448,11 +456,15 @@ What stands in today: the viewer shrinks the zone in one step and, if the solve 
 
 Candidates: multiple shooting with its step limit (`solve_shooting`), which is what settled the long seeds above; a start from the departure map's aimed burns where the flight time allows one; and the second nonlinear programming engine of Phase 7.
 
+### The slow-test watchdog on Python 3.12
+
+The test suite prints where a test is once it has run five minutes. On CPython 3.12 printing that report crashes the interpreter: a second thread reads the running thread's frames while they change. Twice a slow docs test on a busy Linux runner ended a whole test job with a segmentation fault (exit code 139) after every other test had passed. It is not CasADi or any compiled extension of ours: a script that only propagates an orbit crashes the same way, 20 times in 30 single reports on 3.12.3 and never in 30 on 3.13, and the failed jobs ran 3.12.16.
+
+The watchdog is therefore off on 3.12 and on from 3.13 (`tests/conftest.py`). What remains: on 3.12 a test that hangs shows only as the job's 90-minute limit, without the name of the test, and the docs examples for the guide take three minutes on a fast machine, close enough to the watchdog's five that a slow runner passes it.
+
 ### Sizing an engine on the reference escape
 
-The solver can choose a constant such as an exhaust velocity (see the bigger problems page), and on test problems and an Earth-orbit climb the choice is confirmed by solving at fixed values on either side. On the reference escape it is not yet reliable. For the reference vehicle with an engine of fixed power (1 mm/s^2 at 3,000 m/s, so thrust falls as exhaust velocity rises) and 45 days allowed, solving at fixed exhaust velocities gives 105.7 kg at 2,700 m/s, 102.9 at 3,000, 102.6 at 3,300, 105.8 at 3,600 and 106.2 at 4,000: a minimum near 3,300 m/s. Left free, the solve settled once on a local optimum at 4,075 m/s and 106.1 kg that passes both reports, and from the 3,300 m/s answer it did not converge. Two of the fixed solves also failed from a neighboring answer. Minimizing propellant as a cost on the final state is less steady on this problem than the fuel costs are, with or without a small price on flight time.
-
-Candidates: continuation in the constant from a fixed solve, scaling the constant's state by its range, and the global search of Phase 7, since the curve has more than one valley.
+Resolved, with a pitfall kept on record. For the reference vehicle with an engine of fixed power (1 mm/s^2 at 3,000 m/s, so thrust falls as exhaust velocity rises) and 45 days allowed, solving at fixed exhaust velocities gives 105.7 kg at 2,700 m/s, 102.6 at 3,300 and 106.2 at 4,000. A free solve started cold from the 3,300 m/s answer climbed out of that valley: on the same mesh, from a point that passes the free problem's feasibility report, the interior-point solver started with zero multipliers and a large barrier left it and converged at 107.6 kg on the top of its bracket (a cold run of the same kind, at 107.35 kg on its bracket's top, passes both reports). Started warm, with the fixed solve's multipliers, it descends to 3,193 m/s and 102.35 kg in three seconds. The sizing app (`size_constant`, on the bigger problems page) therefore starts every solve after the first levels warm on the earlier answer's mesh, brackets the free solve between the best level's neighbors, narrows the bracket if the free answer spends more than the best level, and confirms the choice with fixed solves 3% either side: 102.48 and 102.51 kg. The pitfall stands for any free solve: a converged answer that passes both reports can still be a worse valley than its own starting point, so compare it with where it started.
 
 ## Advanced topics map
 

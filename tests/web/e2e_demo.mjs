@@ -113,11 +113,36 @@ try {
     assert.equal(await page.locator("#reports .report.pass").count(), 2);
     assert.ok(await page.isVisible("#prices"));
     assert.ok(await page.isVisible("#timeline"));
+    // After the engine is off, and if it stopped early: precomputed like the rest.
+    assert.equal(await page.locator('#coast-rows li:not([data-model="ephemeris"])').count(), 2);
+    assert.equal(await page.locator("#stop-choices button").count(), 4);
+    await page.locator("#stop-choices button").last().click();
+    assert.equal(await page.locator("#stop-rows li").count(), 2);
+    // The full ephemeris: a third coast if the demo was made with the extra, else a note.
+    const dated = await page.locator('#coast-rows li[data-model="ephemeris"]').count();
+    assert.ok(dated === 1 || /needs the optional extra/.test(await text("#ephemeris-note")));
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true });
       await page.waitForTimeout(4500);
       await page.screenshot({ path: `${SHOTS}/demo.png` });
     }
+  });
+
+  await step("the Moon's measured gravity is a setting, its answer shown beside the point Moon", async () => {
+    await page.click("#advanced summary");
+    await page.selectOption("#moon_field_degree", "4");
+    await page.click("#solve");
+    await page.waitForSelector("#field-solve:not([hidden])", { timeout: 15_000 });
+    const row = await text("#field-solve-row");
+    assert.match(row, /^PASS\s*With the Moon's measured gravity \(degree 4\): 264\.\d m\/s, within 0\.1 m\/s of with the Moon as a point/);
+    assert.equal(await page.locator("#field-solve-row button.draw").count(), 1);
+    // Another degree is not in the demo, and says so.
+    await page.selectOption("#moon_field_degree", "8");
+    await page.click("#solve");
+    await page.waitForSelector("#error:not([hidden])");
+    assert.match(await text("#error"), /not part of the demo/);
+    await page.selectOption("#moon_field_degree", "0");
+    await page.click("#advanced summary");
   });
 
   await step("the second destination is there too", async () => {
@@ -250,12 +275,141 @@ try {
     assert.ok(await page.isHidden("#along"));
   });
 
+  await step("Earth orbits are in the demo: the named pairs, and one solved and checked", async () => {
+    await page.click("#tab-earth");
+    await page.waitForSelector("#earth-result:not([hidden])", { timeout: 15_000 });
+    assert.equal(await page.locator("#earth-table tbody tr").count(), 5);
+    assert.match(await text("#earth-headline"), /Least delta-v: Hohmann, 3,854 m\/s/);
+    assert.equal(await page.locator("#earth-porkchop rect").count(), 48 * 48);
+    // The solved and checked trade is shipped with the package and copied in.
+    await page.click("#earth-solve");
+    await page.waitForSelector("#earth-table .mark", { timeout: 15_000 });
+    assert.match(await text("#earth-verdict"), /Hohmann: PASS · Solved: it can be flown and it is a local optimum/);
+    // A pair not in the demo says so.
+    await page.click("#earth-advanced summary");
+    await page.fill("#earth-to-km", "30000");
+    await page.click("#earth-go");
+    await page.waitForSelector("#earth-error:not([hidden])");
+    assert.match(await text("#earth-error"), /not part of the demo/);
+    await page.click("#tab-mission");
+  });
+
+  await step("the escape's engine sized is in the demo, confirmed on both sides", async () => {
+    await page.click("#tab-problems");
+    await page.click("#sizing-go");
+    await page.waitForSelector("#sizing-result:not([hidden])", { timeout: 15_000 });
+    assert.match(await text("#sizing-verdict"), /3,193 m\/s, 102\.35 kg\. Confirmed/);
+    assert.equal(await page.locator("#sizing-table tbody tr").count(), 6);
+    await page.click("#tab-mission");
+  });
+
+  await step("Size the engine is in the demo: every question at every power", async () => {
+    await page.click("#tab-problems");
+    await page.waitForSelector("#problem-result:not([hidden])", { timeout: 15_000 });
+    await page.selectOption("#problem-question", "whole");
+    await page.selectOption("#problem-power", "lower");
+    await page.click("#problem-go");
+    await page.waitForFunction(() => /split in two/.test(document.querySelector("#problem-lines").textContent));
+    assert.match(await text("#problem-lines"), /exactly 7\.9 km\/s.*a whole answer, kept/s);
+    // A limit not precomputed says so.
+    await page.selectOption("#problem-question", "budget");
+    await page.fill("#problem-budget", "70");
+    await page.click("#problem-go");
+    await page.waitForSelector("#problem-error:not([hidden])");
+    assert.match(await text("#problem-error"), /This demo has each question at each engine power/);
+    await page.click("#tab-mission");
+  });
+
+  await step("Between orbits: two designs are in the demo, and another pair says it is not", async () => {
+    await page.click("#tab-design");
+    await page.selectOption("#design-from", "nrho_9_2_l2_southern");
+    await page.selectOption("#design-to", "low_lunar");
+    await page.click("#design-go");
+    await page.waitForSelector("#design-result:not([hidden])", { timeout: 15_000 });
+    assert.match(await text("#design-headline"), /Cheapest direct route: 6\d\d m\/s/);
+    assert.match(await text("#design-low-energy"), /a low lunar orbit is reached by a descent/);
+    await page.selectOption("#design-to", "distant_retrograde");
+    await page.click("#design-go");
+    await page.waitForSelector("#design-error:not([hidden])");
+    assert.match(await text("#design-error"), /not designed in the demo/);
+    await page.click("#tab-mission");
+  });
+
+  await step("when to leave is in the demo: the shipped month of departure dates", async () => {
+    await page.click("#tab-mission");
+    await page.click("#when-to-leave summary");
+    await page.click("#sweep-show");
+    await page.waitForSelector("#sweep-chart:not([hidden])", { timeout: 15_000 });
+    assert.ok((await page.locator("#sweep-chart circle").count()) >= 5);
+    assert.ok(await page.isHidden("#sweep-run"));
+  });
+
+  await step("Leave for good is in the demo: the plan from the halo, each Sun angle listed", async () => {
+    await page.click("#tab-leave");
+    await page.click("#leave-go");
+    await page.waitForSelector("#leave-result:not([hidden])", { timeout: 15_000 });
+    assert.ok((await page.locator("#leave-options li").count()) >= 2);
+    assert.match(await text("#leave-options"), /stays away for ten years at all 8 Sun angles/);
+    assert.equal(await page.locator("#leave-angles li").count(), 8);
+    assert.match(await text("#leave-angles"), /Sun-Earth gateway (open|shut) by/);
+    assert.ok(!/PASS|FAIL/.test(await text("#leave-angles")));
+    await page.click("#tab-mission");
+  });
+
+  await step("Keep station is in the demo: the Gateway's orbit, its trials and the drift", async () => {
+    await page.click("#tab-keep");
+    await page.click("#keep-go");
+    await page.waitForSelector("#keep-result:not([hidden])", { timeout: 15_000 });
+    assert.equal(await text("#keep-mark"), "PASS");
+    assert.match(await text("#keep-verdict"), /^Held in all 10 trials for 12 revolutions/);
+    assert.match(await text("#keep-lines"), /a year on average/);
+    assert.match(await text("#keep-lines"), /Without burns the same start is lost after about/);
+    assert.ok((await page.locator("#keep-chart rect.bar").count()) >= 1);
+    // Other settings are not shipped, and say so.
+    await page.fill("#keep-trials", "3");
+    await page.click("#keep-go");
+    await page.waitForSelector("#keep-error:not([hidden])");
+    assert.match(await text("#keep-error"), /not in the demo|is in the demo/);
+    await page.fill("#keep-trials", "10");
+  });
+
+  await step("Mission budget works in the demo: the Gateway mission, edits and the tank", async () => {
+    await page.click("#tab-keep");
+    await page.click("#keep-go");
+    await page.waitForSelector("#keep-result:not([hidden])", { timeout: 15_000 });
+    await page.fill("#keep-years", "5");
+    await page.click("#keep-to-budget");
+    await page.waitForSelector("#budget-pane:not([hidden])");
+    assert.equal(await page.locator("#budget-legs tbody tr").count(), 3);
+    assert.match(await text("#budget-legs"), /Monte Carlo, 10 trials, p95 per year/);
+    await page.click("#budget-gateway");
+    await page.waitForFunction(() => document.querySelector("#budget-legs tbody tr")?.textContent.includes("patched conic"), null, { timeout: 15_000 });
+    assert.equal(await page.locator("#budget-legs tbody tr").count(), 3);
+    assert.equal(await text("#budget-mark"), "PASS");
+    assert.match(await text("#budget-verdict"), /^2\d\d\.\d m\/s and 7\d\.\d kg of propellant in all/);
+    // The tank is checked in the page, the same way the engine does.
+    await page.fill("#budget-tank", "50");
+    await page.dispatchEvent("#budget-tank", "change");
+    await page.waitForFunction(() => document.querySelector("#budget-mark")?.textContent === "FAIL");
+    assert.match(await text("#budget-verdict"), /kg more than the 50\.0 kg on board/);
+    await page.fill("#budget-tank", "");
+    await page.dispatchEvent("#budget-tank", "change");
+    // An arrival at another speed is not shipped.
+    await page.fill("#budget-vinf", "1.2");
+    await page.click("#budget-arrive");
+    await page.waitForSelector("#budget-error:not([hidden])");
+    assert.match(await text("#budget-error"), /Only the shipped arrival/);
+    await page.click("#tab-mission");
+  });
+
   await step("the trade chart puts every answer for the reference trip side by side", async () => {
     await page.click("#tab-mission");
     await page.selectOption("#start", "halo_l2_southern");
     await page.selectOption("#destination", "leave_earth_moon");
     await page.click("#tab-routes");
     assert.equal(await text("#routes-trip"), "From the L2 halo orbit. Destination: Leave the Earth-Moon system.");
+    // The demo holds the standard arcs only, so the choice is shown but locked.
+    assert.ok(await page.isDisabled("#shooting_growth"));
     await page.click("#compare");
     await page.waitForSelector("#chart-card:not([hidden])", { timeout: 15_000 });
     // Two direct exits and three aimed burns; the aimed ones need the zone gone.
@@ -280,6 +434,8 @@ try {
     assert.match(await text("#route-detail"), /A small burn, aimed · Without the keep-out zone/);
     assert.match(await text("#route-detail"), /PASS.*Flown through the propagator: it arrives/s);
     assert.match(await text("#route-detail"), /0\.23\s*g/);
+    // Flown again with the Sun: it arrives, but the Sun alone would carry it away.
+    assert.match(await text("#route-detail .sun-check"), /PASS.*With the Sun it arrives.*the Sun, not the burn, decides this route/s);
     // The same point can be chosen on the chart.
     await page.locator('#trade-chart .mark[data-kind="direct"][data-zone="false"]').click();
     assert.match(await text("#route-detail"), /Direct, thrusting · Without the keep-out zone/);
@@ -296,6 +452,18 @@ try {
     await page.click("#compare");
     await page.waitForSelector("#routes-error:not([hidden])");
     assert.match(await text("#routes-error"), /not part of the demo/);
+  });
+
+  await step("orbits between the computed ones are found live only, and the demo says so", async () => {
+    await page.click("#tab-orbits");
+    await page.selectOption("#family", "halo-l2-s");
+    await page.click("#source-computed");
+    await page.waitForFunction(() => /^Orbit 1 of \d+$/.test(document.getElementById("member-title").textContent));
+    await page.fill("#jump-period", "7");
+    await page.click("#jump-go");
+    await page.waitForSelector("#between-status:not([hidden])");
+    assert.match(await text("#between-status"), /found live/);
+    await page.click("#source-catalog");
   });
 
   await step("free transfers are in the demo for one orbit, and others say where to look", async () => {

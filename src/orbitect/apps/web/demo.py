@@ -38,37 +38,58 @@ import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
+from itertools import combinations
 from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
 
 from orbitect import __version__
 from orbitect.apps.documents import (
+    disposal_document,
+    earth_document,
     families_document,
     family_document,
+    gateway_document,
     hill_document,
     manifold_document,
     options_document,
     orbit_document,
+    orbit_transfer_document,
+    problem_document,
+    sizing_document,
     solve_document,
+    sweep_document,
     trade_document,
     transfers_document,
     transfers_request_document,
 )
 from orbitect.apps.hill import hill_region, regime_jacobis
 from orbitect.apps.missions import (
+    CLIMB_POWERS,
     DESTINATIONS,
+    EARTH_ORBITS,
+    QUESTIONS,
     ROUTE_KINDS,
     TUBE_KINDS,
+    Climb,
+    EarthTrip,
     Mission,
     MissionError,
+    OrbitPair,
     RouteTrade,
     Tubes,
     browse_family,
     compare_routes,
+    design_orbit_transfer,
+    earth_trade,
     family_infos,
     fly,
     fly_tubes,
+    gateway_mission,
+    plan_disposal,
+    size_escape_engine,
+    solve_climb,
+    sweep_departures,
 )
 from orbitect.apps.transfers import PARTNERS, FreeTransfers, find_free_transfers
 from orbitect.apps.web import STATIC_DIR
@@ -115,6 +136,17 @@ Lyapunov orbits, and a near-rectilinear halo orbit of 6.5 days.
 
 
 DEMO_TRADES = ("halo_l2_southern",)
+
+DEMO_EARTH_SOLVED = ("leo--geo",)
+
+PRECOMPUTED_DIR = Path(__file__).parent / "precomputed"
+"""Answers that take minutes, computed once and shipped: the solved Earth trip, the
+climb questions and the designed transfers. The demo copies them instead of solving
+again; ``--refresh-precomputed`` solves them afresh and rewrites them here."""
+
+DEMO_DESIGNS = ("halo_l2_southern--butterfly_northern", "nrho_9_2_l2_southern--low_lunar")
+"""Transfers between orbits the demo designs, with the default vehicle and flight times."""
+"""Earth trips whose every option the demo solves and checks: a few minutes each."""
 """The start orbits whose trips a demo compares route by route unless told otherwise."""
 
 
@@ -193,6 +225,9 @@ def _write(path: Path, document: dict[str, Any]) -> None:
     # Strict JSON: a NaN or an infinity would not load in a browser.
     path.write_text(json.dumps(document, allow_nan=False, separators=(",", ":")))
 
+
+MOON_FIELD_SHOWN = 4
+"""Degree of the Moon's measured gravity the demo's default mission is solved again with."""
 
 _Outcome = tuple[dict[str, Any] | None, dict[str, str] | None, str]
 
@@ -295,6 +330,11 @@ def export_demo(
     comparer: Callable[..., RouteTrade] = compare_routes,
     time_limit_s: float = 300.0,
     jobs: int = 1,
+    earth_solved: Sequence[str] = (),
+    climbs: bool = False,
+    designs: Sequence[str] = (),
+    precomputed: Path = PRECOMPUTED_DIR,
+    refresh: bool = False,
     log: Callable[[str], None] = print,
 ) -> dict[str, Any]:
     """Write the viewer and precomputed results for every start and destination.
@@ -555,6 +595,161 @@ def export_demo(
         regions[regime] = {"file": file, "jacobi_nd": jacobi}
     log(f"hill regions: {len(regions)}")
 
+    def shipped(file: str, compute: Callable[..., dict[str, Any]], label: str) -> None:
+        """Copy a shipped answer into the demo, or compute it (and ship it, if refreshing)."""
+        stored = precomputed / file
+        if stored.exists() and not refresh:
+            (demo / file).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(stored, demo / file)
+            log(f"{label} (shipped)")
+            return
+        began = time.monotonic()
+        document = compute()
+        _write(demo / file, document)
+        if refresh:
+            _write(stored, document)
+        log(f"{label} ({time.monotonic() - began:.0f} s)")
+
+    # Between Earth orbits: the closed forms of every pair of named orbits, which
+    # take a fraction of a second, and the solved and checked trade for a few.
+    earth: dict[str, Any] = {}
+    for low, high in combinations(EARTH_ORBITS, 2):
+        key = f"{low}--{high}"
+        trip = EarthTrip(
+            from_altitude_km=EARTH_ORBITS[low][1], to_altitude_km=EARTH_ORBITS[high][1]
+        )
+        file = f"earth/{key}.json"
+        _write(demo / file, earth_document(earth_trade(trip)))
+        earth[key] = {"file": file}
+        if key in earth_solved:
+            earth[key]["solved"] = f"earth/{key}.solved.json"
+            shipped(
+                earth[key]["solved"],
+                lambda trip=trip: earth_document(
+                    earth_trade(trip, solve_options=True, max_seconds=time_limit_s)
+                ),
+                f"earth {key}: solved",
+            )
+    log(f"earth trips: {len(earth)}")
+
+    # The problems page: every question at every engine power, the defaults otherwise.
+    problems: dict[str, Any] = {}
+    if climbs:
+        for question in QUESTIONS:
+            for power, (_, value) in CLIMB_POWERS.items():
+                key = f"{question}--{power}"
+                file = f"problems/{key}.json"
+                try:
+                    shipped(
+                        file,
+                        lambda question=question, value=value: problem_document(
+                            solve_climb(Climb(question, value))
+                        ),
+                        f"problem {key}",
+                    )
+                except MissionError as error:
+                    problems[key] = {"error": {"code": error.code, "message": str(error)}}
+                    continue
+                problems[key] = {"file": file}
+    log(f"problems: {len(problems)}")
+
+    # The transfer designer: a few pairs of orbits, minutes each.
+    designed: dict[str, Any] = {}
+    for key in designs:
+        departure, arrival = key.split("--")
+        file = f"designs/{key}.json"
+        try:
+            pair = OrbitPair(departure=departure, arrival=arrival)
+            shipped(
+                file,
+                lambda pair=pair: orbit_transfer_document(
+                    design_orbit_transfer(pair, max_seconds=4.0 * time_limit_s)
+                ),
+                f"design {key}",
+            )
+        except MissionError as error:
+            designed[key] = {"error": {"code": error.code, "message": str(error)}}
+            continue
+        designed[key] = {"file": file}
+    log(f"designs: {len(designed)}")
+
+    # When to leave: the one-engine escape over a month of dates, about an hour,
+    # so copied from the shipped file and only recomputed when refreshing.
+    sweeps: dict[str, Any] = {}
+    sweep_file = "sweeps/escape--single.json"
+    if refresh or (precomputed / sweep_file).exists():
+        shipped(sweep_file, lambda: sweep_document(sweep_departures()), "sweep escape--single")
+        sweeps["escape--single"] = {"file": sweep_file}
+    log(f"sweeps: {len(sweeps)}")
+
+    # Sizing the escape's engine: about a minute, so shipped like the others.
+    sizings: dict[str, Any] = {}
+    if climbs:
+        shipped(
+            "sizing/escape.json",
+            lambda: sizing_document(size_escape_engine()),
+            "sizing escape",
+        )
+        sizings["escape"] = {"file": "sizing/escape.json"}
+    log(f"sizings: {len(sizings)}")
+
+    # Leaving for good: the plan from the reference halo, a few minutes, shipped.
+    disposals: dict[str, Any] = {}
+    if climbs:
+        shipped(
+            "disposal/halo_l2_southern.json",
+            lambda: disposal_document(plan_disposal()),
+            "disposal halo_l2_southern",
+        )
+        disposals["halo_l2_southern"] = {"file": "disposal/halo_l2_southern.json"}
+    log(f"disposals: {len(disposals)}")
+
+    # The default mission solved again with the Moon's measured gravity, shipped.
+    moon_field: dict[str, Any] = {}
+    if climbs:
+        lumpy = Mission(moon_field_degree=MOON_FIELD_SHOWN)
+        shipped(
+            "solves/moon-field.json",
+            lambda: solve_document(fly(lumpy)),
+            f"moon field degree {MOON_FIELD_SHOWN}",
+        )
+        moon_field = {
+            "start": lumpy.start,
+            "destination": lumpy.destination,
+            "degree": MOON_FIELD_SHOWN,
+            "file": "solves/moon-field.json",
+        }
+
+    # Station-keeping on the Gateway's orbit and the mission budgeted on it:
+    # minutes each, so shipped.
+    keeping: dict[str, Any] = {}
+    gateway: dict[str, Any] = {}
+    if climbs:
+        shipped(
+            "budget/gateway.json",
+            lambda: gateway_document(gateway_mission()),
+            "gateway mission",
+        )
+        shipped(
+            "keeping/nrho_9_2_l2_southern.json",
+            lambda: json.loads((demo / "budget/gateway.json").read_text())["keeping"],
+            "keeping nrho_9_2_l2_southern",
+        )
+        plan = json.loads((demo / "budget/gateway.json").read_text())
+        keeping["nrho_9_2_l2_southern"] = {
+            "file": "keeping/nrho_9_2_l2_southern.json",
+            "request": {"orbit": "nrho_9_2_l2_southern", **plan["keeping"]["settings"]},
+        }
+        gateway = {
+            "file": "budget/gateway.json",
+            "request": plan["settings"],
+            "insertion": {
+                "orbit": "nrho_9_2_l2_southern",
+                "v_infinity_kms": plan["settings"]["v_infinity_kms"],
+                "leg": plan["legs"][0],
+            },
+        }
+
     manifest = {
         "schema": DEMO_SCHEMA,
         "version": __version__,
@@ -564,6 +759,15 @@ def export_demo(
         "tubes": flown,
         "trades": compared,
         "transfers": crossed,
+        "earth": earth,
+        "problems": problems,
+        "designs": designed,
+        "sweeps": sweeps,
+        "sizings": sizings,
+        "disposals": disposals,
+        "moon_field": moon_field,
+        "keeping": keeping,
+        "gateway": gateway,
         "hill": {"gateways_nd": hill_region(3.0, samples=9).gateways, "regimes": regions},
     }
     _write(demo / "manifest.json", manifest)
@@ -636,6 +840,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="a kind of answer for the trades to look for; repeat for more (default: all)",
     )
     parser.add_argument(
+        "--earth-solved",
+        action="append",
+        metavar="TRIP",
+        help="solve and check every option of this Earth trip, such as leo--geo; repeat "
+        f"for more, or give 'none' (default: {' '.join(DEMO_EARTH_SOLVED)})",
+    )
+    parser.add_argument(
+        "--design",
+        action="append",
+        metavar="PAIR",
+        help="design the transfer between two shipped orbits, such as "
+        "halo_l2_southern--butterfly_northern; repeat for more, or give 'none' "
+        f"(default: {' '.join(DEMO_DESIGNS)})",
+    )
+    parser.add_argument(
+        "--refresh-precomputed",
+        action="store_true",
+        help="solve the shipped answers afresh (the solved Earth trip, the climb questions and "
+        "the designed transfers, about twenty minutes) and rewrite them in the package",
+    )
+    parser.add_argument(
+        "--no-problems",
+        action="store_true",
+        help="leave out the problems page's precomputed answers (twelve solves, about a minute)",
+    )
+    parser.add_argument(
         "--time-limit",
         type=float,
         default=300.0,
@@ -661,6 +891,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         trade_kinds=args.trade_kind or ROUTE_KINDS,
         time_limit_s=args.time_limit,
         jobs=args.jobs,
+        earth_solved=DEMO_EARTH_SOLVED
+        if args.earth_solved is None
+        else [k for k in args.earth_solved if k != "none"],
+        climbs=not args.no_problems,
+        designs=DEMO_DESIGNS if args.design is None else [k for k in args.design if k != "none"],
+        refresh=args.refresh_precomputed,
     )
     solved = sum("file" in entry for entry in manifest["solves"].values())
     drawn = sum("file" in entry for entry in manifest["families"].values())

@@ -111,6 +111,10 @@ def test_full_request_reaches_the_solver(client: TestClient, stub: StubSolver) -
             "thrust_n": 2.0,
             "exhaust_velocity_ms": 2200.0,
             "propellant_on_board_kg": 80.0,
+            "power_w": 4500.0,
+            "efficiency": 0.7,
+            "isp_min_s": 1200.0,
+            "isp_max_s": 2500.0,
         },
         "options": {
             "keepout_km": 40000.0,
@@ -119,6 +123,12 @@ def test_full_request_reaches_the_solver(client: TestClient, stub: StubSolver) -
             "engine": "single",
             "track_mass": True,
             "minimize": "propellant",
+            "cross_check": True,
+            "model": "sun",
+            "departure_utc": "2027-03-01T06:30:00",
+            "real_system": False,
+            "hold_band": False,
+            "moon_field_degree": 0,
         },
     }
     job = client.post("/api/solves", json=body).json()
@@ -133,6 +143,19 @@ def test_full_request_reaches_the_solver(client: TestClient, stub: StubSolver) -
         ({"start": "atlantis"}, "unknown_start", "no start orbit named 'atlantis'"),
         ({"destination": "mars"}, "unknown_destination", "no destination named 'mars'"),
         ({"vehicle": {"thrust_n": 0}}, "invalid_value", "Thrust must be a positive number"),
+        ({"vehicle": {"efficiency": 1.5}}, "invalid_value", "reaches the jet"),
+        ({"options": {"departure_utc": "soon"}}, "invalid_value", "is not a date"),
+        ({"options": {"model": "warp"}}, "invalid_request", "options.model"),
+        (
+            {"vehicle": {"isp_min_s": 3000, "isp_max_s": 2000}},
+            "invalid_value",
+            "at least the lowest",
+        ),
+        (
+            {"vehicle": {"power_w": -1}},
+            "invalid_value",
+            "Electrical power must be a positive number",
+        ),
         ({"options": {"max_days": 9999}}, "invalid_value", "between 2 and 365 days"),
         ({"start": "low_prograde_eastern"}, "start_in_keepout", "inside the 62,112 km"),
         ({"options": {"max_days": "soon"}}, "invalid_request", "options.max_days"),
@@ -344,18 +367,26 @@ def test_trade_is_a_job_that_ends_in_a_trade_document(client: TestClient, compar
     assert job["kind"] == "trade" and job["request"] == {
         **mission_document(Mission()),
         "flight_days": [60.0, 80.0, 100.0, 120.0, 150.0],
-        "kinds": ["direct", "instant", "scanned", "aimed"],
+        "kinds": ["direct", "instant", "scanned", "shooting", "aimed"],
+        "shooting_growth": 1000.0,
     }
     done = wait_for(client, job["id"], at="jobs")
     assert done["status"] == "done" and done["result"]["schema"] == "orbitect.trade/1"
     assert done["result"]["series"][0]["points"][0]["delta_v_ms"] == 264.6
     assert comparer.asked[0]["mission"] == Mission()
+    assert comparer.asked[0]["shooting_growth"] == 1000.0
     body = {
         "kind": "trade",
-        "request": {"start": "lyapunov_l1", "flight_days": [90], "kinds": ["aimed"]},
+        "request": {
+            "start": "lyapunov_l1",
+            "flight_days": [90],
+            "kinds": ["aimed"],
+            "shooting_growth": 100,
+        },
     }
     other = client.post("/api/jobs", json=body).json()
     assert other["request"]["start"] == "lyapunov_l1" and other["request"]["kinds"] == ["aimed"]
+    assert other["request"]["shooting_growth"] == 100.0
     assert other["id"] != job["id"]
 
 
@@ -365,6 +396,7 @@ def test_trade_is_a_job_that_ends_in_a_trade_document(client: TestClient, compar
         ({"flight_days": [9999]}, "invalid_value", "between 2 and 365 days"),
         ({"flight_days": []}, "invalid_request", "flight_days"),
         ({"kinds": ["teleport"]}, "invalid_request", "kinds"),
+        ({"shooting_growth": 2}, "invalid_value", "growth over one shooting arc"),
         ({"start": "atlantis"}, "unknown_start", "'atlantis'"),
         ({"start": "low_prograde_eastern"}, "start_in_keepout", "inside the 62,112 km"),
     ],
@@ -503,3 +535,114 @@ def test_bad_transfer_requests_are_422_in_plain_words(
     response = client.post("/api/jobs", json=lyapunov_request(**more))
     assert response.status_code == 422
     assert words in response.json()["error"]["message"]
+
+
+def test_orbits_between_members_come_from_a_computed_family_only(client: TestClient) -> None:
+    body = {"kind": "member", "request": {"family": {"id": "dro"}, "period_days": 7.0}}
+    response = client.post("/api/jobs", json=body)
+    assert response.status_code == 422
+    assert "computed from the model" in response.json()["error"]["message"]
+
+
+def test_earth_closed_forms_answer_at_once(client: TestClient) -> None:
+    response = client.get("/api/earth", params={"to_altitude_km": 20200.0})
+    assert response.status_code == 200
+    document = response.json()
+    assert document["schema"] == "orbitect.earth/1"
+    assert document["request"]["to_altitude_km"] == 20200.0
+    assert document["options"][0]["name"] == "Hohmann"
+    refused = client.get("/api/earth", params={"to_altitude_km": 100.0})
+    assert refused.status_code == 422
+    assert "height must be between" in refused.json()["error"]["message"]
+
+
+def test_earth_solves_are_a_job_kind(client: TestClient) -> None:
+    from orbitect.apps.web.server import EarthJob
+
+    job = EarthJob(kind="earth", request={"to_altitude_km": 20200.0})
+    assert job.request.trip().to_altitude_km == 20200.0
+    refused = client.post("/api/jobs", json={"kind": "earth", "request": {"mass_kg": -1.0}})
+    assert refused.status_code == 422
+
+
+def test_a_climb_question_is_a_job(client: TestClient) -> None:
+    from orbitect.apps.web.server import ProblemJob
+
+    job = ProblemJob(kind="problem", request={"question": "whole", "power": "lower"})
+    climb = job.request.climb()
+    assert climb.question == "whole" and climb.power == 0.1
+    refused = client.post("/api/jobs", json={"kind": "problem", "request": {"power": "huge"}})
+    assert refused.status_code == 422
+    started = client.post("/api/jobs", json={"kind": "problem", "request": {"question": "choose"}})
+    assert started.status_code == 202
+    done = wait_for(client, started.json()["id"], at="jobs")
+    assert done["result"]["schema"] == "orbitect.problem/1"
+
+
+def test_a_transfer_between_orbits_is_a_job(client: TestClient) -> None:
+    from orbitect.apps.web.server import DesignJob
+
+    job = DesignJob(kind="design", request={"arrival": "low_lunar", "flight_days": [4.0]})
+    pair = job.request.pair()
+    assert pair.arrival == "low_lunar" and pair.flight_days == (4.0,)
+    refused = client.post(
+        "/api/jobs", json={"kind": "design", "request": {"arrival": "halo_l2_southern"}}
+    )
+    assert refused.status_code == 422
+    assert "two different orbits" in refused.json()["error"]["message"]
+
+
+def test_sizing_the_escapes_engine_is_a_job(client: TestClient) -> None:
+    refused = client.post(
+        "/api/jobs", json={"kind": "sizing", "request": {"levels_ms": [1000.0, 3000.0]}}
+    )
+    assert refused.status_code == 422
+    assert "between 2,000 and 6,000 m/s" in refused.json()["error"]["message"]
+    too_few = client.post("/api/jobs", json={"kind": "sizing", "request": {"levels_ms": [3000.0]}})
+    assert too_few.status_code == 422
+
+
+def test_leaving_for_good_is_a_job_refused_in_plain_words(client: TestClient) -> None:
+    for request, message in (
+        ({"orbit": "atlantis"}, "no orbit named"),
+        ({"keepout_km": 10.0}, "at least the Moon's radius"),
+        ({"mass_kg": 0.0}, "mass must be positive"),
+    ):
+        refused = client.post("/api/jobs", json={"kind": "disposal", "request": request})
+        assert refused.status_code == 422, request
+        assert message in refused.json()["error"]["message"]
+
+
+def test_the_budget_is_answered_at_once(client: TestClient) -> None:
+    body = {
+        "legs": [
+            {"name": "Arrive", "delta_v_ms": 237.6},
+            {"name": "Leave", "delta_v_ms": 0.5, "margin_pct": 10, "check": "pass"},
+        ],
+        "propellant_kg": 50.0,
+    }
+    answer = client.post("/api/budget", json=body)
+    assert answer.status_code == 200
+    document = answer.json()
+    assert document["schema"] == "orbitect.budget/1"
+    assert document["rows"][0]["propellant_kg"] == pytest.approx(76.14, abs=0.01)
+    assert document["summary"]["check"] == "fail"  # 76 kg is more than the 50 on board
+    refused = client.post("/api/budget", json={"legs": []})
+    assert refused.status_code == 422
+    assert "Add at least one leg" in refused.json()["error"]["message"]
+
+
+def test_the_arrival_leg_is_answered_at_once(client: TestClient) -> None:
+    leg = client.get("/api/insertion", params={"v_infinity_kms": 0.9}).json()
+    assert leg["delta_v_ms"] == pytest.approx(237.6, abs=0.1)
+    refused = client.get("/api/insertion", params={"v_infinity_kms": 5.0})
+    assert refused.status_code == 422
+
+
+def test_station_keeping_jobs_refuse_an_orbit_it_is_not_offered_on(client: TestClient) -> None:
+    refused = client.post(
+        "/api/jobs", json={"kind": "keeping", "request": {"orbit": "distant_retrograde"}}
+    )
+    assert refused.status_code == 422
+    assert "offered on" in refused.json()["error"]["message"]
+    assert client.get("/api/options").json()["keeping_orbits"][0]["id"] == "nrho_9_2_l2_southern"

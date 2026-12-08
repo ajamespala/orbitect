@@ -120,12 +120,64 @@ try {
     assert.match(await text("#burn-summary"), /follows the thruster effort, 33\d\.\d m\/s/);
     assert.match(await text("#propellant-left"), /^9\d\.\d kg of the 200 kg on board is left at arrival\.$/);
     assert.match(await text("#isp-hint"), /specific impulse of 306 s/);
+    // The forbidden region at the flight's energy after its last burn: the way past L2 is open.
+    await page.click("#flight-hill-end");
+    await page.waitForSelector("#flight-hill-said:not([hidden])");
+    assert.match(await text("#flight-hill-said"), /Reachable without adding energy/);
+    assert.match(await text("#flight-hill-said"), /The way out past the Moon is open/);
+    const points = await page.locator("#labels .label.point").allTextContents();
+    assert.ok(points.includes("L2 open"), points.join(", "));
+    await page.click("#flight-hill-off");
+    assert.ok(await page.isHidden("#flight-hill-said"));
+    assert.ok((await page.locator("#labels .label.point").allTextContents()).includes("L2"));
     const days = Number(await text("#duration"));
     assert.ok(days > 40 && days < 46, `flight time ${days} days`);
     assert.equal(await text("#badge-mark"), "PASS");
     assert.equal(await text("#verdict"), "The trajectory can be flown and is a local optimum");
     assert.match(await text("#burn-summary"), /in one burn/);
     assert.ok(await page.isEnabled("#solve"));
+  });
+
+  await step("after the engine is off: ten years on, back without the Sun, away with it", async () => {
+    assert.ok(await page.isVisible("#coasts"));
+    assert.equal(await page.locator('#coast-rows li:not([data-model="ephemeris"])').count(), 2);
+    const solved = page.locator('#coast-rows li[data-model="cr3bp"]');
+    assert.match(await solved.textContent(), /FAIL.*as solved: Returns after 491 days/);
+    const sun = page.locator('#coast-rows li[data-model="sun"]');
+    assert.match(await sun.textContent(), /PASS.*With the Sun: Stays away for 10\.0 years/);
+  });
+
+  await step("in the full ephemeris: a third coast with the extra, a plain note without it", async () => {
+    const note = await page.locator("#ephemeris-note").textContent();
+    const dated = page.locator('#coast-rows li[data-model="ephemeris"]');
+    if (/needs the optional extra/.test(note)) {
+      // CI's viewer job: no SPICE, so the page says what the check needs.
+      assert.equal(await dated.count(), 0);
+      assert.match(note, /pip install "orbitect\[ephemeris\]"/);
+      assert.ok(await page.isHidden("#moon-field"));
+    } else {
+      assert.match(await dated.textContent(), /PASS.*Full ephemeris: Stays away for 10\.0 years/);
+      assert.match(note, /a flight of the answer, not a new answer/);
+      // The reference halo passes 2,600 km from the Moon: its lumps are checked.
+      assert.match(await page.locator("#moon-field").textContent(), /PASS.*measured gravity \(GRGM1200A to degree 20, turned by the IAU rotation model/);
+    }
+    // Any coast can be drawn on its own.
+    await page.locator('#coast-rows li[data-model="sun"] .draw').click();
+  });
+
+  await step("if the engine stopped early: four stops, back without the Sun, away with it from the first", async () => {
+    assert.ok(await page.isVisible("#stops"));
+    const summary = page.locator("#stop-summary li");
+    assert.equal(await summary.count(), 2);
+    assert.match(await summary.nth(0).textContent(), /FAIL.*comes back from every early stop/);
+    assert.match(await summary.nth(1).textContent(), /PASS.*With the Sun: stopping on day \d+\.\d already stays away/);
+    const choices = page.locator("#stop-choices button");
+    assert.equal(await choices.count(), 4);
+    assert.equal(await page.locator("#stop-rows li").count(), 0);
+    await choices.first().click();
+    assert.equal(await choices.first().getAttribute("aria-pressed"), "true");
+    assert.equal(await page.locator("#stop-rows li").count(), 2);
+    assert.match(await page.locator('#stop-rows li[data-model="cr3bp"]').textContent(), /FAIL.*Returns after \d+ days/);
   });
 
   await step("two reports sit behind the badge, each with its checks, all passed", async () => {
@@ -239,6 +291,67 @@ try {
     assert.equal(await text("#badge-mark"), "PASS");
   });
 
+  await step("the electric engine asks for power, carries the mass and keeps to the tanks", async () => {
+    await page.evaluate(() => {
+      document.getElementById("advanced").open = true;
+    });
+    assert.match(await text("#tank-hint"), /Checked after the solve/);
+    assert.ok(await page.isHidden("#power-field"));
+    await page.selectOption("#engine", "electric");
+    assert.ok(await page.isVisible("#power-field"));
+    assert.ok(await page.isVisible("#efficiency-field"));
+    assert.ok(await page.isHidden("#exhaust-field"));
+    assert.equal(await page.inputValue("#power_w"), "3000");
+    assert.equal(await page.inputValue("#efficiency_pct"), "60");
+    // A typical Hall thruster's band, and the thrust it gives at this power.
+    assert.equal(await page.inputValue("#isp_min_s"), "1500");
+    assert.equal(await page.inputValue("#isp_max_s"), "3000");
+    assert.match(await text("#electric-hint"), /pushes 0\.122 to 0\.245 N/);
+    await page.fill("#power_w", "6000");
+    assert.match(await text("#electric-hint"), /pushes 0\.245 to 0\.489 N/);
+    assert.ok(await page.isChecked("#track_mass"));
+    assert.ok(await page.isDisabled("#track_mass"));
+    assert.match(await text("#tank-hint"), /limit the solver keeps to/);
+    assert.match(await text("#engine-hint"), /Runs at the set power/);
+    // The fastest flight can carry the mass and keep to the tanks; thrust energy cannot.
+    await page.selectOption("#engine", "thrusters");
+    await page.selectOption("#minimize", "time");
+    assert.ok(await page.isEnabled("#track_mass"));
+    await page.selectOption("#minimize", "energy");
+    assert.ok(await page.isDisabled("#track_mass"));
+    assert.ok(!(await page.isChecked("#track_mass")));
+    await page.click("#reset");
+    assert.ok(await page.isHidden("#power-field"));
+  });
+
+  await step("with the Sun on a date: the Sun's direction is drawn and the clock gives dates", async () => {
+    await page.evaluate(() => {
+      document.getElementById("advanced").open = true;
+    });
+    assert.equal(await page.inputValue("#model"), "cr3bp");
+    assert.equal(await page.inputValue("#departure_date"), "2027-01-01");
+    await page.selectOption("#model", "sun");
+    assert.match(await text("#model-hint"), /Sun's pull/);
+    await page.click("#solve");
+    await page.waitForSelector("#result:not([hidden])", { timeout: SOLVE_TIMEOUT_MS });
+    const deltaV = Number(await text("#delta-v"));
+    assert.ok(Math.abs(deltaV - 267.5) < 1.5, `delta-v with the Sun ${deltaV} m/s`);
+    assert.equal(await text("#badge-mark"), "PASS");
+    const scrub = (days) =>
+      page.evaluate((value) => {
+        const slider = document.getElementById("time");
+        slider.value = value;
+        slider.dispatchEvent(new Event("input", { bubbles: true }));
+      }, days);
+    await scrub(0);
+    assert.match(await text("#clock"), /Day 0\.0 of .* · 1 Jan 2027 · /);
+    await scrub(31);
+    assert.match(await text("#clock"), /Day 31\.0 of .* · 1 Feb 2027 · /);
+    assert.match(await text("#labels"), /To the Sun/);
+    await page.click("#reset");
+    assert.equal(await page.inputValue("#model"), "cr3bp");
+  });
+
   await step("instant burns are the floor for leaving at once, and say what they spend", async () => {
     await page.evaluate(() => {
       document.getElementById("advanced").open = true;
@@ -248,11 +361,14 @@ try {
     assert.ok(await page.isDisabled("#minimize"));
     assert.ok(await page.isDisabled("#track_mass"));
     assert.match(await text("#engine-hint"), /burns in an instant/);
+    await page.check("#cross_check");
     await page.click("#solve");
     await page.waitForSelector("#result:not([hidden])", { timeout: SOLVE_TIMEOUT_MS });
     const deltaV = Number(await text("#delta-v"));
     assert.ok(Math.abs(deltaV - 163.6) < 0.5, `instant delta-v ${deltaV} m/s`);
     assert.match(await text("#burn-summary"), /One engine spends propellant on the delta-v itself/);
+    // The indirect method's second opinion: agreement, or why it does not apply.
+    assert.match(await text("#cross-check"), /^Indirect cross-check: (The indirect method|Not applicable)/);
     assert.equal(await text("#badge-mark"), "PASS");
     await page.click("#reset");
     assert.equal(await page.inputValue("#engine"), "thrusters");
@@ -416,6 +532,7 @@ try {
     await page.click("#hill-show");
     await page.waitForSelector("#hill-result:not([hidden])", { timeout: 10_000 });
     assert.equal(await headline(), "Open past the Moon, at the orbit's own energy");
+    assert.match(await text("#hill-reach"), /^Reachable without adding energy: around the Earth and the Moon, and out past the Moon/);
     assert.match(await text("#hill-lines"), /The way out past the Moon is open/);
     assert.match(await text("#hill-lines"), /The way out on the far side of the Earth is shut/);
     assert.deepEqual(await page.locator("#hill-marks span").allTextContents(), ["L1", "L2", "L3", "L4, L5"]);
@@ -562,6 +679,26 @@ try {
     );
   });
 
+  await step("a computed family has an orbit at any period: the 7-day halo, found between the walk's", async () => {
+    await page.click("#source-computed");
+    await page.waitForFunction(() => /^Orbit 1 of 5\d$/.test(document.getElementById("member-title").textContent));
+    const before = await text("#member-title");
+    await page.fill("#jump-period", "7");
+    await page.click("#jump-go");
+    await page.waitForFunction(
+      () => /found between the walk's orbits$/.test(document.getElementById("member-title").textContent),
+      null,
+      { timeout: FAMILY_TIMEOUT_MS },
+    );
+    assert.equal(await text("#member-period"), "7.00");
+    // One more orbit in the family than before.
+    const count = (title) => Number(title.match(/of (\d+)/)[1]);
+    assert.equal(count(await text("#member-title")), count(before) + 1);
+    assert.match(await text("#member-checks"), /Comes back to its start after one period/);
+    await page.click("#source-catalog");
+    await page.waitForFunction(() => document.getElementById("member-title").textContent === "Orbit 1 of 41");
+  });
+
   await step("free transfers across the Moon: the section, its crossings and the zone's price", async () => {
     // Only a family with a partner across the Moon offers the search.
     assert.equal(await text("#transfers-show"), "Find free transfers to the L1 halo orbits, southern");
@@ -646,6 +783,10 @@ try {
     assert.match(page.url(), /#routes$/);
     assert.equal(await text("#routes-trip"), "From the L2 halo orbit. Destination: Leave the Earth-Moon system.");
     assert.ok(await page.isHidden("#chart-card"));
+    // Under advanced settings: how finely multiple shooting cuts the flight.
+    assert.equal(await page.inputValue("#shooting_growth"), "1000");
+    assert.equal(await page.locator("#shooting_growth option").count(), 3);
+    assert.ok(await page.isEnabled("#shooting_growth"));
     await page.click("#compare");
     assert.ok(await page.isDisabled("#compare"));
     // Several solves and searches in a row: the first is the direct exit.
@@ -659,6 +800,192 @@ try {
     assert.ok(await page.isHidden("#routes-pane"));
     assert.ok(await page.isVisible("#viewbar"));
     assert.equal(await text("#badge-mark"), "PASS");
+  });
+
+  await step("solving again in the real solar system is offered with the extra, and refused for thrusters", async () => {
+    await page.click("#tab-mission");
+    if (await page.isHidden("#real-system-field")) return; // no extra installed here
+    await page.evaluate(() => {
+      document.querySelector("#advanced").open = true;
+    });
+    await page.check("#real_system");
+    await page.click("#solve");
+    await page.waitForSelector("#error:not([hidden])", { timeout: 15_000 });
+    assert.match(await text("#error"), /needs one engine that points anywhere/);
+    await page.uncheck("#real_system");
+  });
+
+  await step("holding the electric engine to its band is offered for that engine only", async () => {
+    await page.click("#tab-mission");
+    await page.evaluate(() => {
+      document.querySelector("#advanced").open = true;
+    });
+    assert.ok(await page.isHidden("#hold-band-field"));
+    await page.selectOption("#engine", "electric");
+    assert.ok(await page.isVisible("#hold-band-field"));
+    await page.selectOption("#engine", "thrusters");
+    assert.ok(await page.isHidden("#hold-band-field"));
+  });
+
+  await step("when to leave: a month of departure dates, the cheapest ringed, a gap where none settled", async () => {
+    await page.click("#when-to-leave summary");
+    await page.click("#sweep-show");
+    await page.waitForSelector("#sweep-chart:not([hidden])", { timeout: 15_000 });
+    assert.ok((await page.locator("#sweep-chart circle.pass").count()) >= 5);
+    assert.equal(await page.locator("#sweep-chart circle.best").count(), 1);
+    assert.match(await text("#sweep-said"), /Cheapest: \d+ Jan, \d+ m\/s/);
+  });
+
+  await step("Earth orbits: every way from low Earth orbit to geostationary, drawn, with a porkchop", async () => {
+    await page.click("#tab-earth");
+    await page.waitForSelector("#earth-result:not([hidden])", { timeout: 20_000 });
+    assert.ok(await page.isVisible("#earth-card"));
+    assert.ok(await page.isHidden("#viewbar"));
+    assert.equal(await page.locator("#earth-table tbody tr").count(), 5);
+    assert.match(await text("#earth-headline"), /Least delta-v: Hohmann, 3,854 m\/s in 5\.3 hours/);
+    assert.match(await text("#earth-headline"), /Least propellant: Spiral at 10 mm\/s\^2, 229 kg/);
+    // Every option drawn and the Q-law preview, the chosen one bright; a spiral winds round many times.
+    assert.equal(await page.locator("#earth-view path.route").count(), 6);
+    await page.locator('#earth-table tbody tr[data-name="Spiral at 1 mm/s^2"]').click();
+    assert.equal(await page.getAttribute('#earth-view path.chosen', "data-name"), "Spiral at 1 mm/s^2");
+    assert.match(await text("#earth-view .caption"), /Spiral at 1 mm\/s\^2, 336 times round/);
+    assert.match(await text("#earth-verdict"), /Edelbaum.s formula: about 336 revolutions, too many to solve/);
+    // The porkchop: 48 by 48 cells, the cheapest ringed at the Hohmann cost.
+    assert.equal(await page.locator("#earth-porkchop rect").count(), 48 * 48);
+    assert.equal(await page.locator("#earth-porkchop circle.best").count(), 1);
+    assert.match(await text("#earth-porkchop-said"), /The cheapest, ringed: 3,856 m\/s/);
+    // A quick preview by the Q-law, drawn on request; a transfer's burns in its line.
+    assert.match(await text("#earth-preview"), /A quick preview by the Q-law at 10 mm\/s\^2: 4,7\d\d m\/s in 8\.\d days/);
+    await page.click("#earth-preview-draw");
+    assert.equal(await page.getAttribute("#earth-view path.chosen", "data-name"), "Q-law at 10 mm/s^2");
+    await page.locator('#earth-table tbody tr[data-name="Hohmann"]').click();
+    assert.match(await text("#earth-verdict"), /Burns of 2,397 and 1,456 m\/s/);
+  });
+
+  await step("Earth orbits: another pair, a height typed in, and a refusal in plain words", async () => {
+    await page.selectOption("#earth-from", "meo");
+    assert.equal(await page.inputValue("#earth-from-km"), "20200");
+    await page.click("#earth-go");
+    await page.waitForFunction(() => /Hohmann, 788 m\/s/.test(document.querySelector("#earth-headline").textContent));
+    await page.click("#earth-advanced summary");
+    await page.fill("#earth-to-km", "100");
+    assert.equal(await page.inputValue("#earth-to"), "custom");
+    await page.click("#earth-go");
+    await page.waitForSelector("#earth-error:not([hidden])");
+    assert.match(await text("#earth-error"), /height must be between/);
+    // Leaving the tab puts the drawing away.
+    await page.click("#tab-mission");
+    assert.ok(await page.isHidden("#earth-card"));
+  });
+
+  await step("Size the engine: the solver chooses the exhaust velocity, checked", async () => {
+    await page.click("#tab-problems");
+    await page.waitForSelector("#problem-result:not([hidden])", { timeout: 60_000 });
+    assert.ok(await page.isVisible("#problem-card"));
+    const free = page.locator('#problem-answers .problem-answer[data-label="Free choice"]');
+    assert.match(await free.textContent(), /PASS.*Exhaust velocity15\.8km\/s.*Propellant135kg/s);
+    assert.ok((await page.locator("#problem-view path.route.on").count()) >= 1);
+  });
+
+  await step("Size the engine: a limit on engine-on time, its cost and its price", async () => {
+    await page.selectOption("#problem-question", "budget");
+    assert.ok(await page.isVisible("#problem-budget-field"));
+    await page.click("#problem-go");
+    await page.waitForSelector('#problem-answers .problem-answer[data-label="With the limit"]', { timeout: 60_000 });
+    assert.match(await text("#problem-lines"), /The limit costs 3\.\d kg of propellant/);
+    assert.match(await text("#problem-lines"), /Each extra hour of engine time would save/);
+  });
+
+  await step("Size the engine for the escape: a level out of range is refused in plain words", async () => {
+    await page.click("#tab-problems");
+    await page.fill("#sizing-levels", "1000, 3000");
+    await page.click("#sizing-go");
+    await page.waitForSelector("#sizing-error:not([hidden])");
+    assert.match(await text("#sizing-error"), /between 2,000 and 6,000 m\/s/);
+    await page.fill("#sizing-levels", "2700, 3300, 4000");
+  });
+
+  await step("Size the engine: three phases on one tank, drawn in turn", async () => {
+    await page.selectOption("#problem-question", "phases");
+    await page.click("#problem-go");
+    await page.waitForFunction(() => /Electric burn: 2\d\.\d minutes/.test(document.querySelector("#problem-lines").textContent), null, { timeout: 60_000 });
+    assert.equal(await page.locator('#problem-view path[data-piece="Coast"]').count() > 0, true);
+    await page.click("#tab-mission");
+    assert.ok(await page.isHidden("#problem-card"));
+  });
+
+  await step("Between orbits: from the halo to the butterfly in three days, drawn and checked", async () => {
+    await page.click("#tab-design");
+    assert.ok(await page.isVisible("#design-pane"));
+    assert.equal(await page.inputValue("#design-from"), "halo_l2_southern");
+    assert.equal(await page.inputValue("#design-to"), "butterfly_northern");
+    await page.click("#design-advanced summary");
+    await page.fill("#design-days", "3");
+    await page.click("#design-go");
+    await page.waitForSelector("#design-result:not([hidden])", { timeout: 600_000 });
+    assert.match(await text("#design-headline"), /Cheapest direct route: \d{3} m\/s in 3\.0 days, \d+ kg/);
+    assert.ok((await page.locator('#design-table tbody tr[data-kind="direct"]').count()) >= 1);
+    assert.match(await text("#design-verdict"), /PASS · It can be flown and it is a local optimum/);
+    assert.match(await text("#design-low-energy"), /not searched: .* is stable/);
+    // The three-body porkchop behind the direct routes.
+    assert.ok(await page.isVisible("#design-scan-field"));
+    assert.ok((await page.locator("#design-scan rect").count()) > 0);
+    assert.match(await text("#design-scan-said"), /In 3\.0 days: \d+ of 64 pairs of places have a coast/);
+    // Two different orbits, said plainly.
+    await page.selectOption("#design-to", "halo_l2_southern");
+    await page.click("#design-go");
+    await page.waitForSelector("#design-error:not([hidden])");
+    assert.match(await text("#design-error"), /two different orbits/);
+    await page.click("#tab-mission");
+  });
+
+  await step("Leave for good: the planner is offered, and a bad mass is refused in plain words", async () => {
+    await page.click("#tab-leave");
+    assert.ok(await page.isVisible("#leave-pane"));
+    assert.equal(await page.inputValue("#leave-orbit"), "halo_l2_southern");
+    await page.fill("#leave-mass", "0");
+    await page.click("#leave-go");
+    await page.waitForSelector("#leave-error:not([hidden])");
+    assert.match(await text("#leave-error"), /mass must be positive/);
+    await page.fill("#leave-mass", "1000");
+    await page.click("#tab-mission");
+  });
+
+  await step("Keep station flies the trials live, and adds a leg to the budget", async () => {
+    await page.click("#tab-keep");
+    assert.equal(await page.inputValue("#keep-orbit"), "nrho_9_2_l2_southern");
+    await page.fill("#keep-trials", "1");
+    await page.click("#keep-advanced summary");
+    await page.fill("#keep-revolutions", "1");
+    await page.click("#keep-go");
+    await page.waitForSelector("#keep-result:not([hidden])", { timeout: 120_000 });
+    assert.match(await text("#keep-mark"), /^(PASS|FAIL)$/);
+    assert.match(await text("#keep-lines"), /a year on average/);
+    await page.fill("#keep-years", "2");
+    await page.click("#keep-to-budget");
+    await page.waitForSelector("#budget-pane:not([hidden])");
+    await page.waitForFunction(() => document.querySelectorAll("#budget-legs tbody tr").length === 3);
+    assert.equal(await page.inputValue("#budget-legs tbody tr:nth-child(3) input[type=text]"), "Station-keeping, 2 years");
+    assert.match(await text("#budget-legs"), /Monte Carlo, 1 trials, p95 per year/);
+    await page.click("#tab-keep");
+    await page.fill("#keep-revolutions", "12");
+    await page.fill("#keep-trials", "10");
+    await page.click("#keep-advanced summary");
+  });
+
+  await step("Mission budget answers from the server, with an arrival and the tank checked", async () => {
+    await page.click("#tab-budget");
+    await page.click("#budget-arrive");
+    await page.waitForFunction(() => document.querySelectorAll("#budget-legs tbody tr").length === 4);
+    assert.match(await text("#budget-legs"), /patched conic, arriving at 0\.9 km\/s/);
+    await page.waitForFunction(() => document.querySelector("#budget-mark")?.textContent === "PASS");
+    await page.fill("#budget-tank", "100");
+    await page.dispatchEvent("#budget-tank", "change");
+    await page.waitForFunction(() => document.querySelector("#budget-mark")?.textContent === "FAIL");
+    assert.match(await text("#budget-verdict"), /kg more than the 100\.0 kg on board/);
+    await page.fill("#budget-tank", "");
+    await page.dispatchEvent("#budget-tank", "change");
+    await page.click("#tab-mission");
   });
 
   await step("a link to a family opens the browser on it", async () => {

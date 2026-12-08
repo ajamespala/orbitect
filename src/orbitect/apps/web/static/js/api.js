@@ -3,6 +3,12 @@
 //   createApi        the live API: queue a solve or a family and wait for its answer.
 //   createStaticApi  a demo: precomputed answers read from files beside the page.
 
+import { earthDemoKey } from "./earth.js";
+import { problemDemoKey } from "./problems.js";
+import { designDemoKey } from "./design.js";
+import { sizingDemoKey } from "./sizing.js";
+import { computeBudget } from "./budget.js";
+import { disposalDemoKey } from "./disposal.js";
 import { regimeOf } from "./hill.js";
 
 /** A failure with a short code and a sentence fit to show a person. */
@@ -14,6 +20,12 @@ export class ApiError extends Error {
   }
 }
 
+const KEEPING_NOT_IN_DEMO =
+  "Only station-keeping on the Gateway's orbit with the default settings is in the demo. Install Orbitect and run orbitect-web to fly others.";
+const GATEWAY_NOT_IN_DEMO =
+  "Only the Gateway mission with the default settings is in the demo. Install Orbitect and run orbitect-web to budget others; the legs below can still be edited here.";
+const INSERTION_NOT_IN_DEMO =
+  "Only the shipped arrival, at 0.9 km/s on the Gateway's orbit, is in the demo. Type the delta-v in a leg instead, or install Orbitect.";
 const OFFLINE = "The solver could not be reached. Check that orbitect-web is still running.";
 const NOT_IN_DEMO =
   "This mission is not part of the demo. Install Orbitect and run orbitect-web to solve it.";
@@ -25,6 +37,16 @@ const TUBES_NOT_IN_DEMO =
   "This orbit's tubes are not part of the demo. Install Orbitect and run orbitect-web to fly them.";
 const TRANSFERS_NOT_IN_DEMO =
   "The transfers from this orbit are not part of the demo. Install Orbitect and run orbitect-web to look for them.";
+const MEMBER_NOT_IN_DEMO =
+  "Orbits between the ones shown are found live. Install Orbitect and run orbitect-web to look for them.";
+const EARTH_NOT_IN_DEMO =
+  "This trip is not part of the demo, which has the named orbits with the standard spacecraft. Install Orbitect and run orbitect-web to see it.";
+const EARTH_SOLVE_NOT_IN_DEMO =
+  "Only the trip from low Earth orbit to geostationary orbit is solved in the demo. Install Orbitect and run orbitect-web to solve this one.";
+const PROBLEM_NOT_IN_DEMO =
+  "This demo has each question at each engine power for the standard spacecraft and limit. Install Orbitect and run orbitect-web to ask this one.";
+const DESIGN_NOT_IN_DEMO =
+  "This pair of orbits is not designed in the demo, which has the halo to the butterfly and the 9:2 NRHO to a low lunar orbit with the standard settings. Install Orbitect and run orbitect-web to design it.";
 const HILL_NOT_IN_DEMO = "This demo was made without the forbidden regions.";
 const DEMO_BROKEN = "The demo's files could not be loaded. Try reloading the page.";
 
@@ -156,11 +178,59 @@ export function createApi({
     transfers: (request, { key, ...watch } = {}) => run("jobs", { kind: "transfers", request }, watch),
 
     /**
+     * Orbits of a computed family between the members its walk found, as an
+     * orbitect.member/1 document: at a place along the family (arclength_nd), or
+     * every orbit with a period (period_days).
+     */
+    member: (request, watch = {}) => run("jobs", { kind: "member", request }, watch),
+
+    /**
      * The forbidden region at a Jacobi constant, as an orbitect.hill/1 document.
      * Traced at once (about 0.05 s), so it is a plain request, not a job.
      */
     hill: (jacobi, { signal } = {}) =>
       request(`hill?jacobi_nd=${encodeURIComponent(Number(jacobi).toFixed(6))}`, { signal }),
+
+    /**
+     * Every way between two circular Earth orbits, as an orbitect.earth/1
+     * document: the closed forms and a porkchop plot, at once (a fraction of a second).
+     */
+    earth: (trip, { signal } = {}) => request(`earth?${new URLSearchParams(trip)}`, { signal }),
+
+    /** The same with every option solved and checked: a job of a few minutes. */
+    earthSolve: (trip, watch) => run("jobs", { kind: "earth", request: trip }, { ...watch, cancel: true }),
+
+    /** Every way out from an orbit, each ending judged, as an orbitect.disposal/1 document: minutes. */
+    disposal: (request, watch) => run("jobs", { kind: "disposal", request }, { ...watch, cancel: true }),
+
+    /** The escape's engine sized for the least propellant, as an orbitect.sizing/1 document: a minute. */
+    sizing: (levels, watch) => run("jobs", { kind: "sizing", request: { levels_ms: levels } }, { ...watch, cancel: true }),
+
+    /** The shipped month of departure dates for the one-engine escape, as an orbitect.sweep/1 document. */
+    sweep: ({ signal } = {}) => request("sweep", { signal }),
+
+    /** A month of departure dates for this flight: a job of about an hour. */
+    sweepJob: (mission, watch) => run("jobs", { kind: "sweep", request: mission }, { ...watch, cancel: true }),
+
+    /** Routes between two orbits, as an orbitect.orbit-transfer/1 document: a job of minutes. */
+    design: (request, watch) => run("jobs", { kind: "design", request }, { ...watch, cancel: true }),
+
+    /** One question about the problems page's climb, as an orbitect.problem/1 document: seconds. */
+    problem: (request, watch) => run("jobs", { kind: "problem", request }, { ...watch, cancel: true }),
+
+    /** Station-keeping on an orbit as a Monte Carlo, as an orbitect.keeping/1 document: minutes. */
+    keeping: (request, watch) => run("jobs", { kind: "keeping", request }, { ...watch, cancel: true }),
+
+    /** The Gateway-orbit mission budgeted, station-keeping first, as an orbitect.budget/1 document: minutes. */
+    gateway: (request, watch) => run("jobs", { kind: "gateway", request }, { ...watch, cancel: true }),
+
+    /** A mission's legs budgeted by the rocket equation, as an orbitect.budget/1 document: at once. */
+    budget: (body, { signal } = {}) =>
+      request("budget", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }),
+
+    /** The arrival burn at an orbit's perilune, as one leg: under a second. */
+    insertion: (orbit, vInfinityKms, { signal } = {}) =>
+      request(`insertion?${new URLSearchParams({ orbit, v_infinity_kms: String(vInfinityKms) })}`, { signal }),
   };
 }
 
@@ -210,6 +280,124 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
       return result;
     },
 
+    /** Station-keeping, where the demo ships the run: the default settings only. */
+    async keeping(request, { onUpdate = () => {} } = {}) {
+      manifest ??= await read("manifest.json");
+      const entry = (manifest.keeping ?? {})[request.orbit];
+      const asShipped = entry && same(request, entry.request);
+      if (!asShipped) throw new ApiError("not_in_demo", KEEPING_NOT_IN_DEMO);
+      const result = await read(entry.file);
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
+
+    /** The Gateway-orbit mission as shipped: the default settings only. */
+    async gateway(request, { onUpdate = () => {} } = {}) {
+      manifest ??= await read("manifest.json");
+      const entry = manifest.gateway;
+      if (!entry || !same(request, entry.request)) throw new ApiError("not_in_demo", GATEWAY_NOT_IN_DEMO);
+      const result = await read(entry.file);
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
+
+    /** The rocket equation needs no solver: the demo budgets in the page, as the engine does. */
+    async budget(body) {
+      try {
+        return { schema: "orbitect.budget/1", title: "Mission budget", legs: body.legs, ...computeBudget(body) };
+      } catch (error) {
+        throw new ApiError("invalid_value", error.message);
+      }
+    },
+
+    /** The arrival burn: only the shipped mission's. */
+    async insertion(orbit, vInfinityKms) {
+      manifest ??= await read("manifest.json");
+      const entry = manifest.gateway;
+      if (!entry || orbit !== entry.insertion.orbit || Number(vInfinityKms) !== entry.insertion.v_infinity_kms) {
+        throw new ApiError("not_in_demo", INSERTION_NOT_IN_DEMO);
+      }
+      return entry.insertion.leg;
+    },
+
+    /** The shipped departure and disposal plan, for the reference halo. */
+    async disposal(request, { onUpdate = () => {} } = {}) {
+      manifest ??= await read("manifest.json");
+      const key = disposalDemoKey(request);
+      const entry = key && (manifest.disposals ?? {})[key];
+      if (!entry) throw new ApiError("not_in_demo", "This demo has the plan from the southern L2 halo with the keep-out zone, for 1,000 kg. Install Orbitect and run orbitect-web to plan others.");
+      const result = await read(entry.file);
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
+
+    /** The escape's engine sized, for the default levels. */
+    async sizing(levels, { onUpdate = () => {} } = {}) {
+      manifest ??= await read("manifest.json");
+      const entry = sizingDemoKey(levels) && (manifest.sizings ?? {}).escape;
+      if (!entry) throw new ApiError("not_in_demo", "This demo has the sizing for 2,700, 3,300 and 4,000 m/s only. Install Orbitect and run orbitect-web to try others.");
+      const result = await read(entry.file);
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
+
+    /** The month of departure dates the demo ships. */
+    async sweep() {
+      manifest ??= await read("manifest.json");
+      const entry = (manifest.sweeps ?? {})["escape--single"];
+      if (!entry) throw new ApiError("not_in_demo", "This demo was made without the month of departure dates.");
+      return read(entry.file);
+    },
+
+    /** A precomputed transfer between two orbits, read from the demo. */
+    async design(request, { onUpdate = () => {}, signal } = {}) {
+      manifest ??= await read("manifest.json");
+      const key = designDemoKey(request);
+      const entry = key && (manifest.designs ?? {})[key];
+      if (!entry) throw new ApiError("not_in_demo", DESIGN_NOT_IN_DEMO);
+      if (entry.error) throw new ApiError(entry.error.code, entry.error.message);
+      const result = await read(entry.file);
+      if (signal && signal.aborted) throw abortError();
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
+
+    /** A precomputed climb question, read from the demo. */
+    async problem(request, { onUpdate = () => {}, signal } = {}) {
+      manifest ??= await read("manifest.json");
+      const key = problemDemoKey(request);
+      const entry = key && (manifest.problems ?? {})[key];
+      if (!entry) throw new ApiError("not_in_demo", PROBLEM_NOT_IN_DEMO);
+      if (entry.error) throw new ApiError(entry.error.code, entry.error.message);
+      const result = await read(entry.file);
+      if (signal && signal.aborted) throw abortError();
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
+
+    /** A preset trip's closed forms, read from the demo. */
+    async earth(trip, { signal } = {}) {
+      manifest ??= await read("manifest.json");
+      const key = earthDemoKey(trip);
+      const entry = key && (manifest.earth ?? {})[key];
+      if (!entry) throw new ApiError("not_in_demo", EARTH_NOT_IN_DEMO);
+      const result = await read(entry.file);
+      if (signal && signal.aborted) throw abortError();
+      return result;
+    },
+
+    /** A preset trip solved and checked, where the demo carries it. */
+    async earthSolve(trip, { onUpdate = () => {}, signal } = {}) {
+      manifest ??= await read("manifest.json");
+      const key = earthDemoKey(trip);
+      const entry = key && (manifest.earth ?? {})[key];
+      if (!entry || !entry.solved) throw new ApiError("not_in_demo", EARTH_SOLVE_NOT_IN_DEMO);
+      const result = await read(entry.solved);
+      if (signal && signal.aborted) throw abortError();
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
+
     /** The keys of the tubes this demo carries. */
     async tubesKeys() {
       manifest ??= await read("manifest.json");
@@ -237,6 +425,10 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
       return Object.values(manifest.transfers ?? {})
         .filter((entry) => entry.file)
         .map(({ family, source, member }) => ({ family, source, member }));
+    },
+
+    async member() {
+      throw new ApiError("not_in_demo", MEMBER_NOT_IN_DEMO);
     },
 
     async transfers(request, { key, onUpdate = () => {}, signal } = {}) {
@@ -283,6 +475,22 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
       manifest ??= await read("manifest.json");
       if (signal && signal.aborted) throw abortError();
       const { defaults } = options;
+      // The default mission solved again with the Moon's measured gravity, where shipped.
+      const lumpy = manifest.moon_field ?? {};
+      const degree = Number(mission.options?.moon_field_degree ?? 0);
+      const asLumpy =
+        degree > 0 &&
+        degree === lumpy.degree &&
+        mission.start === lumpy.start &&
+        mission.destination === lumpy.destination &&
+        same(mission.vehicle ?? {}, defaults.vehicle) &&
+        same({ ...mission.options, moon_field_degree: 0 }, defaults.options);
+      if (asLumpy) {
+        const result = await read(lumpy.file);
+        if (signal && signal.aborted) throw abortError();
+        onUpdate({ status: "done", progress: null, result });
+        return result;
+      }
       const entry = manifest.solves[`${mission.start}|${mission.destination}`];
       const asSolved =
         same(mission.vehicle ?? {}, defaults.vehicle) && same(mission.options ?? {}, defaults.options);

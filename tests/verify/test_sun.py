@@ -119,6 +119,7 @@ def direct_guess() -> Guess:
     return scan.guess(scan.cheapest())
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("keepout", [True, False], ids=["keepout sphere", "no keepout"])
 def test_direct_exit_with_instant_burns_and_the_sun(direct_guess: Guess, keepout: bool) -> None:
     # Multiple shooting flies its arcs through the propagator, so it takes the
@@ -238,6 +239,7 @@ def sealed(escape: Solution) -> Solution:
     return solve(problem, coast_guess(escape, 48.0 * DAY))
 
 
+@pytest.mark.slow
 def test_in_the_cr3bp_the_seal_holds(sealed: Solution) -> None:
     # Above L2's Jacobi constant the zero-velocity surface closes the gap, and
     # the vehicle can never come back: ten years on it has not been nearer
@@ -248,6 +250,7 @@ def test_in_the_cr3bp_the_seal_holds(sealed: Solution) -> None:
     assert report.jacobi is not None and np.ptp(report.jacobi) < 1e-6
 
 
+@pytest.mark.slow
 def test_with_the_sun_the_sealed_corridor_does_not_stay_closed(
     escape: Solution, sealed: Solution
 ) -> None:

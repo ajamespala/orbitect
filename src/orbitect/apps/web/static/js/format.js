@@ -65,10 +65,59 @@ export function formatSpan(days) {
 /** One plain sentence on what the propellant follows, for the chosen engine. */
 export function propellantBasis(options, measures) {
   const engine = options.engine ?? "thrusters";
+  if (engine === "electric") {
+    return (
+      "An electric engine at constant power spends propellant on thrust energy, so gentle " +
+      "thrust is cheap; this is what the flight burned, the spacecraft getting lighter as it went."
+    );
+  }
   if (options.track_mass) return "It is what the flight burned, the spacecraft getting lighter as it went.";
   if (engine !== "thrusters") return "One engine spends propellant on the delta-v itself.";
   return (
     "A thruster on each axis burns on each axis it fires, so the propellant follows the " +
     `thruster effort, ${formatNumber(measures.per_axis_effort_ms, 1)} m/s, not the path's delta-v.`
   );
+}
+
+/** Whether the solver keeps to the tanks, in one sentence, for the vehicle settings. */
+export function tankHint(massCarried) {
+  return massCarried
+    ? "A limit the solver keeps to: it finds no flight that needs more."
+    : "Checked after the solve. Let the spacecraft get lighter as it burns to make it a limit.";
+}
+
+const G0 = 9.80665;
+
+/**
+ * The electric engine's thrust range from its power and band of specific
+ * impulse: T = 2 eta P / (g0 Isp). Null if a number is missing.
+ */
+export function electricThrust(powerW, efficiency, ispMinS, ispMaxS) {
+  if (!(powerW > 0 && efficiency > 0 && ispMinS > 0 && ispMaxS >= ispMinS)) return null;
+  const thrust = (isp) => (2 * efficiency * powerW) / (G0 * isp);
+  return { low_n: thrust(ispMaxS), high_n: thrust(ispMinS) };
+}
+
+/** The specific impulse an electric engine fired at, in words, from a solve's propellant block. */
+export function ispWords(tanks) {
+  const range = tanks && tanks.isp_range_s;
+  if (!range) return "";
+  const [low, high] = range;
+  const span = Math.round(low) === Math.round(high)
+    ? `${formatNumber(low, 0)} s`
+    : `${formatNumber(low, 0)} to ${formatNumber(high, 0)} s`;
+  return `, firing at ${span}`;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * A date some days after a UTC date and time, as a person writes it: "13 Jan 2027".
+ * startUtc is "YYYY-MM-DDTHH:MM:SS", read as UTC. Leap seconds are below a label's care.
+ */
+export function formatDate(startUtc, days) {
+  const start = Date.parse(`${startUtc}Z`);
+  if (!Number.isFinite(start) || !Number.isFinite(days)) return "";
+  const when = new Date(start + days * 86400000);
+  return `${when.getUTCDate()} ${MONTHS[when.getUTCMonth()]} ${when.getUTCFullYear()}`;
 }

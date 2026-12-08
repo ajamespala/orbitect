@@ -1,6 +1,7 @@
 """The static demo: the viewer's files plus precomputed answers, with no server."""
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ from orbitect.apps.documents import (
     options_document,
     orbit_document,
 )
-from orbitect.apps.missions import DESTINATIONS, FamilyRibbon, Mission
+from orbitect.apps.missions import DESTINATIONS, FamilyRibbon, Mission, MissionResult
 from orbitect.apps.web import STATIC_DIR
 from orbitect.apps.web.demo import (
     DEMO_COMPUTED,
@@ -249,6 +250,13 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
         "family halo-l2-s",
         "computed dro.0",
         "hill regions",
+        "earth trips",
+        "problems",
+        "designs",
+        "sweep escape--single (shipped)",
+        "sweeps",
+        "sizings",
+        "disposals",
     ]
     with pytest.raises(ValueError, match="jobs must be at least 1"):
         export_demo(tmp_path, solver=finds_nothing, browser=finds_no_family, jobs=0)
@@ -256,8 +264,25 @@ def test_solves_can_run_in_parallel_processes(tmp_path: Path) -> None:
 
 def test_export_reports_each_solve_and_can_be_repeated(site: Path, stub: StubSolver) -> None:
     log = (site / "log.txt").read_text().splitlines()
-    assert len(log) == 12
+    assert len(log) == 19
+    assert log[13] == "problems: 0"
+    assert log[14] == "designs: 0"
+    # The month of departure dates is shipped and copied, never solved here.
+    assert log[15:] == [
+        "sweep escape--single (shipped)",
+        "sweeps: 1",
+        "sizings: 0",
+        "disposals: 0",
+    ]
     assert log[11] == "hill regions: 5"
+    # Every pair of named Earth orbits, as closed forms; none solved unless asked.
+    assert log[12] == "earth trips: 3"
+    manifest = json.loads((site / "demo" / "manifest.json").read_text())
+    assert manifest["earth"] == {
+        key: {"file": f"earth/{key}.json"} for key in ("leo--meo", "leo--geo", "meo--geo")
+    }
+    earth = json.loads((site / "demo" / "earth" / "leo--geo.json").read_text())
+    assert earth["schema"] == "orbitect.earth/1" and earth["summary"]["solved"] == 0
     assert log[10].startswith("trade halo_l2_southern -> leave_earth_moon: 1 answers")
     assert log[8].startswith("tubes dro.m3.unstable: 16 trajectories")
     assert log[6].startswith("computed halo-l2-s: 8 orbits")
@@ -331,9 +356,13 @@ def test_command_line_exports_the_chosen_starts(
         "tubes": None,
         "transfers": None,
         "trades": None,
-        "trade_kinds": ("direct", "instant", "scanned", "aimed"),
+        "trade_kinds": ("direct", "instant", "scanned", "shooting", "aimed"),
         "time_limit_s": 300.0,
         "jobs": 1,
+        "earth_solved": ("leo--geo",),
+        "climbs": True,
+        "designs": ("halo_l2_southern--butterfly_northern", "nrho_9_2_l2_southern--low_lunar"),
+        "refresh": False,
     }
     wrote = "Wrote 1 of 2 solves, 1 of 1 orbit families, 0 of 1 computed families, 1 of 1"
     assert f"{wrote} sets of tubes and 0 of 0 trades to {tmp_path}" in capsys.readouterr().out
@@ -341,6 +370,15 @@ def test_command_line_exports_the_chosen_starts(
     main([str(tmp_path), "--time-limit", "45", "--jobs", "4"])
     assert asked["starts"] is None and asked["families"] is None
     assert asked["time_limit_s"] == 45.0 and asked["jobs"] == 4
+    # The solved Earth trips can be chosen, or switched off.
+    main([str(tmp_path), "--earth-solved", "none"])
+    assert asked["earth_solved"] == []
+    main([str(tmp_path), "--no-problems"])
+    assert asked["climbs"] is False
+    main([str(tmp_path), "--design", "none"])
+    assert asked["designs"] == []
+    main([str(tmp_path), "--refresh-precomputed"])
+    assert asked["refresh"] is True
     # Computed families can be chosen, or switched off.
     main([str(tmp_path), "--computed", "halo-l2-s", "--computed", "halo-l2-s.2"])
     assert asked["computed"] == ["halo-l2-s", "halo-l2-s.2"]
@@ -450,3 +488,119 @@ def test_transfers_need_a_family_with_a_partner(
             browser=stub_browser,
             log=lambda line: None,
         )
+
+
+QUESTIONS_SHIPPED = tuple(
+    f"problems/{question}--{power}.json"
+    for question in ("choose", "budget", "whole", "phases")
+    for power in ("lower", "standard", "higher")
+)
+
+
+def test_slow_answers_are_shipped_and_copied_not_solved(tmp_path: Path) -> None:
+    # The minutes-long answers come from the package's precomputed files: the
+    # demo copies them, so the docs build stays fast.
+    from orbitect.apps.web.demo import PRECOMPUTED_DIR
+
+    # Every shipped answer is there, as in the package, so nothing is solved;
+    # the questions are replaced by markers to show they are copied.
+    shipped = tmp_path / "shipped"
+    shutil.copytree(PRECOMPUTED_DIR, shipped)
+    for name in QUESTIONS_SHIPPED:
+        stored = shipped / name
+        stored.parent.mkdir(parents=True, exist_ok=True)
+        stored.write_text(json.dumps({"schema": "orbitect.problem/1", "marker": name}))
+    lines: list[str] = []
+    manifest = export_demo(
+        tmp_path / "site",
+        starts=[],
+        families=[],
+        computed=[],
+        tubes=[],
+        transfers=[],
+        trades=[],
+        climbs=True,
+        precomputed=shipped,
+        log=lines.append,
+    )
+    copied = tmp_path / "site" / "demo" / QUESTIONS_SHIPPED[0]
+    assert json.loads(copied.read_text())["marker"] == QUESTIONS_SHIPPED[0]
+    assert "problem choose--lower (shipped)" in lines
+    assert len(manifest["problems"]) == 12
+    for heavy in (
+        "gateway mission",
+        "moon field degree 4",
+        "sizing escape",
+        "disposal halo_l2_southern",
+    ):
+        assert f"{heavy} (shipped)" in lines, heavy
+    # Everything the default demo needs is shipped with the package.
+    for name in (
+        "earth/leo--geo.solved.json",
+        "designs/halo_l2_southern--butterfly_northern.json",
+        "designs/nrho_9_2_l2_southern--low_lunar.json",
+        *QUESTIONS_SHIPPED,
+    ):
+        assert (PRECOMPUTED_DIR / name).exists(), name
+
+
+def test_the_shipped_answers_match_todays_documents() -> None:
+    # A shipped answer goes stale when its document changes: same schema, same
+    # keys as one built now, or refresh them with --refresh-precomputed.
+    from orbitect.apps.documents import earth_document, problem_document
+    from orbitect.apps.missions import Climb, earth_trade, solve_climb
+    from orbitect.apps.web.demo import PRECOMPUTED_DIR
+
+    def stored(name: str) -> dict:
+        return json.loads((PRECOMPUTED_DIR / name).read_text())
+
+    fresh = problem_document(solve_climb(Climb("choose", 0.2)))
+    shipped = stored("problems/choose--standard.json")
+    assert shipped["schema"] == fresh["schema"] and set(shipped) == set(fresh)
+    assert set(shipped["answers"][0]) == set(fresh["answers"][0])
+    assert shipped["answers"][0]["propellant_kg"] == pytest.approx(
+        fresh["answers"][0]["propellant_kg"], rel=1e-3
+    )
+    earth = stored("earth/leo--geo.solved.json")
+    closed = earth_document(earth_trade())
+    assert earth["schema"] == closed["schema"] and set(earth) == set(closed)
+    assert earth["summary"]["solved"] >= 1
+    plan = stored("disposal/halo_l2_southern.json")
+    assert plan["schema"] == "orbitect.disposal/1" and plan["options"]
+    found = [option for option in plan["options"] if option["found"] and option["coasts"]]
+    assert found and all(len(option["coasts"]) == 8 for option in found)
+    assert {"sun_phase_deg", "coast", "gateway_margin"} <= set(found[0]["coasts"][0])
+    sizing = stored("sizing/escape.json")
+    assert sizing["schema"] == "orbitect.sizing/1" and sizing["summary"]["passed"]
+    assert sizing["summary"]["chosen_ms"] == pytest.approx(3193.0, abs=5.0)
+    assert {"role", "exhaust_velocity_ms", "converged", "propellant_kg"} <= set(
+        sizing["solves"][0]
+    )
+    sweep = stored("sweeps/escape--single.json")
+    assert sweep["schema"] == "orbitect.sweep/1" and len(sweep["points"]) == 8
+    assert {"date", "converged", "delta_v_ms", "flight_days", "change_ms", "passed"} <= set(
+        sweep["points"][0]
+    )
+    for name in (
+        "designs/halo_l2_southern--butterfly_northern.json",
+        "designs/nrho_9_2_l2_southern--low_lunar.json",
+    ):
+        design = stored(name)
+        assert design["schema"] == "orbitect.orbit-transfer/1"
+        assert {"departure", "arrival", "options", "summary", "low_energy"} <= set(design)
+        assert design["options"], name
+
+
+def test_the_shipped_moon_field_answer_matches_todays_document(result: MissionResult) -> None:
+    # The default mission solved again with the Moon's measured gravity, shipped
+    # because it takes about a minute; same keys as a solve document built now.
+    from orbitect.apps.documents import solve_document
+    from orbitect.apps.web.demo import MOON_FIELD_SHOWN, PRECOMPUTED_DIR
+
+    shipped = json.loads((PRECOMPUTED_DIR / "solves" / "moon-field.json").read_text())
+    fresh = solve_document(result)
+    assert shipped["schema"] == fresh["schema"] and set(shipped) == set(fresh)
+    assert shipped["request"]["options"]["moon_field_degree"] == MOON_FIELD_SHOWN
+    field = shipped["moon_field"]
+    assert field["found"] and field["passed"] and field["same_route"]
+    assert field["delta_v_ms"] == pytest.approx(fresh["summary"]["delta_v_ms"], abs=0.01)

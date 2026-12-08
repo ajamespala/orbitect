@@ -4,23 +4,45 @@
 import { createApi, createStaticApi } from "./api.js";
 import { createBrowser } from "./browse.js";
 import { createComparer } from "./compare.js";
+import { createEarthPage } from "./earthpage.js";
+import { createProblemsPage } from "./problemspage.js";
+import { createDesignPage } from "./designpage.js";
+import { createLeavePage } from "./leavepage.js";
+import { createKeepingPage } from "./keepingpage.js";
+import { createBudgetPage } from "./budgetpage.js";
 import {
   formatElapsed,
   formatLimit,
   formatMeasured,
   formatNumber,
+  electricThrust,
+  formatDate,
   formatUnit,
+  ispWords,
   propellantBasis,
   splitUnit,
+  tankHint,
 } from "./format.js";
+import { ephemerisView, moonFieldView, realSystemView } from "./ephemeris.js";
+import { describeHill } from "./hill.js";
 import { parseView, viewKey } from "./ribbon.js";
 import { Viewer } from "./scene.js";
+import { describeStops, stopLabel, stopRows } from "./stops.js";
+import { describeSweep, shortDate, sweepMarks } from "./sweep.js";
 import { burnIntervals, burnTime } from "./track.js";
 
 const $ = (id) => document.getElementById(id);
 const REVEAL_SECONDS = 3.2;
 const PLAY_SECONDS = 14;
-const VEHICLE_FIELDS = ["mass_kg", "thrust_n", "exhaust_velocity_ms", "propellant_on_board_kg"];
+const VEHICLE_FIELDS = [
+  "mass_kg",
+  "thrust_n",
+  "exhaust_velocity_ms",
+  "propellant_on_board_kg",
+  "power_w",
+  "isp_min_s",
+  "isp_max_s",
+];
 const STANDARD_GRAVITY = 9.80665;
 const OPTION_FIELDS = ["keepout_km", "max_days"];
 const PLAY_ICON = "M4 2.5v11l9-5.5z";
@@ -71,6 +93,9 @@ function applyDefaults() {
   $("destination").value = defaults.destination;
   // Older documents have no propellant on board: that field then starts empty.
   for (const name of VEHICLE_FIELDS) $(name).value = defaults.vehicle[name] ?? "";
+  // The share of power that reaches the jet is a fraction in the API, a percent here.
+  const efficiency = defaults.vehicle.efficiency;
+  $("efficiency_pct").value = efficiency === undefined ? "" : String(Math.round(efficiency * 1000) / 10);
   describeImpulse();
   for (const name of OPTION_FIELDS) $(name).value = defaults.options[name];
   $("free_departure").value = String(defaults.options.free_departure);
@@ -78,7 +103,18 @@ function applyDefaults() {
     $("engine").value = defaults.options.engine;
     $("minimize").value = defaults.options.minimize;
     $("track_mass").checked = Boolean(defaults.options.track_mass);
+    $("cross_check").checked = Boolean(defaults.options.cross_check);
     settleEngine();
+  }
+  if (state.options.moon_field_degrees) $("moon_field_degree").value = String(defaults.options.moon_field_degree ?? 0);
+  // Older documents have no model switch: those fields stay hidden.
+  const models = state.options.models;
+  $("model").closest(".field").hidden = !models;
+  $("departure_date").closest(".field").hidden = !models;
+  if (models) {
+    $("model").value = defaults.options.model;
+    $("departure_date").value = String(defaults.options.departure_utc).slice(0, 10);
+    describeModel();
   }
 }
 
@@ -91,18 +127,44 @@ function describeChoices() {
   $("destination-hint").textContent = destination ? destination.description : "";
 }
 
+/** The vehicle's numbers as the API takes them, the jet's share of power as a fraction. */
+function vehicleFields() {
+  const vehicle = Object.fromEntries(VEHICLE_FIELDS.map((name) => [name, Number($(name).value)]));
+  if (state.options.defaults.vehicle.efficiency !== undefined) {
+    vehicle.efficiency = Number($("efficiency_pct").value) / 100;
+  } else {
+    // An older server knows nothing of the electric engine.
+    for (const name of ["power_w", "isp_min_s", "isp_max_s"]) delete vehicle[name];
+  }
+  return vehicle;
+}
+
 function readMission() {
   const number = (name) => Number($(name).value);
   return {
     start: $("start").value,
     destination: $("destination").value,
-    vehicle: Object.fromEntries(VEHICLE_FIELDS.map((name) => [name, number(name)])),
+    vehicle: vehicleFields(),
     options: {
       ...Object.fromEntries(OPTION_FIELDS.map((name) => [name, number(name)])),
       free_departure: $("free_departure").value === "true",
       engine: $("engine").value,
       track_mass: $("track_mass").checked,
       minimize: $("minimize").value,
+      cross_check: $("cross_check").checked,
+      ...(state.options.real_system_available !== undefined
+        ? { hold_band: $("engine").value === "electric" && !$("hold-band-field").hidden && $("hold_band").checked }
+        : {}),
+      // Always sent, false where it is not offered: the demo matches answers on every option.
+      ...(state.options.real_system_available !== undefined
+        ? { real_system: !$("real-system-field").hidden && $("real_system").checked }
+        : {}),
+      ...(state.options.moon_field_degrees
+        ? { moon_field_degree: $("moon-field-field").hidden ? 0 : Number($("moon_field_degree").value) }
+        : {}),
+      ...(state.options.models
+        ? { model: $("model").value, departure_utc: `${$("departure_date").value}T00:00:00` }
+        : {}),
     },
   };
 }
@@ -110,7 +172,7 @@ function readMission() {
 /**
  * Keep the engine choices consistent: only thrusters minimize something other than
  * propellant, and the mass is carried for any engine but instant burns, minimizing
- * propellant. Says what is chosen.
+ * propellant or flight time. Says what is chosen.
  */
 /** The exhaust velocity as a specific impulse, which is how engines are often sold. */
 function describeImpulse() {
@@ -118,14 +180,49 @@ function describeImpulse() {
   $("isp-hint").textContent = ve > 0 ? `A specific impulse of ${formatNumber(ve / STANDARD_GRAVITY, 0)} s` : "";
 }
 
+/** Say what the chosen model is. */
+function describeModel() {
+  const model = (state.options.models ?? []).find((entry) => entry.id === $("model").value);
+  $("model-hint").textContent = model ? model.description : "";
+}
+
+/** What the electric engine's power and band of specific impulse give in thrust. */
+function describeElectric() {
+  const number = (id) => Number($(id).value);
+  const range = electricThrust(
+    number("power_w"),
+    number("efficiency_pct") / 100,
+    number("isp_min_s"),
+    number("isp_max_s"),
+  );
+  $("electric-hint").textContent = range
+    ? `A typical Hall thruster fires at 1,500 to 3,000 s. At this power and band it pushes ` +
+      `${formatNumber(range.low_n, 3)} to ${formatNumber(range.high_n, 3)} N, ` +
+      `and never more than the thrust above.`
+    : "";
+}
+
 function settleEngine() {
   const thrusters = $("engine").value === "thrusters";
   const instant = $("engine").value === "instant";
+  const electric = $("engine").value === "electric";
   if (!thrusters) $("minimize").value = "propellant";
   $("minimize").disabled = !thrusters;
-  const massAllowed = !instant && $("minimize").value === "propellant";
+  // Thrust energy is not a cost for a spacecraft that gets lighter; flight time is.
+  const massAllowed = !instant && $("minimize").value !== "energy";
   if (!massAllowed) $("track_mass").checked = false;
-  $("track_mass").disabled = !massAllowed;
+  // The electric engine always carries the mass.
+  if (electric) $("track_mass").checked = true;
+  $("track_mass").disabled = !massAllowed || electric;
+  // Power is the electric engine's; it picks its own exhaust velocity.
+  $("power-field").hidden = !electric;
+  $("efficiency-field").hidden = !electric;
+  $("isp-min-field").hidden = !electric;
+  $("isp-max-field").hidden = !electric;
+  $("electric-hint").hidden = !electric;
+  if (electric) describeElectric();
+  $("exhaust-field").hidden = electric;
+  $("tank-hint").textContent = tankHint($("track_mass").checked);
   const find = (list, id) => list.find((entry) => entry.id === id);
   const engine = find(state.options.engines ?? [], $("engine").value);
   const goal = find(state.options.minimize ?? [], $("minimize").value);
@@ -170,7 +267,38 @@ async function drawStartOrbit({ refit }) {
 }
 
 /** Anything on screen from an earlier solve no longer matches the form: clear it. */
+/**
+ * Draw the forbidden region at the flight's own energy: as it leaves ("start"),
+ * once its last burn is done ("end"), or not at all ("off"). After the last burn
+ * it shows whether the way back in is open.
+ */
+async function showFlightHill(when) {
+  for (const name of ["off", "start", "end"]) {
+    $(`flight-hill-${name}`).setAttribute("aria-pressed", String(name === when));
+  }
+  const said = $("flight-hill-said");
+  const jacobi = state.solve && state.solve.jacobi_nd ? state.solve.jacobi_nd[when] : undefined;
+  if (when === "off" || jacobi === undefined) {
+    said.hidden = true;
+    if (viewer) viewer.setHill(null);
+    return;
+  }
+  try {
+    const hill = await api.hill(jacobi);
+    if (!state.solve) return;
+    const words = describeHill(hill);
+    said.textContent = `${words.headline}. ${words.reach} ${words.lines.slice(0, 3).join(". ")}.` +
+      (words.note ? ` ${words.note}` : "");
+    said.hidden = false;
+    if (viewer) viewer.setHill(hill);
+  } catch (error) {
+    said.textContent = error.message;
+    said.hidden = false;
+  }
+}
+
 function clearResult() {
+  showFlightHill("off");
   if (state.pending) state.pending.abort();
   state.pending = null;
   state.solve = null;
@@ -184,6 +312,7 @@ function clearResult() {
   showError("");
   if (viewer) {
     viewer.setTrajectory(null);
+    viewer.setSun(null);
     viewer.setTarget(0, "");
     measurePanel();
   }
@@ -235,6 +364,111 @@ function reportElement(report) {
   return details;
 }
 
+/** The engine behind the propellant, in a few words ending in a full stop and a space. */
+function engineWords(request, tanks) {
+  const { vehicle, options } = request;
+  if (options.engine === "electric") {
+    const effective = tanks && tanks.effective_exhaust_velocity_ms;
+    const average = effective
+      ? `, on average ${formatNumber(effective, 0)} m/s exhaust velocity ` +
+        `(${formatNumber(effective / STANDARD_GRAVITY, 0)} s specific impulse)`
+      : "";
+    return `with an electric engine of ${formatNumber(vehicle.power_w, 0)} W${average}${ispWords(tanks)}. `;
+  }
+  return `with ${formatNumber(vehicle.exhaust_velocity_ms, 0)} m/s exhaust velocity. `;
+}
+
+/** A list item with a PASS or FAIL mark, for a coast's verdict. */
+function verdictRow({ model, passed, text }) {
+  const row = element("li", passed ? "pass" : "fail");
+  row.dataset.model = model;
+  row.append(element("span", "mark", passed ? "PASS" : "FAIL"), element("span", "", text));
+  return row;
+}
+
+/** When to leave: a month of departure dates in the real solar system, drawn and said. */
+function showSweep(doc) {
+  const svg = $("sweep-chart");
+  const width = 320;
+  const height = 180;
+  const { marks, gaps, reference_y: ref, cheapest, low, high } = sweepMarks(doc, width, height);
+  const NS = "http://www.w3.org/2000/svg";
+  const shape = (tag, attributes, text) => {
+    const node = document.createElementNS(NS, tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, String(value));
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const parts = [shape("line", { class: "reference", x1: 20, x2: width - 20, y1: ref, y2: ref })];
+  marks.forEach((mark, i) => {
+    const dot = shape("circle", { class: mark.passed ? "pass" : "fail", cx: mark.x, cy: mark.y, r: i === cheapest ? 6 : 4 });
+    dot.dataset.date = mark.date;
+    dot.append(shape("title", {}, `${shortDate(mark.date)}: ${Math.round(mark.value)} m/s`));
+    parts.push(dot);
+    parts.push(shape("text", { class: "axis", x: mark.x, y: height - 6, "text-anchor": "middle" }, shortDate(mark.date)));
+  });
+  if (cheapest >= 0) {
+    const best = marks[cheapest];
+    parts.push(shape("circle", { class: "best", cx: best.x, cy: best.y, r: 9 }));
+  }
+  for (const gap of gaps) {
+    const cross = shape("text", { class: "gap", x: gap.x, y: height - 22, "text-anchor": "middle" }, "×");
+    cross.dataset.date = gap.date;
+    parts.push(cross, shape("text", { class: "axis", x: gap.x, y: height - 6, "text-anchor": "middle" }, shortDate(gap.date)));
+  }
+  parts.push(
+    shape("text", { class: "axis", x: 2, y: 12 }, `${Math.round(high)} m/s`),
+    shape("text", { class: "axis", x: 2, y: height - 30 }, `${Math.round(low)} m/s`),
+  );
+  svg.replaceChildren(...parts);
+  svg.removeAttribute("hidden"); // an SVG element has no hidden property to set
+  $("sweep-said").replaceChildren(...describeSweep(doc).map((line) => element("li", "", line)));
+}
+
+async function loadSweep(job) {
+  $("sweep-error").hidden = true;
+  $("sweep-status").hidden = false;
+  $("sweep-status").textContent = job ? "Sweeping a month of dates: about an hour" : "Loading the month";
+  try {
+    const doc = job
+      ? await api.sweepJob(readMission(), {
+          onUpdate: (update) => {
+            if (update.progress) $("sweep-status").textContent = update.progress.message;
+          },
+        })
+      : await api.sweep();
+    showSweep(doc);
+  } catch (error) {
+    $("sweep-error").textContent = error.message;
+    $("sweep-error").hidden = false;
+  } finally {
+    $("sweep-status").hidden = true;
+  }
+}
+
+/** If the engine stopped early: a summary per model, a stop to choose and its coasts. */
+function showStops(stops) {
+  $("stops").hidden = stops.length === 0;
+  $("stop-summary").replaceChildren(...describeStops(stops).map(verdictRow));
+  const choose = (index) => {
+    $("stop-choices")
+      .querySelectorAll("button")
+      .forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
+    $("stop-rows").replaceChildren(...stopRows(stops[index]).map(verdictRow));
+    viewer?.showStop(index < 0 ? null : stops[index].coasts[0].path);
+  };
+  $("stop-choices").replaceChildren(
+    ...stops.map((stop, index) => {
+      const button = element("button", "", stopLabel(stop));
+      button.type = "button";
+      button.addEventListener("click", () => choose(index));
+      return button;
+    }),
+  );
+  choose(-1);
+}
+
 function showResult(solve, { reveal = true } = {}) {
   const { summary, reports, prices, measures, solver, request, control } = solve;
   $("badge").className = `badge ${summary.passed ? "pass" : "fail"}`;
@@ -255,8 +489,81 @@ function showResult(solve, { reveal = true } = {}) {
   $("burn-summary").textContent =
     `Thrusting for ${formatNumber(burnTime(burns), 1)} of ${formatNumber(summary.duration_days, 1)} days, ` +
     `in ${count}.${leaves} Propellant is for a ${formatNumber(request.vehicle.mass_kg, 0)} kg spacecraft ` +
-    `with ${formatNumber(request.vehicle.exhaust_velocity_ms, 0)} m/s exhaust velocity. ` +
+    engineWords(request, solve.propellant) +
     propellantBasis(request.options, measures);
+  // The indirect method's second opinion, when it was asked for.
+  const second = solve.cross_check;
+  $("cross-check").hidden = !second;
+  if (second) $("cross-check").textContent = `Indirect cross-check: ${second.note}`;
+  // The electric engine held to its band inside the solve: what it reached, in plain words.
+  const band = solve.band;
+  $("band-held").hidden = !band;
+  if (band) {
+    const steps = band.steps
+      .map((step) => `${Math.round(step.ceiling_ms).toLocaleString("en-US")} m/s ${step.converged ? "settled" : "did not settle"}`)
+      .join(", ");
+    $("band-held").textContent = `${band.held ? "PASS" : "FAIL"} · ${band.note} Steps: ${steps}.`;
+  }
+  // The answer solved again in the real solar system, beside this one, and drawn on request.
+  const real = realSystemView(solve.real_system, solve.summary);
+  $("real-system").hidden = !real;
+  $("real-system-row").replaceChildren(
+    ...(real
+      ? [
+          (() => {
+            const row = verdictRow({ model: "real", ...real });
+            if (solve.real_system.path) {
+              const draw = element("button", "draw", "Draw");
+              draw.type = "button";
+              draw.addEventListener("click", () => viewer?.showStop(solve.real_system.path));
+              row.append(draw);
+            }
+            return row;
+          })(),
+        ]
+      : []),
+  );
+  // The answer solved again with the Moon's measured gravity, beside this one.
+  const lumpy = moonFieldView(solve.moon_field);
+  $("field-solve").hidden = !lumpy;
+  $("field-solve-row").replaceChildren(
+    ...(lumpy
+      ? [
+          (() => {
+            const row = verdictRow({ model: "moon-field", ...lumpy });
+            if (solve.moon_field.path) {
+              const draw = element("button", "draw", "Draw");
+              draw.type = "button";
+              draw.addEventListener("click", () => viewer?.showStop(solve.moon_field.path));
+              row.append(draw);
+            }
+            return row;
+          })(),
+        ]
+      : []),
+  );
+  // After the engine is off: each coast's pass or fail, in plain words, with
+  // the full ephemeris as a third when the extra is installed. Each can be drawn.
+  const dated = ephemerisView(solve.ephemeris);
+  const coasts = [...(solve.coasts ?? []), ...(solve.ephemeris?.coast ? [solve.ephemeris.coast] : [])];
+  $("coasts").hidden = coasts.length === 0;
+  $("coast-rows").replaceChildren(
+    ...coasts.map((coast) => {
+      const text = coast.model === "ephemeris" ? dated.coast.text : `${coast.label}: ${coast.verdict}.`;
+      const row = verdictRow({ model: coast.model, passed: coast.passed, text });
+      const draw = element("button", "draw", "Draw");
+      draw.type = "button";
+      draw.setAttribute("aria-label", `Draw the coast: ${coast.label}`);
+      draw.addEventListener("click", () => viewer?.showStop(coast.path));
+      row.append(draw);
+      return row;
+    }),
+  );
+  $("ephemeris-note").textContent = dated.note;
+  $("ephemeris-note").hidden = !dated.note;
+  $("moon-field").replaceChildren(...(dated.field ? [verdictRow(dated.field)] : []));
+  $("moon-field").hidden = !dated.field;
+  showStops(solve.stops ?? []);
   // The tanks: what is left at arrival, or a plain fail when there is too little.
   const tanks = solve.propellant;
   $("propellant-left").hidden = !tanks;
@@ -266,7 +573,8 @@ function showResult(solve, { reveal = true } = {}) {
       ? `${formatNumber(tanks.left_kg, 1)} kg of the ${formatNumber(tanks.on_board_kg, 0)} kg on board is left at arrival.`
       : `Fail: the flight needs ${formatNumber(tanks.burned_kg, 1)} kg, ` +
         `${formatNumber(-tanks.left_kg, 1)} kg more than the ${formatNumber(tanks.on_board_kg, 0)} kg on board. ` +
-        "The solver does not yet take the tanks as a limit; this is checked after the solve.";
+        "This was checked after the solve; let the spacecraft get lighter as it burns to make the tanks a limit.";
+    if (tanks.passed && tanks.enforced) $("propellant-left").textContent += " The solver kept to the tanks.";
   }
 
   $("reports").replaceChildren(...reports.map(reportElement));
@@ -324,6 +632,7 @@ function showResult(solve, { reveal = true } = {}) {
       `${formatNumber(solve.scene.target.radius_km / 1e6, 1)} million km`,
     );
     viewer.setTrajectory(solve);
+    viewer.setSun(solve.model?.sun ?? null);
     viewer.fit("flight");
   }
   // Watch it appear: the path draws itself from the start, then waits at the end.
@@ -348,7 +657,8 @@ function setTime(tDays) {
   const phase = document.createElement("span");
   phase.className = burning ? "burning" : "";
   phase.textContent = burning ? "thrusting" : "coasting";
-  clock.append(day, ` of ${formatNumber(end, 1)} · `, phase);
+  const date = state.solve && state.solve.dates ? `${formatDate(state.solve.dates.departure_utc, state.time)} · ` : "";
+  clock.append(day, ` of ${formatNumber(end, 1)} · ${date}`, phase);
 }
 
 function setPlaying(playing) {
@@ -453,13 +763,52 @@ async function setMode(mode, view = null) {
   const before = state.mode;
   state.mode = mode;
   document.body.dataset.mode = mode;
-  for (const name of ["mission", "orbits", "routes"]) {
+  for (const name of ["mission", "orbits", "routes", "earth", "problems", "design", "leave", "keep", "budget"]) {
     $(`tab-${name}`).setAttribute("aria-selected", String(name === mode));
     $(`${name}-pane`).hidden = name !== mode;
   }
   if (before === "orbits" && mode !== "orbits") state.browser.leave();
+  if (before === "mission" && mode !== "mission") showFlightHill("off");
   if (before === "routes" && mode !== "routes") state.comparer.leave();
-  if (mode === "routes") {
+  if (before === "earth" && mode !== "earth") state.earth.leave();
+  if (before === "problems" && mode !== "problems") state.problems.leave();
+  if (before === "design" && mode !== "design") state.design.leave();
+  if (before === "leave" && mode !== "leave") state.leave.leave();
+  if (before === "keep" && mode !== "keep") state.keep.leave();
+  if (before === "budget" && mode !== "budget") state.budget.leave();
+  if (mode === "leave" || mode === "design" || mode === "keep") {
+    // The 3D view stays: the two orbits and a route are drawn in it.
+    setPlaying(false);
+    stopReveal();
+    $("timeline").hidden = true;
+    if (viewer) {
+      viewer.setTrajectory(null);
+      viewer.setSun(null);
+      viewer.setTarget(0, "");
+      viewer.setStartOrbit(null);
+    }
+    writeAddress();
+    ({ leave: state.leave, design: state.design, keep: state.keep })[mode].enter();
+  } else if (mode === "budget") {
+    setPlaying(false);
+    stopReveal();
+    $("timeline").hidden = true;
+    writeAddress();
+    state.budget.enter();
+  } else if (mode === "problems") {
+    setPlaying(false);
+    stopReveal();
+    $("timeline").hidden = true;
+    writeAddress();
+    state.problems.enter();
+  } else if (mode === "earth") {
+    // An Earth-centered drawing, not the Earth-Moon scene.
+    setPlaying(false);
+    stopReveal();
+    $("timeline").hidden = true;
+    writeAddress();
+    state.earth.enter();
+  } else if (mode === "routes") {
     // A chart, not a scene: the flight on show waits for the way back.
     setPlaying(false);
     stopReveal();
@@ -473,6 +822,7 @@ async function setMode(mode, view = null) {
     $("timeline").hidden = true;
     if (viewer) {
       viewer.setTrajectory(null);
+      viewer.setSun(null);
       viewer.setTarget(0, "");
       viewer.setStartOrbit(null);
     }
@@ -500,6 +850,28 @@ async function start() {
   fillSelect($("destination"), options.destinations, options.defaults.destination);
   // Older documents have no engine choices: those fields stay at thrusters.
   fillSelect($("engine"), options.engines ?? [{ id: "thrusters", label: "Thrusters on each axis" }], "thrusters");
+  if (options.models) fillSelect($("model"), options.models, "cr3bp");
+  // The Moon's measured gravity: a point by default, else a degree.
+  if (options.moon_field_degrees) {
+    fillSelect(
+      $("moon_field_degree"),
+      [
+        { id: "0", label: "A point (the usual model)" },
+        ...options.moon_field_degrees.map((degree) => ({ id: String(degree), label: `Measured, to degree ${degree}` })),
+      ],
+      "0",
+    );
+  }
+  $("moon-field-field").hidden = !options.moon_field_degrees;
+  // Solving again in the real solar system: live only, where the extra is installed.
+  $("real-system-field").hidden = !(options.real_system_available && api.mode === "live");
+  $("sweep-run").hidden = $("real-system-field").hidden;
+  // Holding the band inside the solve: live only, with an engine whose band it is.
+  const bandOffered = () => {
+    $("hold-band-field").hidden = !(api.mode === "live" && $("engine").value === "electric");
+  };
+  $("engine").addEventListener("change", bandOffered);
+  bandOffered();
   fillSelect($("minimize"), options.minimize ?? [{ id: "propellant", label: "Propellant" }], "propellant");
   $("keepout_km").min = options.limits.keepout_km.min;
   $("max_days").min = options.limits.max_days.min;
@@ -527,10 +899,35 @@ async function start() {
   state.comparer = createComparer({
     api,
     readMission,
+    locked: demo,
     describeTrip: () => {
       const name = (select) => select.options[select.selectedIndex].textContent;
       return `From the ${name($("start"))}. Destination: ${name($("destination"))}.`;
     },
+  });
+  state.earth = createEarthPage({ api });
+  state.problems = createProblemsPage({ api });
+  state.leave = createLeavePage({
+    api,
+    viewer,
+    orbits: state.options.starts.map((start) => ({ id: start.id, label: start.label })),
+  });
+  state.budget = createBudgetPage({ api });
+  state.keep = createKeepingPage({
+    api,
+    viewer,
+    orbits: state.options.keeping_orbits ?? [],
+    onAddLeg: (leg) => {
+      state.budget.addLeg(leg);
+      setMode("budget");
+    },
+  });
+  $("tab-keep").hidden = !state.options.keeping_orbits;
+  $("tab-budget").hidden = !state.options.keeping_orbits;
+  state.design = createDesignPage({
+    api,
+    viewer,
+    orbits: state.options.starts.map((start) => ({ id: start.id, label: start.label })),
   });
   const opening = modeFromAddress();
   if (opening.mode === "routes") {
@@ -548,6 +945,14 @@ async function start() {
   $("tab-mission").addEventListener("click", () => state.mode !== "mission" && setMode("mission"));
   $("tab-orbits").addEventListener("click", () => state.mode !== "orbits" && setMode("orbits"));
   $("tab-routes").addEventListener("click", () => state.mode !== "routes" && setMode("routes"));
+  $("tab-earth").addEventListener("click", () => state.mode !== "earth" && setMode("earth"));
+  $("tab-problems").addEventListener("click", () => state.mode !== "problems" && setMode("problems"));
+  $("tab-design").addEventListener("click", () => state.mode !== "design" && setMode("design"));
+  $("tab-leave").addEventListener("click", () => state.mode !== "leave" && setMode("leave"));
+  $("tab-keep").addEventListener("click", () => state.mode !== "keep" && setMode("keep"));
+  $("tab-budget").addEventListener("click", () => state.mode !== "budget" && setMode("budget"));
+  $("sweep-show").addEventListener("click", () => loadSweep(false));
+  $("sweep-run").addEventListener("click", () => loadSweep(true));
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -559,8 +964,13 @@ async function start() {
     if (event.target.id === "start") drawStartOrbit({ refit: "animate" });
     if (event.target.id === "keepout_km") drawKeepout();
     if (["engine", "minimize", "track_mass"].includes(event.target.id)) settleEngine();
+    if (["power_w", "efficiency_pct", "isp_min_s", "isp_max_s"].includes(event.target.id)) describeElectric();
     if (event.target.id === "exhaust_velocity_ms") describeImpulse();
+    if (event.target.id === "model") describeModel();
   });
+  for (const when of ["off", "start", "end"]) {
+    $(`flight-hill-${when}`).addEventListener("click", () => showFlightHill(when));
+  }
   $("reset").addEventListener("click", () => {
     const startBefore = $("start").value;
     applyDefaults();

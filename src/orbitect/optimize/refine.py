@@ -44,10 +44,11 @@ from orbitect.optimize.collocation import (
 )
 from orbitect.optimize.problem import Cost, Problem
 from orbitect.propagate.controlled import propagate_pieces
-from orbitect.propagate.propagator import DEFAULT_ATOL, DEFAULT_RTOL
+from orbitect.propagate.propagator import DEFAULT_ATOL, DEFAULT_RTOL, PropagationError
 
 __all__ = [
     "STOPPED",
+    "UNFLOWN",
     "inspect_intervals",
     "interval_errors",
     "refine_mesh",
@@ -79,6 +80,10 @@ _BURN_IDLE_PASSES = 2
 
 # The status of a solve whose refinement stopped before the mesh was accurate.
 STOPPED = "Refinement_Stopped"
+
+# The status of a solve whose answer the propagator could not fly, so its
+# accuracy could not be checked: it is returned as it stands, not as an answer.
+UNFLOWN = "Not_Flown"
 
 # With several starts: an answer counts as one that can be flown if the propagator
 # reproduces every mesh interval this closely, nondimensional.
@@ -324,7 +329,13 @@ def _solve_once(
     for remaining in range(max_refinements, -1, -1):
         if not solution.success:
             return solution
-        errors, violations = inspect_intervals(solution)
+        try:
+            errors, violations = inspect_intervals(solution)
+        except PropagationError:
+            # The solver's answer cannot be flown between its nodes: the mesh
+            # is far too coarse for it, or the flight passes through a body.
+            # Stop refining and return it as it stands, marked as no answer.
+            return replace(solution, success=False, status=UNFLOWN)
         if callback is not None:
             callback(solution, float(errors.max()))
         refined = refine_mesh(
@@ -563,5 +574,8 @@ def _finer(mesh: ArrayLike | int) -> NDArray[np.float64] | int:
 
 def _flies(solution: Solution) -> bool:
     """Whether the propagator reproduces a solution and keeps it inside its path limits."""
-    errors, violations = inspect_intervals(solution)
+    try:
+        errors, violations = inspect_intervals(solution)
+    except PropagationError:
+        return False
     return bool(errors.max() <= _FLOWN_TOL and violations.max() <= 1.0)

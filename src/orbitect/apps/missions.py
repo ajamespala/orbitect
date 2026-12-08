@@ -52,6 +52,7 @@ of delta-v and propellant against flight time.
 
 from __future__ import annotations
 
+import importlib.util
 import math
 import time
 from collections import Counter
@@ -64,19 +65,48 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from orbitect.apps.budget import (
+    Leg,
+    MissionBudget,
+    mission_budget,
+    nrho_mission,
+    perilune_insertion_leg,
+)
+from orbitect.apps.circular import CanonicalUnits, CircularTrade, circular_transfer_trade
+from orbitect.apps.disposal import DepartureTrade, plan_departure
+from orbitect.apps.orbit_transfers import CircularOrbit, OrbitTransferTrade, design_transfer
+from orbitect.apps.sizing import (
+    SizingTrade,
+    escape_sizing_problem,
+    escape_sizing_seed,
+    size_constant,
+)
+from orbitect.apps.stationkeeping import StationKeeping, station_keeping
 from orbitect.core import units
-from orbitect.core.bodies import MOON
+from orbitect.core.bodies import EARTH, MOON
 from orbitect.core.progress import ProgressUpdate, TimeLimitReachedError
-from orbitect.core.systems import EARTH_MOON
-from orbitect.models.base import Model
+from orbitect.core.synodic import mean_sun_phase_deg
+from orbitect.core.systems import EARTH_MOON, UnitScales
+from orbitect.core.time import Epoch
+from orbitect.models.base import Model, SymbolicModel
+from orbitect.models.bcr4bp import BCR4BP
 from orbitect.models.cr3bp import CR3BP
-from orbitect.models.thrust import propellant_mass
+from orbitect.models.ephemeris import EphemerisModel
+from orbitect.models.equinoctial import EquinoctialThrust
+from orbitect.models.extended import Extended, Total
+from orbitect.models.gravity_field import lunar_field
+from orbitect.models.lunar_orientation import lunar_gravity, rotating_lunar_gravity
+from orbitect.models.perturbations import Perturbed
+from orbitect.models.thrust import ThrustWithMass, propellant_mass
+from orbitect.models.two_body import TwoBody
 from orbitect.optimize import (
     TIMED_OUT,
+    Aim,
     BurnCandidate,
     BurnScan,
     Guess,
     GuessError,
+    IndirectError,
     ScanError,
     Solution,
     SolverError,
@@ -85,19 +115,37 @@ from orbitect.optimize import (
     map_departures,
     scan_burns,
     solve,
+    solve_indirect,
+    state_limit,
 )
-from orbitect.optimize.problem import Cost, Problem
+from orbitect.optimize.dated import (
+    DepartureSweep,
+    beyond_barycenter,
+    carry_problem,
+    departure_sweep,
+    outside_body,
+)
+from orbitect.optimize.multishoot import shooting_mesh, solve_shooting
+from orbitect.optimize.phases import PhasedSolution, Phases, solve_phases
+from orbitect.optimize.problem import Constraint, Cost, EndCost, Problem
+from orbitect.optimize.qlaw import qlaw
+from orbitect.optimize.whole import solve_whole
 from orbitect.orbits.atlas import ATLAS_FAMILIES, compute_family
 from orbitect.orbits.bifurcation import Bifurcation, branch_family, find_bifurcations
 from orbitect.orbits.catalog import PeriodicOrbit, list_orbits, load_orbit
 from orbitect.orbits.continuation import ContinuationError
 from orbitect.orbits.family import Family, closest_approach
 from orbitect.orbits.jpl import list_families, sample_family
+from orbitect.orbits.maneuvers import bi_elliptic, edelbaum_profile, hohmann
 from orbitect.orbits.manifolds import FloquetFrame, Manifold, floquet_frame, manifold
+from orbitect.orbits.poincare import Section
+from orbitect.orbits.porkchop import Porkchop, porkchop
 from orbitect.orbits.stability import Floquet, floquet
 from orbitect.propagate.propagator import propagate
 from orbitect.verify.benchmarks import escape_problem
+from orbitect.verify.coast import CoastReport, coast_from, coast_on
 from orbitect.verify.feasibility import FeasibilityReport, feasibility_report
+from orbitect.verify.phased import phased_feasibility_report, phased_pontryagin_report
 from orbitect.verify.pontryagin import PontryaginReport, pontryagin_report
 
 __all__ = [
@@ -105,29 +153,39 @@ __all__ = [
     "DEFAULT_FAMILY",
     "DEFAULT_MEMBERS",
     "DESTINATIONS",
+    "EARTH_ORBITS",
     "ENGINES",
+    "EPHEMERIS_EXTRA",
     "FAMILY_SOURCES",
     "MAX_DAYS_RANGE",
     "MAX_MEMBERS_RANGE",
     "MINIMIZE",
     "MOON_RADIUS_KM",
     "ROUTE_KINDS",
+    "STOP_COUNT",
     "TUBE_DAYS_RANGE",
     "TUBE_KINDS",
     "TUBE_STARTS_RANGE",
     "BranchPoint",
     "Destination",
+    "EarthTrade",
+    "EarthTrip",
+    "EphemerisCheck",
     "FamilyInfo",
     "FamilyMember",
     "FamilyRibbon",
     "Mission",
     "MissionError",
     "MissionResult",
+    "MoonFieldCheck",
     "NoTrajectoryError",
     "Progress",
+    "RealSystem",
     "RoutePoint",
     "RouteSeries",
     "RouteTrade",
+    "Stop",
+    "SunFlight",
     "TimeLimitError",
     "Tubes",
     "Vehicle",
@@ -135,12 +193,16 @@ __all__ = [
     "check_flight_days",
     "check_tubes",
     "compare_routes",
+    "earth_trade",
+    "ephemeris_available",
+    "ephemeris_check",
     "family_infos",
     "fly",
     "fly_tubes",
     "moon_distance_km",
     "orbit_path",
     "start_label",
+    "stops_after",
 ]
 
 MOON_RADIUS_KM = MOON.radius_km
@@ -157,6 +219,13 @@ ENGINES: dict[str, tuple[str, str]] = {
         "One engine that points anywhere",
         "Thrust limited in size, not along each axis, so the propellant follows the "
         "delta-v. It often needs the freedom to leave at the best point on the orbit.",
+    ),
+    "electric": (
+        "Electric engine at constant power",
+        "Runs at the set power and trades thrust against exhaust velocity: gentle, long "
+        "burns, up to the set thrust. Its propellant follows the thrust energy, and the "
+        "spacecraft gets lighter as it burns. Like one engine, it often needs the freedom "
+        "to leave at the best point on the orbit.",
     ),
     "instant": (
         "Instant burns",
@@ -176,6 +245,23 @@ MINIMIZE: dict[str, tuple[str, str]] = {
     "time": ("Flight time", "The shortest flight the thrust allows, whatever the propellant."),
 }
 """What a mission can minimize: an id, a label and a sentence."""
+
+MODELS: dict[str, tuple[str, str]] = {
+    "cr3bp": (
+        "The Earth and the Moon",
+        "The Earth and the Moon on circles about their center of mass: the model every "
+        "other answer starts from. The date only labels the time axis.",
+    ),
+    "sun": (
+        "With the Sun",
+        "The same, with the Sun's pull, placed where it is on the departure date to within "
+        "a few degrees. One more solve, started from the answer without it.",
+    ),
+}
+"""The models a mission can be flown in: an id, a label and a sentence."""
+
+DEFAULT_DEPARTURE_UTC = "2027-01-01T00:00:00"
+"""The default departure date, UTC: the date at the orbit's marked start."""
 
 _COSTS: dict[str, Cost | None] = {
     "propellant": None,
@@ -231,10 +317,11 @@ class MissionError(ValueError):
 class NoTrajectoryError(MissionError):
     """The solver found no trajectory for a well-posed mission."""
 
-    def __init__(self, detail: str = "") -> None:
+    def __init__(self, detail: str = "", message: str | None = None) -> None:
         super().__init__(
             "no_trajectory",
-            "No trajectory was found. Try a longer flight, more thrust or a smaller "
+            message
+            or "No trajectory was found. Try a longer flight, more thrust or a smaller "
             "keep-out zone.",
         )
         self.detail = detail
@@ -303,6 +390,13 @@ def _positive(label: str, value: float) -> None:
 
 
 STANDARD_GRAVITY_MS2 = 9.80665
+
+RELAXED_FLOOR = 0.8
+"""With the band's floor relaxed, the range's floor as a share of what the thrust allows:
+below it, so the thrust limit alone holds."""
+
+BAND_START_MS = 8000.0
+"""The first ceiling on exhaust velocity, m/s: the one a solve reaches from no ceiling."""
 """Standard gravity, which turns an exhaust velocity into a specific impulse."""
 
 
@@ -321,21 +415,52 @@ class Vehicle:
         how much propellant the flight burns, and with the mass carried in the
         model, how fast the spacecraft gets lighter.
     propellant_on_board_kg : float
-        Propellant in the tanks at the start, in kg, part of ``mass_kg``. A
-        flight that needs more fails its propellant check. The solver does not
-        yet take it as a limit: it is checked after the solve.
+        Propellant in the tanks at the start, in kg, part of ``mass_kg``. When
+        the mass is carried in the model the solver takes it as a limit and
+        finds no flight that needs more; otherwise a flight that needs more
+        fails its propellant check after the solve.
+    power_w : float
+        Electrical power of the electric engine, in W. Only the electric engine
+        uses it: at constant power it trades thrust against exhaust velocity, and
+        ``exhaust_velocity_ms`` plays no part.
+    efficiency : float
+        Share of the electrical power that reaches the jet, from 0 to 1 (no unit).
+        Electric engine only.
+    isp_min_s, isp_max_s : float
+        The electric engine's band of specific impulse, in s: 1,500 to 3,000 s,
+        a typical Hall thruster, by default. The lowest sets its largest thrust,
+        2 eta P / (g0 Isp), which ``thrust_n`` can only lower. The
+        solver cannot yet hold the highest, which is a smallest thrust while
+        firing; each answer is checked against it instead.
     """
 
     mass_kg: float = 1000.0
     thrust_n: float = 1.0
     exhaust_velocity_ms: float = 3000.0
     propellant_on_board_kg: float = 200.0
+    power_w: float = 3000.0
+    efficiency: float = 0.6
+    isp_min_s: float = 1500.0
+    isp_max_s: float = 3000.0
 
     def __post_init__(self) -> None:
         _positive("Spacecraft mass", self.mass_kg)
         _positive("Thrust", self.thrust_n)
         _positive("Exhaust velocity", self.exhaust_velocity_ms)
         _positive("Propellant on board", self.propellant_on_board_kg)
+        _positive("Electrical power", self.power_w)
+        if not (math.isfinite(self.efficiency) and 0.0 < self.efficiency <= 1.0):
+            raise MissionError(
+                "invalid_value",
+                "The share of power that reaches the jet must be above 0 and at most 1.",
+            )
+        _positive("Lowest specific impulse", self.isp_min_s)
+        _positive("Highest specific impulse", self.isp_max_s)
+        if self.isp_max_s < self.isp_min_s:
+            raise MissionError(
+                "invalid_value",
+                "The highest specific impulse must be at least the lowest.",
+            )
         if self.propellant_on_board_kg >= self.mass_kg:
             raise MissionError(
                 "invalid_value", "The propellant on board must be less than the spacecraft's mass."
@@ -350,6 +475,79 @@ class Vehicle:
     def acceleration_ms2(self) -> float:
         """Thrust acceleration at the starting mass, in m/s^2."""
         return self.thrust_n / self.mass_kg
+
+    @property
+    def thrust_floor_ms(self) -> float:
+        """The lowest exhaust velocity the thrust alone allows, m/s: at full thrust."""
+        return 2.0 * self.efficiency * self.power_w / self.thrust_n
+
+    @property
+    def band_floor_ms(self) -> float:
+        """The band's lowest exhaust velocity, m/s: from its lowest specific impulse or thrust."""
+        return max(self.isp_min_s * STANDARD_GRAVITY_MS2, self.thrust_floor_ms)
+
+    def electric_thrust_n(self, isp_s: float) -> float:
+        """Return the electric engine's thrust at a specific impulse, in N: 2 eta P / (g0 Isp)."""
+        return 2.0 * self.efficiency * self.power_w / (STANDARD_GRAVITY_MS2 * isp_s)
+
+    @property
+    def electric_max_thrust_n(self) -> float:
+        """The electric engine's largest thrust, in N: at the lowest Isp, below ``thrust_n``."""
+        return min(self.thrust_n, self.electric_thrust_n(self.isp_min_s))
+
+    @property
+    def electric_min_thrust_n(self) -> float:
+        """The electric engine's smallest thrust while firing, in N: at the highest Isp."""
+        return self.electric_thrust_n(self.isp_max_s)
+
+
+def _check_real_system(mission: Any) -> None:
+    """Refuse, in plain words, a mission that cannot be solved again in the real solar system."""
+    if not ephemeris_available():
+        raise MissionError(
+            "invalid_value",
+            f"Solving in the real solar system needs the optional extra: {EPHEMERIS_EXTRA}.",
+        )
+    if mission.engine != "single":
+        raise MissionError(
+            "invalid_value",
+            "Solving in the real solar system needs one engine that points anywhere: "
+            "thrust limits on each axis would turn with the stars, not with the Moon.",
+        )
+    if DESTINATIONS[mission.destination].close_corridor or mission.free_departure:
+        raise MissionError(
+            "invalid_value",
+            "Solving in the real solar system takes the plain escape from the marked start; "
+            "sealing the way back and a free point of departure are not carried yet.",
+        )
+    if mission.model != "cr3bp":
+        raise MissionError(
+            "invalid_value",
+            "Solving in the real solar system starts from the answer for the Earth and the Moon.",
+        )
+
+
+MOON_FIELD_DEGREES = (4, 8, 16)
+"""Degrees of the Moon's measured gravity a mission can be solved again with."""
+
+
+def _check_moon_field(mission: Any) -> None:
+    """Refuse, in plain words, a mission that cannot be solved again with the Moon's field."""
+    if mission.moon_field_degree not in MOON_FIELD_DEGREES:
+        allowed = ", ".join(str(degree) for degree in MOON_FIELD_DEGREES)
+        raise MissionError(
+            "invalid_value", f"The Moon's measured gravity can be taken to degree {allowed}."
+        )
+    if mission.model != "cr3bp":
+        raise MissionError(
+            "invalid_value",
+            "The Moon's measured gravity is added to the Earth and the Moon alone, not the Sun.",
+        )
+    if mission.hold_band:
+        raise MissionError(
+            "invalid_value",
+            "The Moon's measured gravity is not added to a solve that holds the band yet.",
+        )
 
 
 @dataclass(frozen=True)
@@ -375,13 +573,40 @@ class Mission:
         the catalog state. The choice is limited to the stretch of the orbit
         around that state that lies outside the keep-out zone.
     engine : str
-        A key of :data:`ENGINES`: thrusters on each axis, or instant burns.
+        A key of :data:`ENGINES`: thrusters on each axis, one engine that points
+        anywhere, an electric engine at constant power, or instant burns.
     track_mass : bool
         Carry the spacecraft's mass in the dynamics, so that thrust accelerates
-        it more as propellant burns. Thrusters minimizing propellant only.
+        it more as propellant burns, and the propellant on board becomes a limit
+        the solver keeps to. Thrusters or one engine, minimizing propellant or
+        flight time: the fastest flight the tanks allow. The
+        electric engine always carries the mass, whatever this says.
+    cross_check : bool
+        Solve the answer again by the indirect method and say whether the two
+        agree, or why the method does not apply.
     minimize : str
         A key of :data:`MINIMIZE`. Thrusters only: instant burns always
         minimize the delta-v.
+    model : str
+        A key of :data:`MODELS`: the Earth and the Moon alone, or with the Sun.
+    departure_utc : str
+        The date at the orbit's marked start, UTC, as ``YYYY-MM-DDTHH:MM:SS``
+        or ``YYYY-MM-DD``. With the Sun it places the Sun; it always labels the
+        time axis.
+    hold_band : bool
+        The electric engine only: hold its exhaust velocity to the specific
+        impulse band inside the solve, reached step by step from 8,000 m/s.
+        Without it the band is checked after the solve. Minutes.
+    real_system : bool
+        Solve the answer again in the real solar system at that date (JPL's
+        DE440), side by side with the answer without it. Needs the optional
+        ephemeris extra, one engine that points anywhere, the plain escape and
+        a fixed point of departure. Minutes.
+    moon_field_degree : int
+        Solve the answer again with the Moon's measured gravity to this degree,
+        one of :data:`MOON_FIELD_DEGREES`, side by side with the answer for a
+        point-mass Moon; 0 leaves it out. The Earth and the Moon alone, without
+        the band held. Under a minute at degree 4.
 
     Raises
     ------
@@ -399,8 +624,24 @@ class Mission:
     engine: str = "thrusters"
     track_mass: bool = False
     minimize: str = "propellant"
+    cross_check: bool = False
+    model: str = "cr3bp"
+    departure_utc: str = DEFAULT_DEPARTURE_UTC
+    real_system: bool = False
+    hold_band: bool = False
+    moon_field_degree: int = 0
 
     def __post_init__(self) -> None:
+        if self.model not in MODELS:
+            raise MissionError("invalid_value", f"There is no model named {self.model!r}.")
+        try:
+            Epoch.from_utc(self.departure_utc)
+        except ValueError as error:
+            raise MissionError(
+                "invalid_value",
+                f"The departure date {self.departure_utc!r} is not a date. "
+                "Write it as 2027-01-01 or 2027-01-01T06:30:00.",
+            ) from error
         if self.engine not in ENGINES:
             raise MissionError("invalid_value", f"There is no engine named {self.engine!r}.")
         if self.minimize not in MINIMIZE:
@@ -411,10 +652,23 @@ class Mission:
             raise MissionError(
                 "invalid_value", "Only thrusters can minimize something other than propellant."
             )
-        if self.track_mass and (self.engine == "instant" or self.minimize != "propellant"):
+        if (
+            self.track_mass
+            and self.engine != "electric"
+            and (self.engine == "instant" or self.minimize == "energy")
+        ):
             raise MissionError(
                 "invalid_value",
-                "The mass can be tracked for thrusters or one engine, minimizing propellant.",
+                "The mass can be tracked for thrusters or one engine, minimizing propellant "
+                "or flight time.",
+            )
+        if self.real_system:
+            _check_real_system(self)
+        if self.moon_field_degree:
+            _check_moon_field(self)
+        if self.hold_band and self.engine != "electric":
+            raise MissionError(
+                "invalid_value", "Only the electric engine has a band of specific impulse to hold."
             )
         if self.start not in list_orbits():
             raise MissionError("unknown_start", f"There is no start orbit named {self.start!r}.")
@@ -442,6 +696,33 @@ class Mission:
             )
 
     @property
+    def epoch(self) -> Epoch:
+        """The date at the orbit's marked start."""
+        return Epoch.from_utc(self.departure_utc)
+
+    @property
+    def sun_angle_deg(self) -> float | None:
+        """The Sun's angle in the rotating frame at the marked start, degrees; None without it."""
+        return mean_sun_phase_deg(self.epoch) if self.model == "sun" else None
+
+    def ballistic_model(self) -> SymbolicModel | None:
+        """Return the model to fly in: None for the Earth and the Moon alone, else a BCR4BP."""
+        if self.model != "sun":
+            return None
+        return BCR4BP.from_system(sun_phase_deg=float(mean_sun_phase_deg(self.epoch)))
+
+    def field_model(self) -> SymbolicModel:
+        """Return the Earth-Moon CR3BP with the Moon's measured gravity, held in its frame."""
+        if not self.moon_field_degree:
+            raise MissionError("invalid_value", "This mission leaves the Moon's field out.")
+        return Perturbed(CR3BP(EARTH_MOON.mu), [rotating_lunar_gravity(self.moon_field_degree)])
+
+    @property
+    def carries_mass(self) -> bool:
+        """True if the last solve carries the mass, and so keeps to the propellant on board."""
+        return self.track_mass or self.engine == "electric"
+
+    @property
     def varied(self) -> bool:
         """True if the last solve is posed differently from the stages that lead to it."""
         return self.engine != "thrusters" or self.minimize != "propellant"
@@ -452,8 +733,18 @@ class Mission:
         close_corridor: bool | None = None,
         free_departure: bool | None = None,
         variant: bool = True,
+        tank: bool | None = None,
+        sun: bool | None = None,
+        ceiling_ms: float | None = None,
+        floor: bool = True,
+        moon_field: bool = False,
     ) -> Problem:
         """Pose the mission as an optimal control problem.
+
+        ``ceiling_ms`` holds the electric engine's exhaust velocity between the
+        band's floor and this ceiling inside the solve; the cost is then the
+        propellant itself. With ``floor`` False the band's floor is relaxed to
+        what the engine's thrust alone allows, for the rungs below it.
 
         Parameters
         ----------
@@ -466,7 +757,19 @@ class Mission:
         variant : bool
             Pose the chosen engine and cost. False poses thrusters on each axis
             minimizing propellant, the stages that lead to it. The mass, when
-            tracked, is carried either way.
+            tracked, is carried either way; for the electric engine only by the
+            variant.
+        tank : bool, optional
+            Make the propellant on board a limit the solver keeps to. Defaults
+            to True whenever the problem carries the mass; it cannot be True
+            when it does not.
+        sun : bool, optional
+            Fly in the mission's model, with the Sun when it asks for it.
+            Defaults to ``variant``; False poses the Earth and the Moon alone,
+            the stages that lead to it.
+        moon_field : bool
+            Give the Moon its measured gravity to ``moon_field_degree``, held in
+            the rotating frame, in place of a point mass. Not with the Sun.
 
         Returns
         -------
@@ -475,17 +778,86 @@ class Mission:
         """
         if close_corridor is None:
             close_corridor = DESTINATIONS[self.destination].close_corridor
+        vehicle = self.vehicle
+        electric = variant and self.engine == "electric"
+        mass = electric or (self.track_mass and self.engine != "electric")
+        if tank is None:
+            tank = mass
+        if sun is None:
+            sun = variant
+        if tank and not mass:
+            raise MissionError(
+                "invalid_value", "The tanks can be a limit only when the mass is carried."
+            )
+        # With a ceiling the range's floor caps the thrust, so the thrust limit is
+        # the engine's own: two limits on the same thrust would coincide.
+        accel = (
+            (vehicle.thrust_n if ceiling_ms is not None else vehicle.electric_max_thrust_n)
+            / vehicle.mass_kg
+            if electric
+            else vehicle.acceleration_ms2
+        )
         return escape_problem(
             orbit=self.start,
-            a_max_ms2=self.vehicle.acceleration_ms2,
+            a_max_ms2=accel,
             keepout_km=self.keepout_km,
             max_days=self.max_days,
             close_corridor=close_corridor,
             free_departure=self.free_departure if free_departure is None else free_departure,
-            exhaust_velocity_ms=self.vehicle.exhaust_velocity_ms if self.track_mass else None,
+            exhaust_velocity_ms=vehicle.exhaust_velocity_ms if mass and not electric else None,
             impulsive=variant and self.engine == "instant",
-            single_thruster=variant and self.engine != "thrusters",
-            cost=_COSTS[self.minimize] if variant else None,
+            single_thruster=variant and self.engine not in ("thrusters", "electric"),
+            cost=_COSTS[self.minimize] if variant and not electric else None,
+            power_w=vehicle.power_w if electric else None,
+            efficiency=vehicle.efficiency,
+            initial_mass_kg=vehicle.mass_kg,
+            propellant_kg=vehicle.propellant_on_board_kg if tank else None,
+            model=self.field_model() if moon_field else self.ballistic_model() if sun else None,
+            exhaust_velocity_range_ms=None
+            if ceiling_ms is None
+            else (
+                self.vehicle.band_floor_ms
+                if floor
+                else RELAXED_FLOOR * self.vehicle.thrust_floor_ms,
+                ceiling_ms,
+            ),
+        )
+
+    def band_ladder(self) -> tuple[tuple[float, bool], ...]:
+        """Return the rungs by which the band is reached: (ceiling in m/s, floor applied).
+
+        A ceiling solve converges only from a nearby one: from the answer without
+        a ceiling, 8,000 m/s; from there, steps of at most a factor of 1.9, then
+        1.35, to the band's top. These rungs run with the band's floor relaxed
+        to what the thrust alone allows, since a ceiling below the floor cannot
+        be posed; a last rung at the top then applies the floor too.
+        """
+        top = self.vehicle.isp_max_s * STANDARD_GRAVITY_MS2
+        ceiling = max(BAND_START_MS, 1.05 * self.vehicle.thrust_floor_ms)
+        rungs: list[tuple[float, bool]] = []
+        while ceiling < 0.999 * top:
+            rungs.append((ceiling, False))
+            ceiling *= 1.875 if ceiling < 9000.0 else 1.35
+        rungs.append((top, False))
+        if self.vehicle.band_floor_ms > 1.001 * self.vehicle.thrust_floor_ms:
+            rungs.append((top, True))
+        return tuple(rungs)
+
+    def smooth_problem(self) -> Problem:
+        """Pose the electric engine's flight without its mass: one engine, least thrust energy.
+
+        At constant power the best path barely depends on the mass, so this is
+        the electric engine's starting point. Rotating frame, nondimensional.
+        """
+        return escape_problem(
+            orbit=self.start,
+            a_max_ms2=self.vehicle.electric_max_thrust_n / self.vehicle.mass_kg,
+            keepout_km=self.keepout_km,
+            max_days=self.max_days,
+            close_corridor=DESTINATIONS[self.destination].close_corridor,
+            free_departure=self.free_departure,
+            single_thruster=True,
+            cost=Cost.CONTROL_ENERGY,
         )
 
 
@@ -515,6 +887,649 @@ class Progress:
     fraction: float | None = None
 
 
+CROSS_CHECK_TOLERANCE = 1e-3
+"""Largest relative difference in cost for the indirect method to agree with the direct one."""
+
+
+@dataclass(frozen=True)
+class CrossCheck:
+    """The direct answer solved again by the indirect method, and whether the two agree.
+
+    Attributes
+    ----------
+    ran : bool
+        True if the indirect method applied and was run.
+    agrees : bool
+        True if it converged to the same cost, within :data:`CROSS_CHECK_TOLERANCE`.
+    direct_cost, indirect_cost : float or None
+        What was minimized, by each method, in the cost's own units.
+    note : str
+        The outcome in plain words, or why the method does not apply.
+    """
+
+    ran: bool
+    agrees: bool
+    direct_cost: float | None
+    indirect_cost: float | None
+    note: str
+
+
+def cross_check(solution: Solution) -> CrossCheck:
+    """Solve a direct answer again by the indirect method and compare the two.
+
+    The indirect method integrates the state and its costates from one end and
+    tightens a smoothed thrust law to the exact one. It does not cover a
+    trajectory that reaches a path constraint, such as the keep-out zone, a free
+    point of departure, or minimum time; then the reason is returned instead.
+    """
+    try:
+        exact = solve_indirect(solution.problem, solution)
+    except (IndirectError, ValueError) as failure:
+        return CrossCheck(False, False, solution.cost, None, f"Not applicable: {failure}.")
+    if not exact.success:
+        return CrossCheck(
+            True,
+            False,
+            solution.cost,
+            None,
+            f"The indirect method did not converge ({exact.status}).",
+        )
+    gap = abs(exact.cost - solution.cost) / max(abs(solution.cost), 1e-12)
+    agrees = gap <= CROSS_CHECK_TOLERANCE
+    said = "agrees" if agrees else "does not agree"
+    return CrossCheck(
+        True,
+        agrees,
+        solution.cost,
+        exact.cost,
+        f"The indirect method {said} with the direct one: the costs differ by "
+        f"{100 * gap:.2g} percent.",
+    )
+
+
+COAST_YEARS = 10.0
+"""How long the coast after the engine is off is flown, in years."""
+
+
+@dataclass(frozen=True)
+class Coast:
+    """The flight coasting on after its last burn, in one model.
+
+    Attributes
+    ----------
+    model : str
+        A key of :data:`MODELS`: the model this coast was flown in.
+    label : str
+        Which model, in plain words, and whether it is the one the flight was
+        solved in.
+    report : CoastReport
+        Whether it comes back, with its path: ``passed`` means it stays away.
+    rotating_km : numpy.ndarray or None
+        For a coast flown in a model whose states are not in the rotating frame,
+        such as the ephemeris, its positions turned into the rotating frame of
+        each date, in km, one per stored state. None when the report's own
+        positions are rotating.
+    """
+
+    model: str
+    label: str
+    report: CoastReport
+    rotating_km: NDArray[np.float64] | None = None
+
+
+def coasts_after(mission: Mission, solution: Solution) -> tuple[Coast, ...]:
+    """Coast a solved flight on for :data:`COAST_YEARS`, in its model and in the other.
+
+    A flight solved without the Sun is also coasted with it, at the mission's
+    date, and one solved with the Sun is also coasted without it: the same
+    ending, two models. About half a second.
+    """
+    days = COAST_YEARS * 365.25
+    return tuple(
+        Coast(key, label, coast_on(solution, days, model=None if key == mission.model else model))
+        for key, label, model in _coast_models(mission)
+    )
+
+
+STOP_COUNT = 4
+"""How many points of a flight an early stop of the engine is tried from."""
+
+
+@dataclass(frozen=True)
+class Stop:
+    """The engine stopped early: the flight coasted on from one of its own points.
+
+    Attributes
+    ----------
+    day : float
+        When the engine stops, in days after departure.
+    distance_km : float
+        How far the vehicle is from the center of the Earth and the Moon then, in km.
+    coasts : tuple of Coast
+        The coast from that point for :data:`COAST_YEARS`, in the model the
+        flight was solved in and in the other, as :func:`coasts_after` pairs
+        them: ``passed`` means it stays away.
+    """
+
+    day: float
+    distance_km: float
+    coasts: tuple[Coast, ...]
+
+
+def _coast_models(mission: Mission) -> tuple[tuple[str, str, SymbolicModel], ...]:
+    """Return the two models a coast is flown in: the solved one first, then the other."""
+    sun = BCR4BP.from_system(sun_phase_deg=float(mean_sun_phase_deg(mission.epoch)))
+    plain = CR3BP(EARTH_MOON.mu)
+    other = "sun" if mission.model == "cr3bp" else "cr3bp"
+    models: dict[str, SymbolicModel] = {"sun": sun, "cr3bp": plain}
+    return (
+        (mission.model, f"{MODELS[mission.model][0]}, as solved", models[mission.model]),
+        (other, MODELS[other][0], models[other]),
+    )
+
+
+def stops_after(
+    mission: Mission, solution: Solution, report: FeasibilityReport, count: int = STOP_COUNT
+) -> tuple[Stop, ...]:
+    """Coast a flight on from points before its end, as if the engine had stopped there.
+
+    The points are spread evenly in time from where the flight first passes
+    the L2 point's distance, which is where a coast's verdict starts to mean
+    something, to just before its end. A flight that never passes it has none.
+    Each point is coasted with :func:`orbitect.verify.coast.coast_from` from the
+    flown state, in the model the flight was solved in and in the other. About
+    0.3 s a coast.
+    """
+    problem = solution.problem
+    scales = problem.scales
+    radius = float(np.linalg.norm(CR3BP(EARTH_MOON.mu).lagrange_points()[1]))
+    states = np.asarray(report.x, dtype=np.float64)
+    distance = np.linalg.norm(states[:, :3], axis=1)
+    # A little past the radius, so the first coast does not start on its edge.
+    outside = np.flatnonzero(distance > 1.05 * radius)
+    if outside.size == 0 or count < 1:
+        return ()
+    first, last = float(report.t[outside[0]]), float(report.t[-1])
+    if not last > first:
+        return ()
+    duration = float(units.days_to_nd(COAST_YEARS * 365.25, scales))
+    models = _coast_models(mission)
+    stops: list[Stop] = []
+    for when in np.linspace(first, last, count + 1)[:-1]:
+        index = max(int(np.searchsorted(report.t, when)), int(outside[0]))
+        if distance[index] <= radius:
+            continue
+        coasts = tuple(
+            Coast(
+                key,
+                label,
+                coast_from(
+                    model,
+                    float(report.t[index]),
+                    states[index, :6],
+                    duration,
+                    return_radius=radius,
+                    scales=scales,
+                ),
+            )
+            for key, label, model in models
+        )
+        stops.append(
+            Stop(
+                day=float(units.time_to_days(report.t[index] - report.t[0], scales)),
+                distance_km=float(units.length_to_km(distance[index], scales)),
+                coasts=coasts,
+            )
+        )
+    return tuple(stops)
+
+
+EPHEMERIS_EXTRA = 'pip install "orbitect[ephemeris]"'
+"""The install line for the optional extra that brings the full ephemeris."""
+
+NEAR_MOON_KM = 10_000.0
+"""A start orbit that passes closer than this to the Moon's center, in km, gets
+the check with the Moon's measured gravity."""
+
+MOON_FIELD_DAYS = 30.0
+"""How long the start orbit is flown with the Moon's measured gravity, in days."""
+
+MOON_FIELD_DEGREE = 20
+"""Degree and order of the Moon's measured gravity field in that check."""
+
+MOON_FIELD_SAMPLES = 4000
+"""Points at which the two flights of that check are compared."""
+
+
+def ephemeris_available() -> bool:
+    """Return True if the optional ephemeris extra is installed: SPICE and JPL's DE440."""
+    return all(
+        importlib.util.find_spec(name) is not None
+        for name in ("spiceypy", "naif_de440", "naif_leapseconds")
+    )
+
+
+@dataclass(frozen=True)
+class MoonFieldCheck:
+    """The start orbit flown with the Moon's measured gravity, against a point-mass Moon.
+
+    Attributes
+    ----------
+    passed : bool
+        True if it stays above the Moon's surface.
+    verdict : str
+        The outcome in plain words.
+    days : float
+        How long it was flown, in days.
+    field_degree : int
+        Degree and order of the field.
+    lowest_altitude_km : float
+        Lowest height above the Moon's mean radius, in km, at the sampled points.
+    drift_km : float
+        Largest distance between the flight with the field and the same flight
+        with the Moon as a point, in km: what the field adds.
+    orientation : str
+        Which model of the Moon's turning placed the field, in words, with its error.
+    field : str
+        The field's name, such as GRGM1200A.
+    """
+
+    passed: bool
+    verdict: str
+    days: float
+    field_degree: int
+    lowest_altitude_km: float
+    drift_km: float
+    orientation: str
+    field: str = "GRGM1200A"
+
+
+@dataclass(frozen=True)
+class EphemerisCheck:
+    """A solved answer flown again in the full ephemeris: the bodies where they are on the date.
+
+    The engine cannot yet pose the escape in the ephemeris model, so this is a
+    flight of the answer, not a solve in that model.
+
+    Attributes
+    ----------
+    coast : Coast
+        The coast after the last burn for :data:`COAST_YEARS` in the ephemeris,
+        with its path turned into the rotating frame at each date.
+    moon_field : MoonFieldCheck or None
+        The start orbit with the Moon's measured gravity, for a start that passes
+        within :data:`NEAR_MOON_KM` of the Moon; None for any other.
+    """
+
+    coast: Coast
+    moon_field: MoonFieldCheck | None = None
+
+
+def ephemeris_coast(mission: Mission, solution: Solution) -> Coast:
+    """Coast a solved flight on from its last burn in the full ephemeris.
+
+    The last state, in the rotating frame, is placed at its date with
+    :meth:`EphemerisModel.from_rotating` (the frame of the Earth and the Moon on
+    that date, scaled by their distance then) and coasted with
+    :func:`orbitect.verify.coast.coast_from`. A return is judged by the L2
+    point's distance from the Earth's center. About 3 s for ten years.
+    """
+    scales = solution.problem.scales
+    days = COAST_YEARS * 365.25
+    end = float(solution.t[-1])
+    span = float(units.time_to_days(end, scales)) + days + 1.0
+    model = EphemerisModel.from_spice(mission.epoch, span)
+    start = model.from_rotating(np.asarray(solution.x[-1], dtype=np.float64)[:6], end)
+    radius = float(np.linalg.norm(CR3BP(EARTH_MOON.mu).lagrange_points()[1]))
+    report = coast_from(
+        model,
+        end,
+        start,
+        float(units.days_to_nd(days, scales)),
+        return_radius=radius,
+        scales=scales,
+    )
+    # Drawn in the rotating frame of each date, as the other coasts are.
+    rotating = np.array(
+        [model.to_rotating(x, t)[:3] for t, x in zip(report.t, report.x, strict=True)]
+    )
+    return Coast(
+        "ephemeris",
+        "Full ephemeris",
+        report,
+        np.asarray(units.length_to_km(rotating, scales), dtype=np.float64),
+    )
+
+
+def moon_field_check(mission: Mission) -> MoonFieldCheck | None:
+    """Fly the start orbit with the Moon's measured gravity, if it passes near the Moon.
+
+    The orbit is placed at the mission's date in the full ephemeris and flown
+    for :data:`MOON_FIELD_DAYS` twice: with the Moon's field to degree
+    :data:`MOON_FIELD_DEGREE` (oriented by the IAU rotation model, offline) and
+    with the Moon as a point. Returns None for a start that never comes within
+    :data:`NEAR_MOON_KM` of the Moon. Under a second.
+    """
+    orbit = load_orbit(mission.start)
+    scales = orbit.system
+    moon = np.array([orbit.system.x_secondary, 0.0, 0.0])
+    closest = float(
+        units.length_to_km(
+            closest_approach(CR3BP(EARTH_MOON.mu), orbit.x0, orbit.period, moon), scales
+        )
+    )
+    if closest > NEAR_MOON_KM:
+        return None
+    days = MOON_FIELD_DAYS
+    model = EphemerisModel.from_spice(mission.epoch, days + 1.0)
+    term = lunar_gravity(model, days + 1.0, degree=MOON_FIELD_DEGREE, orientation="iau")
+    start = model.from_rotating(np.asarray(orbit.x0, dtype=np.float64), 0.0)
+    span = (0.0, float(units.days_to_nd(days, scales)))
+    times = np.linspace(*span, MOON_FIELD_SAMPLES)
+    settings: dict[str, Any] = {"t_eval": times, "rtol": 1e-11, "atol": 1e-13}
+    with_field = propagate(Perturbed(model, [term], compiled=True), start, span, **settings)
+    as_point = propagate(model, start, span, **settings)
+    moon_at = np.array([model.body_state("MOON", t)[:3] for t in with_field.t])
+    height = (
+        np.asarray(
+            units.length_to_km(np.linalg.norm(with_field.x[:, :3] - moon_at, axis=1), scales)
+        )
+        - MOON_RADIUS_KM
+    )
+    count = min(len(with_field.t), len(as_point.t))
+    drift = float(
+        units.length_to_km(
+            np.max(np.linalg.norm(with_field.x[:count, :3] - as_point.x[:count, :3], axis=1)),
+            scales,
+        )
+    )
+    flown = float(units.time_to_days(with_field.t[-1], scales))
+    lowest = float(np.min(height))
+    if lowest > 0.0 and flown >= days - 1e-6:
+        passed = True
+        verdict = (
+            f"Stays above the surface for {days:.0f} days, {lowest:,.0f} km at its lowest. "
+            f"The Moon's measured gravity moves it up to {drift:,.0f} km from a flight "
+            "with the Moon as a point"
+        )
+    else:
+        passed = False
+        below = np.flatnonzero(height <= 0.0)
+        when = float(units.time_to_days(with_field.t[below[0]], scales)) if below.size else flown
+        verdict = f"Hits the Moon on day {when:.1f}, with its measured gravity"
+    return MoonFieldCheck(
+        passed=passed,
+        verdict=verdict,
+        days=days,
+        field_degree=MOON_FIELD_DEGREE,
+        lowest_altitude_km=lowest,
+        drift_km=drift,
+        orientation="the IAU rotation model, offline, within about 100 m at the surface "
+        "of the Moon's true orientation",
+        field=str(lunar_field(MOON_FIELD_DEGREE).summary()["name"]),
+    )
+
+
+def ephemeris_check(mission: Mission, solution: Solution) -> EphemerisCheck | None:
+    """Fly a solved answer again in the full ephemeris; None without the optional extra."""
+    if not ephemeris_available():
+        return None
+    return EphemerisCheck(ephemeris_coast(mission, solution), moon_field_check(mission))
+
+
+EARTH_FLOOR_KM = 6478.0
+"""Closest a flight in the real solar system may pass the Earth's center, km: 100 km up."""
+
+
+@dataclass(frozen=True)
+class RealSystem:
+    """The answer solved again in the real solar system, on its date.
+
+    Attributes
+    ----------
+    found : bool
+        True if the solve in the dated model settled.
+    note : str
+        What was done, or why it failed, in plain words.
+    solution : Solution or None
+        The dated solution: inertial states along J2000 axes with a clock.
+    report, optimality : FeasibilityReport or None, PontryaginReport or None
+        Its two checks.
+    rotating_km : numpy.ndarray or None
+        Its nodes turned into the rotating frame of each date, km, for drawing.
+    t_days : numpy.ndarray or None
+        Days from departure of those nodes.
+    """
+
+    found: bool
+    note: str
+    solution: Solution | None = None
+    report: FeasibilityReport | None = None
+    optimality: PontryaginReport | None = None
+    rotating_km: NDArray[np.float64] | None = None
+    t_days: NDArray[np.float64] | None = None
+
+
+def solve_in_real_system(
+    mission: Mission, answer: Solution, optimize: Callable[..., Solution]
+) -> RealSystem:
+    """Carry the answer to its date in DE440 with :func:`carry_problem` and solve it again.
+
+    The keep-out zone moves with the Moon, the Earth keeps a floor of 100 km,
+    and the end is the same distance from the moving barycenter. Started from
+    the answer without the real system; five to seven minutes for the escape.
+    """
+    problem = answer.problem
+    scales = problem.scales
+    span = float(units.time_to_days(answer.t[-1], scales)) * 1.5 + 2.0
+    model = EphemerisModel.from_spice(mission.epoch, max(span, mission.max_days + 2.0))
+    target_km = float(units.length_to_km(math.sqrt(-problem.terminal[0].value(np.zeros(6)))))
+    try:
+        dated, start = carry_problem(
+            problem,
+            model,
+            answer,
+            path=(
+                outside_body(model, "MOON", mission.keepout_km),
+                outside_body(model, "EARTH", EARTH_FLOOR_KM),
+            ),
+            terminal=(beyond_barycenter(model, target_km),),
+        )
+        solution = optimize(dated, start, "Solving it again in the real solar system")
+    except (NoTrajectoryError, ValueError) as error:
+        return RealSystem(
+            False,
+            f"Not solved in the real solar system: {getattr(error, 'detail', None) or error}.",
+        )
+    report = feasibility_report(solution)
+    try:
+        optimality = pontryagin_report(solution)
+    except ValueError:
+        optimality = None
+    clock = np.asarray(solution.x, dtype=np.float64)[:, -1]
+    rotating = np.array(
+        [
+            model.to_rotating(np.asarray(x, dtype=np.float64)[:6], float(t))[:3]
+            for x, t in zip(solution.x, clock, strict=True)
+        ]
+    )
+    days = np.asarray(units.time_to_days(solution.t - solution.t[0], scales))
+    return RealSystem(
+        True,
+        "Solved again with the Earth, the Moon and the Sun where JPL's DE440 puts them on "
+        "the date, started from the answer without them.",
+        solution,
+        report,
+        optimality,
+        np.asarray(units.length_to_km(rotating, scales), dtype=np.float64),
+        days,
+    )
+
+
+@dataclass(frozen=True)
+class MoonField:
+    """The answer solved again with the Moon's measured gravity, beside the point-mass Moon.
+
+    Attributes
+    ----------
+    degree : int
+        Degree and order of the field.
+    found : bool
+        True if the solve with the field settled.
+    note : str
+        What was done, or why it failed, in plain words.
+    solution : Solution or None
+        The solution with the field, rotating frame, nondimensional.
+    report, optimality : FeasibilityReport or None, PontryaginReport or None
+        Its two checks.
+    lowest_km : float or None
+        Its lowest height above the Moon's mean radius at the solved points, km.
+    point_lowest_km : float
+        The same for the answer with a point-mass Moon, km.
+    """
+
+    degree: int
+    found: bool
+    note: str
+    point_lowest_km: float
+    solution: Solution | None = None
+    report: FeasibilityReport | None = None
+    optimality: PontryaginReport | None = None
+    lowest_km: float | None = None
+
+
+def lowest_over_moon_km(solution: Solution) -> float:
+    """Return the lowest height of a rotating-frame solution above the Moon's mean radius, km."""
+    scales = solution.problem.scales
+    moon = np.array([1.0 - EARTH_MOON.mu, 0.0, 0.0])
+    reach = np.linalg.norm(np.asarray(solution.x, dtype=np.float64)[:, :3] - moon, axis=1)
+    return float(units.length_to_km(float(np.min(reach)), scales)) - MOON_RADIUS_KM
+
+
+def solve_with_moon_field(
+    mission: Mission, answer: Solution, optimize: Callable[..., Solution]
+) -> MoonField:
+    """Solve the answer again with the Moon's measured gravity, started from the answer.
+
+    The field is :func:`~orbitect.models.lunar_orientation.rotating_lunar_gravity`
+    to ``mission.moon_field_degree``: the Moon's axes held fixed in the rotating
+    frame, without its librations, so it is for design. 33 s for the escape at
+    degree 4, 92 s at degree 8.
+    """
+    degree = mission.moon_field_degree
+    point = lowest_over_moon_km(answer)
+    problem = mission.problem(sun=False, tank=mission.carries_mass, moon_field=True)
+    how = {"mesh": 30, "method": "radau"} if mission.engine == "instant" else {}
+    try:
+        label = "Adding the Moon's measured gravity"
+        solution = optimize(problem, answer.as_guess(), label, **how)
+    except NoTrajectoryError as error:
+        return MoonField(
+            degree,
+            False,
+            "Not solved with the Moon's measured gravity: "
+            f"{getattr(error, 'detail', None) or error}.",
+            point,
+        )
+    report = feasibility_report(solution)
+    try:
+        optimality = pontryagin_report(solution)
+    except ValueError:
+        optimality = None
+    return MoonField(
+        degree,
+        True,
+        f"Solved again with the Moon's measured gravity (GRGM1200A to degree {degree}), "
+        "its axes held in the rotating frame, started from the answer with a point-mass Moon.",
+        point,
+        solution,
+        report,
+        optimality,
+        lowest_over_moon_km(solution),
+    )
+
+
+@dataclass(frozen=True)
+class BandHold:
+    """The electric engine held to its band inside the solve, step by step.
+
+    Attributes
+    ----------
+    top_ms : float
+        The band's top, the last ceiling wanted, m/s.
+    steps : tuple of tuple
+        Each rung tried: its ceiling in m/s, whether it converged, its
+        propellant in kg if it did, and whether the band's floor applied. The
+        ladder stops at the first that does not converge.
+    reached_ms : float or None
+        The highest ceiling that converged; None if none did.
+    note : str
+        What the answer shown holds to, in plain words.
+    held : bool
+        True if the whole band, floor and top, was held inside the solve.
+    """
+
+    top_ms: float
+    steps: tuple[tuple[float, bool, float | None, bool], ...]
+    reached_ms: float | None
+    note: str
+    held: bool = False
+
+
+def _hold_band(
+    mission: Mission,
+    solution: Solution,
+    optimize: Callable[..., Solution],
+    tell: Callable[[Progress], None],
+    tank: bool,
+) -> tuple[Solution, BandHold]:
+    """Reach the band's top by continuation, each ceiling started from the last answer.
+
+    A step that does not converge ends the ladder: the last converged answer is
+    kept and said, never a silent fallback.
+    """
+    rungs = mission.band_ladder()
+    top = rungs[-1][0]
+    steps: list[tuple[float, bool, float | None, bool]] = []
+    reached: float | None = None
+    floored = False
+    mass = mission.vehicle.mass_kg
+    for ceiling, with_floor in rungs:
+        label = f"Holding the exhaust velocity to {ceiling:,.0f} m/s" + (
+            ", with the band's floor" if with_floor else ", the band's floor relaxed"
+        )
+        tell(Progress("optimize", label))
+        try:
+            capped = mission.problem(sun=False, tank=tank, ceiling_ms=ceiling, floor=with_floor)
+            held = optimize(capped, solution.as_guess(), label)
+        except NoTrajectoryError:
+            steps.append((ceiling, False, None, with_floor))
+            break
+        fraction = held.summary().get("propellant_fraction")
+        steps.append(
+            (ceiling, True, None if fraction is None else float(fraction) * mass, with_floor)
+        )
+        solution, reached, floored = held, ceiling, with_floor
+    whole = rungs[-1][1] == floored and reached is not None and reached >= 0.999 * top
+    if reached is None:
+        note = (
+            f"Did not converge at {rungs[0][0]:,.0f} m/s, the first ceiling. The answer shown "
+            "holds to no ceiling: its band is checked after the solve."
+        )
+    elif whole:
+        note = f"Held to the band inside the solve, up to {top:,.0f} m/s."
+    else:
+        failed = steps[-1][0] if not steps[-1][1] else top
+        relaxed = "" if floored else " with the band's floor relaxed"
+        note = (
+            f"Did not converge at {failed:,.0f} m/s"
+            + (" with the band's floor" if steps[-1][3] and not steps[-1][1] else "")
+            + f". The answer shown is the last that did, held to {reached:,.0f} m/s{relaxed}, "
+            f"short of the whole band up to {top:,.0f} m/s."
+        )
+    return solution, BandHold(top, tuple(steps), reached, note, whole)
+
+
 @dataclass(frozen=True)
 class MissionResult:
     """A solved and checked mission.
@@ -531,12 +1546,36 @@ class MissionResult:
         The solution checked against Pontryagin's necessary conditions, with the
         price of every limit: is it a local optimum? None if that check could not
         be made.
+    cross_check : CrossCheck or None
+        The indirect method's second opinion, when it was asked for.
+    coasts : tuple of Coast
+        The flight coasting on after its last burn, in its own model and in the
+        other: does it stay away?
+    stops : tuple of Stop
+        The flight coasted on from points before its end, as if the engine had
+        stopped there: how much of the thrust leaving needs.
+    ephemeris : EphemerisCheck or None
+        The answer flown again in the full ephemeris; None without the
+        optional extra.
+    real_system : RealSystem or None
+        The answer solved again in the real solar system, when asked for.
+    band : BandHold or None
+        The electric engine held to its band inside the solve, when asked for.
+    moon_field : MoonField or None
+        The answer solved again with the Moon's measured gravity, when asked for.
     """
 
     mission: Mission
     solution: Solution
     report: FeasibilityReport
     optimality: PontryaginReport | None = None
+    cross_check: CrossCheck | None = None
+    coasts: tuple[Coast, ...] = ()
+    stops: tuple[Stop, ...] = ()
+    ephemeris: EphemerisCheck | None = None
+    real_system: RealSystem | None = None
+    band: BandHold | None = None
+    moon_field: MoonField | None = None
 
     @property
     def delta_v_ms(self) -> float:
@@ -565,9 +1604,67 @@ class MissionResult:
         return self.mission.vehicle.propellant_on_board_kg - self.propellant_kg
 
     @property
+    def effective_exhaust_velocity_ms(self) -> float | None:
+        """Delta-v over the log of the mass ratio, in m/s; None unless the mass is carried.
+
+        For the electric engine, whose exhaust velocity changes with its thrust,
+        this is the one fixed exhaust velocity that would burn the same propellant.
+        """
+        fraction = self.solution.summary().get("propellant_fraction")
+        if fraction is None or not 0.0 < float(fraction) < 1.0:
+            return None
+        return self.delta_v_ms / -math.log1p(-float(fraction))
+
+    @property
+    def thrust_n(self) -> NDArray[np.float64]:
+        """Thrust at each of the solver's nodes, in N.
+
+        A model that carries the mass takes thrust per unit of initial mass, so
+        this is exact for it; for one that does not, it is at the starting mass.
+        """
+        to_ms2 = 1e3 * float(units.accel_to_kms2(1.0, self.solution.problem.scales))
+        size = np.linalg.norm(self.solution.u, axis=1) * to_ms2
+        return np.asarray(size * self.mission.vehicle.mass_kg)
+
+    @property
+    def isp_range_s(self) -> tuple[float, float] | None:
+        """Lowest and highest specific impulse the electric engine fires at, in s.
+
+        Over the nodes where it pushes with more than 2 percent of its largest
+        thrust. None for any other engine, or if it never fires.
+        """
+        vehicle = self.mission.vehicle
+        if self.mission.engine != "electric":
+            return None
+        thrust = self.thrust_n
+        firing = thrust[thrust > 0.02 * vehicle.electric_max_thrust_n]
+        if firing.size == 0:
+            return None
+        jet_w = vehicle.efficiency * vehicle.power_w
+        isp = 2.0 * jet_w / (STANDARD_GRAVITY_MS2 * firing)
+        return float(isp.min()), float(isp.max())
+
+    @property
+    def isp_in_band(self) -> bool:
+        """True unless the electric engine fires outside its band of specific impulse.
+
+        Within 1 percent. The lowest is enforced by the solver as the largest
+        thrust; the highest, a smallest thrust while firing, is checked here.
+        """
+        used = self.isp_range_s
+        if used is None:
+            return True
+        vehicle = self.mission.vehicle
+        return 0.99 * vehicle.isp_min_s <= used[0] and used[1] <= 1.01 * vehicle.isp_max_s
+
+    @property
     def enough_propellant(self) -> bool:
-        """True if the flight needs no more propellant than is on board."""
-        return self.propellant_left_kg >= 0.0
+        """True if the flight needs no more propellant than is on board.
+
+        Within a millionth of the spacecraft's mass, the tolerance the solver
+        keeps to the tanks with: a flight that uses them up exactly passes.
+        """
+        return self.propellant_left_kg >= -1e-6 * self.mission.vehicle.mass_kg
 
     @property
     def spent_ms(self) -> float:
@@ -604,9 +1701,15 @@ class MissionResult:
     def passed(self) -> bool:
         """True if every check passed.
 
-        It can be flown, it is a local optimum, and the propellant on board is enough.
+        It can be flown, it is a local optimum, the propellant on board is enough,
+        and an electric engine stays within its band of specific impulse.
         """
-        return self.feasible and self.locally_optimal is not False and self.enough_propellant
+        return (
+            self.feasible
+            and self.locally_optimal is not False
+            and self.enough_propellant
+            and self.isp_in_band
+        )
 
     @property
     def verdict(self) -> str:
@@ -617,6 +1720,13 @@ class MissionResult:
             return (
                 f"The flight needs {self.propellant_kg:,.1f} kg of propellant, more than the "
                 f"{self.mission.vehicle.propellant_on_board_kg:,.1f} kg on board"
+            )
+        if not self.isp_in_band and self.isp_range_s is not None:
+            vehicle = self.mission.vehicle
+            return (
+                f"The engine would fire at up to {self.isp_range_s[1]:,.0f} s specific impulse, "
+                f"pushing less than its {vehicle.electric_min_thrust_n:.3g} N at "
+                f"{vehicle.isp_max_s:,.0f} s; it cannot throttle that low"
             )
         if self.locally_optimal is None:
             return "The trajectory can be flown"
@@ -634,6 +1744,18 @@ def _sealing_guess(departure: Solution, sealed: Problem) -> Guess:
     if target - departure.tf <= 1e-6:
         return departure.as_guess()
     return coast_guess(departure, target)
+
+
+def _electric_failed(mission: Mission, error: NoTrajectoryError) -> NoTrajectoryError:
+    """Say how hard the electric engine can push, and what to try, when it found no way."""
+    vehicle = mission.vehicle
+    return NoTrajectoryError(
+        error.detail,
+        f"No trajectory was found for this electric engine: at {vehicle.power_w:,.0f} W it "
+        f"pushes at most {vehicle.electric_max_thrust_n:.3g} N "
+        f"(at {vehicle.isp_min_s:,.0f} s specific impulse). Try leaving at the best point on "
+        "the orbit, a longer flight or more power.",
+    )
 
 
 def fly(
@@ -699,32 +1821,98 @@ def fly(
 
     # Each stage is a harder problem started from the answer to the one before:
     # leave from the catalog state, then free the point of departure, then seal
-    # the way back.
+    # the way back, then the chosen engine or cost. Only the last keeps to the
+    # tanks: an early stage may need more than the chosen engine will.
+    sealing = DESTINATIONS[mission.destination].close_corridor
+    stages = ["departure", *(["freed"] if mission.free_departure else [])]
+    stages += [*(["sealed"] if sealing else []), *(["varied"] if mission.varied else [])]
+    stages += ["sun"] if mission.model == "sun" else []
+
+    def tanked(stage: str) -> bool:
+        return stage == stages[-1] and mission.carries_mass
+
+    def tanks_failed(error: NoTrajectoryError, stage: str) -> NoTrajectoryError:
+        if not tanked(stage):
+            return error
+        on_board = mission.vehicle.propellant_on_board_kg
+        return NoTrajectoryError(
+            error.detail,
+            f"No trajectory was found within the {on_board:,.1f} kg of propellant on "
+            "board. Try more propellant, a longer flight or leaving at the best point "
+            "on the orbit.",
+        )
+
     tell(Progress("guess", "Looking for a first trajectory"))
-    departure = mission.problem(close_corridor=False, free_departure=False, variant=False)
+    departure = mission.problem(
+        close_corridor=False, free_departure=False, variant=False, tank=tanked("departure")
+    )
     try:
-        guess = burn_coast_guess(departure)
+        # The first guess only needs to get out; the tanks are the optimizer's to keep to.
+        guess = burn_coast_guess(
+            mission.problem(close_corridor=False, free_departure=False, variant=False, tank=False)
+        )
     except GuessError as error:
         raise NoTrajectoryError(str(error)) from error
     tell(Progress("optimize", "Optimizing the departure"))
-    solution = optimize(departure, guess, "Optimizing the departure")
-    if mission.free_departure:
-        tell(Progress("optimize", "Choosing where on the orbit to leave from"))
-        freed = mission.problem(close_corridor=False, variant=False)
-        solution = optimize(freed, solution.as_guess(), "Choosing where to leave")
-    if DESTINATIONS[mission.destination].close_corridor:
-        tell(Progress("optimize", "Adding the burn that seals the way back"))
-        sealed = mission.problem(close_corridor=True, variant=False)
-        solution = optimize(sealed, _sealing_guess(solution, sealed), "Sealing the way back")
+    try:
+        solution = optimize(departure, guess, "Optimizing the departure")
+        if mission.free_departure:
+            tell(Progress("optimize", "Choosing where on the orbit to leave from"))
+            freed = mission.problem(close_corridor=False, variant=False, tank=tanked("freed"))
+            solution = optimize(freed, solution.as_guess(), "Choosing where to leave")
+        if sealing:
+            tell(Progress("optimize", "Adding the burn that seals the way back"))
+            sealed = mission.problem(close_corridor=True, variant=False, tank=tanked("sealed"))
+            solution = optimize(sealed, _sealing_guess(solution, sealed), "Sealing the way back")
+    except NoTrajectoryError as error:
+        raise tanks_failed(error, stages[-1]) from error
     if mission.varied:
         # The chosen engine or cost, started from the answer for thrusters.
         label = {
             "instant": "Turning it into instant burns",
             "single": "Turning it into one engine",
+            "electric": "Turning it into the electric engine",
         }.get(mission.engine, f"Minimizing {MINIMIZE[mission.minimize][0].lower()}")
-        tell(Progress("optimize", label))
         how = {"mesh": 30, "method": "radau"} if mission.engine == "instant" else {}
-        solution = optimize(mission.problem(), solution.as_guess(), label, **how)
+        start = solution.as_guess()
+        if mission.engine == "electric":
+            # At constant power the best path barely depends on the mass: find it
+            # for one engine without the mass, then let the spacecraft get lighter.
+            tell(Progress("optimize", "Smoothing the thrust for the electric engine"))
+            try:
+                smooth = optimize(mission.smooth_problem(), start, "Smoothing the thrust")
+            except NoTrajectoryError as error:
+                raise _electric_failed(mission, error) from error
+            start = Guess(smooth.t, np.column_stack([smooth.x, np.ones(smooth.t.size)]), smooth.u)
+        tell(Progress("optimize", label))
+        try:
+            final = mission.problem(sun=False, tank=tanked("varied"))
+            solution = optimize(final, start, label, **how)
+        except NoTrajectoryError as error:
+            failed = tanks_failed(error, "varied")
+            if failed is error and mission.engine == "electric":
+                failed = _electric_failed(mission, error)
+            raise failed from error
+    band = None
+    if mission.hold_band:
+        solution, band = _hold_band(mission, solution, optimize, tell, tanked("varied"))
+    if mission.model == "sun":
+        # The answer without the Sun starts the solve with it.
+        tell(Progress("optimize", "Adding the Sun"))
+        how = {"mesh": 30, "method": "radau"} if mission.engine == "instant" else {}
+        try:
+            solution = optimize(
+                mission.problem(tank=tanked("sun")), solution.as_guess(), "Adding the Sun", **how
+            )
+        except NoTrajectoryError as error:
+            failed = tanks_failed(error, "sun")
+            if failed is error:
+                failed = NoTrajectoryError(
+                    error.detail,
+                    "A trajectory was found without the Sun, but not with it. Try another "
+                    "departure date, a longer flight or the Earth and the Moon alone.",
+                )
+            raise failed from error
     tell(Progress("verify", "Flying it through the propagator to check"))
     report = feasibility_report(solution)
     tell(Progress("verify", "Checking it against the conditions for a local optimum"))
@@ -733,7 +1921,29 @@ def fly(
     except ValueError:
         # No multipliers to work from: the answer stands on its feasibility alone.
         optimality = None
-    return MissionResult(mission, solution, report, optimality)
+    checked = None
+    if mission.cross_check:
+        tell(Progress("verify", "Solving it again by the indirect method, to compare"))
+        checked = cross_check(solution)
+    tell(Progress("verify", "Coasting on for ten years, with the Sun and without"))
+    coasts = coasts_after(mission, solution)
+    tell(Progress("verify", "Stopping the engine early, to see what leaving needs"))
+    stops = stops_after(mission, solution, report)
+    dated = None
+    if ephemeris_available():
+        tell(Progress("verify", "Flying it again in the full ephemeris"))
+        dated = ephemeris_check(mission, solution)
+    real = None
+    if mission.real_system:
+        tell(Progress("optimize", "Solving it again in the real solar system"))
+        real = solve_in_real_system(mission, solution, optimize)
+    lumpy = None
+    if mission.moon_field_degree:
+        tell(Progress("optimize", "Solving it again with the Moon's measured gravity"))
+        lumpy = solve_with_moon_field(mission, solution, optimize)
+    return MissionResult(
+        mission, solution, report, optimality, checked, coasts, stops, dated, real, band, lumpy
+    )
 
 
 # --- Orbit families, for a browser ----------------------------------------------------
@@ -1345,6 +2555,74 @@ def _computed_ribbon(
     )
 
 
+def family_orbits(
+    family_id: str,
+    *,
+    branch: Sequence[int] = (),
+    max_members: int = DEFAULT_MEMBERS,
+    arclength_nd: float | None = None,
+    period_days: float | None = None,
+    points: int = 181,
+    progress: Callable[[Progress], None] | None = None,
+    time_limit_s: float | None = None,
+) -> list[FamilyMember]:
+    """Return orbits of a computed family between the members the walk found.
+
+    The family is followed from the model as for :func:`browse_family` (and
+    remembered, so a second call is quick). Then either the orbit at a point of
+    the slider, ``arclength_nd`` (``family.member``), or every orbit of the
+    family with a period of ``period_days`` (``family.at``), each measured for
+    drawing.
+
+    Raises
+    ------
+    MissionError
+        If the family cannot be computed, both or neither of ``arclength_nd`` and
+        ``period_days`` is given, a value is out of the family's range, or the
+        time limit runs out.
+    """
+    infos = family_infos()
+    if family_id not in infos or not infos[family_id].computable:
+        raise MissionError("not_computable", f"There is no computed family named {family_id!r}.")
+    if (arclength_nd is None) == (period_days is None):
+        raise MissionError(
+            "invalid_value", "Ask for one orbit by its place along the family, or by its period."
+        )
+    watch = _Watch(progress, time_limit_s)
+    watch.tell("follow", "Following the family", 0.0)
+    family, _ = _follow(infos[family_id], tuple(branch), max_members, watch)
+    total = float(family.arclength[-1])
+    if arclength_nd is not None:
+        if not (math.isfinite(arclength_nd) and 0.0 <= arclength_nd <= total):
+            raise MissionError(
+                "invalid_value", f"A place along this family is between 0 and {total:.4g}."
+            )
+        watch.tell("measure", "Finding the orbit at this place along the family", 0.5)
+        places = [float(arclength_nd)]
+        orbits = [family.member(arclength_nd)]
+    else:
+        assert period_days is not None
+        if not (math.isfinite(period_days) and period_days > 0.0):
+            raise MissionError("invalid_value", "A period must be a positive number of days.")
+        watch.tell("measure", f"Finding the orbits with a period of {period_days:g} days", 0.5)
+        orbits = family.at(period_days=period_days)
+        if not orbits:
+            raise MissionError(
+                "no_orbit", f"No orbit of this family has a period of {period_days:g} days."
+            )
+        places = [_place_along(family, orbit) for orbit in orbits]
+    model = family.model
+    return [
+        _measure(model, orbit, place, points) for orbit, place in zip(orbits, places, strict=True)
+    ]
+
+
+def _place_along(family: Family, orbit: PeriodicOrbit) -> float:
+    """Return where along a family an orbit of it lies: the arclength of its nearest member."""
+    gaps = np.linalg.norm(np.asarray(family.x0) - orbit.x0, axis=1)
+    return float(family.arclength[int(np.argmin(gaps))])
+
+
 def browse_family(
     family_id: str = DEFAULT_FAMILY,
     *,
@@ -1654,7 +2932,13 @@ def fly_tubes(
 
 # --- Every way to make one trip: the trade of delta-v against flight time ---------------
 
-ROUTE_KINDS = ("direct", "instant", "scanned", "aimed")
+ROUTE_KINDS = ("direct", "instant", "scanned", "shooting", "aimed")
+
+SHOOTING_GROWTH = 1000.0
+"""Default for the most one shooting arc may multiply a change at its start."""
+
+SHOOTING_GROWTH_RANGE = (10.0, 1e6)
+"""Smallest and largest growth over one shooting arc a trade accepts."""
 """The kinds of answer a trade compares, from the most thrust to the least."""
 
 _ROUTES = {
@@ -1674,6 +2958,13 @@ _ROUTES = {
         "weeks of coasting while the orbit's own instability carries the spacecraft "
         "away. Flown to check it; not optimized.",
     ),
+    "shooting": (
+        "A small burn, optimized",
+        "The scanned burn for the shortest limit, made as small as it can be by multiple "
+        "shooting: the flight cut into arcs short enough for the solver to trust. Flown "
+        "to check it, with its own first-order measure of optimality (zero at a local "
+        "optimum).",
+    ),
     "aimed": (
         "A small burn, aimed",
         "The same kind of route, with the burn worked out from the orbit's unstable "
@@ -1684,6 +2975,10 @@ _ROUTES = {
 # The scan's grid of burn sizes, in m/s, and the points round the orbit it tries.
 _SCAN_MS = (0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0)
 _SCAN_WAITS = 16
+# Longest the multiple-shooting refinement may run, in seconds, and the size of its
+# first-order measure below which the answer counts as a local optimum.
+_SHOOTING_SECONDS = 300.0
+_OPTIMALITY_TOLERANCE = 1e-3
 # Trials for each step of shrinking a scanned burn.
 _SHRINK_TRIALS = 24
 # With the zone gone a direct solve needs a gentler start than the answer with
@@ -1693,6 +2988,25 @@ _ZONE_STEPS = (0.65, 0.13)
 _SOLVE_SECONDS = 150.0
 # The instant-burn solves run from several starts each, and may take longer.
 _INSTANT_SECONDS = 300.0
+
+
+@dataclass(frozen=True)
+class SunFlight:
+    """A burn aimed without the Sun, flown again with it.
+
+    Attributes
+    ----------
+    passed : bool
+        True if it still arrives within the same limit on flight time.
+    flight_days : float
+        Days to arrival if it arrives, else to where the flight was stopped.
+    verdict : str
+        What happened, in plain words.
+    """
+
+    passed: bool
+    flight_days: float
+    verdict: str
 
 
 @dataclass(frozen=True)
@@ -1716,6 +3030,12 @@ class RoutePoint:
     limit_days : float or None
         The flight time that was allowed when this point was looked for, where
         the point answers such a limit.
+    arc_starts_days : tuple of float or None
+        For an answer by multiple shooting, when each of its arcs starts, in days
+        after departure, the first at zero. None for every other kind.
+    with_sun : SunFlight or None
+        For an aimed burn, the same burn at the same time flown with the Sun at
+        the trip's date. None for every other kind.
     """
 
     flight_days: float
@@ -1725,6 +3045,8 @@ class RoutePoint:
     verdict: str
     detail: str
     limit_days: float | None = None
+    arc_starts_days: tuple[float, ...] | None = None
+    with_sun: SunFlight | None = None
 
 
 @dataclass(frozen=True)
@@ -1769,11 +3091,14 @@ class RouteTrade:
         The limits on flight time the low-energy routes were looked for at.
     series : tuple of RouteSeries
         Two for each kind in :data:`ROUTE_KINDS`: with the zone, then without.
+    shooting_growth : float
+        The most one shooting arc was allowed to multiply a change at its start.
     """
 
     mission: Mission
     flight_days: tuple[float, ...]
     series: tuple[RouteSeries, ...]
+    shooting_growth: float = SHOOTING_GROWTH
 
     @property
     def kinds(self) -> tuple[str, ...]:
@@ -1819,12 +3144,17 @@ def _zone_margin_km(solution: Solution) -> float | None:
 
 
 def _burn_points(
-    mission: Mission, scan: BurnScan, found: Sequence[BurnCandidate], limits: Sequence[float]
+    mission: Mission,
+    scan: BurnScan,
+    found: Sequence[BurnCandidate],
+    limits: Sequence[float],
+    with_sun: Sequence[SunFlight] | None = None,
 ) -> tuple[RoutePoint, ...]:
     """Return a scan's burns, one for each limit on flight time, as points."""
     vehicle = mission.vehicle
     points: dict[tuple[float, float], RoutePoint] = {}
-    for row, limit in zip(scan.rows(found), limits, strict=True):
+    suns = [None] * len(found) if with_sun is None else list(with_sun)
+    for row, limit, sun in zip(scan.rows(found), limits, suns, strict=True):
         delta_v, days = float(row["delta_v_ms"]), float(row["flight_days"])  # type: ignore[arg-type]
         minutes = 60.0 * float(row["burn_hours"])  # type: ignore[arg-type]
         arrived = row["outcome"] == "reached"
@@ -1849,9 +3179,39 @@ def _burn_points(
                     f"{float(row['burn_start_days']):.1f}, then a coast"  # type: ignore[arg-type]
                 ),
                 limit_days=limit,
+                with_sun=sun,
             ),
         )
     return tuple(sorted(points.values(), key=lambda point: point.flight_days))
+
+
+def _sun_flight(
+    candidate: BurnCandidate,
+    limit_days: float,
+    scales: UnitScales,
+    idle: BurnCandidate | None = None,
+) -> SunFlight:
+    """Return an aimed burn flown with the Sun, as a plain pass or fail.
+
+    ``idle`` is the same start flown with the Sun and no burn. When it arrives
+    too, the verdict says so: the Sun, not the burn, carries the vehicle away.
+    """
+    days = float(units.time_to_days(candidate.flight_time, scales))
+    if candidate.reached:
+        verdict = f"With the Sun it arrives, in {days:.1f} days"
+        if idle is not None and idle.reached:
+            alone = float(units.time_to_days(idle.flight_time, scales))
+            verdict += (
+                f", but so does the orbit with no burn at all, in {alone:.1f} days: "
+                "the Sun, not the burn, decides this route"
+            )
+        return SunFlight(True, days, verdict)
+    broken = f"With the Sun it breaks a limit on day {days:.1f}: {candidate.outcome}"
+    why = {
+        "timeout": f"With the Sun it does not arrive within {limit_days:g} days",
+        "failed": "With the Sun the flight could not be followed to the end",
+    }.get(candidate.outcome, broken)
+    return SunFlight(False, days, why)
 
 
 def check_flight_days(flight_days: Sequence[float]) -> tuple[float, ...]:
@@ -1866,6 +3226,23 @@ def check_flight_days(flight_days: Sequence[float]) -> tuple[float, ...]:
     return limits
 
 
+def check_shooting_growth(growth: float) -> float:
+    """Return a shooting arc's growth limit if a trade accepts it.
+
+    Raises
+    ------
+    MissionError
+        If it is outside :data:`SHOOTING_GROWTH_RANGE`.
+    """
+    low, high = SHOOTING_GROWTH_RANGE
+    if not (math.isfinite(growth) and low <= growth <= high):
+        raise MissionError(
+            "invalid_value",
+            f"The growth over one shooting arc must be between {low:,.0f} and {high:,.0f}.",
+        )
+    return growth
+
+
 def compare_routes(
     mission: Mission | None = None,
     *,
@@ -1874,6 +3251,7 @@ def compare_routes(
     zones: Sequence[bool] = (True, False),
     progress: Callable[[Progress], None] | None = None,
     time_limit_s: float | None = None,
+    shooting_growth: float = SHOOTING_GROWTH,
 ) -> RouteTrade:
     """Find every kind of answer for one trip, each with the keep-out zone and without.
 
@@ -1916,6 +3294,11 @@ def compare_routes(
     time_limit_s : float, optional
         Stop looking once this many seconds have passed. Series not reached by
         then say so in their notes.
+    shooting_growth : float
+        For the ``shooting`` kind: the most one arc may multiply a change at its
+        start (no unit), which sets where :func:`orbitect.optimize.shooting_mesh`
+        cuts the flight. Smaller means more, shorter arcs. Between
+        :data:`SHOOTING_GROWTH_RANGE`.
 
     Returns
     -------
@@ -1929,6 +3312,7 @@ def compare_routes(
     """
     mission = Mission() if mission is None else mission
     limits = check_flight_days(flight_days)
+    check_shooting_growth(shooting_growth)
     kinds = (
         tuple(kind for kind in ROUTE_KINDS if kind in kinds)
         if set(kinds) <= set(ROUTE_KINDS)
@@ -1941,6 +3325,8 @@ def compare_routes(
         )
     orbit = load_orbit(mission.start)
     scales = orbit.system
+    # Aimed burns are flown again with the Sun, placed by the trip's date.
+    sun_model = BCR4BP.from_system(sun_phase_deg=float(mean_sun_phase_deg(mission.epoch)))
     day = float(units.days_to_nd(1.0, scales))
     meters_per_second = float(units.velocity_to_nd(1e-3, scales))
     began = time.monotonic()
@@ -2127,6 +3513,7 @@ def compare_routes(
         add("instant", zone, started, [], note)
 
     # --- A small burn, then a long coast: scanned, then shrunk for each limit.
+    seeds: dict[bool, tuple[Problem, BurnScan, BurnCandidate, float]] = {}
     growth = floquet(CR3BP(scales.mu), orbit.x0, orbit.period, directions=False).growth
     shrink = 1.0 / growth if growth > 1.05 else 0.7
     for zone in zones if "scanned" in kinds else ():
@@ -2161,6 +3548,7 @@ def compare_routes(
                     np.array(reachable) * day, shrink=shrink, max_trials=_SHRINK_TRIALS
                 )
                 points = _burn_points(mission, scan, found, reachable)
+                seeds[zone] = (problem, scan, found[0], reachable[0])
                 note = (
                     f"{len(arrivals)} of {len(scan.candidates)} burns tried arrive. The search "
                     "is local: each point is a burn that works, not the least that could."
@@ -2178,6 +3566,71 @@ def compare_routes(
             note = f"No answer of this kind was found: {failure}."
         add("scanned", zone, started, points, note)
 
+    # --- The scanned burn for the shortest limit, optimized by multiple shooting.
+    for zone in zones if "shooting" in kinds else ():
+        started = time.monotonic()
+        tell(f"Optimizing a small burn {where[zone]}")
+        if out_of_time():
+            add("shooting", zone, started, [], late)
+            continue
+        if zone not in seeds:
+            reason = (
+                "Needs a scanned burn to start from; ask for the scanned kind too."
+                if "scanned" not in kinds
+                else "No scanned burn arrives to start from."
+            )
+            add("shooting", zone, started, [], reason)
+            continue
+        _, scan, candidate, limit = seeds[zone]
+        note = ""
+        points = ()
+        try:
+            burns = posed(zone, max_days=limit, impulsive=True, single_thruster=True)
+            start = scan.guess(candidate)
+            mesh = shooting_mesh(burns, start, growth=shooting_growth)
+            optimized = solve_shooting(
+                burns.replace(time_tiebreak=0.0),
+                start,
+                mesh=mesh,
+                max_seconds=capped(_SHOOTING_SECONDS),
+            )
+            report = feasibility_report(optimized, samples=200)
+            measure = float(optimized.summary()["optimality"])
+            optimal = measure < _OPTIMALITY_TOLERANCE
+            passed = report.passed and optimal
+            if passed:
+                verdict = "The trajectory can be flown and is a local optimum"
+            elif report.passed:
+                verdict = "The trajectory can be flown, but is not shown to be a local optimum"
+            else:
+                verdict = "The trajectory did not pass its feasibility checks"
+            days = float(optimized.summary()["flight_days"])
+            delta_v = optimized.delta_v_ms
+            points = (
+                RoutePoint(
+                    flight_days=days,
+                    delta_v_ms=delta_v,
+                    propellant_kg=propellant_mass(
+                        delta_v, mission.vehicle.mass_kg, mission.vehicle.exhaust_velocity_ms
+                    ),
+                    passed=passed,
+                    verdict=verdict,
+                    detail=(
+                        f"Optimized by multiple shooting on {optimized.summary()['arcs']} arcs; "
+                        f"first-order measure {measure:.1e} (zero at a local optimum)"
+                    ),
+                    limit_days=limit,
+                    arc_starts_days=tuple(float(f) * days for f in mesh[:-1]),
+                ),
+            )
+            note = (
+                f"The {limit:g}-day scanned burn, optimized. Shooting has no costates, so "
+                "its own first-order measure stands in for Pontryagin's report."
+            )
+        except (SolverError, ValueError) as failure:
+            note = f"Multiple shooting found no answer: {failure}."
+        add("shooting", zone, started, points, note)
+
     # --- A small burn, aimed by the orbit's unstable manifold.
     for zone in zones if "aimed" in kinds else ():
         started = time.monotonic()
@@ -2193,9 +3646,33 @@ def compare_routes(
             # The theory aims small burns only: the longer limits.
             aims = [d for d in limits if departures.aims(d * day)]
             if aims:
-                flown = departures.trade(np.array(aims) * day)
-                found = list(flown.candidates)
-                points = _burn_points(mission, flown, found, aims[: len(found)])
+                # As DepartureMap.trade: the smallest aim that arrives in time.
+                kept: list[tuple[float, Aim, BurnCandidate]] = []
+                for limit in aims:
+                    for aim in departures.aims(limit * day)[:8]:
+                        candidate = departures.fly(aim, limit * day)
+                        if candidate.reached:
+                            kept.append((limit, aim, candidate))
+                            break
+                # Each kept burn flown again with the Sun, at the trip's date.
+                tell(f"Aimed burns {where[zone]}, flown again with the Sun")
+                sunny = posed(zone, max_days=limits[-1], model=sun_model)
+                # The baseline: no burn at all, which the Sun alone may carry away.
+                idle = None
+                if kept:
+                    _, first_aim, _ = kept[0]
+                    idle = departures.fly(
+                        replace(first_aim, delta_v=1e-12), limits[-1] * day, problem=sunny
+                    )
+                suns = [
+                    _sun_flight(
+                        departures.fly(aim, limit * day, problem=sunny), limit, scales, idle
+                    )
+                    for limit, aim, _ in kept
+                ]
+                found = [candidate for _, _, candidate in kept]
+                flown = BurnScan(problem, tuple(found), limits[-1] * day)
+                points = _burn_points(mission, flown, found, [limit for limit, _, _ in kept], suns)
             arrive = int(np.count_nonzero(departures.reached))
             note = (
                 f"{arrive} of {departures.reached.size} trajectories that leave the orbit "
@@ -2215,4 +3692,1318 @@ def compare_routes(
     tell("Done", 0.0)
     order = {kind: index for index, kind in enumerate(ROUTE_KINDS)}
     series.sort(key=lambda item: (order[item.kind], not item.zone))
-    return RouteTrade(mission, limits, tuple(series))
+    return RouteTrade(mission, limits, tuple(series), shooting_growth)
+
+
+# --- Between Earth orbits, for an Earth-centered page --------------------------------
+
+EARTH_ORBITS: dict[str, tuple[str, float]] = {
+    "leo": ("Low Earth orbit, 400 km up", 400.0),
+    "meo": ("Navigation satellites' orbit, 20,200 km up", 20_200.0),
+    "geo": ("Geostationary orbit, 35,786 km up", 35_786.0),
+}
+"""Circular orbits a person can pick by name: a label and the altitude in km."""
+
+EARTH_ALTITUDE_RANGE = (160.0, 400_000.0)
+"""Lowest and highest circular orbit the Earth page takes, altitude in km."""
+
+EARTH_ACCELERATIONS_MS2 = (1e-4, 1e-3, 1e-2)
+"""Thrust accelerations of the low-thrust options, m/s^2: an electric engine
+on a heavy satellite, a light one, and a strong one."""
+
+PORKCHOP_CELLS = 48
+"""Cells along each axis of the porkchop plot."""
+
+SPIRAL_POINTS = 1200
+"""Most points of a drawn spiral."""
+
+
+@dataclass(frozen=True)
+class EarthTrip:
+    """A transfer between two circular orbits around the Earth, in one plane.
+
+    Attributes
+    ----------
+    from_altitude_km, to_altitude_km : float
+        Heights of the two orbits above the Earth's equatorial radius, in km.
+        The second is the higher.
+    mass_kg : float
+        The vehicle's mass at the start, in kg.
+    chemical_isp_s, electric_isp_s : float
+        Specific impulse of the engine for burns and of the electric engine, s.
+    lead_deg : float
+        How far ahead of the vehicle, in degrees, a target on the second orbit
+        is at the start; it sets the porkchop plot.
+
+    Raises
+    ------
+    MissionError
+        If a value is out of range.
+    """
+
+    from_altitude_km: float = 400.0
+    to_altitude_km: float = 35_786.0
+    mass_kg: float = 1000.0
+    chemical_isp_s: float = 320.0
+    electric_isp_s: float = 1800.0
+    lead_deg: float = 0.0
+
+    def __post_init__(self) -> None:
+        low, high = EARTH_ALTITUDE_RANGE
+        for value in (self.from_altitude_km, self.to_altitude_km):
+            if not (math.isfinite(value) and low <= value <= high):
+                raise MissionError(
+                    "invalid_value",
+                    f"Each orbit's height must be between {low:,.0f} and {high:,.0f} km.",
+                )
+        if not self.to_altitude_km > self.from_altitude_km:
+            raise MissionError("invalid_value", "The second orbit must be higher than the first.")
+        if not (math.isfinite(self.mass_kg) and self.mass_kg > 0.0):
+            raise MissionError("invalid_value", "The mass must be positive.")
+        for isp in (self.chemical_isp_s, self.electric_isp_s):
+            if not (math.isfinite(isp) and 50.0 <= isp <= 20_000.0):
+                raise MissionError(
+                    "invalid_value", "Each specific impulse must be between 50 and 20,000 s."
+                )
+        if not math.isfinite(self.lead_deg):
+            raise MissionError("invalid_value", "The target's lead must be a number of degrees.")
+
+    @property
+    def r1_km(self) -> float:
+        """Radius of the first orbit, km."""
+        return EARTH.radius_km + self.from_altitude_km
+
+    @property
+    def r2_km(self) -> float:
+        """Radius of the second orbit, km."""
+        return EARTH.radius_km + self.to_altitude_km
+
+
+@dataclass(frozen=True)
+class EarthPath:
+    """One option drawn in the orbit plane, Earth-centered and inertial, in km."""
+
+    name: str
+    position_km: NDArray[np.float64]
+    revolutions: float
+
+
+QLAW_ACCELERATION_MS2 = 1e-2
+"""Thrust acceleration of the Q-law preview, m/s^2: the strongest spiral's."""
+
+
+@dataclass(frozen=True)
+class EarthPreview:
+    """A quick low-thrust flight by the Q-law, a feedback law: a preview, not an optimum.
+
+    Attributes
+    ----------
+    acceleration_ms2 : float
+        Its thrust acceleration, m/s^2.
+    summary : dict
+        The flight's ``summary()`` in m/s and days.
+    position_km : numpy.ndarray
+        Its path in the orbit plane, Earth-centered and inertial, km.
+    """
+
+    acceleration_ms2: float
+    summary: dict[str, Any]
+    position_km: NDArray[np.float64]
+
+
+@dataclass(frozen=True)
+class EarthTrade:
+    """Every way between two circular Earth orbits, drawn, with a porkchop plot.
+
+    Attributes
+    ----------
+    trip : EarthTrip
+    trade : CircularTrade
+        The engine's trade: closed forms, and solves with their checks if asked.
+    paths : tuple of EarthPath
+        Each closed-form option drawn in the orbit plane.
+    porkchop : Porkchop
+        Two-burn transfers to a target on the second orbit, by departure time
+        and flight time, in km, km/s and seconds.
+    preview : EarthPreview or None
+        The Q-law's flight at :data:`QLAW_ACCELERATION_MS2`, None if it failed.
+    burns : dict
+        Each closed-form transfer's ``summary()`` by option name (Hohmann and
+        bi-elliptic): its burns in m/s.
+    """
+
+    trip: EarthTrip
+    trade: CircularTrade
+    paths: tuple[EarthPath, ...]
+    porkchop: Porkchop
+    preview: EarthPreview | None = None
+    burns: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+def _conic(r_a: float, r_b: float, start: float, points: int = 181) -> NDArray[np.float64]:
+    """Half an ellipse from radius ``r_a`` at angle ``start`` to ``r_b`` half a turn on, km."""
+    a = 0.5 * (r_a + r_b)
+    e = (r_b - r_a) / (r_b + r_a)
+    theta = np.linspace(0.0, math.pi, points)
+    r = a * (1.0 - e * e) / (1.0 + e * np.cos(theta))
+    return np.column_stack([r * np.cos(theta + start), r * np.sin(theta + start)])
+
+
+def _spiral(trip: EarthTrip, acceleration_ms2: float) -> EarthPath:
+    """Edelbaum's spiral drawn from its radius history, the angle from the circular rate."""
+    mu = EARTH.mu_km3s2
+    acceleration = acceleration_ms2 * 1e-3
+    fine = edelbaum_profile(trip.r1_km, trip.r2_km, mu, acceleration, points=20_001)
+    t, r = fine["t"], fine["radius"]
+    rate = np.sqrt(mu / r**3)
+    angle = np.concatenate([[0.0], np.cumsum(0.5 * (rate[1:] + rate[:-1]) * np.diff(t))])
+    keep = np.unique(np.linspace(0, t.size - 1, SPIRAL_POINTS).astype(int))
+    position = np.column_stack([r[keep] * np.cos(angle[keep]), r[keep] * np.sin(angle[keep])])
+    name = f"Spiral at {acceleration_ms2 * 1e3:g} mm/s^2"
+    return EarthPath(name, position, float(angle[-1] / (2.0 * math.pi)))
+
+
+def earth_trade(
+    trip: EarthTrip | None = None,
+    *,
+    solve_options: bool = False,
+    max_seconds: float | None = None,
+    progress: Callable[[Progress], None] | None = None,
+) -> EarthTrade:
+    """Lay out every way between two circular Earth orbits, drawn, with a porkchop plot.
+
+    Without ``solve_options`` the trade is the closed forms alone and takes a
+    fraction of a second, porkchop included. With it each option is also solved
+    and checked by :func:`orbitect.apps.circular.circular_transfer_trade`: a few
+    minutes, within ``max_seconds``.
+    """
+    trip = EarthTrip() if trip is None else trip
+    tell = progress or (lambda update: None)
+
+    def relay(update: ProgressUpdate) -> None:
+        tell(Progress("optimize", update.message))
+
+    tell(Progress("guess", "Working out the closed forms"))
+    trade = circular_transfer_trade(
+        trip.r1_km,
+        trip.r2_km,
+        accelerations_ms2=EARTH_ACCELERATIONS_MS2,
+        mass_kg=trip.mass_kg,
+        chemical_isp_s=trip.chemical_isp_s,
+        electric_isp_s=trip.electric_isp_s,
+        solve_options=solve_options,
+        max_seconds=max_seconds,
+        progress=relay if solve_options else None,
+    )
+    far = 2.0 * trip.r2_km
+    paths = [
+        EarthPath("Hohmann", _conic(trip.r1_km, trip.r2_km, 0.0), 0.5),
+        EarthPath(
+            "Bi-elliptic",
+            np.vstack([_conic(trip.r1_km, far, 0.0), _conic(far, trip.r2_km, math.pi)[1:]]),
+            1.0,
+        ),
+    ]
+    paths += [
+        _spiral(trip, acceleration) for acceleration in sorted(EARTH_ACCELERATIONS_MS2)[::-1]
+    ]
+    # Named as the trade names its options, which come in the same order.
+    paths = [
+        replace(path, name=option.name) for path, option in zip(paths, trade.options, strict=True)
+    ]
+    # The porkchop: to a target on the second orbit, `lead_deg` ahead at the start.
+    mu = EARTH.mu_km3s2
+    v1, v2 = math.sqrt(mu / trip.r1_km), math.sqrt(mu / trip.r2_km)
+    lead = math.radians(trip.lead_deg)
+    start = (np.array([trip.r1_km, 0.0, 0.0]), np.array([0.0, v1, 0.0]))
+    target = (
+        trip.r2_km * np.array([math.cos(lead), math.sin(lead), 0.0]),
+        v2 * np.array([-math.sin(lead), math.cos(lead), 0.0]),
+    )
+    n1, n2 = v1 / trip.r1_km, v2 / trip.r2_km
+    synodic = 2.0 * math.pi / (n1 - n2)
+    half = hohmann(trip.r1_km, trip.r2_km, mu).duration
+    tell(Progress("verify", "Mapping two-burn transfers to a target on the second orbit"))
+    chart = porkchop(
+        start,
+        target,
+        mu,
+        np.linspace(0.0, synodic, PORKCHOP_CELLS),
+        np.linspace(0.3 * half, 2.0 * half, PORKCHOP_CELLS),
+        directions="prograde",
+    )
+    # The burns of each closed-form transfer, in m/s.
+    burns = {
+        trade.options[0].name: hohmann(trip.r1_km, trip.r2_km, mu).summary(1e3, 1.0 / 86400.0),
+        trade.options[1].name: bi_elliptic(trip.r1_km, trip.r2_km, far, mu).summary(
+            1e3, 1.0 / 86400.0
+        ),
+    }
+    tell(Progress("verify", "Flying a quick preview by the Q-law"))
+    return EarthTrade(trip, trade, tuple(paths), chart, _qlaw_preview(trip), burns)
+
+
+def _qlaw_preview(trip: EarthTrip) -> EarthPreview | None:
+    """Fly the Q-law from the first orbit to the second, in the first's canonical units."""
+    scales = CanonicalUnits(EARTH, trip.r1_km)
+    model = EquinoctialThrust(1.0, "time")
+    _, start = model.start([1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    thrust = QLAW_ACCELERATION_MS2 * 1e-3 / scales.AU_kms2
+    try:
+        flight = qlaw(
+            model,
+            start,
+            thrust=thrust,
+            semi_major_axis=trip.r2_km / trip.r1_km,
+            eccentricity=0.0,
+        )
+    except (ValueError, RuntimeError):
+        return None
+    summary = flight.summary(velocity_ms=1e3 * scales.VU_kms, time_days=scales.TU_s / 86400.0)
+    position = np.asarray(model.cartesian(flight.t, flight.x), dtype=np.float64)[:, :2]
+    keep = np.unique(
+        np.linspace(0, len(position) - 1, min(len(position), SPIRAL_POINTS)).astype(int)
+    )
+    return EarthPreview(QLAW_ACCELERATION_MS2, summary, position[keep] * scales.LU_km)
+
+
+# --- Bigger problems: one climb, four questions ----------------------------------
+
+QUESTIONS: dict[str, tuple[str, str]] = {
+    "choose": (
+        "Let the solver choose the exhaust velocity",
+        "An electric engine at fixed power trades thrust against exhaust velocity. The "
+        "solver picks the one that spends least propellant on the climb.",
+    ),
+    "budget": (
+        "With a limit on engine-on time",
+        "The same, with the engine allowed to run for only part of the time the free "
+        "answer runs it. Shown beside the free answer, so the price of the limit is visible.",
+    ),
+    "whole": (
+        "Only whole exhaust velocities",
+        "The same choice from a few fixed engines only, 7.9 or 15.8 km/s, found by "
+        "branch and bound: what whole numbers cost.",
+    ),
+    "phases": (
+        "A chemical burn, a coast, then an electric burn",
+        "Two engines on one tank, flown as three phases joined end to end. The solver "
+        "chooses when each phase ends.",
+    ),
+}
+"""The questions the problems page asks of one climb: a label and a sentence each."""
+
+CLIMB_POWER_RANGE = (0.05, 1.0)
+"""Smallest and largest jet power per unit of initial mass, canonical units."""
+
+CLIMB_POWERS: dict[str, tuple[str, float]] = {
+    "lower": ("Lower", 0.1),
+    "standard": ("Standard", 0.2),
+    "higher": ("Higher", 0.35),
+}
+"""The engine powers a person can pick: a word and the power in canonical units."""
+
+
+def climb_power_wkg(power: float) -> float:
+    """Return a climb's jet power per kilogram of initial mass, W/kg.
+
+    The canonical unit of power per mass is the Earth's circular speed at its
+    surface squared over its time unit: about 77 kW/kg. The climb is a short
+    one, under half an hour, so its powers are far above any engine flown.
+    """
+    return power * (EARTH.VU_kms * 1e3) ** 2 / EARTH.TU_s
+
+
+CLIMB_BUDGET_RANGE = (0.5, 1.0)
+"""Smallest and largest engine-on budget, as a share of the free answer's."""
+
+_RADIUS, _WIDER, _TURN = 1.1, 1.2, 0.5 * math.pi
+_SPEED = 1.0 / math.sqrt(_RADIUS)
+_DURATION = 1.15 * _TURN * _RADIUS / _SPEED
+_ON = "Engine-on time"
+_EXHAUST = "Exhaust velocity"
+
+
+@dataclass(frozen=True)
+class Climb:
+    """One question about a climb between two circular Earth orbits, in the orbit plane.
+
+    The climb is from 1.1 Earth radii (638 km up) to one a fifth wider (2,040 km
+    up) in a little over a quarter turn, 0.47 hours.
+
+    Attributes
+    ----------
+    question : str
+        A key of :data:`QUESTIONS`.
+    power : float
+        Jet power per unit of initial mass, canonical units (Earth radius and
+        the time that makes its gravitational parameter one).
+    budget_share : float
+        For ``"budget"``: the engine-on time allowed, as a share of the free answer's.
+    mass_kg : float
+        The vehicle's mass at the start, kg, to state propellant in kg.
+    """
+
+    question: str = "choose"
+    power: float = 0.2
+    budget_share: float = 0.8
+    mass_kg: float = 1000.0
+
+    def __post_init__(self) -> None:
+        if self.question not in QUESTIONS:
+            raise MissionError("invalid_value", f"There is no question named {self.question!r}.")
+        low, high = CLIMB_POWER_RANGE
+        if not (math.isfinite(self.power) and low <= self.power <= high):
+            raise MissionError("invalid_value", f"The power must be between {low} and {high}.")
+        low, high = CLIMB_BUDGET_RANGE
+        if not (math.isfinite(self.budget_share) and low <= self.budget_share <= high):
+            raise MissionError(
+                "invalid_value",
+                f"The limit must be between {low:.0%} and {high:.0%} of the free answer's time.",
+            )
+        if not (math.isfinite(self.mass_kg) and self.mass_kg > 0.0):
+            raise MissionError("invalid_value", "The mass must be positive.")
+
+
+@dataclass(frozen=True)
+class ClimbPiece:
+    """One solved flight or phase of a climb, in the units a person reads."""
+
+    name: str
+    t_hours: NDArray[np.float64]
+    position_km: NDArray[np.float64]
+    throttle: NDArray[np.float64]
+
+
+@dataclass(frozen=True)
+class ClimbAnswer:
+    """One answer to a climb question, with its checks.
+
+    Attributes
+    ----------
+    label : str
+        Which answer, in words: ``"Free"``, ``"With the limit"`` and so on.
+    exhaust_kms : float or None
+        The exhaust velocity chosen or used, km/s; None for the phased flight.
+    propellant_fraction : float
+        Propellant spent, as a share of the initial mass.
+    engine_on_hours : float or None
+        How long the electric engine runs, hours.
+    flight_hours : float
+        The flight's length, hours.
+    flyable, optimal : bool
+        The feasibility and Pontryagin reports' verdicts.
+    pieces : tuple of ClimbPiece
+        The flight drawn: one piece, or one per phase.
+    prices : tuple of dict
+        Each limit's price from the Pontryagin report, as its rows give them.
+    """
+
+    label: str
+    exhaust_kms: float | None
+    propellant_fraction: float
+    engine_on_hours: float | None
+    flight_hours: float
+    flyable: bool
+    optimal: bool
+    pieces: tuple[ClimbPiece, ...]
+    prices: tuple[dict[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
+class ClimbResult:
+    """A climb question's answers, with what the question's extra solves found.
+
+    ``whole`` holds the branch-and-bound rows for ``"whole"`` and ``rounding``
+    what whole numbers cost (from ``whole.summary()``); ``phases`` each phase's
+    name, hours and the two reports' verdicts for it (from ``phased.summary()``
+    and each report's ``summary()``) for ``"phases"``.
+    """
+
+    climb: Climb
+    answers: tuple[ClimbAnswer, ...]
+    whole: tuple[dict[str, Any], ...] = ()
+    phases: tuple[dict[str, Any], ...] = ()
+    note: str = ""
+    rounding: dict[str, Any] | None = None
+
+
+def _sizing(power: float) -> tuple[Any, Problem, Guess]:
+    """Return the problems page's climb with the exhaust velocity left to the solver."""
+    vehicle = Extended(
+        build=lambda c: ThrustWithMass(TwoBody(1.0), c[_EXHAUST]),
+        constants={_EXHAUST: 2.0},
+        control_factor=lambda c: 2.0 * power / c[_EXHAUST],
+        totals=(
+            Total(
+                _ON,
+                lambda t, x, u, paid, c: paid * c[_EXHAUST] / (2.0 * power),
+                unit="h",
+                factor=EARTH.TU_s / 3600.0,
+            ),
+        ),
+    )
+    n = vehicle.state_dim
+    low, high = np.full(n, np.nan), np.full(n, np.nan)
+    chosen = vehicle.index(_EXHAUST)
+    low[chosen], high[chosen] = 0.5, 6.0
+    end = np.full(n, np.nan)
+    end[:6] = [0.0, _WIDER * _RADIUS, 0.0, -_SPEED / math.sqrt(_WIDER), 0.0, 0.0]
+    problem = Problem(
+        model=vehicle,
+        x0=vehicle.start([_RADIUS, 0.0, 0.0, 0.0, _SPEED, 0.0, 1.0]),
+        cost=Cost.END,
+        end_cost=EndCost("Propellant", lambda x: -x[6], "of the initial mass"),
+        control_lower=np.full(3, -1.0),
+        control_upper=np.full(3, 1.0),
+        control_norm_max=1.0,
+        tf_bounds=(_DURATION, _DURATION),
+        xf=end,
+        start_lower=low,
+        start_upper=high,
+        scales=EARTH,
+    )
+    t = np.linspace(0.0, _DURATION, 31)
+    angle = _TURN * t / _DURATION
+    r = _RADIUS * (1.0 + (_WIDER - 1.0) * t / _DURATION)
+    x = np.tile(problem.x0, (t.size, 1))
+    x[:, 0], x[:, 1] = r * np.cos(angle), r * np.sin(angle)
+    x[:, 3], x[:, 4] = -np.sin(angle) / np.sqrt(r), np.cos(angle) / np.sqrt(r)
+    guess = Guess(t, x, 0.3 * np.column_stack([-np.sin(angle), np.cos(angle), 0.0 * t]))
+    return vehicle, problem, guess
+
+
+def _piece(name: str, solution: Solution, start_hours: float = 0.0) -> ClimbPiece:
+    """Return a solution drawn in km and hours, with its throttle at each node."""
+    hours = (solution.t - solution.t[0]) * EARTH.TU_s / 3600.0 + start_hours
+    position = np.asarray(solution.x[:, :2], dtype=np.float64) * EARTH.radius_km
+    throttle = np.linalg.norm(np.asarray(solution.u, dtype=np.float64), axis=1)
+    return ClimbPiece(name, hours, position, throttle)
+
+
+def _answer(label: str, vehicle: Any, solution: Solution, **extra: Any) -> ClimbAnswer:
+    """Check one answer and read it in km/s, hours and shares of the mass."""
+    flown = feasibility_report(solution)
+    optimality = pontryagin_report(solution)
+    exhaust = float(solution.x[0, vehicle.index(_EXHAUST)]) * EARTH.VU_kms
+    on = float(solution.end_state[vehicle.index(_ON)]) * EARTH.TU_s / 3600.0
+    return ClimbAnswer(
+        label=label,
+        exhaust_kms=exhaust,
+        propellant_fraction=float(1.0 - solution.end_state[6]),
+        engine_on_hours=on,
+        flight_hours=float(solution.t[-1] - solution.t[0]) * EARTH.TU_s / 3600.0,
+        flyable=bool(flown.passed),
+        optimal=bool(optimality.passed),
+        pieces=(_piece(label, solution),),
+        prices=tuple(optimality.price_rows()),
+        **extra,
+    )
+
+
+def solve_climb(
+    climb: Climb | None = None, progress: Callable[[Progress], None] | None = None
+) -> ClimbResult:
+    """Answer one question about the problems page's climb, with both reports on each answer.
+
+    About 1 to 10 s, by question.
+    """
+    climb = Climb() if climb is None else climb
+    tell = progress or (lambda update: None)
+    vehicle, problem, guess = _sizing(climb.power)
+    tell(Progress("optimize", "Solving the climb with the exhaust velocity free"))
+    free = solve(problem, guess, mesh=30)
+    if not free.success:
+        raise NoTrajectoryError("The climb could not be solved at this power.")
+    answers = [_answer("Free choice", vehicle, free)]
+    if climb.question == "choose":
+        return ClimbResult(climb, tuple(answers))
+    if climb.question == "budget":
+        budget = climb.budget_share * float(free.end_state[vehicle.index(_ON)])
+        tell(Progress("optimize", "Solving it again within the limit on engine-on time"))
+        limited = solve(
+            problem.replace(terminal=(state_limit(vehicle, _ON, upper=budget),)),
+            guess,
+            mesh=30,
+        )
+        answers.append(_answer("With the limit", vehicle, limited))
+        return ClimbResult(climb, tuple(answers))
+    if climb.question == "whole":
+        chosen = vehicle.index(_EXHAUST)
+        low = np.array(problem.start_lower, dtype=np.float64)
+        high = np.array(problem.start_upper, dtype=np.float64)
+        low[chosen], high[chosen] = 1.0, 2.0
+        tell(Progress("optimize", "Trying whole exhaust velocities by branch and bound"))
+        search = solve_whole(
+            problem.replace(whole=(chosen,), start_lower=low, start_upper=high), guess, 30
+        )
+        if search.solution is None:
+            raise NoTrajectoryError("No whole exhaust velocity in range gives a climb.")
+        answers.append(_answer("Whole numbers only", vehicle, search.solution))
+        # One row per problem branch and bound solved: the range of exhaust
+        # velocity it allowed, its propellant (the cost is minus the final mass)
+        # and whether its answer was kept.
+        rows = tuple(
+            {
+                "lowest_kms": float(row["bounds"][0][0]) * EARTH.VU_kms,
+                "highest_kms": float(row["bounds"][0][1]) * EARTH.VU_kms,
+                "propellant_fraction": None
+                if row.get("cost") is None
+                else 1.0 + float(row["cost"]),
+                "kept": str(row["kept"]),
+            }
+            for row in search.rows()
+        )
+        found = search.summary()
+        rounding = {
+            "exhaust_velocity_kms": [float(v) * EARTH.VU_kms for v in found["values"]],
+            "rounding_fraction": float(found["rounding_cost"]),
+            "problems_solved": int(found["problems_solved"]),
+        }
+        return ClimbResult(climb, tuple(answers), whole=rows, rounding=rounding)
+    # A chemical burn, a coast and an electric burn on one tank.
+    tell(Progress("optimize", "Solving the three phases together"))
+    staged, names = _phased()
+    summary = staged.summary()
+    flown = phased_feasibility_report(staged)
+    optimality = phased_pontryagin_report(staged)
+    # Every phase's nodes on one time axis, from the flight's own rows.
+    nodes: list[dict[str, Any]] = staged.rows()
+    push = np.array([np.linalg.norm(row["acceleration_ms2"]) for row in nodes])
+    strongest = float(push.max()) if push.size and push.max() > 0.0 else 1.0
+    pieces = []
+    for name in names:
+        mine = [i for i, row in enumerate(nodes) if row["phase"] == name]
+        pieces.append(
+            ClimbPiece(
+                name,
+                np.array([24.0 * float(nodes[i]["t_days"]) for i in mine]),
+                np.array([nodes[i]["position_km"][:2] for i in mine], dtype=np.float64),
+                push[mine] / strongest,
+            )
+        )
+    start = float(pieces[-1].t_hours[-1])
+    phased = ClimbAnswer(
+        label="Three phases",
+        exhaust_kms=None,
+        propellant_fraction=float(summary["propellant_fraction"]),
+        engine_on_hours=None,
+        flight_hours=start,
+        flyable=bool(flown.passed),
+        optimal=bool(optimality.passed),
+        pieces=tuple(pieces),
+    )
+    flown_by_phase = {item["name"]: item for item in flown.summary()["phases"]}
+    optimal_by_phase = {item["name"]: item for item in optimality.summary()["phases"]}
+    phases = tuple(
+        {
+            "name": phase["name"],
+            "hours": 24.0 * float(phase["flight_days"]),
+            "flyable": bool(flown_by_phase.get(phase["name"], {}).get("passed")),
+            "optimal": bool(optimal_by_phase.get(phase["name"], {}).get("passed")),
+        }
+        for phase in summary["phases"]
+    )
+    return ClimbResult(climb, (phased,), phases=phases, note=QUESTIONS["phases"][1])
+
+
+def _phased() -> tuple[PhasedSolution, tuple[str, ...]]:
+    """Solve the problems page's climb as a chemical burn, a coast and an electric burn."""
+    end = [0.0, _WIDER * _RADIUS, 0.0, -_SPEED / math.sqrt(_WIDER), 0.0, 0.0]
+    propellant = EndCost("Propellant", lambda x: -x[6], "of the initial mass")
+
+    def phase(
+        begin: float, finish: float, exhaust: float, limit: float, last: bool = False
+    ) -> tuple[Problem, Guess]:
+        s = np.linspace(begin, finish, 13)
+        turn, radius = _TURN * s, _RADIUS * (1.0 + (_WIDER - 1.0) * s)
+        path = np.column_stack(
+            [
+                radius * np.cos(turn),
+                radius * np.sin(turn),
+                0.0 * s,
+                -np.sin(turn) / np.sqrt(radius),
+                np.cos(turn) / np.sqrt(radius),
+                0.0 * s,
+                np.ones(s.size),
+            ]
+        )
+        along = np.column_stack([-np.sin(turn), np.cos(turn), 0.0 * s])
+        problem = Problem(
+            model=ThrustWithMass(TwoBody(1.0), exhaust),
+            x0=path[0],
+            cost=Cost.END,
+            end_cost=propellant if last else propellant.later(),
+            control_lower=np.full(3, -limit),
+            control_upper=np.full(3, limit),
+            control_norm_max=limit if limit > 0.0 else None,
+            tf_bounds=(0.02 * _DURATION, _DURATION),
+            xf=np.append(end, np.nan) if last else None,
+            scales=EARTH,
+        )
+        return problem, Guess(s * _DURATION, path, 0.5 * limit * along)
+
+    names = ("Chemical burn", "Coast", "Electric burn")
+    parts = [
+        phase(0.0, 0.2, exhaust=0.4, limit=0.6),
+        phase(0.2, 0.7, exhaust=0.4, limit=0.0),
+        phase(0.7, 1.0, exhaust=2.5, limit=0.12, last=True),
+    ]
+    flight = Phases(
+        tuple(problem for problem, _ in parts), names=names, total_time=(_DURATION, _DURATION)
+    )
+    return solve_phases(flight, [start for _, start in parts], 10), names
+
+
+# --- Between orbits: the transfer designer -------------------------------------------
+
+LOW_LUNAR = "low_lunar"
+"""The name a person picks for a circular orbit about the Moon as a destination."""
+
+LOW_LUNAR_ALTITUDE_RANGE = (20.0, 5000.0)
+"""Lowest and highest low lunar orbit the designer takes, altitude in km."""
+
+TRANSFER_DAYS_RANGE = (0.5, 60.0)
+"""Shortest and longest direct flight the designer takes, days."""
+
+TRANSFER_POINTS = 8
+"""Points tried on each orbit by the two-burn scan: about 0.7 s a cell."""
+
+ROUTE_POINTS = 240
+"""Most points of a drawn route."""
+
+
+@dataclass(frozen=True)
+class OrbitPair:
+    """A transfer to design: from one shipped orbit to another, or to a low lunar orbit.
+
+    Attributes
+    ----------
+    departure : str
+        A shipped orbit's name.
+    arrival : str
+        A shipped orbit's name, or :data:`LOW_LUNAR` for a circular orbit about the Moon.
+    low_lunar_altitude_km : float
+        Height of that circular orbit above the Moon's mean radius, km.
+    flight_days : tuple of float
+        Flight times of the direct routes, days.
+    mass_kg, isp_s : float
+        The vehicle, for propellant.
+    """
+
+    departure: str = "halo_l2_southern"
+    arrival: str = "butterfly_northern"
+    low_lunar_altitude_km: float = 100.0
+    flight_days: tuple[float, ...] = (3.0, 6.0, 10.0)
+    mass_kg: float = 1000.0
+    isp_s: float = 320.0
+
+    def __post_init__(self) -> None:
+        shipped = list_orbits()
+        if self.departure not in shipped:
+            raise MissionError("unknown_start", f"There is no orbit named {self.departure!r}.")
+        if self.arrival != LOW_LUNAR and self.arrival not in shipped:
+            raise MissionError("unknown_destination", f"There is no orbit named {self.arrival!r}.")
+        if self.arrival == self.departure:
+            raise MissionError("invalid_value", "Pick two different orbits.")
+        low, high = LOW_LUNAR_ALTITUDE_RANGE
+        if not (
+            math.isfinite(self.low_lunar_altitude_km) and low <= self.low_lunar_altitude_km <= high
+        ):
+            raise MissionError(
+                "invalid_value", f"The low lunar orbit must be {low:.0f} to {high:,.0f} km up."
+            )
+        low, high = TRANSFER_DAYS_RANGE
+        if not self.flight_days or not all(
+            math.isfinite(d) and low <= d <= high for d in self.flight_days
+        ):
+            raise MissionError(
+                "invalid_value", f"Each flight time must be {low} to {high:.0f} days."
+            )
+        if not (math.isfinite(self.mass_kg) and self.mass_kg > 0.0):
+            raise MissionError("invalid_value", "The mass must be positive.")
+        if not (math.isfinite(self.isp_s) and 50.0 <= self.isp_s <= 20_000.0):
+            raise MissionError("invalid_value", "The specific impulse must be 50 to 20,000 s.")
+
+    def arrival_target(self) -> PeriodicOrbit | CircularOrbit:
+        """Return the destination as the engine takes it."""
+        if self.arrival == LOW_LUNAR:
+            return CircularOrbit(
+                MOON_RADIUS_KM + self.low_lunar_altitude_km,
+                f"Low lunar orbit, {self.low_lunar_altitude_km:,.0f} km up",
+            )
+        return load_orbit(self.arrival)
+
+    def arrival_label(self) -> str:
+        """Return the destination in words."""
+        if self.arrival == LOW_LUNAR:
+            return f"Low lunar orbit, {self.low_lunar_altitude_km:,.0f} km up"
+        return start_label(self.arrival)
+
+
+@dataclass(frozen=True)
+class DesignedTransfer:
+    """The transfer designer's answer: every route found, each with its path.
+
+    Attributes
+    ----------
+    pair : OrbitPair
+    trade : OrbitTransferTrade
+        The engine's options, fastest first.
+    paths : tuple of NDArray or None
+        Each option's flown path, rotating frame, nondimensional positions,
+        in the order of ``trade.options``; None where it could not be drawn.
+    section : str
+        Where low-energy routes were sought, in words, or why they were not.
+    """
+
+    pair: OrbitPair
+    trade: OrbitTransferTrade
+    paths: tuple[NDArray[np.float64] | None, ...]
+    section: str
+
+
+def _section_between(departure: PeriodicOrbit, arrival: PeriodicOrbit) -> Section | None:
+    """Return the plane through the Moon, when the two orbits lie on either side of it.
+
+    A stable orbit has no manifold to leave or arrive along; the engine then
+    skips the search and says so in the trade's notes.
+    """
+    moon = departure.system.x_secondary
+    a, b = departure.x0[0] - moon, arrival.x0[0] - moon
+    if a * b >= 0.0:
+        return None
+    from_near = a < 0.0
+    sign = -1.0 if from_near else 1.0
+    return Section(
+        "x",
+        moon,
+        direction=1 if from_near else -1,
+        keep=lambda s: bool(sign * s[1] > 0.0),
+        name="the plane through the Moon",
+    )
+
+
+def design_orbit_transfer(
+    pair: OrbitPair | None = None,
+    *,
+    max_seconds: float | None = None,
+    progress: Callable[[Progress], None] | None = None,
+) -> DesignedTransfer:
+    """Find the routes between two orbits by :func:`design_transfer`, and draw each.
+
+    Direct routes for each flight time, refined and checked by both reports;
+    for orbits on either side of the Moon, low-energy routes along their
+    manifolds too. Minutes, within ``max_seconds``.
+    """
+    pair = OrbitPair() if pair is None else pair
+    tell = progress or (lambda update: None)
+
+    def relay(update: ProgressUpdate) -> None:
+        tell(Progress("optimize", update.message))
+
+    departure = load_orbit(pair.departure)
+    arrival = pair.arrival_target()
+    section = None if isinstance(arrival, CircularOrbit) else _section_between(departure, arrival)
+    trade = design_transfer(
+        departure,
+        arrival,
+        flight_days=pair.flight_days,
+        points=TRANSFER_POINTS,
+        section=section,
+        mass_kg=pair.mass_kg,
+        isp_s=pair.isp_s,
+        max_seconds=max_seconds,
+        progress=relay,
+    )
+    # Where low-energy routes were sought, or why not: the engine's own notes first.
+    if trade.notes:
+        said = " ".join(trade.notes)
+    elif section is not None:
+        said = (
+            "Sought on the plane through the Moon: the two orbits' marked points lie on "
+            "either side of it."
+        )
+    elif isinstance(arrival, CircularOrbit):
+        said = "Not sought: a low lunar orbit is reached by a descent, not along a manifold."
+    else:
+        said = (
+            "Not sought: routes along the manifolds are looked for between orbits whose "
+            "marked points lie on either side of the Moon."
+        )
+    model = CR3BP(EARTH_MOON.mu)
+    paths: list[NDArray[np.float64] | None] = []
+    for option in trade.options:
+        try:
+            if option.solution is not None:
+                flown = feasibility_report(option.solution)
+                paths.append(np.asarray(flown.x[:, :3], dtype=np.float64))
+            elif option.connection is not None:
+                paths.append(np.asarray(option.connection.fly(model).x[:, :3], dtype=np.float64))
+            else:
+                paths.append(None)
+        except (ValueError, RuntimeError):
+            paths.append(None)
+    return DesignedTransfer(pair, trade, tuple(paths), said)
+
+
+# --- When to leave: a month of departure dates in the real solar system ---------------
+
+SWEEP_DATES = tuple(f"2027-01-{day:02d}" for day in range(1, 30, 4))
+"""The departure dates swept by default: every four days across a synodic month."""
+
+SWEEP_MISSION = Mission(engine="single", max_days=50.0, vehicle=Vehicle(thrust_n=2**0.5))
+"""The flight swept by default: the one-engine escape the fidelity page sweeps."""
+
+
+@dataclass(frozen=True)
+class Sweep:
+    """The same escape solved in the real solar system for each of several departure dates.
+
+    Attributes
+    ----------
+    mission : Mission
+        The flight, solved first without the real system as the reference.
+    reference : Solution
+        That answer.
+    sweep : DepartureSweep
+        One point per date, from :func:`orbitect.optimize.dated.departure_sweep`.
+    """
+
+    mission: Mission
+    reference: Solution
+    sweep: DepartureSweep
+
+
+def sweep_departures(
+    mission: Mission | None = None,
+    dates: Sequence[str] = SWEEP_DATES,
+    *,
+    max_seconds: float | None = None,
+    progress: Callable[[Progress], None] | None = None,
+) -> Sweep:
+    """Solve an escape in DE440 for each departure date, seeded date to date.
+
+    About an hour for the default eight dates: each date takes six to twenty
+    minutes. A date that does not converge is kept, and said so.
+    """
+    mission = SWEEP_MISSION if mission is None else mission
+    _check_real_system(mission)
+    tell = progress or (lambda update: None)
+    answer = fly(replace(mission, real_system=False)).solution
+    problem = answer.problem
+    span = float(units.time_to_days(answer.t[-1], problem.scales)) * 1.5 + 2.0
+    target_km = float(units.length_to_km(math.sqrt(-problem.terminal[0].value(np.zeros(6)))))
+
+    def build(date: str) -> tuple[Any, tuple[Constraint, ...], tuple[Constraint, ...]]:
+        model = EphemerisModel.from_spice(Epoch.from_utc(date), max(span, mission.max_days + 2.0))
+        path = (
+            outside_body(model, "MOON", mission.keepout_km),
+            outside_body(model, "EARTH", EARTH_FLOOR_KM),
+        )
+        return model, path, (beyond_barycenter(model, target_km),)
+
+    def relay(update: ProgressUpdate) -> None:
+        tell(Progress("optimize", update.message, fraction=update.fraction))
+
+    swept = departure_sweep(
+        problem, answer, list(dates), build, max_seconds=max_seconds, progress=relay
+    )
+    return Sweep(mission, answer, swept)
+
+
+# --- Sizing an engine for the reference escape -------------------------------------
+
+SIZING_LEVELS_MS = (2700.0, 3300.0, 4000.0)
+"""Exhaust velocities tried first when sizing the escape's engine, m/s."""
+
+SIZING_RANGE_MS = (2000.0, 6000.0)
+"""The widest range of exhaust velocity the sizing may choose from, m/s."""
+
+
+def size_escape_engine(
+    levels_ms: Sequence[float] = SIZING_LEVELS_MS,
+    *,
+    max_seconds: float | None = None,
+    progress: Callable[[Progress], None] | None = None,
+) -> SizingTrade:
+    """Choose the exhaust velocity for the least propellant on the reference escape.
+
+    The engine has fixed jet power, so its thrust falls as its exhaust
+    velocity rises. :func:`orbitect.apps.sizing.size_constant` solves at fixed
+    levels, then with the exhaust velocity free in a bracket about the best,
+    then 3% either side to confirm. About a minute.
+    """
+    low, high = SIZING_RANGE_MS
+    levels = sorted(float(v) for v in levels_ms)
+    if len(levels) < 2 or not all(math.isfinite(v) and low <= v <= high for v in levels):
+        raise MissionError(
+            "invalid_value",
+            f"Give two or more exhaust velocities between {low:,.0f} and {high:,.0f} m/s.",
+        )
+    tell = progress or (lambda update: None)
+
+    def relay(update: ProgressUpdate) -> None:
+        tell(Progress("optimize", update.message, fraction=update.fraction))
+
+    to_nd = float(units.velocity_to_nd(1e-3))
+    problem = escape_sizing_problem(exhaust_velocity_range_ms=SIZING_RANGE_MS)
+    return size_constant(
+        problem,
+        "Exhaust velocity",
+        [v * to_nd for v in levels],
+        escape_sizing_seed(problem),
+        unit="m/s",
+        factor=1.0 / to_nd,
+        initial_mass_kg=1000.0,
+        max_seconds=max_seconds,
+        progress=relay,
+    )
+
+
+# --- Leaving for good: the departure and disposal planner ---------------------------
+
+
+@dataclass(frozen=True)
+class DisposalPlan:
+    """Every way out of the Earth-Moon system from one orbit, each ending judged.
+
+    Attributes
+    ----------
+    trade : DepartureTrade
+        The engine's options and their verdicts.
+    paths : tuple of NDArray or None
+        Each option's flown path, rotating frame, nondimensional; None where
+        there is none to draw.
+    """
+
+    trade: DepartureTrade
+    paths: tuple[NDArray[np.float64] | None, ...]
+
+
+def plan_disposal(
+    orbit: str = "halo_l2_southern",
+    *,
+    keepout_km: float | None = 62112.0,
+    mass_kg: float = 1000.0,
+    max_seconds: float | None = None,
+    progress: Callable[[Progress], None] | None = None,
+) -> DisposalPlan:
+    """Plan the departure and disposal from an orbit with :func:`plan_departure`.
+
+    The direct exit for each default engine, the low-energy way out beside them,
+    and every ending coasted ten years with the real Sun at eight angles and
+    measured against the Sun-Earth gateway. A few minutes.
+    """
+    if orbit not in list_orbits():
+        raise MissionError("unknown_start", f"There is no orbit named {orbit!r}.")
+    if keepout_km is not None and not (math.isfinite(keepout_km) and keepout_km >= MOON_RADIUS_KM):
+        raise MissionError(
+            "invalid_value",
+            f"The keep-out zone must be at least the Moon's radius, {MOON_RADIUS_KM:,.1f} km.",
+        )
+    if not (math.isfinite(mass_kg) and mass_kg > 0.0):
+        raise MissionError("invalid_value", "The mass must be positive.")
+    tell = progress or (lambda update: None)
+
+    def relay(update: ProgressUpdate) -> None:
+        tell(Progress("optimize", update.message, fraction=update.fraction))
+
+    trade = plan_departure(
+        orbit=orbit,
+        keepout_km=keepout_km,
+        mass_kg=mass_kg,
+        max_seconds=max_seconds,
+        progress=relay,
+    )
+    paths: list[NDArray[np.float64] | None] = []
+    for option in trade.options:
+        solution = option.solution
+        if isinstance(solution, Solution) and option.found:
+            try:
+                paths.append(np.asarray(feasibility_report(solution).x[:, :3], dtype=np.float64))
+            except (ValueError, RuntimeError):
+                paths.append(None)
+        else:
+            paths.append(None)
+    return DisposalPlan(trade, tuple(paths))
+
+
+# --- Station-keeping and the mission budget, for a browser ---------------------------
+
+
+KEEPING_ORBITS = {
+    "nrho_9_2_l2_southern": "The Gateway's orbit (9:2 near-rectilinear halo)",
+    "halo_l2_southern": "The reference L2 halo",
+}
+"""Orbits station-keeping is offered on, with their labels: those the engine's results cover."""
+
+KEEPING_TRIALS = 10
+"""Monte Carlo trials a station-keeping run takes by default: about four minutes."""
+
+KEEPING_REVOLUTIONS = 12
+"""Revolutions each trial flies by default."""
+
+DRIFT_EXTRA_REVOLUTIONS = 2
+"""Revolutions the uncontrolled flight is drawn past the median count until lost."""
+
+
+@dataclass(frozen=True)
+class KeepingRun:
+    """Station-keeping on one orbit, with the uncontrolled orbit drawn leaving.
+
+    Attributes
+    ----------
+    orbit : str
+        The orbit's name.
+    result : StationKeeping
+        The engine's Monte Carlo.
+    settings : dict
+        What was asked: trials, revolutions, the errors and the vehicle.
+    reference_km : numpy.ndarray
+        One revolution of the orbit, rotating frame, km.
+    drift_km : numpy.ndarray
+        The same start with a navigation error of ``nav_position_km`` along x
+        and no burns, rotating frame, km.
+    drift_days : float
+        How long that flight is drawn, in days.
+    """
+
+    orbit: str
+    result: StationKeeping
+    settings: dict[str, Any]
+    reference_km: NDArray[np.float64]
+    drift_km: NDArray[np.float64]
+    drift_days: float
+
+
+def keep_station(
+    orbit: str = "nrho_9_2_l2_southern",
+    *,
+    trials: int = KEEPING_TRIALS,
+    revolutions: int = KEEPING_REVOLUTIONS,
+    nav_position_km: float = 1.0,
+    nav_velocity_ms: float = 0.01,
+    execution_pct: float = 1.5,
+    mass_kg: float = 1000.0,
+    exhaust_velocity_ms: float = 3000.0,
+    max_seconds: float | None = None,
+    progress: Callable[[Progress], None] | None = None,
+) -> KeepingRun:
+    """Fly station-keeping on an orbit with :func:`station_keeping`, and its drift without it.
+
+    A burn at each apolune aims for a square crossing of the x-z plane six and
+    a half revolutions on; each trial draws new navigation and execution
+    errors. About 2 s a trial-revolution: four minutes for the defaults.
+    """
+    if orbit not in KEEPING_ORBITS:
+        names = ", ".join(KEEPING_ORBITS)
+        raise MissionError("unknown_start", f"Station-keeping is offered on {names}.")
+    if not (1 <= trials <= 50 and 1 <= revolutions <= 40):
+        raise MissionError("invalid_value", "Give 1 to 50 trials of 1 to 40 revolutions each.")
+    for value, what in (
+        (nav_position_km, "navigation error in position"),
+        (nav_velocity_ms, "navigation error in velocity"),
+        (execution_pct, "error in each burn"),
+    ):
+        if not (math.isfinite(value) and value >= 0.0):
+            raise MissionError("invalid_value", f"The {what} must not be negative.")
+    if not (mass_kg > 0.0 and exhaust_velocity_ms > 0.0):
+        raise MissionError("invalid_value", "The mass and exhaust velocity must be positive.")
+    tell = progress or (lambda update: None)
+
+    def relay(update: ProgressUpdate) -> None:
+        tell(Progress("optimize", update.message, fraction=update.fraction))
+
+    result = station_keeping(
+        orbit,
+        trials=trials,
+        revolutions=revolutions,
+        nav_position_km=nav_position_km,
+        nav_velocity_ms=nav_velocity_ms,
+        execution_fraction=execution_pct / 100.0,
+        mass_kg=mass_kg,
+        exhaust_velocity_ms=exhaust_velocity_ms,
+        max_seconds=max_seconds,
+        progress=relay,
+    )
+    reference = load_orbit(orbit)
+    scales = reference.system
+    model = CR3BP(EARTH_MOON.mu)
+    period = float(reference.period)
+    x0 = np.asarray(reference.x0, dtype=np.float64)
+    one = propagate(
+        model, x0, (0.0, period), t_eval=np.linspace(0.0, period, 241), rtol=1e-12, atol=1e-12
+    )
+    summary = result.summary()
+    lost = summary["uncontrolled_median_revolutions"]
+    revs = (float(lost) if math.isfinite(lost) else revolutions) + DRIFT_EXTRA_REVOLUTIONS
+    nudged = x0.copy()
+    nudged[0] += float(units.length_to_nd(max(nav_position_km, 0.001), scales))
+    span = revs * period
+    drift = propagate(
+        model,
+        nudged,
+        (0.0, span),
+        t_eval=np.linspace(0.0, span, int(240 * revs)),
+        rtol=1e-12,
+        atol=1e-12,
+    )
+    settings = {
+        "trials": trials,
+        "revolutions": revolutions,
+        "nav_position_km": nav_position_km,
+        "nav_velocity_ms": nav_velocity_ms,
+        "execution_pct": execution_pct,
+        "mass_kg": mass_kg,
+        "exhaust_velocity_ms": exhaust_velocity_ms,
+    }
+    return KeepingRun(
+        orbit,
+        result,
+        settings,
+        np.asarray(units.length_to_km(one.x[:, :3], scales), dtype=np.float64),
+        np.asarray(units.length_to_km(drift.x[:, :3], scales), dtype=np.float64),
+        float(units.time_to_days(drift.t[-1], scales)),
+    )
+
+
+def insertion_leg(orbit: str, v_infinity_kms: float) -> Leg:
+    """Return the arrival burn at an orbit's perilune from :func:`perilune_insertion_leg`."""
+    if orbit not in list_orbits():
+        raise MissionError("unknown_start", f"There is no orbit named {orbit!r}.")
+    if not (math.isfinite(v_infinity_kms) and 0.0 <= v_infinity_kms <= 3.0):
+        raise MissionError("invalid_value", "The arrival speed must be between 0 and 3 km/s.")
+    return perilune_insertion_leg(orbit, v_infinity_kms)
+
+
+def budget(
+    legs: Sequence[Leg],
+    *,
+    mass_kg: float = 1000.0,
+    exhaust_velocity_ms: float = 3000.0,
+    propellant_kg: float | None = None,
+) -> MissionBudget:
+    """Build a mission budget with :func:`mission_budget`, refusing bad input in plain words."""
+    try:
+        return mission_budget(
+            legs,
+            mass_kg=mass_kg,
+            exhaust_velocity_ms=exhaust_velocity_ms,
+            propellant_kg=propellant_kg,
+        )
+    except ValueError as error:
+        raise MissionError("invalid_value", _plain_budget_error(str(error))) from error
+
+
+def _plain_budget_error(message: str) -> str:
+    """Turn the engine's budget refusals into a sentence for a person."""
+    plain = {
+        "give at least one leg": "Add at least one leg.",
+        "mass_kg and exhaust_velocity_ms must be positive": (
+            "The mass and exhaust velocity must be positive."
+        ),
+        "propellant_kg must be positive and less than mass_kg": (
+            "The propellant on board must be more than nothing and less than the whole mass."
+        ),
+    }
+    return plain.get(message, message[:1].upper() + message[1:] + ".")
+
+
+def make_leg(
+    name: str,
+    delta_v_ms: float,
+    *,
+    margin_pct: float = 0.0,
+    exhaust_velocity_ms: float | None = None,
+    source: str = "given",
+    check: str | None = None,
+    note: str = "",
+) -> Leg:
+    """Return a :class:`Leg`, refusing bad input in plain words."""
+    try:
+        return Leg(
+            name or "Leg",
+            delta_v_ms,
+            exhaust_velocity_ms,
+            margin_pct / 100.0,
+            source,
+            check,
+            note,
+        )
+    except ValueError as error:
+        text = str(error).replace(
+            "delta_v_ms must be finite and not negative", "delta-v must be a number, not negative"
+        )
+        text = text.replace(
+            "exhaust_velocity_ms must be positive", "exhaust velocity must be positive"
+        )
+        raise MissionError("invalid_value", text[:1].upper() + text[1:] + ".") from error
+
+
+@dataclass(frozen=True)
+class GatewayMission:
+    """The mission on the Gateway's orbit: arrive, stay, leave, and its station-keeping.
+
+    Attributes
+    ----------
+    budget : MissionBudget
+        The three legs and their totals.
+    keeping : KeepingRun
+        The station-keeping run its middle leg comes from.
+    settings : dict
+        Arrival speed, years, percentile and the vehicle.
+    """
+
+    budget: MissionBudget
+    keeping: KeepingRun
+    settings: dict[str, Any]
+
+
+def gateway_mission(
+    *,
+    v_infinity_kms: float = 0.9,
+    years: float = 1.0,
+    percentile: str = "p95",
+    keeping: KeepingRun | None = None,
+    mass_kg: float = 1000.0,
+    exhaust_velocity_ms: float = 3000.0,
+    max_seconds: float | None = None,
+    progress: Callable[[Progress], None] | None = None,
+) -> GatewayMission:
+    """Build the Gateway-orbit mission with :func:`nrho_mission`: minutes with station-keeping.
+
+    Station-keeping runs first (:func:`keep_station`) unless given; the disposal
+    is the cheapest exit that stays away at every Sun angle for ten years.
+    """
+    if not (math.isfinite(years) and 0.0 < years <= 30.0):
+        raise MissionError("invalid_value", "The years on station must be between 0 and 30.")
+    if percentile not in ("mean", "p95"):
+        raise MissionError("invalid_value", "Choose the mean or the 95th percentile.")
+    tell = progress or (lambda update: None)
+    if keeping is None:
+        keeping = keep_station(
+            "nrho_9_2_l2_southern",
+            mass_kg=mass_kg,
+            exhaust_velocity_ms=exhaust_velocity_ms,
+            max_seconds=max_seconds,
+            progress=progress,
+        )
+    tell(Progress("optimize", "Finding the arrival and the cheapest exit that stays gone"))
+    insertion_leg("nrho_9_2_l2_southern", v_infinity_kms)  # refuses bad speeds plainly
+    plan = nrho_mission(
+        v_infinity_kms=v_infinity_kms,
+        years=years,
+        station_keeping=keeping.result,
+        percentile=percentile,
+        mass_kg=mass_kg,
+        exhaust_velocity_ms=exhaust_velocity_ms,
+    )
+    settings = {
+        "v_infinity_kms": v_infinity_kms,
+        "years": years,
+        "percentile": percentile,
+        "mass_kg": mass_kg,
+        "exhaust_velocity_ms": exhaust_velocity_ms,
+    }
+    return GatewayMission(plan, keeping, settings)

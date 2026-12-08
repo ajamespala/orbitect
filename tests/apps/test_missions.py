@@ -1,5 +1,6 @@
 """Missions: plain choices become a problem, a solve and a checked answer."""
 
+import itertools
 import json
 import math
 from dataclasses import replace
@@ -11,6 +12,7 @@ from orbitect.apps.documents import solve_document
 from orbitect.apps.missions import (
     DESTINATIONS,
     MOON_RADIUS_KM,
+    STOP_COUNT,
     Mission,
     MissionError,
     MissionResult,
@@ -18,6 +20,7 @@ from orbitect.apps.missions import (
     Progress,
     TimeLimitError,
     Vehicle,
+    ephemeris_available,
     fly,
     moon_distance_km,
     start_label,
@@ -163,7 +166,7 @@ def test_propellant_follows_the_vehicle(result: MissionResult) -> None:
         {"engine": "instant", "minimize": "time"},
         {"engine": "single", "minimize": "energy"},
         {"engine": "instant", "track_mass": True},
-        {"track_mass": True, "minimize": "time"},
+        {"track_mass": True, "minimize": "energy"},
     ],
 )
 def test_choices_that_do_not_go_together_are_refused(changes: dict) -> None:
@@ -183,6 +186,201 @@ def test_the_choices_reach_the_problem() -> None:
     # The stages that lead to the chosen problem are thrusters minimizing propellant.
     lead = Mission(engine="instant", minimize="propellant").problem(variant=False)
     assert lead.cost is Cost.L1_CONTROL and lead.control_norm_max is None
+
+
+def test_the_electric_engine_is_posed_at_constant_power_with_its_tanks() -> None:
+    mission = Mission(engine="electric", vehicle=Vehicle(power_w=3000.0, efficiency=0.6))
+    electric = mission.problem()
+    assert type(electric.model).__name__ == "PowerLimitedThrust"
+    # 1.8 W of jet power for each kg of the 1,000 kg spacecraft.
+    assert electric.model.specific_power == pytest.approx(
+        float(units.specific_power_to_nd(1.8)), rel=1e-14
+    )
+    assert electric.cost is Cost.CONTROL_ENERGY and electric.control_norm_max is not None
+    # Its largest thrust is at the lowest specific impulse of a typical Hall
+    # thruster: 2 x 1,800 W / (9.80665 m/s^2 x 1,500 s) = 0.245 N, for 1,000 kg.
+    vehicle = mission.vehicle
+    assert vehicle.electric_max_thrust_n == pytest.approx(0.24473, abs=1e-5)
+    assert vehicle.electric_min_thrust_n == pytest.approx(0.12237, abs=1e-5)
+    limit_ms2 = 1e3 * float(units.accel_to_kms2(electric.control_norm_max))
+    assert limit_ms2 == pytest.approx(1e-3 * vehicle.electric_max_thrust_n, rel=1e-12)
+    assert smooth_limit(mission) == pytest.approx(electric.control_norm_max, rel=1e-14)
+    # The thrust can only lower it.
+    capped = Vehicle(thrust_n=0.1).electric_max_thrust_n
+    assert capped == 0.1
+    assert mission.carries_mass and mission.varied
+    # The 200 kg in the tanks is a lower limit on the final mass.
+    tank = electric.terminal[-1]
+    assert tank.name == "Propellant on board" and tank.lower == pytest.approx(0.8)
+    # The stages that lead to it carry no mass and no tank; the smooth one is one
+    # engine minimizing thrust energy, the electric engine's starting point.
+    lead = mission.problem(variant=False)
+    assert lead.x0.size == 6 and "Propellant on board" not in [c.name for c in lead.terminal]
+    smooth = mission.smooth_problem()
+    assert smooth.cost is Cost.CONTROL_ENERGY and smooth.x0.size == 6
+    assert smooth.control_norm_max is not None
+    # The electric engine carries the mass whatever the box says.
+    assert Mission(engine="electric", track_mass=True).problem().x0.size == 7
+
+
+def smooth_limit(mission: Mission) -> float:
+    limit = mission.smooth_problem().control_norm_max
+    assert limit is not None
+    return limit
+
+
+def test_the_band_of_specific_impulse_must_make_sense() -> None:
+    with pytest.raises(MissionError, match="at least the lowest"):
+        Vehicle(isp_min_s=3000.0, isp_max_s=2000.0)
+    with pytest.raises(MissionError, match="Lowest specific impulse"):
+        Vehicle(isp_min_s=0.0)
+
+
+def test_a_typical_hall_thruster_cannot_leave_and_says_what_to_try() -> None:
+    # At 3 kW and 1,500 to 3,000 s the engine pushes at most 0.245 N: from the
+    # marked start that cannot clear the keep-out zone, an honest answer.
+    with pytest.raises(NoTrajectoryError) as caught:
+        fly(Mission(engine="electric"))
+    said = str(caught.value)
+    assert "at 3,000 W it pushes at most 0.245 N (at 1,500 s specific impulse)" in said
+    assert "leaving at the best point" in said and "more power" in said
+
+
+def test_the_model_switch_reaches_the_problem_and_the_date_places_the_sun() -> None:
+    plain = Mission().problem()
+    assert type(plain.model.model).__name__ == "CR3BP"
+    with_sun = Mission(model="sun", departure_utc="2027-01-01")
+    assert type(with_sun.problem().model.model).__name__ == "BCR4BP"
+    # The stages that lead to it are flown without the Sun.
+    assert type(with_sun.problem(variant=False).model.model).__name__ == "CR3BP"
+    assert type(with_sun.problem(sun=False).model.model).__name__ == "CR3BP"
+    # The Sun's angle comes from the date: the Moon's mean elongation.
+    assert with_sun.sun_angle_deg == pytest.approx(83.07, abs=0.01)
+    week = Mission(model="sun", departure_utc="2027-01-08T00:00:00").sun_angle_deg
+    assert week is not None
+    # The Moon gains on the Sun by about 12.2 degrees a day, so the angle falls.
+    assert (83.07 - week) % 360.0 == pytest.approx(7 * 12.19, abs=0.2)
+    assert Mission().sun_angle_deg is None
+
+
+@pytest.mark.parametrize(
+    ("changes", "words"),
+    [
+        ({"model": "relativity"}, "no model named"),
+        ({"departure_utc": "soon"}, "is not a date"),
+    ],
+)
+def test_a_bad_model_or_date_is_refused_in_plain_words(changes: dict, words: str) -> None:
+    with pytest.raises(MissionError, match=words):
+        Mission(**changes)
+
+
+@pytest.mark.slow
+def test_the_escape_with_the_sun_on_a_date() -> None:
+    # With the Sun at 83 degrees, near the fidelity page's 90-degree row (266.7
+    # m/s in 53.3 days): one more solve, started from the answer without it.
+    sun = fly(Mission(model="sun", departure_utc="2027-01-01"))
+    assert sun.passed, sun.verdict
+    assert type(sun.solution.problem.model.model).__name__ == "BCR4BP"
+    assert sun.delta_v_ms == pytest.approx(267.5, abs=1.0)
+    assert sun.duration_days == pytest.approx(51.6, abs=1.0)
+    document = json.loads(json.dumps(solve_document(sun), allow_nan=False))
+    assert document["model"]["id"] == "sun" and document["model"]["label"] == "With the Sun"
+    assert document["model"]["sun_angle_deg"] == pytest.approx(83.07, abs=0.01)
+    angles = document["model"]["sun"]["angle_deg"]
+    assert len(angles) == len(document["model"]["sun"]["t_days"]) == len(sun.solution.t)
+    # It turns backward in the rotating frame, once in 29.5 days.
+    turned = angles[0] - angles[-1]
+    assert turned == pytest.approx(360.0 * sun.duration_days / 29.53, rel=0.03)
+    assert document["dates"] == {
+        "scale": "UTC",
+        "marked_start_utc": "2027-01-01T00:00:00",
+        "departure_utc": "2027-01-01T00:00:00",
+    }
+
+
+def test_the_tanks_are_a_limit_whenever_the_mass_is_carried() -> None:
+    names = lambda problem: [c.name for c in problem.terminal]  # noqa: E731
+    assert "Propellant on board" in names(Mission(track_mass=True).problem())
+    assert "Propellant on board" not in names(Mission().problem())
+    assert "Propellant on board" not in names(Mission(track_mass=True).problem(tank=False))
+    small = Mission(track_mass=True, vehicle=Vehicle(propellant_on_board_kg=50.0)).problem()
+    assert small.terminal[-1].lower == pytest.approx(0.95)
+    with pytest.raises(MissionError, match="only when the mass is carried"):
+        Mission().problem(tank=True)
+
+
+def test_the_solver_keeps_to_the_tanks_and_says_so_when_none_fits() -> None:
+    # With its mass carried the reference vehicle needs 102.9 kg; 95 kg cannot do it,
+    # and the page says so instead of returning a flight that overspends.
+    with pytest.raises(NoTrajectoryError) as caught:
+        fly(Mission(track_mass=True, vehicle=Vehicle(propellant_on_board_kg=95.0)))
+    assert "within the 95.0 kg of propellant on board" in str(caught.value)
+
+
+@pytest.mark.slow
+def test_the_fastest_flight_the_tanks_allow_prices_the_tanks() -> None:
+    # Without the limit the fastest flight burns 707 kg. With the mass carried it
+    # uses the 200 kg exactly, and the tanks are its binding limit, priced in days
+    # per kg: what one more kg would save.
+    fastest = fly(Mission(track_mass=True, minimize="time"))
+    assert fastest.passed, fastest.verdict
+    assert fastest.propellant_kg == pytest.approx(200.0, abs=1e-3)
+    assert fastest.duration_days == pytest.approx(23.3, abs=0.2)
+    assert fastest.delta_v_ms == pytest.approx(531.1, abs=1.0)
+    assert fastest.optimality is not None
+    tank = fastest.optimality.price("Propellant on board")
+    assert tank.active == "at the end" and tank.unit == "days per kg"
+    assert tank.value == pytest.approx(0.0757, abs=0.002)
+    document = solve_document(fastest)
+    assert document["propellant"]["enforced"] and document["propellant"]["passed"]
+    assert document["propellant"]["effective_exhaust_velocity_ms"] < 3000.0
+
+
+@pytest.mark.slow
+def test_a_high_thrust_electric_engine_flies_gently_and_keeps_to_its_tanks() -> None:
+    # 3 kW at 60 percent, down to 250 s and up to 1.41 N, from the marked start:
+    # about 70 kg against 102.9 kg for 1 N thrusters at 3,000 m/s. It fires from
+    # 260 s to about 12,000 s, which no single real engine does, and the page
+    # prints that range beside the result.
+    wide = Vehicle(thrust_n=1.4142, isp_min_s=250.0, isp_max_s=15_000.0)
+    electric = fly(Mission(engine="electric", vehicle=wide))
+    assert electric.passed, electric.verdict
+    assert electric.propellant_kg == pytest.approx(70.0, abs=0.5)
+    assert electric.delta_v_ms == pytest.approx(254.1, abs=2.0)
+    # The thrust energy barely changes with the flight time near its optimum, so
+    # machines land 65 to 78 days out for the same propellant and delta-v; the
+    # time only has to be within the limits.
+    assert 30.0 < electric.duration_days <= 120.0
+    assert electric.isp_range_s is not None
+    low, high = electric.isp_range_s
+    # The lowest is the thrust cap's; where the gentlest arcs fall varies by
+    # machine on this nearly flat optimum (8,100 to 12,000 s seen), so the
+    # highest only has to sit inside the band, well above the lowest.
+    assert low == pytest.approx(259.6, abs=2.0)
+    assert 10.0 * low < high <= 1.01 * wide.isp_max_s
+    document = json.loads(json.dumps(solve_document(electric), allow_nan=False))
+    tanks = document["propellant"]
+    assert tanks["follows"] == "mass" and tanks["enforced"] and tanks["isp_in_band"]
+    assert tanks["effective_exhaust_velocity_ms"] == pytest.approx(3502.0, rel=0.02)
+    assert document["control"]["limit_type"] == "magnitude"
+    assert document["request"]["vehicle"]["power_w"] == 3000.0
+    assert any(price["name"] == "Propellant on board" for price in document["prices"])
+    # The same flight for an engine that cannot fire above 3,000 s fails plainly:
+    # it would have to throttle below its 0.122 N.
+    narrow = replace(electric.mission, vehicle=replace(wide, isp_max_s=3000.0))
+    checked = replace(electric, mission=narrow)
+    assert not checked.isp_in_band and not checked.passed
+    assert "cannot throttle that low" in checked.verdict
+    assert "0.122 N at 3,000 s" in checked.verdict
+
+
+@pytest.mark.parametrize("efficiency", [0.0, -0.1, 1.2, math.nan])
+def test_the_share_of_power_reaching_the_jet_is_a_fraction(efficiency: float) -> None:
+    with pytest.raises(MissionError, match="reaches the jet"):
+        Vehicle(efficiency=efficiency)
+    with pytest.raises(MissionError, match="Electrical power"):
+        Vehicle(power_w=0.0)
 
 
 def test_instant_burns_are_the_floor_for_leaving_at_once() -> None:
@@ -271,13 +469,20 @@ def test_verdict_separates_flyable_from_optimal(result: MissionResult) -> None:
 
 def test_progress_tells_the_story_in_order(updates: list[Progress], result: MissionResult) -> None:
     stages = [update.stage for update in updates]
-    # One search, the optimization passes, then the two checks.
-    assert stages[0] == "guess" and stages[-2:] == ["verify", "verify"]
-    assert stages[1:-2] == ["optimize"] * (len(stages) - 3)
-    assert [update.message for update in updates[-2:]] == [
+    # One search, the optimization passes, then the two checks, the coasts and
+    # the stops, and the flight in the full ephemeris when the extra is there.
+    checks = [
         "Flying it through the propagator to check",
         "Checking it against the conditions for a local optimum",
+        "Coasting on for ten years, with the Sun and without",
+        "Stopping the engine early, to see what leaving needs",
     ]
+    if ephemeris_available():
+        checks.append("Flying it again in the full ephemeris")
+    last = len(checks)
+    assert stages[0] == "guess" and stages[-last:] == ["verify"] * last
+    assert stages[1:-last] == ["optimize"] * (len(stages) - last - 1)
+    assert [update.message for update in updates[-last:]] == checks
     refinements = [update for update in updates if update.nodes is not None]
     assert len(refinements) >= 2
     assert refinements[-1].delta_v_ms == pytest.approx(result.delta_v_ms)
@@ -346,3 +551,238 @@ def test_no_trajectory_is_reported_in_plain_words() -> None:
         fly(weak)
     assert caught.value.code == "no_trajectory"
     assert caught.value.message.startswith("No trajectory was found.")
+
+
+def test_stops_start_from_the_flown_state(result: MissionResult) -> None:
+    # Each stop is the flown trajectory at that day, coasted on: its first
+    # stored state is the flight's own, so the coast picks up where it stopped.
+    report = result.report
+    scales = result.solution.problem.scales
+    days = np.asarray(units.time_to_days(report.t - report.t[0], scales))
+    assert len(result.stops) == STOP_COUNT
+    for stop in result.stops:
+        index = int(np.argmin(np.abs(days - stop.day)))
+        flown = np.asarray(report.x[index, :3])
+        for coast in stop.coasts:
+            first = coast.report.rows()[0]
+            assert first["t_days"] == pytest.approx(0.0, abs=1e-9)
+            assert np.allclose(first["position_km"], units.length_to_km(flown, scales), atol=1.0)
+
+
+def test_without_the_extra_there_is_no_ephemeris_flight(
+    result: MissionResult, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import orbitect.apps.missions as missions
+
+    monkeypatch.setattr(missions, "ephemeris_available", lambda: False)
+    assert missions.ephemeris_check(result.mission, result.solution) is None
+    document = solve_document(replace(result, ephemeris=None))["ephemeris"]
+    assert document["available"] is False and document["coast"] is None
+    assert document["note"].endswith('pip install "orbitect[ephemeris]".')
+
+
+@pytest.mark.network
+def test_the_reference_escape_flown_again_in_the_full_ephemeris(result: MissionResult) -> None:
+    # Needs the optional extra, which CI's network job installs. On 1 Jan 2027
+    # the ending stays away for ten years in the real system, as with the Sun.
+    pytest.importorskip("spiceypy")
+    pytest.importorskip("naif_de440")
+    check = result.ephemeris
+    assert check is not None
+    coast = check.coast
+    assert coast.model == "ephemeris" and coast.report.passed
+    assert coast.report.verdict.startswith("Stays away for 10.0 years")
+    # Turned back into the rotating frame, it starts where the flight ended.
+    end = units.length_to_km(np.asarray(result.solution.x[-1, :3]))
+    assert coast.rotating_km is not None
+    assert np.allclose(coast.rotating_km[0], end, atol=1.0)
+    # The reference halo passes 2,600 km from the Moon's center: the Moon's
+    # measured gravity is checked, and it stays above the surface.
+    field = check.moon_field
+    assert field is not None and field.passed and field.field_degree == 20
+    assert field.lowest_altitude_km > 0.0 and 10.0 < field.drift_km < 5000.0
+    document = solve_document(result)["ephemeris"]
+    assert document["available"] and document["coast"]["model"] == "ephemeris"
+    assert document["coast"]["path"]["frame"] == "rotating"
+    assert set(document["moon_field"]) == {
+        "passed",
+        "verdict",
+        "days",
+        "degree",
+        "lowest_altitude_km",
+        "drift_km",
+        "orientation",
+        "field",
+    }
+    assert document["moon_field"]["field"] == "GRGM1200A"
+    assert "about 100 m" in document["moon_field"]["orientation"]
+
+
+@pytest.mark.network
+def test_a_start_far_from_the_moon_has_no_field_check() -> None:
+    pytest.importorskip("spiceypy")
+    pytest.importorskip("naif_de440")
+    from orbitect.apps.missions import moon_field_check
+
+    assert moon_field_check(Mission(start="distant_retrograde")) is None
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"engine": "thrusters"}, "one engine that points anywhere"),
+        ({"engine": "single", "destination": "leave_and_stay_out"}, "plain escape"),
+        ({"engine": "single", "free_departure": True}, "plain escape"),
+        ({"engine": "single", "model": "sun"}, "starts from the answer for the Earth"),
+    ],
+)
+def test_solving_in_the_real_solar_system_is_refused_where_it_cannot_carry(
+    settings: dict, message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import orbitect.apps.missions as missions
+
+    monkeypatch.setattr(missions, "ephemeris_available", lambda: True)
+    with pytest.raises(MissionError, match=message):
+        Mission(real_system=True, **settings)
+
+
+def test_solving_in_the_real_solar_system_needs_the_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    import orbitect.apps.missions as missions
+
+    monkeypatch.setattr(missions, "ephemeris_available", lambda: False)
+    with pytest.raises(MissionError, match='pip install "orbitect\\[ephemeris\\]"'):
+        Mission(engine="single", real_system=True)
+
+
+def test_a_real_system_solve_that_fails_says_why(result: MissionResult) -> None:
+    from orbitect.apps.missions import RealSystem
+
+    document = solve_document(replace(result, real_system=RealSystem(False, "Not solved: x.")))
+    assert document["real_system"] == {"found": False, "note": "Not solved: x."}
+    assert solve_document(result)["real_system"] is None
+    assert document["request"]["options"]["real_system"] is False
+
+
+@pytest.mark.slow
+@pytest.mark.network
+def test_the_escape_solved_again_in_the_real_solar_system() -> None:
+    # About ten minutes, and needs the optional extra, which CI's network job
+    # installs. On 1 Jan 2027 the one-engine escape needs 212.9 m/s in 49.3 days
+    # in the real solar system, against 229.0 m/s in 39.9 days without it.
+    pytest.importorskip("spiceypy")
+    pytest.importorskip("naif_de440")
+    mission = Mission(
+        engine="single", real_system=True, max_days=50.0, vehicle=Vehicle(thrust_n=2**0.5)
+    )
+    document = solve_document(fly(mission))
+    assert document["summary"]["delta_v_ms"] == pytest.approx(229.0, abs=0.5)
+    real = document["real_system"]
+    assert real["found"] and real["passed"]
+    assert real["delta_v_ms"] == pytest.approx(212.9, abs=2.0)
+    assert real["flight_days"] <= 50.0 + 1e-6
+    assert real["path"]["frame"] == "rotating" and len(real["path"]["position_km"]) > 50
+
+
+def test_the_band_is_reached_by_a_ladder_of_ceilings() -> None:
+    # The engine's own sequence for the escape: 8,000 m/s from no ceiling, then
+    # warm steps of at most 1.9 and then 1.35 to the band's top (3,000 s), all
+    # with the band's floor relaxed to what the thrust allows.
+    vehicle = Vehicle(thrust_n=1.41, isp_min_s=260.0, isp_max_s=3000.0)
+    rungs = Mission(engine="electric", hold_band=True, vehicle=vehicle).band_ladder()
+    ceilings = [ceiling for ceiling, _ in rungs]
+    assert ceilings[0] == 8000.0 and ceilings[-1] == pytest.approx(3000.0 * 9.80665)
+    assert all(b / a <= 1.9 for a, b in itertools.pairwise(ceilings))
+    assert not any(floor for _, floor in rungs)  # its floor is the thrust's own
+    # The default spacecraft's floor, 1,500 s, is above 8,000 m/s: the rungs
+    # climb with it relaxed, and a last one at the top applies it.
+    default = Mission(engine="electric", hold_band=True)
+    assert default.vehicle.band_floor_ms == pytest.approx(1500.0 * 9.80665)
+    rungs = default.band_ladder()
+    assert rungs[0] == (8000.0, False) and rungs[-1][1] is True
+    assert rungs[-1][0] == rungs[-2][0] == pytest.approx(3000.0 * 9.80665)
+    with pytest.raises(MissionError, match="Only the electric engine"):
+        Mission(engine="single", hold_band=True)
+
+
+def test_a_band_that_stops_short_says_so_beside_the_last_answer(result: MissionResult) -> None:
+    from orbitect.apps.missions import BandHold
+
+    band = BandHold(
+        29420.0,
+        ((8000.0, True, 70.7, False), (15000.0, True, 70.1, False), (20250.0, False, None, False)),
+        15000.0,
+        "Did not converge at 20,250 m/s. The answer shown is the last that did, held to "
+        "15,000 m/s with the band's floor relaxed, short of the whole band up to 29,420 m/s.",
+    )
+    assert not band.held
+    document = solve_document(replace(result, band=band))["band"]
+    assert document["held"] is False and document["reached_ms"] == 15000.0
+    assert [step["converged"] for step in document["steps"]] == [True, True, False]
+    assert document["steps"][2]["propellant_kg"] is None
+    assert document["steps"][0]["floor"] is False
+    assert document["note"].startswith("Did not converge at 20,250 m/s")
+    assert solve_document(result)["band"] is None
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"moon_field_degree": 5}, "degree 4, 8, 16"),
+        ({"moon_field_degree": 4, "model": "sun"}, "not the Sun"),
+        ({"moon_field_degree": 4, "engine": "electric", "hold_band": True}, "holds the band"),
+    ],
+)
+def test_the_moons_measured_gravity_is_refused_where_it_cannot_be_added(
+    settings: dict, message: str
+) -> None:
+    with pytest.raises(MissionError, match=message):
+        Mission(**settings)
+
+
+def test_the_moons_measured_gravity_poses_the_same_problem_in_a_lumpy_model() -> None:
+    from orbitect.models.perturbations import Perturbed
+
+    mission = Mission(moon_field_degree=4)
+    lumpy = mission.problem(sun=False, tank=False, moon_field=True)
+    assert isinstance(lumpy.model.model, Perturbed)
+    assert not isinstance(mission.problem().model.model, Perturbed)
+    with pytest.raises(MissionError, match="leaves the Moon's field out"):
+        Mission().field_model()
+
+
+def test_a_moon_field_solve_is_shown_beside_the_point_moon(result: MissionResult) -> None:
+    from orbitect.apps.missions import MoonField, lowest_over_moon_km
+
+    point = lowest_over_moon_km(result.solution)
+    # The default escape stays about 60,000 km above the Moon.
+    assert 55_000.0 < point < 65_000.0
+    same = MoonField(
+        4, True, "Solved.", point, result.solution, result.report, result.optimality, point
+    )
+    shown = solve_document(replace(result, moon_field=same))["moon_field"]
+    assert shown["found"] and shown["same_route"] and shown["degree"] == 4
+    assert shown["change_ms"] == 0.0 and shown["path"]["frame"] == "rotating"
+    assert shown["point_moon"]["lowest_altitude_km"] == pytest.approx(point)
+    moved = MoonField(
+        4, True, "Solved.", 3262.0, result.solution, result.report, result.optimality, point
+    )
+    assert not solve_document(replace(result, moon_field=moved))["moon_field"]["same_route"]
+    failed = MoonField(8, False, "Not solved: x.", point)
+    assert solve_document(replace(result, moon_field=failed))["moon_field"] == {
+        "found": False,
+        "degree": 8,
+        "note": "Not solved: x.",
+        "point_moon": {"delta_v_ms": result.solution.delta_v_ms, "lowest_altitude_km": point},
+    }
+    assert solve_document(result)["moon_field"] is None
+
+
+@pytest.mark.slow
+def test_the_escape_solved_again_with_the_moons_measured_gravity() -> None:
+    # About a minute. 62,000 km from the Moon its uneven gravity is all but
+    # nothing: 264.5725 m/s either way, both reports passing.
+    document = solve_document(fly(Mission(moon_field_degree=4)))
+    field = document["moon_field"]
+    assert field["found"] and field["passed"] and field["same_route"]
+    assert field["delta_v_ms"] == pytest.approx(document["summary"]["delta_v_ms"], abs=0.01)
+    assert document["request"]["options"]["moon_field_degree"] == 4

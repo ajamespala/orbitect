@@ -31,6 +31,12 @@
         <button type="button" role="tab" id="tab-mission" aria-controls="mission-pane" aria-selected="true">Plan a flight</button>
         <button type="button" role="tab" id="tab-orbits" aria-controls="orbits-pane" aria-selected="false">Browse orbits</button>
         <button type="button" role="tab" id="tab-routes" aria-controls="routes-pane" aria-selected="false">Compare routes</button>
+        <button type="button" role="tab" id="tab-earth" aria-controls="earth-pane" aria-selected="false">Earth orbits</button>
+        <button type="button" role="tab" id="tab-problems" aria-controls="problems-pane" aria-selected="false">Size the engine</button>
+        <button type="button" role="tab" id="tab-design" aria-controls="design-pane" aria-selected="false">Between orbits</button>
+        <button type="button" role="tab" id="tab-leave" aria-controls="leave-pane" aria-selected="false">Leave for good</button>
+        <button type="button" role="tab" id="tab-keep" aria-controls="keep-pane" aria-selected="false">Keep station</button>
+        <button type="button" role="tab" id="tab-budget" aria-controls="budget-pane" aria-selected="false">Mission budget</button>
       </div>
 
       <div id="mission-pane" role="tabpanel" aria-labelledby="tab-mission">
@@ -63,7 +69,7 @@
               <label for="thrust_n">Thrust</label>
               <div class="unit"><input id="thrust_n" name="thrust_n" type="number" inputmode="decimal" step="any" min="0" required /><span>N</span></div>
             </div>
-            <div class="field">
+            <div class="field" id="exhaust-field">
               <label for="exhaust_velocity_ms">Exhaust velocity</label>
               <div class="unit"><input id="exhaust_velocity_ms" name="exhaust_velocity_ms" type="number" inputmode="decimal" step="any" min="0" required /><span>m/s</span></div>
               <p class="hint" id="isp-hint"></p>
@@ -71,7 +77,25 @@
             <div class="field">
               <label for="propellant_on_board_kg">Propellant on board</label>
               <div class="unit"><input id="propellant_on_board_kg" name="propellant_on_board_kg" type="number" inputmode="decimal" step="any" min="0" required /><span>kg</span></div>
+              <p class="hint" id="tank-hint"></p>
             </div>
+            <div class="field" id="power-field" hidden>
+              <label for="power_w">Electrical power</label>
+              <div class="unit"><input id="power_w" name="power_w" type="number" inputmode="decimal" step="any" min="0" required /><span>W</span></div>
+            </div>
+            <div class="field" id="efficiency-field" hidden>
+              <label for="efficiency_pct">Power that reaches the jet</label>
+              <div class="unit"><input id="efficiency_pct" name="efficiency_pct" type="number" inputmode="decimal" step="any" min="0" max="100" required /><span>%</span></div>
+            </div>
+            <div class="field" id="isp-min-field" hidden>
+              <label for="isp_min_s">Lowest specific impulse</label>
+              <div class="unit"><input id="isp_min_s" name="isp_min_s" type="number" inputmode="decimal" step="any" min="0" required /><span>s</span></div>
+            </div>
+            <div class="field" id="isp-max-field" hidden>
+              <label for="isp_max_s">Highest specific impulse</label>
+              <div class="unit"><input id="isp_max_s" name="isp_max_s" type="number" inputmode="decimal" step="any" min="0" required /><span>s</span></div>
+            </div>
+            <p class="hint wide" id="electric-hint" hidden></p>
             <div class="field">
               <label for="max_days">Longest flight</label>
               <div class="unit"><input id="max_days" name="max_days" type="number" inputmode="decimal" step="any" required /><span>days</span></div>
@@ -93,6 +117,26 @@
             </div>
             <p class="hint wide" id="engine-hint"></p>
             <div class="field wide">
+              <label class="check"><input type="checkbox" id="cross_check" name="cross_check" /> Check the answer again by the indirect method</label>
+            </div>
+            <div class="field wide" id="hold-band-field" hidden>
+              <label class="check"><input type="checkbox" id="hold_band" name="hold_band" /> Hold the engine to its band inside the solve</label>
+              <p class="hint">Instead of checking the specific impulse after the solve, the solver keeps to it, reached step by step from 8,000 m/s. Several minutes; a step that does not settle is said, with the last that did.</p>
+            </div>
+            <div class="field wide" id="real-system-field" hidden>
+              <label class="check"><input type="checkbox" id="real_system" name="real_system" /> Solve it again in the real solar system</label>
+              <p class="hint">With the Earth, the Moon and the Sun where they are on the date. Needs one engine that points anywhere and the plain escape; adds five to seven minutes.</p>
+            </div>
+            <div class="field">
+              <label for="model">Model</label>
+              <select id="model" name="model" aria-describedby="model-hint"></select>
+            </div>
+            <div class="field">
+              <label for="departure_date">Date at the marked start</label>
+              <input id="departure_date" name="departure_date" type="date" required />
+            </div>
+            <p class="hint wide" id="model-hint"></p>
+            <div class="field wide">
               <label for="free_departure">Leave the orbit</label>
               <select id="free_departure" name="free_departure">
                 <option value="false">At the marked start</option>
@@ -100,7 +144,12 @@
               </select>
             </div>
           </fieldset>
-          <p class="hint">With thrusters, thrust is available along each axis. Exhaust velocity sets how much propellant the delta-v costs, and how fast the spacecraft gets lighter when that is counted. Choosing the best point to leave from, another engine or another thing to minimize each takes one more solve.</p>
+          <div class="field wide moon-field-setting" id="moon-field-field" hidden>
+            <label for="moon_field_degree">The Moon's gravity</label>
+            <select id="moon_field_degree" name="moon_field_degree" aria-describedby="moon-field-hint"></select>
+            <p class="hint" id="moon-field-hint">A point, or the Moon's measured gravity: its uneven mass, as GRAIL mapped it, to the degree chosen. The answer is solved again with it, beside the answer for a point. Matters only near the Moon; under a minute at degree 4.</p>
+          </div>
+          <p class="hint">With thrusters, thrust is available along each axis. Exhaust velocity sets how much propellant the delta-v costs, and how fast the spacecraft gets lighter when that is counted; then the propellant on board is a limit the solver keeps to. The electric engine runs at the set power and picks its own exhaust velocity. Choosing the best point to leave from, another engine or another thing to minimize each takes one more solve.</p>
           <button type="button" class="link" id="reset">Reset to defaults</button>
         </details>
 
@@ -109,6 +158,16 @@
         <p class="error" id="error" role="alert" hidden></p>
       </form>
 
+      <details class="when-to-leave" id="when-to-leave">
+        <summary>When to leave</summary>
+        <p class="hint">The one-engine escape solved again in the real solar system for each of eight departure dates across a month, every four days. Lighter points pass both checks; a gap is a date the solver did not settle on. The dashed line is the answer without the real system.</p>
+        <button type="button" id="sweep-show">Show the month</button>
+        <button type="button" id="sweep-run" hidden>Sweep this flight instead (about an hour)</button>
+        <p class="status" id="sweep-status" role="status" aria-live="polite" hidden></p>
+        <p class="error" id="sweep-error" role="alert" hidden></p>
+        <svg id="sweep-chart" role="img" aria-label="Delta-v against departure date in the real solar system" hidden></svg>
+        <ul class="earth-headline" id="sweep-said"></ul>
+      </details>
       <section class="result" id="result" aria-labelledby="result-title" hidden>
         <h2 id="result-title">Result</h2>
         <div class="badge" id="badge">
@@ -131,6 +190,37 @@
         </dl>
         <p class="hint" id="burn-summary"></p>
         <p class="tanks" id="propellant-left" role="status" hidden></p>
+        <p class="hint" id="band-held" hidden></p>
+        <p class="hint" id="cross-check" hidden></p>
+        <div class="real-system" id="field-solve" hidden>
+          <ul id="field-solve-row"></ul>
+        </div>
+        <div class="real-system" id="real-system" hidden>
+          <ul id="real-system-row"></ul>
+        </div>
+        <div class="coasts" id="coasts" hidden>
+          <h3>After the engine is off</h3>
+          <p class="hint">The flight coasted on for ten years from its last burn, in the model it was solved in, in the other one and, where installed, in the full ephemeris. Pass means it stays away.</p>
+          <ul id="coast-rows"></ul>
+          <p class="hint" id="ephemeris-note" hidden></p>
+          <ul id="moon-field" hidden></ul>
+          <div class="stops" id="stops" hidden>
+            <h4>If the engine stopped early</h4>
+            <p class="hint">The same coast from earlier points of the flight, once it is past the L2 point's distance: how much of the thrust leaving needs.</p>
+            <ul id="stop-summary"></ul>
+            <div class="tabs choice" role="group" aria-label="Stop the engine on" id="stop-choices"></div>
+            <ul id="stop-rows"></ul>
+          </div>
+        </div>
+        <div class="flight-hill" id="flight-hill">
+          <span class="label-text">Where it can never go</span>
+          <div class="tabs choice" role="group" aria-label="Where it can never go">
+            <button type="button" id="flight-hill-off" aria-pressed="true">Hidden</button>
+            <button type="button" id="flight-hill-start" aria-pressed="false">At the start</button>
+            <button type="button" id="flight-hill-end" aria-pressed="false">After the last burn</button>
+          </div>
+          <p class="hint" id="flight-hill-said" hidden></p>
+        </div>
         <div id="reports"></div>
         <details class="checks" id="prices" hidden>
           <summary>What each limit costs</summary>
@@ -157,6 +247,14 @@
           the keep-out zone and without it. The start orbit, the destination, the
           spacecraft and the zone are those set under Plan a flight.
         </p>
+        <details class="advanced" id="routes-advanced">
+          <summary>Advanced settings</summary>
+          <div class="field wide">
+            <label for="shooting_growth">How finely multiple shooting cuts the flight</label>
+            <select id="shooting_growth" name="shooting_growth" aria-describedby="shooting-hint"></select>
+            <p class="hint" id="shooting-hint">The small burn optimized by multiple shooting is flown as arcs, each short enough that a small change at its start grows by no more than this much by its end. Finer arcs are more reliable and slower.</p>
+          </div>
+        </details>
         <button type="button" class="primary" id="compare">Compare the routes</button>
         <p class="hint" id="routes-wait">This runs several solves and searches. Allow five to ten minutes.</p>
         <p class="status" id="routes-status" role="status" aria-live="polite" hidden></p>
@@ -179,6 +277,318 @@
           <section class="route-detail" id="route-detail" hidden></section>
           <ul class="routes" id="routes-list"></ul>
         </section>
+      </div>
+
+      <div id="earth-pane" role="tabpanel" aria-labelledby="tab-earth" hidden>
+        <p class="hint">
+          Every way between two circular orbits around the Earth, in one plane: two
+          burns half way round (Hohmann), three burns by way of a far point
+          (bi-elliptic), and a slow spiral under an electric engine at three thrust
+          levels. Each with its delta-v, flight time and propellant.
+        </p>
+        <div class="field">
+          <label for="earth-from">From</label>
+          <select id="earth-from"></select>
+        </div>
+        <div class="field">
+          <label for="earth-to">To</label>
+          <select id="earth-to"></select>
+        </div>
+        <div class="field">
+          <label for="earth-mass">Spacecraft mass</label>
+          <div class="unit"><input type="number" id="earth-mass" min="1" step="1" value="1000" /><span>kg</span></div>
+        </div>
+        <details class="advanced" id="earth-advanced">
+          <summary>Advanced settings</summary>
+          <div class="field">
+            <label for="earth-from-km">First orbit's height</label>
+            <div class="unit"><input type="number" id="earth-from-km" min="160" step="1" value="400" /><span>km</span></div>
+          </div>
+          <div class="field">
+            <label for="earth-to-km">Second orbit's height</label>
+            <div class="unit"><input type="number" id="earth-to-km" min="160" step="1" value="35786" /><span>km</span></div>
+          </div>
+          <div class="field">
+            <label for="earth-chemical">Specific impulse of the engine for burns</label>
+            <div class="unit"><input type="number" id="earth-chemical" min="50" step="1" value="320" /><span>s</span></div>
+          </div>
+          <div class="field">
+            <label for="earth-electric">Specific impulse of the electric engine</label>
+            <div class="unit"><input type="number" id="earth-electric" min="50" step="1" value="1800" /><span>s</span></div>
+          </div>
+          <div class="field">
+            <label for="earth-lead">A target on the second orbit starts this far ahead</label>
+            <div class="unit"><input type="number" id="earth-lead" step="1" value="0" /><span>degrees</span></div>
+          </div>
+        </details>
+        <button type="button" class="primary" id="earth-go">Show the options</button>
+        <p class="status" id="earth-status" role="status" aria-live="polite" hidden></p>
+        <div class="progress" id="earth-progress" hidden><i id="earth-progress-bar"></i></div>
+        <p class="error" id="earth-error" role="alert" hidden></p>
+        <section class="result" id="earth-result" aria-labelledby="earth-title" hidden>
+          <h2 id="earth-title">The options</h2>
+          <ul class="earth-headline" id="earth-headline"></ul>
+          <table class="earth-table" id="earth-table">
+            <thead><tr><th scope="col">Option</th><th scope="col">Delta-v</th><th scope="col">Time</th><th scope="col">Propellant</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <p class="hint" id="earth-verdict"></p>
+          <div class="earth-preview" id="earth-preview-field" hidden>
+            <p class="hint" id="earth-preview"></p>
+            <button type="button" id="earth-preview-draw">Draw the preview</button>
+          </div>
+          <button type="button" id="earth-solve">Solve and check each option</button>
+          <p class="hint">Solves each option as an optimal control problem and checks it by flying it and against the conditions for a local optimum. A few minutes.</p>
+        </section>
+      </div>
+
+      <div id="problems-pane" role="tabpanel" aria-labelledby="tab-problems" hidden>
+        <p class="hint">
+          Bigger questions than the cheapest way to fly: which engine, within what
+          limit, in how many stages. Each is asked of one short climb between two
+          orbits around the Earth, from 638 km up to 2,040 km in 28 minutes, by an
+          electric engine whose power is fixed: a faster exhaust gives less thrust.
+        </p>
+        <div class="field">
+          <label for="problem-question">The question</label>
+          <select id="problem-question"></select>
+          <p class="hint" id="problem-said"></p>
+        </div>
+        <div class="field">
+          <label for="problem-power">Engine power</label>
+          <select id="problem-power"></select>
+        </div>
+        <div class="field" id="problem-budget-field" hidden>
+          <label for="problem-budget">Engine-on time allowed, as a share of the free answer's</label>
+          <div class="unit"><input type="number" id="problem-budget" min="50" max="100" step="5" value="80" /><span>%</span></div>
+        </div>
+        <div class="field">
+          <label for="problem-mass">Spacecraft mass</label>
+          <div class="unit"><input type="number" id="problem-mass" min="1" step="1" value="1000" /><span>kg</span></div>
+        </div>
+        <button type="button" class="primary" id="problem-go">Answer it</button>
+        <p class="status" id="problem-status" role="status" aria-live="polite" hidden></p>
+        <p class="error" id="problem-error" role="alert" hidden></p>
+        <section class="result" id="problem-result" aria-labelledby="problem-title" hidden>
+          <h2 id="problem-title"></h2>
+          <div id="problem-answers"></div>
+          <ul class="problem-lines" id="problem-lines"></ul>
+        </section>
+        <section class="sizing" id="sizing" aria-labelledby="sizing-title">
+          <h2 id="sizing-title">Size the engine for the escape</h2>
+          <p class="hint">The escape from the L2 halo with the keep-out zone, for a 1,000 kg spacecraft whose engine has fixed jet power: a faster exhaust gives less thrust. The solver tries a few exhaust velocities, then lets it be chosen freely near the best, then checks 3% either side.</p>
+          <div class="field">
+            <label for="sizing-levels">Exhaust velocities to try first</label>
+            <div class="unit"><input type="text" id="sizing-levels" value="2700, 3300, 4000" /><span>m/s</span></div>
+          </div>
+          <button type="button" id="sizing-go">Size the engine (about a minute)</button>
+          <p class="status" id="sizing-status" role="status" aria-live="polite" hidden></p>
+          <p class="error" id="sizing-error" role="alert" hidden></p>
+          <div id="sizing-result" hidden>
+            <div class="badge" id="sizing-badge"><span class="mark" id="sizing-mark"></span><span class="verdict" id="sizing-verdict"></span></div>
+            <svg id="sizing-chart" role="img" aria-label="Propellant against exhaust velocity for every solve"></svg>
+            <table class="earth-table" id="sizing-table">
+              <thead><tr><th scope="col">Solve</th><th scope="col">Exhaust velocity</th><th scope="col">Propellant</th><th scope="col">Flight</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <div id="design-pane" role="tabpanel" aria-labelledby="tab-design" hidden>
+        <p class="hint">
+          Pick two orbits and see the cheapest way across for each flight time: fast
+          direct routes with a burn at each end, and, between orbits on either side
+          of the Moon, slow routes that ride the orbits' own instability for little
+          or nothing. Each with its delta-v, flight time, propellant and checks.
+        </p>
+        <div class="field">
+          <label for="design-from">From</label>
+          <select id="design-from"></select>
+        </div>
+        <div class="field">
+          <label for="design-to">To</label>
+          <select id="design-to"></select>
+        </div>
+        <details class="advanced" id="design-advanced">
+          <summary>Advanced settings</summary>
+          <div class="field">
+            <label for="design-days">Flight times of the direct routes</label>
+            <div class="unit"><input type="text" id="design-days" value="3, 6, 10" /><span>days</span></div>
+          </div>
+          <div class="field">
+            <label for="design-llo">Height of the low lunar orbit</label>
+            <div class="unit"><input type="number" id="design-llo" min="20" step="10" value="100" /><span>km</span></div>
+          </div>
+          <div class="field">
+            <label for="design-mass">Spacecraft mass</label>
+            <div class="unit"><input type="number" id="design-mass" min="1" step="1" value="1000" /><span>kg</span></div>
+          </div>
+          <div class="field">
+            <label for="design-isp">Specific impulse of the engine</label>
+            <div class="unit"><input type="number" id="design-isp" min="50" step="1" value="320" /><span>s</span></div>
+          </div>
+        </details>
+        <button type="button" class="primary" id="design-go">Find the routes</button>
+        <p class="hint">A scan, a refinement for each flight time and the manifolds: allow a few minutes.</p>
+        <p class="status" id="design-status" role="status" aria-live="polite" hidden></p>
+        <div class="progress" id="design-progress" hidden><i id="design-progress-bar"></i></div>
+        <p class="error" id="design-error" role="alert" hidden></p>
+        <section class="result" id="design-result" aria-labelledby="design-title" hidden>
+          <h2 id="design-title"></h2>
+          <ul class="earth-headline" id="design-headline"></ul>
+          <table class="earth-table" id="design-table">
+            <thead><tr><th scope="col">Route</th><th scope="col">Delta-v</th><th scope="col">Time</th><th scope="col">Burns</th><th scope="col">Propellant</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <p class="hint" id="design-verdict"></p>
+          <p class="hint" id="design-low-energy"></p>
+          <div class="design-scan" id="design-scan-field" hidden>
+            <h3>Where to leave and where to arrive</h3>
+            <p class="hint">The three-body porkchop the direct routes start from: the cheapest coast from each place on the first orbit (down) to each place on the second (across), for one flight time. Lighter is cheaper.</p>
+            <label for="design-scan-time">Flight time</label>
+            <select id="design-scan-time"></select>
+            <svg id="design-scan" role="img" aria-label="Delta-v of two-burn coasts by where they leave and where they arrive"></svg>
+            <p class="hint" id="design-scan-said"></p>
+          </div>
+        </section>
+      </div>
+
+      <div id="leave-pane" role="tabpanel" aria-labelledby="tab-leave" hidden>
+        <p class="hint">
+          Every way out of the Earth-Moon system from one orbit: each engine's direct
+          exit, and the low-energy way out beside them. Each ending is coasted for ten
+          years with the Sun at eight angles, to see whether the spacecraft stays gone.
+        </p>
+        <div class="field">
+          <label for="leave-orbit">From</label>
+          <select id="leave-orbit"></select>
+        </div>
+        <div class="field wide">
+          <label class="check"><input type="checkbox" id="leave-keepout" checked /> Keep 62,112 km from the Moon</label>
+          <p class="hint">Without it the direct exits may not settle in the time allowed, and the page says so.</p>
+        </div>
+        <div class="field">
+          <label for="leave-mass">Spacecraft mass</label>
+          <div class="unit"><input type="number" id="leave-mass" min="1" step="1" value="1000" /><span>kg</span></div>
+        </div>
+        <button type="button" class="primary" id="leave-go">Plan the way out</button>
+        <p class="hint">Several solves, a burn scan and eighty years of coasting: a few minutes.</p>
+        <p class="status" id="leave-status" role="status" aria-live="polite" hidden></p>
+        <div class="progress" id="leave-progress" hidden><i id="leave-progress-bar"></i></div>
+        <p class="error" id="leave-error" role="alert" hidden></p>
+        <section class="result" id="leave-result" aria-labelledby="leave-title" hidden>
+          <h2 id="leave-title">The ways out</h2>
+          <ul class="leave-options" id="leave-options"></ul>
+          <h3 id="leave-chosen"></h3>
+          <ul class="leave-angles" id="leave-angles"></ul>
+          <p class="hint">The Sun-Earth gateway margin is how far the ending's Sun-Earth Jacobi constant sits from the value that shuts the necks at the Sun-Earth L1 and L2 points: shut means it can never come back through them; open means it could, not that it will. It is a measure here: the test of a disposal is the coasts.</p>
+        </section>
+      </div>
+
+      <div id="keep-pane" role="tabpanel" aria-labelledby="tab-keep" hidden>
+        <p class="hint">
+          Orbits like the Gateway's are unstable: left alone, a small error grows until the
+          spacecraft leaves. A small burn once a revolution keeps it on. This flies many
+          trials, each with its own errors, and gives what staying costs a year.
+        </p>
+        <div class="field">
+          <label for="keep-orbit">Orbit</label>
+          <select id="keep-orbit"></select>
+        </div>
+        <div class="field">
+          <label for="keep-trials">Trials</label>
+          <input type="number" id="keep-trials" min="1" max="50" step="1" value="10" />
+        </div>
+        <details class="advanced" id="keep-advanced">
+          <summary>Advanced settings</summary>
+          <fieldset class="grid">
+            <div class="field">
+              <label for="keep-revolutions">Revolutions each trial</label>
+              <input type="number" id="keep-revolutions" min="1" max="40" step="1" value="12" />
+            </div>
+            <div class="field">
+              <label for="keep-nav-position">Position known to</label>
+              <div class="unit"><input type="number" id="keep-nav-position" min="0" step="0.1" value="1" /><span>km</span></div>
+            </div>
+            <div class="field">
+              <label for="keep-nav-velocity">Velocity known to</label>
+              <div class="unit"><input type="number" id="keep-nav-velocity" min="0" step="0.001" value="0.01" /><span>m/s</span></div>
+            </div>
+            <div class="field">
+              <label for="keep-execution">Each burn off by</label>
+              <div class="unit"><input type="number" id="keep-execution" min="0" step="0.1" value="1.5" /><span>%</span></div>
+            </div>
+            <div class="field">
+              <label for="keep-mass">Spacecraft mass</label>
+              <div class="unit"><input type="number" id="keep-mass" min="1" step="1" value="1000" /><span>kg</span></div>
+            </div>
+            <div class="field">
+              <label for="keep-exhaust">Exhaust velocity</label>
+              <div class="unit"><input type="number" id="keep-exhaust" min="1" step="1" value="3000" /><span>m/s</span></div>
+            </div>
+          </fieldset>
+          <p class="hint">Errors are one sigma on each axis. Each burn aims for the orbit to cross its plane of symmetry squarely six and a half revolutions later; most of the cost is not knowing exactly where the spacecraft is.</p>
+        </details>
+        <button type="button" class="primary" id="keep-go">Fly the trials</button>
+        <p class="hint">About two seconds a revolution for each trial: four minutes for the defaults.</p>
+        <p class="status" id="keep-status" role="status" aria-live="polite" hidden></p>
+        <div class="progress" id="keep-progress" hidden><i id="keep-progress-bar"></i></div>
+        <p class="error" id="keep-error" role="alert" hidden></p>
+        <section class="result" id="keep-result" aria-labelledby="keep-title" hidden>
+          <h2 id="keep-title">What staying costs</h2>
+          <p class="badge" id="keep-badge"><span class="mark" id="keep-mark"></span> <span id="keep-verdict"></span></p>
+          <ul class="keep-lines" id="keep-lines"></ul>
+          <h3>Delta-v a year, over the trials</h3>
+          <svg id="keep-chart" role="img" aria-label="How many trials needed each amount of delta-v a year"></svg>
+          <p class="hint">In the view: the orbit, and the same start with the position error and no burns, drifting away.</p>
+          <div class="field">
+            <label for="keep-years">Years on station</label>
+            <input type="number" id="keep-years" min="0.1" step="0.5" value="5" />
+          </div>
+          <button type="button" id="keep-to-budget">Add to the mission budget</button>
+        </section>
+      </div>
+
+      <div id="budget-pane" role="tabpanel" aria-labelledby="tab-budget" hidden>
+        <p class="hint">
+          A mission is a list of legs, each with a delta-v. The propellant follows from the
+          rocket equation, leg by leg, as the spacecraft gets lighter. Type the legs, or fill
+          them from the other pages.
+        </p>
+        <fieldset class="grid">
+          <div class="field">
+            <label for="budget-mass">Spacecraft mass</label>
+            <div class="unit"><input type="number" id="budget-mass" min="1" step="1" value="1000" /><span>kg</span></div>
+          </div>
+          <div class="field">
+            <label for="budget-exhaust">Exhaust velocity</label>
+            <div class="unit"><input type="number" id="budget-exhaust" min="1" step="1" value="3000" /><span>m/s</span></div>
+          </div>
+          <div class="field">
+            <label for="budget-tank">Propellant on board</label>
+            <div class="unit"><input type="number" id="budget-tank" min="0" step="1" placeholder="not checked" /><span>kg</span></div>
+          </div>
+        </fieldset>
+        <table class="budget-legs" id="budget-legs">
+          <thead><tr><th>Leg</th><th>Delta-v, m/s</th><th>Margin, %</th><th>Propellant, kg</th><th>Where from</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div class="budget-add">
+          <button type="button" id="budget-add">Add a leg</button>
+          <span class="field inline">
+            <label for="budget-vinf">Arrival at</label>
+            <span class="unit"><input type="number" id="budget-vinf" min="0" max="3" step="0.05" value="0.9" /><span>km/s</span></span>
+            <button type="button" id="budget-arrive">Add an arrival at the Gateway's orbit</button>
+          </span>
+        </div>
+        <p class="badge" id="budget-badge" hidden><span class="mark" id="budget-mark"></span> <span id="budget-verdict"></span></p>
+        <p class="error" id="budget-error" role="alert" hidden></p>
+        <h3>A ready mission</h3>
+        <p class="hint">The Gateway's orbit: arrive at perilune at 0.9 km/s, a year on station at the 95th percentile, and the cheapest exit that stays gone for ten years at every Sun angle. Station-keeping and the disposal take a few minutes.</p>
+        <button type="button" id="budget-gateway">Fill in the Gateway mission</button>
+        <p class="status" id="budget-status" role="status" aria-live="polite" hidden></p>
+        <div class="progress" id="budget-progress" hidden><i id="budget-progress-bar"></i></div>
       </div>
 
       <div id="orbits-pane" role="tabpanel" aria-labelledby="tab-orbits" hidden>
@@ -226,6 +636,14 @@
           </p>
           <div class="callout" id="member-branch" hidden></div>
           <ul class="check-list" id="member-checks"></ul>
+          <div class="field computed-only" id="period-jump">
+            <label for="jump-period">Go to the orbit with a period of</label>
+            <div class="jump">
+              <div class="unit"><input id="jump-period" type="number" inputmode="decimal" step="any" min="0" /><span>days</span></div>
+              <button type="button" class="secondary" id="jump-go">Go</button>
+            </div>
+            <p class="status" id="between-status" role="status" aria-live="polite" hidden></p>
+          </div>
           <p class="hint" id="family-count"></p>
           <section class="tubes" id="tubes">
             <button type="button" class="secondary" id="tubes-show">Show where this orbit leads</button>
@@ -260,6 +678,7 @@
               <p class="error" id="hill-error" role="alert" hidden></p>
               <div id="hill-result" hidden>
                 <p class="headline" id="hill-headline"></p>
+                <p class="hint" id="hill-reach"></p>
                 <ul class="ways" id="hill-lines"></ul>
                 <label class="energy-label" for="hill-energy">Energy <span>less · more</span></label>
                 <div class="energy">
@@ -309,6 +728,18 @@
       </div>
     </main>
 
+    <section class="chart-card problem-card" id="problem-card" aria-labelledby="problem-card-title" hidden>
+      <h2 id="problem-card-title">The climb, seen from above the orbits</h2>
+      <p class="hint">Amber where the engine pushes, blue where it coasts; each answer and each phase drawn in turn.</p>
+      <svg id="problem-view" role="img" aria-label="The climb between the two orbits, Earth-centered"></svg>
+    </section>
+    <section class="chart-card earth-card" id="earth-card" aria-labelledby="earth-card-title" hidden>
+      <h2 id="earth-card-title">Around the Earth, seen from above the orbits</h2>
+      <svg id="earth-view" role="img" aria-label="The two orbits and the chosen option, Earth-centered"></svg>
+      <h2>Meeting a target on the second orbit</h2>
+      <p class="hint" id="earth-porkchop-said"></p>
+      <svg id="earth-porkchop" role="img" aria-label="Delta-v of two-burn transfers by departure and flight time"></svg>
+    </section>
     <section class="chart-card" id="chart-card" aria-labelledby="chart-title" hidden>
       <h2 id="chart-title"></h2>
       <svg id="trade-chart" role="group" aria-label="Delta-v and propellant against flight time"></svg>

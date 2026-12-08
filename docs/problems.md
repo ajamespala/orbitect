@@ -7,7 +7,7 @@ that turn the one into the other, each with the theory in a few lines and an
 example that runs.
 
 This page is also a
-[notebook](https://github.com/ajamespala/orbitect/blob/main/docs/notebooks/bigger_problems.ipynb).
+[notebook](https://github.com/ajamespala/orbitect/blob/main/docs/notebooks/bigger_problems.ipynb) (or [download it](https://ajamespala.github.io/orbitect/notebooks/bigger_problems.ipynb)).
 
 | You want | Use |
 | --- | --- |
@@ -150,6 +150,97 @@ both times, 13.76% and 13.55%, which is the check that the choice is an optimum
 and not an accident. The Pontryagin report has two rows for the constant, `Exhaust
 velocity: lowest allowed` and `highest allowed`, both priced at zero because
 the answer is on neither.
+
+## Sizing an engine
+
+**The idea.** A free solve finds a local optimum. When the propellant as a
+function of the constant has more than one valley, as it does on a flight in
+three-body dynamics where a different engine changes the shape of the whole
+trajectory, one free solve can settle in the wrong valley or leave a good one.
+`size_constant` makes the choice in three steps, each an ordinary solve of the
+same problem with different bounds on the constant:
+
+1. Solve at a few fixed levels $c_1 < c_2 < \dots < c_n$.
+2. Take the best level $c_k$ and solve with the constant free in
+   $[c_{k-1}, c_{k+1}]$, starting from the answer at $c_k$. If that fails, or
+   ends spending more than at $c_k$, halve the bracket about $c_k$ and try again.
+3. Solve at fixed levels $c^*(1 \mp \delta)$ either side of the choice $c^*$.
+
+The choice passes when both sides spend more and no fixed level spends less:
+
+$$
+m_p(c^*) < m_p\big(c^*(1 \pm \delta)\big), \qquad m_p(c^*) \le \min_i m_p(c_i) .
+$$
+
+That is the discrete form of the condition for an optimal parameter,
+$\int \partial H / \partial c \, dt = 0$ with the second derivative
+positive, checked on the flown answers rather than on the solver's word.
+
+**Pitfalls.** Every solve after the first levels starts warm, from the earlier
+answer on its own mesh and with its multipliers. A cold start from the same
+point is not the same: the interior-point solver sets its multipliers to zero,
+starts with a large barrier and pushes the iterate off its bounds, and on the
+reference escape that throws a free solve started at the 3,300 m/s answer
+(102.55 kg) out of its valley to 107.6 kg at the top of its bracket, where it
+converges; such answers pass both reports. The warm start from the same point descends
+to 102.35 kg in three seconds. A level whose engine is too weak to make the
+flight in the time allowed has no answer; it is reported as not converged,
+not dropped. A seed that cannot be built for a level falls back to the
+nearest converged level's answer, warm.
+
+Reference: Betts, *Practical Methods for Optimal Control and Estimation Using
+Nonlinear Programming* (2010), section 1.11 on warm starts of interior-point
+methods.
+
+**On the reference escape.** The departure from the L2 halo with the keepout
+sphere, for the reference vehicle with an engine of fixed jet power: 1 mm/s^2 on
+each axis at 3,000 m/s, so the thrust falls as the exhaust velocity rises, 45
+days allowed. This example takes a minute, so the docs build shows it without
+running it; `tests/design/test_engine_sizing.py` runs the same call.
+
+```{code-block} python
+from orbitect.apps.sizing import escape_sizing_problem, escape_sizing_seed, size_constant
+from orbitect.core import units
+
+TO_ND = float(units.velocity_to_nd(1e-3))  # m/s to Earth-Moon units
+
+problem = escape_sizing_problem(exhaust_velocity_range_ms=(2000.0, 6000.0))
+trade = size_constant(
+    problem,
+    "Exhaust velocity",
+    [v * TO_ND for v in (2700.0, 3300.0, 4000.0)],
+    escape_sizing_seed(problem),
+    unit="m/s",
+    factor=1.0 / TO_ND,
+    initial_mass_kg=1000.0,
+)
+print(trade.summary()["chosen"], trade.summary()["propellant_kg"], trade.summary()["check"])
+```
+
+| Solve | Exhaust velocity | Propellant | Flight |
+| --- | --- | --- | --- |
+| Fixed level | 2,700 m/s | 105.65 kg | 42.8 days |
+| Fixed level | 3,300 m/s | 102.55 kg | 43.1 days |
+| Fixed level (from the 3,300 answer) | 4,000 m/s | 106.16 kg | 45.0 days |
+| Free, between 3,150 and 3,475 m/s | 3,193 m/s | 102.35 kg | 42.9 days |
+| Fixed, 3% below | 3,098 m/s | 102.48 kg | 42.8 days |
+| Fixed, 3% above | 3,289 m/s | 102.51 kg | 43.1 days |
+
+The choice is confirmed on both sides and both reports pass on it. It takes
+about a minute. The burn-then-coast seed has no answer at 4,000 m/s, where the
+thrust is too low for it, so that level starts from the 3,300 m/s answer. The
+curve is flat near its least: 3% either side costs 0.13 and 0.16 kg.
+
+Against the low-energy baseline: with the keepout sphere there is no
+low-energy way off this halo at all (none of 224 small-burn candidates
+arrives, and the whole unstable manifold enters the sphere within a day and a
+half; see the [escape page](escape.md)), so about 102 kg is the price of the
+rule for this engine. Without the sphere a burn of 0.5 m/s and months of
+coasting leave for 0.17 kg. Sizing without the sphere is not done yet: like
+every no-sphere direct exit with the vehicle's mass, the fixed levels do not
+converge (the 2,700 m/s level ran 20 minutes from the keepout answer and
+stopped at the time limit, reported as not converged and the trade as not
+complete).
 
 ## Totals and budgets
 
@@ -362,13 +453,19 @@ each axis at 3,000 m/s), as one problem and as three phases:
 | --- | --- | --- | --- |
 | One problem | 102.89 kg | 42.7 days | Both reports pass |
 | A burn, a coast, a burn, one engine | 102.90 kg | 42.6 days | Both reports pass, in every phase and at both junctions |
-| A chemical burn, a coast, an electric engine (20,000 m/s, a fifth of the thrust), one 150 kg tank | 99.48 kg: 96.1 chemical, 3.7 electric | 2.0, 0.5 and 38.7 days | Both reports pass; the tank has room and costs nothing |
+| A chemical burn, a coast, an electric engine (20,000 m/s, a fifth of the thrust), one 150 kg tank | 99.48 kg: 96.14 chemical, 3.34 electric | 2.0, 0.5 and 38.7 days | Both reports pass; the tank has room and costs nothing |
 
 The strong engine does what has to be done at once, before the halo carries
 the vehicle into the keepout sphere, and the weak one trims the long way out
 for 3.4 kg less in all. The phases' fuel costs are weighted by one over their
 exhaust velocities (`Phases(weights=...)`), so that their sum is the
 propellant of the whole flight whatever the engines.
+
+A phase's own `propellant_fraction` in `summary()["phases"]` is of the mass
+that phase started with: the electric phase spends 3.7 kg per 1,000 kg of the
+904 kg it starts with, which is 3.34 kg of the flight's 1,000. Its
+`flight_propellant_fraction` is the share of the flight's starting mass, and
+those add up to the flight's `propellant_fraction`.
 
 ## Scaling
 
@@ -450,6 +547,15 @@ Every choice on this page is a named setting with a default.
 | `solve_phases` | `meshes` | 30 intervals | A mesh per phase, or one number for all |
 | | `mesh_tol`, `switch_resolution`, `max_refinements`, `max_intervals` | as `solve` | Mesh refinement, phase by phase |
 | | `max_seconds`, `progress` | none | Time limit and progress reports |
+| `size_constant` | `levels` | required | Fixed values to solve at first, at least two |
+| | `confirm_step` | 0.03 | The confirming solves sit this fraction below and above the choice |
+| | `narrowings` | 3 | Times to halve the bracket if the free solve fails or climbs |
+| | `mesh`, `method` | 30, `"radau"` | First mesh and transcription of the seeded solves; later ones start on the earlier answer's mesh |
+| | `unit`, `factor`, `initial_mass_kg` | none, 1, none | How the constant and the propellant are reported |
+| | `max_seconds`, `progress` | none | Time limit, which reaches into each solve, and progress after each solve |
+| `escape_sizing_problem` | `exhaust_velocity_range_ms` | (2,000, 6,000) | Range the solver may choose from |
+| | `reference_exhaust_velocity_ms`, `a_max_ms2` | 3,000, 0.001 | The thrust per unit of initial mass on each axis at that exhaust velocity; fixes the jet power |
+| | `max_days` | 45 | Longest flight |
 | `solve_whole` | `whole_tol` | 1e-6 | How near a whole number counts as one |
 | | `max_problems` | 50 | Most problems to solve |
 | | `max_seconds`, `progress` | none | Time limit, which reaches into each solve, and progress |
@@ -484,6 +590,9 @@ end in their unit.
 | `solve_phases_on_mesh(phases, guesses)` | The same, on fixed meshes | A fraction of the above |
 | `phased_feasibility_report(solution)` | A `PhasedReport`: `passed`, `rows()`, `summary()`, `reports` (one per phase) | 0.3 s a phase |
 | `phased_pontryagin_report(solution)` | A `PhasedReport` with `prices`, `price(name)` and `junctions` | 0.5 s a phase |
+| `size_constant(problem, constant, levels, seed)` | A `SizingTrade`: `levels`, `free`, `best_fixed`, `confirmed`, `on_edge`, `complete`, `summary()`, `rows()` | One solve per level and three more: about a minute on the escape. Takes `max_seconds` and `progress` |
+| `escape_sizing_problem()` | The reference escape with the exhaust velocity free, as a `Problem` | Instant |
+| `escape_sizing_seed(problem)` | A seed for each fixed level | Instant to build; each seed a fraction of a second |
 | `solve_whole(problem, guess)` | A `WholeSolution`: `solution`, `relaxed`, `success`, `complete`, `rows()`, `summary()` | A few solves: 4 to 10 s here. Takes `max_seconds` and `progress` |
 
 **What the dictionaries hold.**
@@ -491,12 +600,14 @@ end in their unit.
 | Call | Keys |
 | --- | --- |
 | `solution.summary()` with an `Extended` model | As in the [guide](guide.md), and `constant: <name>` (nondimensional) and `total: <name> [unit]` for each. `minimized` is the end cost's name. `delta_v_ms` is of the thrust, not the throttle |
-| `phased.summary()` | `converged`, `status`, `iterations`, `cost`, `flight_days`, `delta_v_ms`, `propellant_fraction` (when the phases carry mass) and `phases`: each phase's own summary with its `name` |
+| `phased.summary()` | `converged`, `status`, `iterations`, `cost`, `flight_days`, `delta_v_ms`, `propellant_fraction` (when the phases carry mass) and `phases`: each phase's own summary with its `name` and, when every phase carries mass, `flight_propellant_fraction`, its share of the flight's starting mass |
 | `phased.rows()` | Each phase's rows in order, with `phase` and `t_days` counted from the start of the flight |
 | `phased_report.summary()` | `passed`, `verdict`, `checks`, `phases` (each phase's own report summary) and, for Pontryagin, `prices` |
 | `whole.summary()` | `found`, `complete`, `problems_solved`, `relaxed_cost`, `cost`, `rounding_cost`, `values`, `solution` |
 | `whole.rows()` | One per problem solved: `bounds`, `cost`, `values`, `kept` (`whole`, `split`, `dearer` or `failed`) |
 | `scaling.summary()` | `state`, `control`, `time`, `rows` |
+| `trade.summary()` | `constant`, `unit`, `chosen`, `bracket_low`, `bracket_high`, `propellant_fraction`, `propellant_kg`, `best_fixed`, `best_fixed_propellant_fraction`, `best_fixed_propellant_kg`, `confirmed`, `on_edge`, `complete`, `check` ("pass" or "fail") |
+| `trade.rows()` | One per solve: `role` (`level`, `free`, `below` or `above`), `value`, `unit`, `converged`, `propellant_fraction`, `propellant_kg`, `flight_days`, `seeded_from` |
 
 ## Known limits
 
@@ -506,6 +617,9 @@ end in their unit.
 - The indirect solver and multiple shooting take a model with extra states,
   but not free start values, a cost at the end or phases.
 - `solve_whole` takes one problem, not phases.
+- `size_constant` chooses one constant. On the escape without the keepout
+  sphere its fixed levels do not converge, as no direct exit with the
+  vehicle's mass has there.
 - A total's rate must be linear in the thrust for the Pontryagin report to
   apply; the feasibility report has no such limit.
 - Phases share one transcription and one tolerance. Refinement is phase by

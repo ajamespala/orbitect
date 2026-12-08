@@ -30,12 +30,22 @@ from typing import Any, Protocol
 import numpy as np
 
 from orbitect.apps.documents import (
+    disposal_document,
+    earth_document,
     family_document,
     family_request_document,
+    gateway_document,
+    keeping_document,
     manifold_document,
     manifold_request_document,
+    member_document,
+    member_request_document,
     mission_document,
+    orbit_transfer_document,
+    problem_document,
+    sizing_document,
     solve_document,
+    sweep_document,
     trade_document,
     trade_request_document,
     transfers_document,
@@ -45,20 +55,35 @@ from orbitect.apps.missions import (
     DEFAULT_MEMBERS,
     MAX_MEMBERS_RANGE,
     ROUTE_KINDS,
+    SHOOTING_GROWTH,
+    Climb,
+    EarthTrip,
+    FamilyMember,
     FamilyRibbon,
     Mission,
     MissionError,
     MissionResult,
+    OrbitPair,
     Progress,
     RouteTrade,
     Tubes,
     browse_family,
     check_flight_days,
+    check_shooting_growth,
     check_tubes,
     compare_routes,
+    design_orbit_transfer,
+    earth_trade,
     family_infos,
+    family_orbits,
     fly,
     fly_tubes,
+    gateway_mission,
+    keep_station,
+    plan_disposal,
+    size_escape_engine,
+    solve_climb,
+    sweep_departures,
 )
 from orbitect.apps.transfers import FreeTransfers, check_transfer_request, find_free_transfers
 
@@ -71,6 +96,7 @@ __all__ = [
     "Task",
     "family_task",
     "manifold_task",
+    "member_task",
     "solve_task",
     "trade_task",
     "transfers_task",
@@ -149,7 +175,24 @@ def solve_task(mission: Mission, solver: Solver = fly) -> Task:
     def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
         return solve_document(solver(mission, progress=progress, time_limit_s=time_limit_s))
 
-    return Task("solve", mission_document(mission), run)
+    # The electric engine is three solves in a row, the last one long, so it gets
+    # three of the queue's time limits.
+    factor = ELECTRIC_TIME_FACTOR if mission.engine == "electric" else 1.0
+    # Solving again in the real solar system adds five to seven minutes.
+    factor += REAL_SYSTEM_TIME_FACTOR if mission.real_system else 0.0
+    # The Moon's measured gravity adds a solve of up to a few minutes at degree 16.
+    factor += MOON_FIELD_TIME_FACTOR if mission.moon_field_degree else 0.0
+    return Task("solve", mission_document(mission), run, time_factor=factor)
+
+
+ELECTRIC_TIME_FACTOR = 3.0
+"""How many of the queue's time limits a solve with the electric engine may take."""
+
+REAL_SYSTEM_TIME_FACTOR = 3.0
+"""How many more of the queue's time limits solving again in the real solar system may take."""
+
+MOON_FIELD_TIME_FACTOR = 2.0
+"""How many more of the queue's time limits solving again with the Moon's field may take."""
 
 
 def family_task(
@@ -246,6 +289,39 @@ def manifold_task(
     return Task("manifold", request, run)
 
 
+def member_task(
+    family_id: str,
+    *,
+    branch: Sequence[int] = (),
+    max_members: int = DEFAULT_MEMBERS,
+    arclength_nd: float | None = None,
+    period_days: float | None = None,
+    finder: Callable[..., list[FamilyMember]] = family_orbits,
+) -> Task:
+    """Return the task that finds orbits of a computed family between its members.
+
+    The settings are those of :func:`orbitect.apps.missions.family_orbits`.
+    ``finder`` stands in for it in tests.
+    """
+    request = member_request_document(
+        family_id, branch, max_members, arclength_nd=arclength_nd, period_days=period_days
+    )
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        orbits = finder(
+            family_id,
+            branch=branch,
+            max_members=max_members,
+            arclength_nd=arclength_nd,
+            period_days=period_days,
+            progress=progress,
+            time_limit_s=time_limit_s,
+        )
+        return member_document(orbits, request)
+
+    return Task("member", request, run)
+
+
 def transfers_task(
     state: Sequence[float],
     period_days: float,
@@ -299,6 +375,7 @@ def trade_task(
     comparer: Callable[..., RouteTrade] = compare_routes,
     *,
     kinds: Sequence[str] = ROUTE_KINDS,
+    shooting_growth: float = SHOOTING_GROWTH,
 ) -> Task:
     """Return the task that compares every route for a trip to an ``orbitect.trade/1`` document.
 
@@ -308,7 +385,7 @@ def trade_task(
     Raises
     ------
     MissionError
-        If a limit on flight time is out of range.
+        If a limit on flight time or the shooting arcs' growth is out of range.
     """
 
     def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
@@ -318,11 +395,139 @@ def trade_task(
             kinds=kinds,
             progress=progress,
             time_limit_s=time_limit_s,
+            shooting_growth=shooting_growth,
         )
         return trade_document(trade)
 
-    request = trade_request_document(mission, check_flight_days(flight_days), kinds)
+    request = trade_request_document(
+        mission, check_flight_days(flight_days), kinds, check_shooting_growth(shooting_growth)
+    )
     return Task("trade", request, run, TRADE_TIME_FACTOR)
+
+
+EARTH_TIME_FACTOR = 2.0
+"""Solving every option of an Earth-orbit trade may run this many times the queue's limit."""
+
+
+def earth_task(trip: EarthTrip) -> Task:
+    """Return the task that solves and checks every option of an Earth-orbit trade.
+
+    The closed forms alone are instant and answered without a job; this solves
+    each option as an optimal control problem and checks it, within the time
+    limit. Options not reached stay as their closed forms, and the document's
+    ``summary.complete`` is false.
+    """
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        result = earth_trade(trip, solve_options=True, max_seconds=time_limit_s, progress=progress)
+        return earth_document(result)
+
+    return Task("earth", asdict(trip), run, EARTH_TIME_FACTOR)
+
+
+def problem_task(climb: Climb) -> Task:
+    """Return the task that answers one climb question as an ``orbitect.problem/1`` document.
+
+    A few seconds: one to three solves, each checked by both reports.
+    """
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        return problem_document(solve_climb(climb, progress=progress))
+
+    return Task("problem", asdict(climb), run)
+
+
+DESIGN_TIME_FACTOR = 3.0
+"""Designing a transfer between orbits may run this many times the queue's time limit."""
+
+
+def design_task(pair: OrbitPair) -> Task:
+    """Return the task that designs a transfer between two orbits.
+
+    Minutes: a scan of two-burn coasts, each flight time's best refined and
+    checked, and the manifolds where they apply. Cut short by the time limit,
+    it still ends in a document, with ``complete`` false.
+    """
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        designed = design_orbit_transfer(pair, max_seconds=time_limit_s, progress=progress)
+        return orbit_transfer_document(designed)
+
+    request = asdict(pair)
+    request["flight_days"] = list(pair.flight_days)
+    return Task("design", request, run, DESIGN_TIME_FACTOR)
+
+
+SWEEP_TIME_FACTOR = 20.0
+"""A departure-date sweep may run this many times the queue's time limit: about an hour
+and a half with the default five minutes."""
+
+
+def sweep_task(mission: Mission) -> Task:
+    """Return the task that sweeps a month of departure dates in the real solar system.
+
+    About an hour: six to twenty minutes a date. Cut short by its time limit,
+    it still ends in a document, with ``complete`` false.
+    """
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        swept = sweep_departures(mission, max_seconds=time_limit_s, progress=progress)
+        return sweep_document(swept)
+
+    return Task("sweep", mission_document(mission), run, SWEEP_TIME_FACTOR)
+
+
+def sizing_task(levels_ms: Sequence[float]) -> Task:
+    """Return the task that sizes the reference escape's engine: about a minute."""
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        trade = size_escape_engine(levels_ms, max_seconds=time_limit_s, progress=progress)
+        return sizing_document(trade)
+
+    return Task("sizing", {"levels_ms": [float(v) for v in levels_ms]}, run, 2.0)
+
+
+def disposal_task(orbit: str, keepout_km: float | None, mass_kg: float) -> Task:
+    """Return the task that plans every way out from an orbit, each ending judged: minutes."""
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        plan = plan_disposal(
+            orbit,
+            keepout_km=keepout_km,
+            mass_kg=mass_kg,
+            max_seconds=time_limit_s,
+            progress=progress,
+        )
+        return disposal_document(plan)
+
+    request = {"orbit": orbit, "keepout_km": keepout_km, "mass_kg": mass_kg}
+    return Task("disposal", request, run, 4.0)
+
+
+def keeping_task(request: dict[str, Any]) -> Task:
+    """Return the task that flies station-keeping on an orbit as a Monte Carlo: minutes.
+
+    ``request`` holds :func:`~orbitect.apps.missions.keep_station`'s keywords and ``orbit``.
+    """
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        settings = dict(request)
+        orbit = settings.pop("orbit")
+        flown = keep_station(orbit, **settings, max_seconds=time_limit_s, progress=progress)
+        return keeping_document(flown)
+
+    return Task("keeping", dict(request), run, 3.0)
+
+
+def gateway_task(request: dict[str, Any]) -> Task:
+    """Return the task that budgets the Gateway-orbit mission, station-keeping first: minutes."""
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        return gateway_document(
+            gateway_mission(**request, max_seconds=time_limit_s, progress=progress)
+        )
+
+    return Task("gateway", dict(request), run, 4.0)
 
 
 _CANCELLED = {"code": "cancelled", "message": "The work was set aside before it finished."}

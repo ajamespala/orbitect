@@ -6,6 +6,9 @@ and what each addition does to a design made without it. Every model here has
 the same interface as the CR3BP, so the propagator, every solver and every
 check take it unchanged.
 
+This page is also a
+[notebook](https://github.com/ajamespala/orbitect/blob/main/docs/notebooks/higher_fidelity.ipynb) (or [download it](https://ajamespala.github.io/orbitect/notebooks/higher_fidelity.ipynb)).
+
 ## The Sun: the bicircular four-body problem
 
 ### The model
@@ -895,6 +898,43 @@ GRAIL primary and extended mission data", *Geophysical Research Letters* 41
 (2014), doi:10.1002/2014GL060027; Park et al. (2021), cited above, for the
 orientation.
 
+### In the rotating frame, for the solver
+
+`rotating_lunar_gravity(degree)` puts the same field into the CR3BP's
+rotating frame, where a tidally locked Moon does not turn: it sits at
+$(1 - \mu, 0, 0)$ with its first principal axis toward the Earth ($-x$), its
+third along the orbit's normal ($+z$) and its second completing them ($-y$).
+The term is then a plain function of position, on numbers and on symbols,
+and every solver takes it through `Perturbed`:
+
+```python
+from orbitect.core.systems import EARTH_MOON
+from orbitect.models.cr3bp import CR3BP
+from orbitect.models.lunar_orientation import rotating_lunar_gravity
+from orbitect.models.perturbations import Perturbed
+
+lumpy = Perturbed(CR3BP(EARTH_MOON.mu), [rotating_lunar_gravity(4)])
+```
+
+It leaves out the librations (about 8 degrees each way) and the tilt of the
+Moon's equator, so it is for design, not precise work; `lunar_gravity` in a
+dated model is for that. Checks: 100 km over the north pole it gives
+7.92e-7 km/s^2, against 7.90e-7 from $J_2$ alone; its Jacobian matches
+finite differences to 1e-9; a call costs 0.06 ms at degree 4.
+
+| Degree | 100 km polar orbit, lowest altitude in 14 days | Reference escape: delta-v, solve time |
+| --- | --- | --- |
+| none (CR3BP) | 99.9 km | 264.573 m/s, 7 s |
+| 4 | 87.6 km | 264.572 m/s, 33 s; both reports pass |
+| 8 | 90.1 km | 264.572 m/s, 92 s; both reports pass |
+| 16 | 83.6 km | |
+
+Near the surface the degree matters, and a low degree is a shape, not the
+Moon: the lowest altitude moves by kilometres between degrees. Far from the
+Moon it hardly matters at all: the escape, which stays 62,000 km away, moves
+by a tenth of a millimetre per second. Use it where a design passes close to
+the Moon, and check the result at a higher degree.
+
 ## Close approaches: propagation in a stretched time
 
 Near a body the motion is fast: the acceleration grows as $1/d^2$ and the
@@ -1052,6 +1092,104 @@ eccentricity enter with it.
 Reference: Dei Tos and Topputo, "Trajectory refinement of three-body orbits in
 the real solar system model", *Advances in Space Research* 59 (2017).
 
+### Problems in a dated model
+
+**The idea.** A problem posed in the CR3BP lives in the rotating frame, where
+the Earth and the Moon stand still. In the ephemeris they move, so three
+things carry over with care. *The vehicle* is the same, wrapped around the
+dated model; its thrust is a vector along the model's inertial axes. *The
+constraints* move: a keepout sphere around the Moon is a fixed point in the
+rotating frame and a moving one here. A problem's constraints are functions of
+the state, so the time is carried as one more state, a clock, and a
+constraint reads it:
+
+$$
+g(x) = |r - r_{Moon}(x_{clock})|^2 - R^2 \ge 0,
+$$
+
+with the Moon's fitted track, which evaluates on the optimizer's symbols.
+*The start and the guess* go node by node through `carry_into`, the same
+frame and pulsating clock as the orbits above, and each node's thrust is
+turned onto the inertial axes and scaled by the frame's units. The CR3BP
+answer is the seed: as with the Sun, a cold start in the ephemeris is not
+tried.
+
+```python
+import math
+
+from orbitect.models.ephemeris import CircularTrack, EphemerisModel, PointMass
+from orbitect.optimize.dated import beyond_barycenter, carry_problem, outside_body
+from orbitect.verify.benchmarks import escape_problem
+
+mu = 1.215058560962404e-2
+circle = EphemerisModel(
+    center=PointMass("EARTH", 1 - mu),
+    others=(PointMass("MOON", mu, CircularTrack(radius=1.0, rate=1.0)),),
+)
+one_engine = escape_problem(single_thruster=True, a_max_ms2=math.sqrt(2) * 1e-3, max_days=50.0)
+keep_clear = (outside_body(circle, "MOON", 62112.0), outside_body(circle, "EARTH", 6478.0))
+gone = (beyond_barycenter(circle, 1.5e6),)
+# With a CR3BP answer `answer` to one_engine:
+#   dated, start = carry_problem(one_engine, circle, answer, path=keep_clear, terminal=gone)
+#   in_the_ephemeris = solve(dated, start)
+```
+
+**Checks.** With the Moon on a circle the dated model is the CR3BP seen from
+the Earth, so the carried problem must give the same flight: the one-engine
+escape (1.41 mm/s^2, keepout sphere, 50 days) gives 228.94 m/s in 39.96 days
+against the CR3BP's 228.95 m/s in 39.94, and both reports pass. The keepout
+follows the Moon along its track, and the barycenter with it.
+
+**In DE440.** The same problem carried to two dates in the real Earth, Moon
+and Sun (pulsating units), each seeded from the CR3BP answer, with the
+keepout around the Moon's real track and the end 1.5 million km from the
+moving barycenter:
+
+| Departure | Delta-v | Flight | Checks |
+| --- | --- | --- | --- |
+| CR3BP | 228.95 m/s | 39.9 days | both pass |
+| 1 December 2026 | 253.51 m/s | 49.6 days | both pass |
+| 15 January 2027 | 252.18 m/s | 40.2 days | both pass |
+
+Each solve takes five to seven minutes. The real system asks about 24 m/s more
+than the CR3BP on both dates. The flight-time window is the same 50 days, and
+on the first date the answer uses nearly all of it.
+
+**When to leave.** `departure_sweep` solves the same problem for a range of
+departure dates: each date's model from `build(date)`, each solve seeded
+from its neighbour's answer (brought back to rotating coordinates with
+`to_rotating_guess` and carried to the new date), and from the CR3BP answer
+if that fails. The one-engine escape across one synodic month, every four
+days, in DE440:
+
+| Departure | Delta-v | Against the CR3BP | Flight | Checks | Started from |
+| --- | --- | --- | --- | --- | --- |
+| 1 January 2027 | 212.9 m/s | -16.1 m/s | 49.3 days | both pass | the CR3BP answer |
+| 5 January | 203.8 m/s | -25.1 m/s | 37.9 days | both pass | 1 January |
+| 9 January | 208.1 m/s | -20.8 m/s | 35.3 days | both pass | the CR3BP answer |
+| 13 January | 229.4 m/s | +0.5 m/s | 38.4 days | both pass | 9 January |
+| 17 January | 287.6 m/s | +58.7 m/s | 37.5 days | both pass | 13 January |
+| 21 January | not converged | | | | neither |
+| 25 January | 257.8 m/s | +28.8 m/s | 41.4 days | both pass | 17 January |
+| 29 January | 226.2 m/s | -2.8 m/s | 49.8 days | both pass | 25 January |
+
+The date moves the cost by 84 m/s in a month, more than the change of model:
+the cheapest date is 25 m/s below the CR3BP's 229.0 m/s and the dearest 59
+above, so leaving on the right day saves more than a third of the dearest
+day's cost. The pattern follows where the Sun is as the vehicle climbs out.
+Each date takes six to twenty minutes; the sweep took 73. On 21 January
+neither start converged in ten minutes, and the sweep says so.
+
+**Pitfalls.** The rotating-frame constraints are not rewritten for you: build
+the dated ones with `outside_body` and `beyond_barycenter`, or write your own
+on the state and the clock (the last state). Thrust limits per axis apply
+along the model's inertial axes, so a per-axis vehicle is a different vehicle
+here; prefer one engine with a limit on its size. A free departure point and a
+fixed final state are rotating-frame conditions and are refused.
+
+Reference: Parker and Anderson, *Low-Energy Lunar Trajectory Design* (2014),
+chapter 2.
+
 ## Checked against GMAT
 
 NASA's GMAT is flight-proven and independent of this package, so a
@@ -1103,6 +1241,12 @@ Everything on this page is a plain call that returns plain data.
 
 | Call | Returns | Time |
 | --- | --- | --- |
+| `carry_problem(problem, model, seed)` | A dated `Problem` with a clock, and the seed carried as a `Guess` | Instant to build; the solve is the slow part, seconds to minutes |
+| `outside_body(model, body, radius_km)` | A `Constraint` on the state and the clock | Instant |
+| `beyond_barycenter(model, radius_km)` | A `Constraint` on the state and the clock | Instant |
+| `departure_sweep(problem, seed, dates, build)` | A `DepartureSweep`: `points`, `summary()`, `rows()` | Six to twenty minutes a date in DE440. Takes `max_seconds`, `solve_seconds` and `progress` |
+| `to_rotating_guess(solution, model)` | A dated answer back in rotating coordinates, as a `Guess` | Instant |
+| `rotating_lunar_gravity(degree)` | A `FieldHarmonics` term for `Perturbed` around the CR3BP | Instant to build; 0.06 ms a call at degree 4 |
 | `BCR4BP.from_system(sun_phase_deg=...)` | A model, accepted wherever the CR3BP is: `propagate`, `escape_problem(model=...)`, `scan_burns`, `solve`, `solve_shooting` and both reports | Instant |
 | `model.sun_position(t)`, `model.sun_angle(t)` | The Sun's position (rotating frame, nondimensional) and angle (radians) at any time, for drawing its direction | Instant |
 | `escape_problem(model=...)` | The same `Problem` as before, flown in that model | Instant |
@@ -1130,6 +1274,8 @@ Everything on this page is a plain call that returns plain data.
 | Call | Keys |
 | --- | --- |
 | `coast.summary()` | `passed`, `verdict`, `returned`, `complete`, `duration_days`, `return_radius_km`, `closest_km`, `closest_days`, `return_days` (None if it stays away), `farthest_km`; for a model with a Jacobi constant `jacobi_start`, `jacobi_min`, `jacobi_max` |
+| `sweep.summary()` | `dates`, `converged`, `cheapest_date`, `cheapest_delta_v_ms`, `dearest_delta_v_ms`, `spread_ms`, `reference_delta_v_ms` (the CR3BP answer), `complete`, `check` ("pass" if every date converged and passed both reports) |
+| `sweep.rows()` | One per date: `date`, `converged`, `delta_v_ms`, `flight_days`, `change_ms` (against the CR3BP), `flown`, `optimal`, `seeded_from` (`neighbour` or `CR3BP`) |
 | `coast.rows()` | One per stored state: `t_days`, `position_km`, `distance_km`, `jacobi` |
 
 For dates on the time axis, hold one `Epoch` for the start of a flight and
@@ -1155,10 +1301,12 @@ says so. A coast far from the Earth has few stored states, so draw it from
   CR3BP's halo with the Sun. Aims from the CR3BP can be flown with the Sun
   through `fly(aim, problem=...)`.
 - A coast's verdict is one sample of a chaotic flight.
-- The ephemeris model's bodies are points. Its states are inertial and
-  centered on a body, so problems posed in rotating coordinates (a keepout
-  sphere at a fixed place, the escape problem) do not yet carry over to it
-  unchanged.
+- `rotating_lunar_gravity` holds the Moon's axes fixed in the rotating frame:
+  no librations, no tilt.
+- The ephemeris model's bodies are points. A problem posed in rotating
+  coordinates carries over with `carry_problem`, but its constraints are
+  rebuilt by hand on the clock, and a free departure point, a fixed final
+  state, constants and totals are not carried.
 - A table costs every one of its intervals when it is evaluated on symbols, so
   tables inside an optimizer should stay at tens of points an axis.
 - The sealed escape's flight-time window, 45 to 51 days, was chosen for the

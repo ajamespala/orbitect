@@ -280,6 +280,7 @@ def test_nodes_are_placed_by_how_much_an_arc_grows_a_change(direct_guess: Guess)
 # --- The direct exit, with and without the keepout sphere ---------------------------
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("keepout", [True, False], ids=["keepout sphere", "no keepout"])
 def test_direct_exit_with_instant_burns(direct_guess: Guess, keepout: bool) -> None:
     # One engine, burns that act in an instant, from the halo's apolune. The
@@ -303,6 +304,7 @@ def test_direct_exit_with_instant_burns(direct_guess: Guess, keepout: bool) -> N
         assert sol.delta_v_ms == pytest.approx(149.2, rel=2e-3)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("mass", [False, True], ids=["thrust", "thrust and mass"])
 def test_direct_exit_with_an_engine_of_limited_thrust(direct_guess: Guess, mass: bool) -> None:
     # One 1.41 N engine on 1,000 kg, with the keepout sphere, with and without
@@ -336,6 +338,7 @@ def test_direct_exit_with_an_engine_of_limited_thrust(direct_guess: Guess, mass:
 # collocation started from either runs out of iterations.
 
 
+@pytest.mark.slow
 def test_a_56_day_low_energy_departure_is_refined_to_a_local_optimum() -> None:
     # A 5 m/s burn half a revolution in, then 56 days of coasting. No keepout
     # sphere: the halo passes inside it on every revolution.
@@ -370,6 +373,7 @@ def test_a_56_day_low_energy_departure_is_refined_to_a_local_optimum() -> None:
     assert summary["converged"] and len(summary["burns"]) == 1
 
 
+@pytest.mark.slow
 def test_a_42_day_departure_past_the_moon_is_refined_to_a_local_optimum() -> None:
     # A 50 m/s burn, then 42 days with one close lunar pass: the second seed.
     base = escape_problem(keepout_km=None, max_days=150.0)
@@ -392,6 +396,7 @@ def test_a_42_day_departure_past_the_moon_is_refined_to_a_local_optimum() -> Non
     assert feasibility_report(sol, samples=200)["Moon surface"].value > 800.0
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("mass", [False, True], ids=["thrust", "thrust and mass"])
 def test_a_long_departure_with_an_engine_of_limited_thrust(mass: bool) -> None:
     # The same kind of flight for the vehicle the scan flew: one 1 N engine on

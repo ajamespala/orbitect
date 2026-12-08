@@ -1,0 +1,66 @@
+// The answer flown again in the full ephemeris: a third coast, and for starts
+// near the Moon the start orbit with the Moon's measured gravity.
+
+/**
+ * What to show for a solve document's `ephemeris` block:
+ * { note, coast: { model, passed, text } | null, field: { model, passed, text } | null }.
+ * Without the block (older documents) everything is empty.
+ */
+export function ephemerisView(ephemeris) {
+  if (!ephemeris) return { note: "", coast: null, field: null };
+  const coast = ephemeris.coast
+    ? { model: "ephemeris", passed: Boolean(ephemeris.coast.passed), text: `Full ephemeris: ${ephemeris.coast.verdict}.` }
+    : null;
+  const moon = ephemeris.moon_field;
+  const field = moon
+    ? {
+        model: "moon-field",
+        passed: Boolean(moon.passed),
+        text:
+          `The start orbit with the Moon's measured gravity (${moon.field ?? "measured field"} to degree ${moon.degree}, ` +
+          `turned by ${moon.orientation}): ${moon.verdict}.`,
+      }
+    : null;
+  return { note: ephemeris.note ?? "", coast, field };
+}
+
+/**
+ * The answer solved again in the real solar system, beside the one without it:
+ * { passed, text } or null when it was not asked for.
+ */
+export function realSystemView(real, summary) {
+  if (!real) return null;
+  if (!real.found) return { passed: false, text: real.note };
+  const more = real.delta_v_ms - summary.delta_v_ms;
+  const sign = more >= 0 ? "more" : "less";
+  return {
+    passed: Boolean(real.passed),
+    text:
+      `In the real solar system: ${real.delta_v_ms.toFixed(1)} m/s in ${real.flight_days.toFixed(1)} days, ` +
+      `${Math.abs(more).toFixed(1)} m/s ${sign} than without it. ${real.verdict}.`,
+  };
+}
+
+/**
+ * One line for the answer solved again with the Moon's measured gravity, or null if not asked.
+ *
+ * Says how much the field changes the delta-v and the closest pass, and says so
+ * plainly when the solve settled on another route, whose change is not the field's.
+ */
+export function moonFieldView(field) {
+  if (!field) return null;
+  if (!field.found) return { passed: false, text: field.note };
+  const point = field.point_moon;
+  const change = field.delta_v_ms - point.delta_v_ms;
+  const size = Math.abs(change) < 0.05 ? "within 0.1 m/s of" : `${Math.abs(change).toFixed(1)} m/s ${change >= 0 ? "more" : "less"} than`;
+  const route = field.same_route
+    ? ""
+    : ` It settled on another route, passing ${Math.round(field.lowest_altitude_km).toLocaleString("en-US")} km above the Moon instead of ${Math.round(point.lowest_altitude_km).toLocaleString("en-US")} km, so the change is not the field's alone.`;
+  return {
+    passed: Boolean(field.passed),
+    text:
+      `With the Moon's measured gravity (degree ${field.degree}): ${field.delta_v_ms.toFixed(1)} m/s, ` +
+      `${size} with the Moon as a point. Closest pass ${Math.round(field.lowest_altitude_km).toLocaleString("en-US")} km above the surface. ` +
+      `${field.verdict}.${route}`,
+  };
+}

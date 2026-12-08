@@ -62,3 +62,13 @@ test("burnIntervals ignores numerical dust and handles all-coast and all-burn", 
   assert.deepEqual(burnIntervals([0, 1, 2], [on, on, on], 0.001), [[0, 2]]);
   assert.equal(burnTime([]), 0);
 });
+
+test("sunDirection turns with the Sun's angle and is null without the Sun", async () => {
+  const { sunDirection } = await import("../../src/orbitect/apps/web/static/js/track.js");
+  const sun = { t_days: [0, 10], angle_deg: [90, 0] };
+  const [x0, y0] = sunDirection(sun, 0);
+  assert.ok(Math.abs(x0) < 1e-12 && Math.abs(y0 - 1) < 1e-12);
+  const [x, y] = sunDirection(sun, 5);
+  assert.ok(Math.abs(x - Math.SQRT1_2) < 1e-12 && Math.abs(y - Math.SQRT1_2) < 1e-12);
+  assert.equal(sunDirection(null, 3), null);
+});

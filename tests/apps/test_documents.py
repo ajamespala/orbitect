@@ -2,6 +2,7 @@
 
 import json
 import math
+from itertools import pairwise
 
 import numpy as np
 import pytest
@@ -60,6 +61,12 @@ def test_options_list_every_start_and_destination() -> None:
     assert halo["moon_distance_km"] == pytest.approx(70_622.0, abs=1.0)
 
 
+def test_options_offer_the_models_and_a_solve_names_its_model_and_dates() -> None:
+    options = strict_json(options_document())
+    assert [m["id"] for m in options["models"]] == ["cr3bp", "sun"]
+    assert all(m["description"].endswith(".") for m in options["models"])
+
+
 def test_options_defaults_pose_the_default_mission() -> None:
     defaults = options_document()["defaults"]
     assert defaults == mission_document(Mission())
@@ -71,6 +78,10 @@ def test_options_defaults_pose_the_default_mission() -> None:
             "thrust_n": 1.0,
             "exhaust_velocity_ms": 3000.0,
             "propellant_on_board_kg": 200.0,
+            "power_w": 3000.0,
+            "efficiency": 0.6,
+            "isp_min_s": 1500.0,
+            "isp_max_s": 3000.0,
         },
         "options": {
             "keepout_km": 62112.0,
@@ -79,6 +90,12 @@ def test_options_defaults_pose_the_default_mission() -> None:
             "engine": "thrusters",
             "track_mass": False,
             "minimize": "propellant",
+            "cross_check": False,
+            "model": "cr3bp",
+            "departure_utc": "2027-01-01T00:00:00",
+            "real_system": False,
+            "hold_band": False,
+            "moon_field_degree": 0,
         },
     }
     custom = Mission(
@@ -488,3 +505,69 @@ def test_branched_family_names_its_parent(
     # Its own branch points lead one step further.
     for point in document["bifurcations"]:
         assert point["request"] == {**asked, "branch": [2, point["index"]]}
+
+
+def test_a_solve_carries_its_energy_as_it_leaves_and_after_its_last_burn(
+    document: dict, result: MissionResult
+) -> None:
+    energy = document["jacobi_nd"]
+    # It leaves from the halo's catalog state, at the halo's own Jacobi constant.
+    assert energy["start"] == pytest.approx(load_orbit("halo_l2_southern").jacobi, abs=1e-6)
+    # Leaving takes energy: the constant falls, and the way past L2 stays open.
+    assert energy["end"] < energy["start"] < 3.1722
+
+
+def test_a_solve_without_the_sun_names_its_model_and_dates(document: dict) -> None:
+    assert document["model"] == {
+        "id": "cr3bp",
+        "label": "The Earth and the Moon",
+        "sun_angle_deg": None,
+        "sun": None,
+    }
+    assert document["dates"] == {
+        "scale": "UTC",
+        "marked_start_utc": "2027-01-01T00:00:00",
+        "departure_utc": "2027-01-01T00:00:00",
+    }
+
+
+def test_a_solve_coasts_on_in_its_model_and_the_other(document: dict) -> None:
+    # The reference escape comes back after 491 days without the Sun (the
+    # fidelity page's first row) and stays away with it.
+    solved, other = document["coasts"]
+    assert solved["model"] == "cr3bp" and solved["label"].endswith("as solved")
+    assert not solved["passed"] and solved["returned"]
+    assert solved["verdict"] == "Returns after 491 days"
+    assert solved["return_days"] == pytest.approx(491.3, abs=0.5)
+    assert other["model"] == "sun" and other["label"] == "With the Sun"
+    assert other["passed"] and other["return_days"] is None
+    assert other["verdict"].startswith("Stays away for 10.0 years")
+    flight = document["summary"]["duration_days"]
+    for coast in (solved, other):
+        path = coast["path"]
+        assert path["frame"] == "rotating" and path["drawn_to_km"] == 3.0e6
+        assert 2 <= len(path["t_days"]) == len(path["position_km"]) <= 300
+        # It follows the flight on the time axis and stays inside the drawing.
+        assert path["t_days"][0] == pytest.approx(flight, abs=1e-3)
+        assert all(b > a for a, b in pairwise(path["t_days"]))
+        assert max(math.hypot(*p) for p in path["position_km"]) <= 3.0e6 + 1.0
+
+
+def test_a_solve_stops_the_engine_early_past_the_l2_distance(document: dict) -> None:
+    # Four stops between passing the L2 point's distance and the end, each
+    # coasted in both models. The reference escape comes back from every one
+    # without the Sun, as its end does, and stays away from every one with it.
+    stops = document["stops"]
+    flight = document["summary"]["duration_days"]
+    assert len(stops) == 4
+    days = [stop["day"] for stop in stops]
+    assert all(0.0 < a < b < flight for a, b in pairwise(days))
+    assert stops[0]["distance_km"] > 1.05 * 443_000
+    for stop in stops:
+        solved, other = stop["coasts"]
+        assert solved["model"] == "cr3bp" and not solved["passed"]
+        assert other["model"] == "sun" and other["passed"]
+        for coast in stop["coasts"]:
+            path = coast["path"]
+            assert 2 <= len(path["t_days"]) <= 100
+            assert path["t_days"][0] == pytest.approx(stop["day"], abs=1e-3)
