@@ -1,10 +1,13 @@
 """Transfers from one periodic orbit to another, direct and low-energy."""
 
+import math
+
 import numpy as np
 import pytest
 
 from orbitect.apps.orbit_transfers import (
     CircularOrbit,
+    TwoBurn,
     descent_seeds,
     design_transfer,
     manifold_seeds,
@@ -12,6 +15,7 @@ from orbitect.apps.orbit_transfers import (
     orbit_tables,
     refine_two_burn,
     scan_two_burn,
+    transfer_problem,
     two_burn_arc,
 )
 from orbitect.core import units
@@ -19,6 +23,7 @@ from orbitect.core.systems import EARTH_MOON
 from orbitect.models.cr3bp import CR3BP
 from orbitect.models.extended import Extended
 from orbitect.models.thrust import ImpulsiveControl
+from orbitect.optimize.multishoot import _Transcription
 from orbitect.orbits.atlas import compute_family
 from orbitect.orbits.catalog import PeriodicOrbit, load_orbit
 from orbitect.orbits.poincare import Section
@@ -291,3 +296,184 @@ def test_a_stable_orbit_is_not_searched_for_manifolds_and_says_so() -> None:
     assert trade.options[-1] is skipped
     assert np.isfinite(trade.cheapest().delta_v_ms)
     assert trade.rows()[-1]["kind"] == "low-energy: not searched"
+
+
+# --- Multiple shooting with both ends free, and engines --------------------------------
+
+
+def _along_halo(days: float = 2.0) -> tuple[PeriodicOrbit, TwoBurn]:
+    """A stretch of the halo as a transfer from the halo to itself, with no burns."""
+    halo = load_orbit("halo_l2_southern")
+    flight = days * DAY
+    end = propagate(CR, halo.x0, (0.0, flight), rtol=1e-12, atol=1e-13).x[-1]
+    return halo, TwoBurn(0.0, flight, flight, halo.x0, end, np.zeros((2, 3)), 0.0)
+
+
+@pytest.mark.parametrize(
+    "engine",
+    [{}, {"thrust_n": 5.0}, {"thrust_n": 5.0, "isp_s": 2000.0}],
+    ids=["instant burns", "engine", "engine and mass"],
+)
+def test_slopes_of_a_transfer_with_both_ends_free_match_finite_differences(engine: dict) -> None:
+    # The departure slides along the first orbit, the arrival point is a
+    # constant the solver chooses, and the end conditions read that constant
+    # through the orbit's tables.
+    halo, seed = _along_halo()
+    problem, guess = transfer_problem(CR, halo, halo, seed, **engine)
+    point = problem.model.index("Arrival point")
+    assert point == (7 if "isp_s" in engine else 6)
+    assert problem.start_free.tolist() == [j == point for j in range(problem.model.state_dim)]
+    work = _Transcription(problem, np.array([0.0, 0.3, 0.7, 1.0]), 2, 1e-12, 1e-14)
+    assert work.free.tolist() == [point] and work.first_free == 2
+    rng = np.random.default_rng(6)
+    z = work.start(guess)
+    z = z + 1e-3 * rng.standard_normal(work.size)
+    count = work.controls
+    z[work.first_control : work.first_control + count] = 1e-3 * (1.0 + rng.random(count))
+    z = np.clip(z, work.limits.lb + 1e-5, work.limits.ub - 1e-5)
+    value = work.evaluate(z)
+    jac, gradient = value["g_jac"].copy(), value["gradient"].copy()
+    step = 1e-6
+    worst = worst_cost = 0.0
+    for j in range(work.size):
+        d = np.zeros(work.size)
+        d[j] = step
+        ahead = work.evaluate(z + d)
+        ahead_rows, ahead_cost = ahead["g"].copy(), ahead["objective"]
+        behind = work.evaluate(z - d)
+        worst = max(
+            worst, float(np.abs((ahead_rows - behind["g"]) / (2 * step) - jac[:, j]).max())
+        )
+        worst_cost = max(
+            worst_cost, abs((ahead_cost - behind["objective"]) / (2 * step) - gradient[j])
+        )
+    assert worst < 1e-6 * np.abs(jac).max()
+    assert worst_cost < 1e-8
+
+
+def test_shooting_keeps_a_transfer_that_is_already_free() -> None:
+    # The halo to itself along the halo costs nothing, and must stay so.
+    halo, seed = _along_halo()
+    sol = refine_two_burn(CR, halo, halo, seed, method="shooting")
+    assert sol.success, sol.status
+    assert sol.delta_v_ms == pytest.approx(0.0, abs=1e-6)
+    assert feasibility_report(sol).passed
+    with pytest.raises(ValueError, match="by shooting only"):
+        refine_two_burn(CR, halo, halo, seed, thrust_n=5.0)
+    with pytest.raises(ValueError, match="mass_kg and method"):
+        design_transfer(halo, halo, thrust_n=5.0)
+
+
+@pytest.fixture(scope="module")
+def to_butterfly() -> tuple[PeriodicOrbit, PeriodicOrbit, TwoBurn]:
+    """The halo, the butterfly and the scan's best six-day coast between them."""
+    halo, butterfly = load_orbit("halo_l2_southern"), load_orbit("butterfly_northern")
+    seed = scan_two_burn(CR, halo, butterfly, [6.0 * DAY], points=6).best(0)
+    assert seed is not None
+    return halo, butterfly, seed
+
+
+@pytest.mark.slow
+def test_gate_halo_to_butterfly_by_shooting_with_instant_burns_and_with_engines(
+    to_butterfly: tuple[PeriodicOrbit, PeriodicOrbit, TwoBurn],
+) -> None:
+    halo, butterfly, seed = to_butterfly
+    assert seed.delta_v * TO_MS == pytest.approx(526.2, rel=0.01)
+    instant = refine_two_burn(CR, halo, butterfly, seed, method="shooting")
+    assert instant.success, instant.status
+    assert feasibility_report(instant).passed
+    # Free ends and a third burn on the way: 364 m/s from the coast's 526.
+    assert instant.delta_v_ms == pytest.approx(363.7, rel=0.01)
+    assert len(instant.burns()) == 3
+    point = instant.problem.model.index("Arrival point")
+    assert abs(instant.x[0, point] - seed.arrival) > 0.1  # the arrival point moved
+    assert abs(instant.departure_phase) > 0.01  # and so did the departure
+    # The same route with an engine, started from the instant-burn answer,
+    # with and without the vehicle's mass, at a high thrust and a low one.
+    # Measured: 365.2 and 373.3 m/s without the mass; 18.45 and 18.85 kg of
+    # 1,000 kg at 2,000 s with it, against 18.37 kg by the rocket equation.
+    exhaust = 2000.0 * 9.80665
+    for thrust, plain_ms, spent_kg in ((10.0, 365.2, 18.45), (2.0, 373.3, 18.85)):
+        engine = {"thrust_n": thrust, "mass_kg": 1000.0, "start": instant, "method": "shooting"}
+        plain = refine_two_burn(CR, halo, butterfly, seed, **engine)
+        heavy = refine_two_burn(CR, halo, butterfly, seed, isp_s=2000.0, **engine)
+        for flown in (plain, heavy):
+            assert flown.success, flown.status
+            assert feasibility_report(flown).passed
+            assert np.linalg.norm(flown.u, axis=1).max() <= flown.problem.control_norm_max * (
+                1.0 + 1e-9
+            )
+        assert plain.delta_v_ms == pytest.approx(plain_ms, rel=0.01)
+        assert plain.delta_v_ms > instant.delta_v_ms
+        spent = heavy.propellant_fraction
+        assert spent is not None
+        assert 1000.0 * spent == pytest.approx(spent_kg, rel=0.01)
+        # An engine that burns for hours loses a little against instant burns,
+        # and carrying the mass gains a little back as the vehicle lightens.
+        ideal = 1.0 - math.exp(-instant.delta_v_ms / exhaust)
+        assert ideal < spent < 1.04 * ideal
+
+
+@pytest.mark.slow
+def test_gate_halo_to_butterfly_as_one_trade_with_an_engine_beside_instant_burns(
+    to_butterfly: tuple[PeriodicOrbit, PeriodicOrbit, TwoBurn],
+) -> None:
+    halo, butterfly, _ = to_butterfly
+    trade = design_transfer(
+        halo,
+        butterfly,
+        flight_days=(6.0,),
+        points=6,
+        method="shooting",
+        mass_kg=1000.0,
+        isp_s=2000.0,
+        thrust_n=10.0,
+    )
+    instant, engine = trade.options
+    assert instant.flyable and engine.flyable
+    assert instant.optimal is None and "no costates" in instant.note
+    assert instant.delta_v_ms == pytest.approx(363.7, rel=0.01)
+    assert engine.name == "Direct, 6 days, 10 N engine"
+    # The engine's row is in the same units: the rocket equation's delta-v
+    # for its propellant, a little above the instant burns'.
+    assert engine.propellant_kg == pytest.approx(18.45, rel=0.01)
+    assert instant.delta_v_ms < engine.delta_v_ms < 1.04 * instant.delta_v_ms
+    assert instant.propellant_kg < engine.propellant_kg
+    assert engine.seed_delta_v_ms == pytest.approx(instant.delta_v_ms)
+    assert {"delta_v_ms", "flight_days", "propellant_kg"} <= set(engine.row())
+
+
+@pytest.mark.slow
+def test_gate_gateway_orbit_to_low_lunar_orbit_by_shooting_and_with_an_engine() -> None:
+    nrho = load_orbit("nrho_9_2_l2_southern")
+    seed = descent_seeds(CR, nrho, LOW_LUNAR, points=8)[0]
+    assert seed.delta_v * TO_MS == pytest.approx(680.8, rel=0.01)
+    instant = refine_two_burn(CR, nrho, LOW_LUNAR, seed, method="shooting")
+    assert instant.success, instant.status
+    assert feasibility_report(instant).passed
+    # A small burn to drop the pass and the insertion at the Moon.
+    assert instant.delta_v_ms == pytest.approx(668.5, rel=0.005)
+    sizes = sorted(float(np.linalg.norm(burn)) * TO_MS for _, burn in instant.burns())
+    assert sizes == pytest.approx([14.5, 654.0], rel=0.03)
+    for condition in LOW_LUNAR.conditions(CR, EARTH_MOON):
+        assert abs(condition.margin(instant.end_state)) < 1e-2
+    # A 2 kN engine at 320 s on 1,000 kg with its mass in the dynamics:
+    # 192.1 kg, against 191.9 kg by the rocket equation for instant burns.
+    heavy = refine_two_burn(
+        CR,
+        nrho,
+        LOW_LUNAR,
+        seed,
+        method="shooting",
+        start=instant,
+        thrust_n=2000.0,
+        mass_kg=1000.0,
+        isp_s=320.0,
+    )
+    assert heavy.success, heavy.status
+    assert feasibility_report(heavy).passed
+    spent = heavy.propellant_fraction
+    assert spent is not None
+    ideal = 1.0 - math.exp(-instant.delta_v_ms / (320.0 * 9.80665))
+    assert 1000.0 * spent == pytest.approx(192.1, rel=0.005)
+    assert ideal < spent < 1.01 * ideal
