@@ -44,5 +44,6 @@ stationkeeping
 fidelity
 viewer
 benchmarks
+search
 api
 ```

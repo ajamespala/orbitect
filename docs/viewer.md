@@ -1620,7 +1620,7 @@ answer looked for.
 
 Everything the engine can do, the viewer should be able to show. This table has
 one row for each call in the engine's "For the front end" sections
-([families](families.md), [guide](guide.md), [problems](problems.md), [earth](earth.md), [transfers](transfers.md), [benchmarks](benchmarks.md)). A row says where the viewer shows
+([families](families.md), [guide](guide.md), [problems](problems.md), [earth](earth.md), [transfers](transfers.md), [benchmarks](benchmarks.md), [search](search.md)). A row says where the viewer shows
 the call, which stage will, or why it stays out. A test fails when a call has no
 row. Engine sessions add a row with the stage; the front end fills in the view.
 
@@ -1658,6 +1658,13 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `optimality.price_rows` | Shown. Plan a flight: *What each limit costs* |
 | `max_seconds` | Shown. Every job has a time limit, and it reaches into the engine's own |
 | `progress` | Shown. The progress line and bar under a running job |
+| `global_search` | Planned, F5. Plan a flight: *Look for a cheaper route*, with the table of distinct answers, how often each was found and the low-energy baseline beside them |
+| `search_result.rows` | Planned, F5. The search's solves as a table, one row a solve |
+| `search_result.basin_rows` | Planned, F5. The distinct answers, cheapest first, each one drawn on request |
+| `search_result.summary` | Planned, F5. The verdict in a sentence, with the budget and the seed |
+| `low_energy_baseline` | Planned, F5. One line under any direct answer: the smallest burn that gets there by coasting, or that none does |
+| `burn_seeds` | Stays out. Starting trajectories for the search, with nothing of their own to show |
+| `hop_guess` | Stays out. A disturbed copy of an answer, for the search's own use |
 | `scan_burns` | Shown. Compare routes: *A small burn, then a long coast* |
 | `scan.refine` | Shown. Compare routes: it is what shrinks each scanned burn |
 | `scan.trade` | Shown. Compare routes: the smallest burn for each limit on flight time |

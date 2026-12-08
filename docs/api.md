@@ -212,6 +212,12 @@
 .. automodule:: orbitect.optimize.scan
 ```
 
+## Global search
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.search
+```
+
 ## Indirect shooting
 
 ```{eval-rst}
