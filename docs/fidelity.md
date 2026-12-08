@@ -1159,8 +1159,11 @@ on the first date the answer uses nearly all of it.
 departure dates: each date's model from `build(date)`, each solve seeded
 from its neighbour's answer (brought back to rotating coordinates with
 `to_rotating_guess` and carried to the new date), and from the CR3BP answer
-if that fails. The one-engine escape across one synodic month, every four
-days, in DE440:
+if that fails. A date that neither start reaches is then tried from the other
+side: from the next later date that converged, and if that step is too long,
+through dates in between, the step halved wherever it fails, down to one day
+(`fill`, the most further solves spent on each such date). The one-engine
+escape across one synodic month, every four days, in DE440:
 
 | Departure | Delta-v | Against the CR3BP | Flight | Checks | Started from |
 | --- | --- | --- | --- | --- | --- |
@@ -1169,7 +1172,7 @@ days, in DE440:
 | 9 January | 208.1 m/s | -20.8 m/s | 35.3 days | both pass | the CR3BP answer |
 | 13 January | 229.4 m/s | +0.5 m/s | 38.4 days | both pass | 9 January |
 | 17 January | 287.6 m/s | +58.7 m/s | 37.5 days | both pass | 13 January |
-| 21 January | not converged | | | | neither |
+| 21 January | not found at this thrust; see below | | | | neither, nor the later side |
 | 25 January | 257.8 m/s | +28.8 m/s | 41.4 days | both pass | 17 January |
 | 29 January | 226.2 m/s | -2.8 m/s | 49.8 days | both pass | 25 January |
 
@@ -1177,8 +1180,51 @@ The date moves the cost by 84 m/s in a month, more than the change of model:
 the cheapest date is 25 m/s below the CR3BP's 229.0 m/s and the dearest 59
 above, so leaving on the right day saves more than a third of the dearest
 day's cost. The pattern follows where the Sun is as the vehicle climbs out.
-Each date takes six to twenty minutes; the sweep took 73. On 21 January
-neither start converged in ten minutes, and the sweep says so.
+Each date takes six to twenty minutes; the sweep took 73.
+
+**The date that does not converge.** On 21 January neither start converged,
+and stepping back from 25 January shows why. The cost climbs steeply toward
+that date from both sides, and the engine runs flat out for longer each day:
+
+| Departure | Delta-v | Flat out for | Checks | Started from |
+| --- | --- | --- | --- | --- |
+| 17 January | 287.6 m/s | | both pass | the CR3BP answer |
+| 19 January | 416.3 m/s | | flies; fails Pontryagin's conditions | 17 January |
+| 20 and 21 January | not converged | | | 19 January |
+| 21 January | not converged | | | 22, 23 and 25 January |
+| 22 January | 394.6 m/s | 3.2 days | both pass | 23 January |
+| 23 January | 311.3 m/s | 2.5 days | both pass | 25 January |
+| 25 January | 257.8 m/s | 2.0 days | both pass | the CR3BP answer |
+
+With more thrust the same date solves, started from 22 January's answer and
+then from each stronger engine's:
+
+| Thrust on 21 January | Delta-v | Flat out for | Checks |
+| --- | --- | --- | --- |
+| 2.00 mm/s^2 | 245.3 m/s | 1.4 days | both pass |
+| 1.75 mm/s^2 | 264.5 m/s | 1.7 days | both pass |
+| 1.60 mm/s^2 | 285.6 m/s | 2.0 days | both pass |
+| 1.50 mm/s^2 | not settled in 15 minutes, at 323 m/s | | |
+| 1.45 mm/s^2 | 384.8 m/s | 3.0 days | both pass |
+| 1.41 mm/s^2, the engine of the sweep | not converged, from the 1.45 mm/s^2 answer | | |
+
+The cost runs away as the thrust comes down: 245, 265, 286 and then 385 m/s
+at 1.45 mm/s^2, two and a half percent above the engine of the sweep, where
+it does not converge from any of five starts. So 21 January is at or just
+past the edge of what this engine can do. The vehicle has to push clear of
+the keepout sphere in its first days, as on the
+[disposal page](disposal.md), and on this date that takes all the thrust it
+has and a little more: with a seventh more thrust the date costs no more than
+its neighbours. The gap in the sweep is a statement about the engine on that
+day, not a solver that gave up early.
+
+`departure_sweep` can make this argument itself. With `ease`, a date reached
+from neither side is solved with a stronger engine first, from its nearest
+converged neighbour, and then with each weaker one in turn and at last as
+posed: `ease=(1.4, 1.25, 1.13, 1.03)` is the ladder above. A date inside the
+edge is reached that way; one at the edge is left not converged, and the
+last level that flew says how near it is. Each level is a solve of ten
+minutes or so, which is why it is off by default.
 
 **Pitfalls.** The rotating-frame constraints are not rewritten for you: build
 the dated ones with `outside_body` and `beyond_barycenter`, or write your own
@@ -1244,7 +1290,7 @@ Everything on this page is a plain call that returns plain data.
 | `carry_problem(problem, model, seed)` | A dated `Problem` with a clock, and the seed carried as a `Guess` | Instant to build; the solve is the slow part, seconds to minutes |
 | `outside_body(model, body, radius_km)` | A `Constraint` on the state and the clock | Instant |
 | `beyond_barycenter(model, radius_km)` | A `Constraint` on the state and the clock | Instant |
-| `departure_sweep(problem, seed, dates, build)` | A `DepartureSweep`: `points`, `summary()`, `rows()` | Six to twenty minutes a date in DE440. Takes `max_seconds`, `solve_seconds` and `progress` |
+| `departure_sweep(problem, seed, dates, build)` | A `DepartureSweep`: `points`, `summary()`, `rows()` | Six to twenty minutes a date in DE440, up to `fill` solves more for each date missed, and one for each level of `ease`. Takes `max_seconds`, `solve_seconds`, `fill`, `ease` and `progress` |
 | `to_rotating_guess(solution, model)` | A dated answer back in rotating coordinates, as a `Guess` | Instant |
 | `rotating_lunar_gravity(degree)` | A `FieldHarmonics` term for `Perturbed` around the CR3BP | Instant to build; 0.06 ms a call at degree 4 |
 | `BCR4BP.from_system(sun_phase_deg=...)` | A model, accepted wherever the CR3BP is: `propagate`, `escape_problem(model=...)`, `scan_burns`, `solve`, `solve_shooting` and both reports | Instant |
@@ -1275,7 +1321,7 @@ Everything on this page is a plain call that returns plain data.
 | --- | --- |
 | `coast.summary()` | `passed`, `verdict`, `returned`, `complete`, `duration_days`, `return_radius_km`, `closest_km`, `closest_days`, `return_days` (None if it stays away), `farthest_km`; for a model with a Jacobi constant `jacobi_start`, `jacobi_min`, `jacobi_max` |
 | `sweep.summary()` | `dates`, `converged`, `cheapest_date`, `cheapest_delta_v_ms`, `dearest_delta_v_ms`, `spread_ms`, `reference_delta_v_ms` (the CR3BP answer), `complete`, `check` ("pass" if every date converged and passed both reports) |
-| `sweep.rows()` | One per date: `date`, `converged`, `delta_v_ms`, `flight_days`, `change_ms` (against the CR3BP), `flown`, `optimal`, `seeded_from` (`neighbour` or `CR3BP`) |
+| `sweep.rows()` | One per date: `date`, `converged`, `delta_v_ms`, `flight_days`, `change_ms` (against the CR3BP), `flown`, `optimal`, `seeded_from` (`neighbour`, `CR3BP`, or `later neighbour` for a date filled in afterwards, with the dates stepped through if any, or a neighbour's date "with the thrust eased" and the levels) |
 | `coast.rows()` | One per stored state: `t_days`, `position_km`, `distance_km`, `jacobi` |
 
 For dates on the time axis, hold one `Epoch` for the start of a flight and
