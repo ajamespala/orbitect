@@ -250,6 +250,10 @@ BENCHMARKS: tuple[Benchmark, ...] = (
         kind="orbit",
         end="low-energy",
         slow=True,
+        # Shooting's multipliers are fitted to an answer whose first-order
+        # conditions hold to a part in a thousand, and this flight grows a
+        # change two hundred thousand times.
+        pontryagin_options={"costate_tol": 5e-3, "transversality_tol": 5e-4},
     ),
 )
 """Every benchmark, textbook problems first."""

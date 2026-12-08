@@ -46,7 +46,13 @@ from scipy.optimize import Bounds, lsq_linear
 from orbitect.core import units
 from orbitect.core.progress import ProgressCallback, Watch
 from orbitect.models.extended import mass_index, position_dim
-from orbitect.optimize.collocation import TIMED_OUT, Guess, Solution, _constraint_function
+from orbitect.optimize.collocation import (
+    TIMED_OUT,
+    Duals,
+    Guess,
+    Solution,
+    _constraint_function,
+)
 from orbitect.optimize.problem import Constraint, Cost, Problem
 from orbitect.propagate import PropagationError, propagate_held
 
@@ -391,6 +397,12 @@ class _Transcription:
                 Constraint("end cost", problem.end_cost.function), x
             )
         self._key: bytes | None = None
+        # The last fit of multipliers to the cost's gradient, and its layout.
+        self._fit: tuple[NDArray[np.float64], NDArray[np.intp]] = (
+            np.zeros(0),
+            np.zeros(0, np.intp),
+        )
+        self._fitted: dict[str, Any] = {}
         self._key_point = np.zeros(0)
         self._value: dict[str, Any] = {}
         self.evaluations = 0
@@ -585,32 +597,47 @@ class _Transcription:
         inequalities: list[float] = []
         inequality_rows: list[NDArray[np.float64]] = []
 
-        def bounded(value: float, gradient: NDArray[np.float64], constraint: Constraint) -> None:
+        # What each row is, for reading its multiplier back: the kind of row,
+        # where it sits, and for a limit which side of it the row holds.
+        equality_tags: list[tuple[Any, ...]] = []
+        inequality_tags: list[tuple[Any, ...]] = []
+
+        def bounded(
+            value: float,
+            gradient: NDArray[np.float64],
+            constraint: Constraint,
+            tag: tuple[Any, ...],
+        ) -> None:
             if constraint.lower == constraint.upper:
                 equalities.append(value - constraint.lower)
                 equality_rows.append(gradient)
+                equality_tags.append((*tag, "fixed"))
                 return
             if math.isfinite(constraint.lower):
                 inequalities.append(value - constraint.lower)
                 inequality_rows.append(gradient)
+                inequality_tags.append((*tag, "lower"))
             if math.isfinite(constraint.upper):
                 inequalities.append(constraint.upper - value)
                 inequality_rows.append(-gradient)
+                inequality_tags.append((*tag, "upper"))
 
         if self.window is not None or self.free.size:
-            for constraint, function in self.path:
+            for which, (constraint, function) in enumerate(self.path):
                 value, slope = function(origin)
                 along = np.asarray(slope).ravel()
                 row = np.zeros(self.plain_size)
                 if self.window is not None:
                     row[1] = float(along @ drift)
                 row[chosen] = along[self.free]
-                bounded(float(value), row, constraint)
+                bounded(float(value), row, constraint, ("start", which))
 
         growth = 0.0
         arrivals = np.empty((N + 1, n))
         arrivals[0] = origin
         arrivals[1:] = states
+        # Each arc as flown: its times, its states and how they move with its start.
+        arcs: list[tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]] = []
         for i in range(N):
             ta, tb = float(times[i]), float(times[i + 1])
             held = coast if self.impulsive else controls[i]
@@ -630,6 +657,7 @@ class _Transcription:
                 atol=self.atol,
             )
             growth = max(growth, float(np.linalg.norm(stm[-1], 2)))
+            arcs.append((grid, np.asarray(flown), np.asarray(stm)))
             rate_start = model.rhs(ta, leave, held)
             for k in range(S):
                 sigma = float(sigmas[k])
@@ -650,13 +678,19 @@ class _Transcription:
                     jac[:, self.control_columns(i)] = stm[k] @ self.kick
                 else:
                     jac[:, self.control_columns(i)] = control_stm[k]
-                for constraint, function in self.path:
+                for which, (constraint, function) in enumerate(self.path):
                     value, slope = function(flown[k])
-                    bounded(float(value), np.asarray(slope).ravel() @ jac, constraint)
+                    bounded(
+                        float(value),
+                        np.asarray(slope).ravel() @ jac,
+                        constraint,
+                        ("path", which, i, k),
+                    )
                 if k == S - 1:
                     jac[:, self.state_columns(i + 1)] -= np.eye(n)
                     equalities.extend(flown[k] - arrivals[i + 1])
                     equality_rows.extend(jac)
+                    equality_tags.extend(("defect", i, j) for j in range(n))
 
         # The end of the flight, after any burn at the last node.
         end = arrivals[N] + (self.kick @ controls[N] if self.impulsive else 0.0)
@@ -664,13 +698,16 @@ class _Transcription:
         end_jac[:, self.state_columns(N)] = np.eye(n)
         if self.impulsive:
             end_jac[:, self.control_columns(N)] = self.kick
-        for constraint, function in self.terminal:
+        for which, (constraint, function) in enumerate(self.terminal):
             value, slope = function(end)
-            bounded(float(value), np.asarray(slope).ravel() @ end_jac, constraint)
+            bounded(
+                float(value), np.asarray(slope).ravel() @ end_jac, constraint, ("terminal", which)
+            )
         if problem.xf is not None:
             for fixed in np.flatnonzero(~np.isnan(problem.xf)):
                 equalities.append(float(end[fixed] - problem.xf[fixed]))
                 equality_rows.append(end_jac[fixed])
+                equality_tags.append(("final state", int(fixed)))
         if problem.control_norm_max is not None and self.form != "throttle":
             for index in range(self.controls):
                 row = np.zeros(self.plain_size)
@@ -679,6 +716,7 @@ class _Transcription:
                     float(problem.control_norm_max**2 - controls[index] @ controls[index])
                 )
                 inequality_rows.append(row)
+                inequality_tags.append(("magnitude", index))
         if self.box_rows:
             for index in range(self.controls):
                 for j in range(self.m):
@@ -686,8 +724,10 @@ class _Transcription:
                     row[self.control_columns(index).start + j] = 1.0
                     inequalities.append(float(controls[index, j] - problem.control_lower[j]))
                     inequality_rows.append(row)
+                    inequality_tags.append(("box", index, j, "lower"))
                     inequalities.append(float(problem.control_upper[j] - controls[index, j]))
                     inequality_rows.append(-row)
+                    inequality_tags.append(("box", index, j, "upper"))
 
         eq_plain = np.array(equality_rows).reshape(-1, self.plain_size)
         ineq_plain = np.array(inequality_rows).reshape(-1, self.plain_size)
@@ -735,6 +775,10 @@ class _Transcription:
             "growth": growth,
             "arrivals": arrivals,
             "times": times,
+            "eq_tags": equality_tags,
+            "ineq_tags": inequality_tags,
+            "arcs": arcs,
+            "end": end,
         }
         if self.end_cost is not None:
             self._value["end_gradient"] = end_gradient
@@ -880,7 +924,12 @@ class _Transcription:
         """
         value = self.evaluate(z)
         if self.form != "throttle":
-            return self._balance(z, value["gradient"], value["eq_jac"], value["ineq_jac"]), {}
+            everywhere = np.ones(self.size, dtype=bool)
+            measure, multipliers, _ = self._balance(
+                z, value["gradient"], value["eq_jac"], value["ineq_jac"], rows=everywhere
+            )
+            self._fit = (multipliers, np.zeros(0, dtype=np.intp))
+            return measure, {}
         # With sizes and directions the test is made on the controls themselves.
         count, m, first = self.controls, self.m, self.first_control
         T = float(z[0])
@@ -909,6 +958,7 @@ class _Transcription:
         measure, multipliers, basis = self._balance(
             plain, gradient, rows, value["ineq_plain"], lower, upper, smooth, limit
         )
+        self._fit = (multipliers, full)
         pulls = (basis @ multipliers)[first:].reshape(count, m)
         better = {}
         if self.end_cost is not None:
@@ -931,6 +981,152 @@ class _Transcription:
                 better[int(index)] = pulls[index] / np.linalg.norm(pulls[index])
             measure = max(measure, strength - 1.0)
         return measure, better
+
+    def duals(self, z: NDArray[np.float64]) -> Duals:
+        r"""Read the costates and the price of every limit from the answer's multipliers.
+
+        At a local optimum the cost's gradient is a combination of the
+        gradients of the active constraints,
+        :math:`\nabla J = \sum_k a_k \nabla c_k`, and :meth:`optimality`
+        fits the coefficients. The coefficient of a gap between two arcs is
+        what the cost would change by if the later arc started that much short
+        of where the earlier one ends. That is minus the gradient of the
+        remaining cost with respect to the state there: the costate just after
+        the node, by this package's convention. The coefficients of the path
+        constraints at the points of an arc are the kicks the costate takes
+        there, and the first arc's sensitivities carry the costate back from
+        node 1 to the start.
+
+        Everything follows the sign conventions of
+        :class:`~orbitect.optimize.collocation.Duals`, so the Pontryagin
+        report reads a shooting answer as it reads a collocation one.
+        """
+        value = self.evaluate(z)
+        self.optimality(z)
+        fit, full = self._fit
+        layout = self._fitted
+        problem = self.problem
+        n, m, N, count = self.n, self.m, self.N, self.controls
+        equal = fit[: layout["eq"]]
+        held = np.zeros(value["ineq"].size)
+        offset = layout["eq"] + layout["active"].size
+        held[layout["active"]] = fit[layout["eq"] : offset]
+        at_lower, at_upper = np.zeros(layout["size"]), np.zeros(layout["size"])
+        at_lower[layout["at_lower"]] = fit[offset : offset + layout["at_lower"].size]
+        offset += layout["at_lower"].size
+        at_upper[layout["at_upper"]] = fit[offset : offset + layout["at_upper"].size]
+        offset += layout["at_upper"].size
+        at_largest = fit[offset:]
+        bound = at_upper - at_lower  # positive on an upper limit, negative on a lower
+
+        after = np.zeros((N + 1, n))
+        path_nodes = [np.zeros(N + 1) for _ in self.path]
+        inside: dict[tuple[int, int], NDArray[np.float64]] = {}
+        terminal = np.zeros(len(self.terminal))
+        final_state = np.zeros(n)
+        component = np.zeros((count, m))
+        magnitude = np.zeros(count)
+        sign = {"fixed": -1.0, "lower": -1.0, "upper": 1.0}
+
+        def place(tag: tuple[Any, ...], coefficient: float) -> None:
+            kind = tag[0]
+            if kind == "defect":
+                after[tag[1] + 1, tag[2]] = -coefficient
+            elif kind == "final state":
+                final_state[tag[1]] = -coefficient
+            elif kind == "start":
+                path_nodes[tag[1]][0] += sign[tag[-1]] * coefficient
+            elif kind == "terminal":
+                terminal[tag[1]] += sign[tag[-1]] * coefficient
+            elif kind == "path":
+                _, which, arc, point, side = tag
+                if point == self.sigmas[arc].size - 1:
+                    path_nodes[which][arc + 1] += sign[side] * coefficient
+                else:
+                    kicks = inside.setdefault((arc, point), np.zeros(len(self.path)))
+                    kicks[which] += sign[side] * coefficient
+            elif kind == "magnitude":
+                # The row holds the square of the size; the price is per unit of size.
+                assert problem.control_norm_max is not None
+                magnitude[tag[1]] += 2.0 * problem.control_norm_max * coefficient
+            elif kind == "box":
+                component[tag[1], tag[2]] += sign[tag[3]] * coefficient
+
+        for tag, coefficient in zip(value["eq_tags"], equal, strict=True):
+            place(tag, float(coefficient))
+        for tag, coefficient in zip(value["ineq_tags"], held, strict=True):
+            if coefficient != 0.0:
+                place(tag, float(coefficient))
+
+        def pull(which: int, x: NDArray[np.float64]) -> NDArray[np.float64]:
+            return np.asarray(self.path[which][1](x)[1]).ravel()
+
+        arrivals, arcs = value["arrivals"], value["arcs"]
+        before = after.copy()
+        for node in range(1, N + 1):
+            for which, multipliers in enumerate(path_nodes):
+                if multipliers[node] != 0.0:
+                    before[node] += multipliers[node] * pull(which, arcs[node - 1][1][-1])
+        # The first arc carries the costate back to the start.
+        _, flown, stm = arcs[0]
+        after[0] = stm[-1].T @ before[1]
+        for (arc, point), kicks in inside.items():
+            if arc == 0:
+                for which, kick in enumerate(kicks):
+                    if kick != 0.0:
+                        after[0] += kick * (stm[point].T @ pull(which, flown[point]))
+        before[0] = after[0]
+        for which, multipliers in enumerate(path_nodes):
+            if multipliers[0] != 0.0:
+                before[0] += multipliers[0] * pull(which, arrivals[0])
+
+        # Limits on the controls, by how the controls are carried.
+        first = self.first_control
+        if self.form == "split":
+            wide = np.repeat(self.scale, m)
+            up = (at_upper[first : first + count * m] * wide).reshape(count, m)
+            down = (at_upper[first + count * m :] * wide).reshape(count, m)
+            component += up - down
+        elif self.form == "plain":
+            component += bound[first:].reshape(count, m)
+        elif problem.control_norm_max is not None and at_largest.size:
+            magnitude[full] += at_largest
+        nodes_m = np.zeros((N + 1, m))
+        nodes_1 = np.zeros(N + 1)
+        nodes_m[:count], nodes_1[:count] = component, magnitude
+        limited = problem.control_norm_max is not None
+
+        start = np.zeros(n)
+        if self.window is None:
+            start = -before[0].copy()
+        start[self.free] = bound[self.first_free : self.first_state]
+        times = value["times"]
+        stops = tuple(
+            (
+                float(arcs[arc][0][point]),
+                int(arc),
+                tuple(float(kick) for kick in kicks),
+                tuple(float(v) for v in arcs[arc][1][point]),
+            )
+            for (arc, point), kicks in sorted(inside.items())
+            if np.any(kicks)
+        )
+        assert times.size == N + 1
+        return Duals(
+            costate_before=before,
+            costate_after=after,
+            path=tuple(path_nodes),
+            path_mid=tuple(np.zeros(0) for _ in self.path),
+            terminal=terminal,
+            control=np.zeros((N + 1, m)) if self.impulsive else nodes_m,
+            control_norm=nodes_1 if limited and not self.impulsive else None,
+            final_state=final_state,
+            flight_time=float(bound[0]),
+            departure=0.0 if self.window is None else float(bound[1]),
+            impulse=nodes_m if self.impulsive else None,
+            start=start,
+            path_stops=stops,
+        )
 
     def _balance(
         self,
@@ -974,9 +1170,24 @@ class _Transcription:
         scale = float(np.abs(gradient).max())
         if scale == 0.0 or basis.shape[1] == 0:
             measure = 0.0 if scale == 0.0 else 1.0
+            self._fitted = {
+                "eq": eq_jac.shape[0],
+                "active": np.flatnonzero(active),
+                "at_lower": np.flatnonzero(at_lower),
+                "at_upper": np.flatnonzero(at_upper),
+                "size": size,
+            }
             return (measure, np.zeros(basis.shape[1]), basis) if full else measure
         fit = lsq_linear(basis[rows], gradient[rows], bounds=(np.concatenate(least), np.inf))
         measure = float(np.abs(basis[rows] @ fit.x - gradient[rows]).max() / scale)
+        # Which constraint each fitted multiplier belongs to, for `multipliers`.
+        self._fitted = {
+            "eq": eq_jac.shape[0],
+            "active": np.flatnonzero(active),
+            "at_lower": np.flatnonzero(at_lower),
+            "at_upper": np.flatnonzero(at_upper),
+            "size": size,
+        }
         return (measure, fit.x, basis) if full else measure
 
 
@@ -1309,6 +1520,8 @@ def solve_shooting(
         else:
             status = f"not feasible: largest constraint violation {worst:.1e} ({stopped})"
     _, phase, _, controls = work.unpack(z)
+    # Costates and prices need arcs that join; without them the fit means nothing.
+    duals = work.duals(z) if joined else None
     u = np.zeros((work.N + 1, work.m))
     if not work.impulsive:
         u[:-1] = controls
@@ -1323,6 +1536,7 @@ def solve_shooting(
         status=status,
         iterations=iterations,
         departure_phase=phase,
+        duals=duals,
         knots=None if work.impulsive else np.arange(work.N + 1),
         closed=work.impulsive,
         impulses=np.array(controls) if work.impulsive else None,

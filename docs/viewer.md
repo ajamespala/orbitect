@@ -281,6 +281,34 @@ from the point-mass flight. Most of that is the orbit's own instability
 growing a small difference, which is the point: near an unstable orbit, small
 forces do not stay small. Under a second.
 
+**The least thrust a flight needs.** Some escapes cannot be flown below a
+certain thrust, however long they are given. Leaving the reference halo past
+the 62,112 km keep-out zone is one: the orbit carries the spacecraft back
+inside the zone within days, so it must push itself clear in the first week.
+When the electric engine finds no trajectory, the page asks the engine for
+the least thrust the same escape needs, with the thrust level a constant the
+solver chooses and minimizes,
+
+$$
+\min_{\kappa,\, w(\cdot)} \ \kappa \qquad \text{with} \qquad u = \kappa\, w ,\quad |w| \le 1 ,
+$$
+
+under everything else in the problem. It is found with the point of
+departure free and at most 50 days: a free start can only lower the thrust
+needed, so the answer is a true "at least" for the marked start too, and the
+level is set in the first week, so more days do not buy it down; posed that
+way it takes half a minute. The message then says what it needs
+beside what the engine has, how long it runs flat out, and what lowers it: a
+smaller keep-out zone or a lighter spacecraft (the level is a thrust per
+kilogram), or more power. *Draw the least-thrust flight* shows that flight,
+amber where the engine is flat out. Pitfalls: the level is found on a
+constant mass, slightly on the safe side, because with the mass in the model
+the cheapest way to a low level is to burn propellant only to grow lighter;
+and it is a local answer from its seed, so a route of another shape may need
+less. The default spacecraft's Hall thruster gives 0.245 N on 1,000 kg, and
+the engine's own runs put this escape at 0.526 N, flat out for 5.7 days.
+Reference: Bryson and Ho, *Applied Optimal Control* (1975), section 3.4.
+
 **An engine that cannot throttle.** Many engines are on or off: a small
 thruster or a cold-gas jet has one thrust, not a dial. *The engine cannot
 throttle*, under advanced settings for one engine that points anywhere, solves
@@ -1676,6 +1704,14 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 
 | Engine call | In the viewer |
 | --- | --- |
+| `collect` | Planned, F6. A family of problems solved ahead of time, so that the ones a person asks for start close to their answers |
+| `Dataset.load` | Stays out. Stored examples read back; the viewer uses what was fitted to them |
+| `nearest_start` | Stays out. A starting trajectory for the solver, with nothing of its own to show |
+| `Interpolant` | Stays out. A starting trajectory for the solver |
+| `NeuralWarmStart.fit` | Stays out. A starting trajectory for the solver; fitted ahead of time |
+| `solve_from_proposal` | Stays out. The solve behind a learned start |
+| `compare_starts` | Planned, F6. A small table: how long the same solves take from each kind of start |
+| `find_trajectory` | Planned, F6. Orbit discovery: proposals for a new problem, each refined and checked, the best shown with its two reports |
 | `list_families` | Shown. Browse orbits: the family menu |
 | `sample_family` | Shown. Browse orbits: a family from JPL's catalog, in order along the family |
 | `floquet` | Shown. Browse orbits: each orbit's color, and its stability in plain words |
@@ -1725,6 +1761,7 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `robust_result.summary` | Planned, F5. The two plans side by side: delta-v, days, propellant, and how many test cases each survives |
 | `robust_result.rows` | Planned, F5. The certificate as a table, one row a case, with a pass or fail for each plan |
 | `certify` | Planned, F5. A plan flown in a set of cases, each path drawn faintly round the plan's own |
+| `flow_expansion` | Stays out. State transition tensors, a building block for how a spread of starts flows; the viewer shows robust plans through `solve_robust` and `certify` |
 | `fly_case` | Planned, F5. One case flown and drawn: what a late start or a weak engine does to this plan |
 | `robust_problem` | Stays out. The stacked problem behind the robust solve, for solving another way |
 | `tightened` | Stays out. A problem with limits drawn in, a step of the robust solve |
@@ -1810,10 +1847,10 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `sun_earth_gateway(model)` | Shown. Leave for good: the gateway each margin is measured from |
 | `judge_disposal(t, x)` | Shown. Leave for good: each ending coasted ten years at eight Sun angles, listed one per angle; the gateway as a measure, no badge |
 | `plan_departure()` | Shown. Leave for good: every way out from the chosen orbit, its cost and how its coasts ended, drawn in 3D |
-| `least_thrust(problem, guess)` | Planned, F5. Plan a flight: where no trajectory is found for an engine, *The least thrust this flight needs* beside the engine's own, in newtons |
+| `least_thrust(problem, guess)` | Shown. Plan a flight: where the electric engine finds no trajectory, the least thrust this escape needs beside the engine's own, in newtons, with what lowers it |
 | `least_thrust_problem(problem)` | Stays out. The problem behind `least_thrust`, for custom solves |
-| `least.summary` | Planned, F5. Plan a flight: the least thrust, whether the engine has it, and how long it runs flat out |
-| `least.rows` | Planned, F5. Plan a flight: the least-thrust flight drawn, amber where the engine is flat out |
+| `least.summary` | Shown. Plan a flight: the least thrust, whether the engine has it, and how long it runs flat out, in the message and under it |
+| `least.rows` | Shown. Plan a flight: *Draw the least-thrust flight*, amber where the engine is flat out |
 | `verdict.summary` | Shown. Leave for good: how many Sun angles came back, in the line for each way out |
 | `verdict.rows` | Shown. Leave for good: one line per Sun angle |
 | `departure.summary` | Shown. Leave for good: in the document; the lines say the cheapest themselves |

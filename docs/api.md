@@ -244,6 +244,12 @@
 .. automodule:: orbitect.optimize.refine
 ```
 
+## Learned warm starts
+
+```{eval-rst}
+.. automodule:: orbitect.optimize.learn
+```
+
 ## Symbolic dynamics
 
 ```{eval-rst}
@@ -254,6 +260,12 @@
 
 ```{eval-rst}
 .. automodule:: orbitect.propagate.propagator
+```
+
+## State transition tensors
+
+```{eval-rst}
+.. automodule:: orbitect.propagate.tensors
 ```
 
 ## Controlled propagation
