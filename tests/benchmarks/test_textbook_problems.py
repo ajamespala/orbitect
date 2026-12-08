@@ -95,7 +95,9 @@ def test_hypersensitive_reaches_its_limit_on_a_graded_mesh() -> None:
     # A shorter flight than the benchmark's 10,000, with the same two layers.
     solution = checked(hypersensitive(100.0), method="radau")
     assert solution.x[-1, 1] == pytest.approx(hypersensitive_limit(), rel=1e-8)
-    with pytest.raises(ValueError, match="linear in the control"):
-        pontryagin_report(solution)
+    # Its cost is carried as a state, which puts a square of the control in
+    # the dynamics; the Pontryagin report covers that.
+    report = pontryagin_report(solution)
+    assert report.passed, str(report)
     with pytest.raises(ValueError):
         hypersensitive(1.0)

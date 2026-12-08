@@ -45,6 +45,7 @@ from scipy.optimize import Bounds, lsq_linear
 
 from orbitect.core import units
 from orbitect.core.progress import ProgressCallback, Watch
+from orbitect.models.extended import mass_index, position_dim
 from orbitect.optimize.collocation import TIMED_OUT, Guess, Solution, _constraint_function
 from orbitect.optimize.problem import Constraint, Cost, Problem
 from orbitect.propagate import PropagationError, propagate_held
@@ -124,11 +125,13 @@ def _filled(problem: Problem, guess: Guess, points: int = 600) -> Guess:
     n, m = model.state_dim, model.control_dim
     states = guess.x
     if states.shape[1] == n - 1:
-        states = np.column_stack([states, np.ones(states.shape[0])])
+        # The mass goes where the model keeps it, ahead of any further states.
+        where = mass_index(model)
+        states = np.insert(states, n - 1 if where is None else where, 1.0, axis=1)
     if guess.t.size >= points:
         return Guess(guess.t, states, guess.u, guess.phase, guess.impulses)
     kick = np.zeros((n, m))
-    half = (n - (n % 2)) // 2
+    half = position_dim(model)
     kick[half : half + m] = np.eye(m)
     span = guess.t[-1] - guess.t[0]
     times, filled, thrust = [guess.t[:1]], [states[:1]], [guess.u[:1]]
@@ -161,8 +164,9 @@ def _burn_window(problem: Problem, guess: Guess, index: int) -> tuple[float, flo
     """Return the stretch of the flight an engine of limited thrust needs for a burn.
 
     The stretch is centred on the instant of the guess's burn and long enough
-    for the same velocity change at four fifths of full thrust. Both ends are
-    fractions of the flight.
+    for the same velocity change at four fifths of full thrust. A burn too
+    near an end of the flight to be centred keeps its length and is moved
+    inside. Both ends are fractions of the flight.
     """
     span = float(guess.t[-1] - guess.t[0])
     reach = np.maximum(np.abs(problem.control_lower), np.abs(problem.control_upper))
@@ -172,7 +176,8 @@ def _burn_window(problem: Problem, guess: Guess, index: int) -> tuple[float, flo
     assert guess.impulses is not None
     at = float(_fractions(guess)[index])
     half = 0.5 * float(np.linalg.norm(guess.impulses[index])) / (0.8 * most) / span
-    return max(0.0, at - half), min(1.0, at + half)
+    begin = min(max(0.0, at - half), max(0.0, 1.0 - 2.0 * half))
+    return begin, min(1.0, begin + 2.0 * half)
 
 
 def shooting_mesh(
@@ -300,8 +305,9 @@ class _Transcription:
     """The shooting problem as a cost and constraints on one vector of unknowns.
 
     The unknowns are, in order: the flight time; the departure phase, if the
-    problem has a window; the states at nodes 1 to N; and the controls, a
-    thrust for each arc or a burn at each node.
+    problem has a window; the components of the initial state the solver may
+    choose, if any; the states at nodes 1 to N; and the controls, a thrust for
+    each arc or a burn at each node.
 
     A fuel cost has a corner where a control is zero, which is where most of
     them end up. The controls are therefore written so that the cost is exactly
@@ -338,6 +344,9 @@ class _Transcription:
                 "burns that act in an instant need a fuel cost: Cost.DELTA_V for one "
                 "engine, or Cost.L1_CONTROL for a thruster on each axis"
             )
+        # Components of the initial state the solver may choose, such as a
+        # constant carried in the state.
+        self.free = np.flatnonzero(problem.start_free)
         self.window = problem.departure_window
         self.kick = (
             np.asarray(self.model.kick_matrix)  # type: ignore[attr-defined]
@@ -349,10 +358,16 @@ class _Transcription:
         # guess's flight time, so that an hour's burn and a month's count alike.
         self.scale = np.ones(self.controls)
         self.form = {Cost.DELTA_V: "throttle", Cost.L1_CONTROL: "split"}.get(problem.cost, "plain")
+        if problem.cost is Cost.END:
+            # A cost at the end is smooth in whatever the model pays for: the
+            # size of the thrust for one engine, each part for a thruster per axis.
+            paid = getattr(self.model, "effort", None)
+            self.form = {"magnitude": "throttle", "per_axis": "split"}.get(str(paid), "plain")
         if self.form == "throttle" and self.m == 1:
             # On one axis a direction cannot turn around, and the two costs agree.
             self.form = "split"
-        self.first_state = 1 if self.window is None else 2
+        self.first_free = 1 if self.window is None else 2
+        self.first_state = self.first_free + self.free.size
         self.first_control = self.first_state + self.N * self.n
         # Columns of the controls as the model sees them, and as the solver does.
         self.plain_size = self.first_control + self.controls * self.m
@@ -370,6 +385,11 @@ class _Transcription:
         x = ca.SX.sym("x", self.n)
         self.path = [self._with_gradient(c, x) for c in problem.path]
         self.terminal = [self._with_gradient(c, x) for c in problem.terminal]
+        self.end_cost: ca.Function | None = None
+        if problem.end_cost is not None:
+            _, self.end_cost = self._with_gradient(
+                Constraint("end cost", problem.end_cost.function), x
+            )
         self._key: bytes | None = None
         self._key_point = np.zeros(0)
         self._value: dict[str, Any] = {}
@@ -443,6 +463,11 @@ class _Transcription:
         lower[0], upper[0] = problem.tf_bounds[0] - problem.t0, problem.tf_bounds[1] - problem.t0
         if self.window is not None:
             lower[1], upper[1] = self.window
+        if self.free.size:
+            assert problem.start_lower is not None and problem.start_upper is not None
+            chosen = slice(self.first_free, self.first_state)
+            lower[chosen] = problem.start_lower[self.free]
+            upper[chosen] = problem.start_upper[self.free]
         first = self.first_control
         if self.form == "throttle":
             lower[first : first + count] = 0.0
@@ -473,6 +498,8 @@ class _Transcription:
         z[0] = np.clip(span, self.limits.lb[0], self.limits.ub[0])
         if self.window is not None:
             z[1] = np.clip(guess.phase, *self.window)
+        chosen = slice(self.first_free, self.first_state)
+        z[chosen] = np.clip(guess.x[0, self.free], self.limits.lb[chosen], self.limits.ub[chosen])
         states = guess.x
         for node in range(1, self.N + 1):
             z[self.state_columns(node)] = [
@@ -513,7 +540,7 @@ class _Transcription:
             sizes = np.linalg.norm(controls, axis=1)
             # Where there is no thrust the direction still has to be one: along
             # the motion at that node, which is where a small burn does most.
-            half = self.n // 2 if self.n % 2 == 0 else (self.n - 1) // 2
+            half = position_dim(self.model)
             nodes = np.vstack(
                 [problem.x0, z[self.first_state : self.first_control].reshape(-1, self.n)]
             )
@@ -547,6 +574,10 @@ class _Transcription:
         origin = problem.start_state(phase) if self.window is not None else np.array(problem.x0)
         begin = problem.t0 + phase
         drift = model.rhs(begin, origin, coast)  # how the start moves with the phase
+        # What the solver chooses at the start replaces what the path gives.
+        chosen = slice(self.first_free, self.first_state)
+        origin[self.free] = z[chosen]
+        drift[self.free] = 0.0
         times = begin + self.tau * T
 
         equalities: list[float] = []
@@ -566,11 +597,14 @@ class _Transcription:
                 inequalities.append(constraint.upper - value)
                 inequality_rows.append(-gradient)
 
-        if self.window is not None:
+        if self.window is not None or self.free.size:
             for constraint, function in self.path:
                 value, slope = function(origin)
+                along = np.asarray(slope).ravel()
                 row = np.zeros(self.plain_size)
-                row[1] = float(np.asarray(slope).ravel() @ drift)
+                if self.window is not None:
+                    row[1] = float(along @ drift)
+                row[chosen] = along[self.free]
                 bounded(float(value), row, constraint)
 
         growth = 0.0
@@ -610,6 +644,8 @@ class _Transcription:
                         jac[:, 1] += stm[k] @ drift
                 if i > 0:
                     jac[:, self.state_columns(i)] = stm[k]
+                else:
+                    jac[:, chosen] = stm[k][:, self.free]
                 if self.impulsive:
                     jac[:, self.control_columns(i)] = stm[k] @ self.kick
                 else:
@@ -670,6 +706,14 @@ class _Transcription:
 
         self._key_point = z.copy()
         cost, objective, gradient = self._cost(z, T, controls)
+        if self.end_cost is not None:
+            assert problem.end_cost is not None
+            worth, slope = self.end_cost(end)
+            price = problem.end_cost.time_price
+            cost, objective = float(worth), float(worth) + price * T
+            end_gradient = (np.asarray(slope).reshape(1, n) @ end_jac)[0]
+            end_gradient[0] += price
+            gradient = self._to_unknowns(z, end_gradient[None, :])[0]
         if self.joining:
             assert self.anchor is not None
             gradient = z - self.anchor
@@ -692,6 +736,8 @@ class _Transcription:
             "arrivals": arrivals,
             "times": times,
         }
+        if self.end_cost is not None:
+            self._value["end_gradient"] = end_gradient
         return self._value
 
     def near(self, z: NDArray[np.float64], radius: float) -> Bounds:
@@ -788,6 +834,8 @@ class _Transcription:
         if problem.cost is Cost.TIME:
             gradient[0] = 1.0
             return T, T, gradient
+        if problem.cost is Cost.END:
+            return 0.0, 0.0, gradient  # found from the end state by the caller
         # A burn is paid for as it is; a thrust for as long as it is held.
         width = np.ones(count) if self.impulsive else np.diff(self.tau) * T
         per_time = np.zeros(count) if self.impulsive else np.diff(self.tau)
@@ -844,6 +892,8 @@ class _Transcription:
         gradient[0] = value["gradient"][0]
         pull = np.where(idle[:, None], 0.0, controls / np.maximum(sizes, 1e-300)[:, None])
         gradient[first:] = (pull * width[:, None]).ravel()
+        if self.end_cost is not None:
+            gradient = np.asarray(value["end_gradient"])
         rows = value["eq_plain"]  # the unit-length rows belong to the directions only
         # A control at its largest size is held there, along its own direction.
         full = np.flatnonzero(sizes >= self.largest - _ACTIVE)
@@ -861,6 +911,20 @@ class _Transcription:
         )
         pulls = (basis @ multipliers)[first:].reshape(count, m)
         better = {}
+        if self.end_cost is not None:
+            # What an idle control costs is in the end state, not in a price
+            # per unit of thrust, so there is no threshold to test. Each one
+            # is turned to where the constraints pull it, and the next solve
+            # decides whether it pays.
+            directions = z[first + count :].reshape(count, m)
+            for index in np.flatnonzero(idle):
+                strength = float(np.linalg.norm(pulls[index]))
+                if strength <= 1e-9 * float(np.abs(pulls).max(initial=0.0)) or strength == 0.0:
+                    continue
+                toward = pulls[index] / strength
+                if float(toward @ directions[index]) < 0.99:
+                    better[int(index)] = toward
+            return measure, better
         for index in np.flatnonzero(idle):
             strength = float(np.linalg.norm(pulls[index])) / width[index]
             if strength > 1.0 + 1e-6:

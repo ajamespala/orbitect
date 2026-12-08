@@ -52,6 +52,20 @@ where the primer vector peaks, so a mistimed burn shows up there too.
 
 The state is taken to be positions followed by velocities, and the model's
 dynamics to be linear in the control, as they are for thrust acceleration.
+One step beyond that is covered. A running cost that depends on the state,
+:math:`\int L(x, u)\,dt`, is posed by carrying it as a state :math:`q` with
+:math:`\dot q = L` and minimizing :math:`q(t_f)`. If :math:`L` holds
+:math:`\tfrac12 w(x)\,|u|^2`, the dynamics hold a square of the control, and
+the part of the Hamiltonian that depends on the control is
+
+.. math::
+
+    \lambda^T B_0\, u + \tfrac12\, (\lambda_q w)\, |u|^2 ,
+
+with :math:`B_0` the control's pull at zero control. That is the parabola of
+the energy cost with the costates' own weight on it, and it is minimized the
+same way. The square must weigh every direction alike and bend upward, which
+is checked along the solution; anything else is declined.
 
 Reference: A. Bryson and Y.-C. Ho, "Applied Optimal Control", 1975, chapters 2
 and 3.
@@ -283,7 +297,10 @@ def _running_cost(cost: Cost, u: NDArray[np.float64]) -> NDArray[np.float64]:
 
 
 def _minimum_over_controls(
-    problem: Problem, q: NDArray[np.float64], paid_weight: NDArray[np.float64] | None = None
+    problem: Problem,
+    q: NDArray[np.float64],
+    paid_weight: NDArray[np.float64] | None = None,
+    bend_weight: NDArray[np.float64] | None = None,
 ) -> NDArray[np.float64]:
     r"""Smallest value of :math:`F(u) + q \cdot u + c\, E(u)` over the allowed controls.
 
@@ -309,6 +326,10 @@ def _minimum_over_controls(
         Switching functions, one row per instant.
     paid_weight : numpy.ndarray, shape (k,), optional
         :math:`c` at each instant.
+    bend_weight : numpy.ndarray, shape (k,), optional
+        A further weight on :math:`|u|^2 / 2` at each instant, not negative:
+        what the costates add when the dynamics hold a square of the control,
+        as a running cost carried as a state does.
 
     Returns
     -------
@@ -335,6 +356,8 @@ def _minimum_over_controls(
     square = np.broadcast_to(
         (1.0 if cost is Cost.CONTROL_ENERGY else 0.0) + (c if paid == "energy" else 0.0), count
     )
+    if bend_weight is not None:
+        square = square + np.asarray(bend_weight, dtype=np.float64)
     # Where that weight is positive the terms are an upward parabola with a flat
     # point inside the limits to try; elsewhere the minimum is on a limit or at zero.
     curved = square > 0.0
@@ -407,10 +430,11 @@ def _minimum_over_controls(
             candidates.append(along(np.clip((size - magnitude) / bend, least, radius)))
         return np.asarray(constant + best(candidates))
 
-    if c.any() or problem.control_norm_min:
+    if c.any() or bend_weight is not None or problem.control_norm_min:
         raise ValueError(
             "the Pontryagin report does not cover this mix of cost, thrust limits and "
-            "thrusters for a model that carries mass or an engine with a lowest thrust"
+            "thrusters for a model that carries mass, an engine with a lowest thrust, or "
+            "dynamics that hold a square of the control"
         )
     if not box_matters and cost is Cost.L1_CONTROL:
         assert radius is not None
@@ -944,8 +968,21 @@ def pontryagin_report(
     inputs = [ts, xs, us, ca.SX.sym("paid")] if carries_mass else [ts, xs, us]
     rate = dynamics_function(model)(*inputs)
     driven = ca.vertcat(*inputs[2:])
-    if ca.depends_on(ca.jacobian(rate, driven), driven):
-        raise ValueError("the Pontryagin report needs dynamics that are linear in the control")
+    bend: ca.Function | None = None
+    by_control = ca.jacobian(rate, driven)
+    if ca.depends_on(by_control, driven):
+        # A square of the control is covered where it is the same in every
+        # direction, as in a running cost carried as a state: the Hamiltonian
+        # is then a parabola in the control, as it is for the energy cost.
+        costate = ca.SX.sym("costate", n)
+        curvature = ca.hessian(ca.dot(costate, rate), driven)[0]
+        quadratic = not ca.depends_on(curvature, driven)
+        if carries_mass or solution.impulses is not None or not quadratic:
+            raise ValueError(
+                "the Pontryagin report needs dynamics that are linear in the control, "
+                "or that add to that only a square of the control"
+            )
+        bend = ca.Function("bend", [ts, xs, costate], [curvature])
     by_time = ca.jacobian(rate, ts)
     time_rate = ca.Function("ft", inputs, [by_time]) if by_time.nnz() else None
     path_gradients = [_gradient(constraint, n) for constraint in problem.path]
@@ -1071,13 +1108,34 @@ def pontryagin_report(
         else:
             spent = np.zeros(N + 1)
     else:
+        # The pull on the control where there is none; with dynamics linear in
+        # the control that is the pull everywhere.
+        at_rest = np.zeros(m) if bend is not None else None
         switching = np.array(
-            [model.jacobians(float(t[k]), x[k], u[k])[1].T @ lam[k] for k in range(N + 1)]
+            [
+                model.jacobians(float(t[k]), x[k], u[k] if at_rest is None else at_rest)[1].T
+                @ lam[k]
+                for k in range(N + 1)
+            ]
         )
         spent = np.zeros(N + 1)
+    bend_weight: NDArray[np.float64] | None = None
+    if bend is not None:
+        curvatures = np.array([np.array(bend(t[k], x[k], lam[k])) for k in range(N + 1)])
+        bend_weight = np.einsum("kii->k", curvatures) / m
+        uneven = np.abs(curvatures - bend_weight[:, None, None] * np.eye(m)).max()
+        if uneven > 1e-9 * max(1.0, float(np.abs(curvatures).max())) or bend_weight.min() < 0.0:
+            raise ValueError(
+                "the Pontryagin report covers a square of the control in the dynamics "
+                "only where it weighs every direction alike and bends the Hamiltonian upward"
+            )
     if jumps is None:
         at_control = running + np.sum(switching * u, axis=1) + paid_weight * spent
-        control_gap = at_control - _minimum_over_controls(problem, switching, paid_weight)
+        if bend_weight is not None:
+            at_control = at_control + 0.5 * bend_weight * np.sum(u * u, axis=1)
+        control_gap = at_control - _minimum_over_controls(
+            problem, switching, paid_weight, bend_weight
+        )
         gap = float(control_gap.max()) / size
 
     # --- Transversality ---------------------------------------------------------

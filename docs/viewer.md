@@ -1784,6 +1784,7 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `scan_two_burn(model, departure, arrival, flight_times)` | Shown. Between orbits: *Where to leave and where to arrive*, one heat map per flight time |
 | `two_burn_arc(model, start, end_position, flight_time, velocity)` | Stays out. One cell of the scan; the scan is what is shown |
 | `refine_two_burn(model, departure, arrival, seed)` | Shown. Between orbits: each direct route is refined through the designer |
+| `transfer_problem(model, departure, arrival, seed)` | Stays out. The problem behind `refine_two_burn`, for custom solves; the designer's engine rows show its results |
 | `manifold_seeds(model, departure, arrival)` | Shown. Between orbits: the low-energy rows, through the designer |
 | `descent_seeds(model, departure, target)` | Shown. Between orbits: the routes to a low lunar orbit, one from each place, through the designer |
 | `optimize_descent(model, departure, target, seed)` | Shown. Between orbits: each descent optimized through the designer |
