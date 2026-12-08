@@ -21,6 +21,18 @@ Hermite-Simpson has local error :math:`O(h^5)`, so an interval with error
 :math:`e` is cut into :math:`\lceil (e / \text{tol})^{1/5} \rceil` pieces. A
 trajectory that grazes a constraint dips past it between nodes by :math:`O(h^2)`,
 so a violation :math:`v` calls for :math:`\lceil (v / \text{tol})^{1/2} \rceil`.
+
+Refinement can also stop short of these, and then says why in the solution's
+``refinement``. From the second refinement on, it measures the order the largest
+error actually falls with as the mesh grows,
+:math:`p = \log(e_{j-1}/e_j) / \log(N_j/N_{j-1})` for :math:`N` intervals, and
+predicts the mesh that would reach the tolerance,
+:math:`N_j (e_j / \text{tol})^{1/p}`. Where that is more than ``max_intervals``,
+or the error did not fall at all, another pass would not pay for itself:
+the error is set by something no number of points removes at this rate, such
+as a thrust law with a kink. The answer on the current mesh is returned. And a
+refinement pass that does not converge no longer throws away the answer before
+it: that answer is returned, with the reason.
 """
 
 from __future__ import annotations
@@ -291,6 +303,7 @@ def _solve_once(
     switch_resolution: float = 1e-3,
     max_refinements: int = 10,
     max_intervals: int = 5000,
+    stop_early: bool = True,
     tol: float = 1e-8,
     max_iter: int = 3000,
     max_seconds: float | None = None,
@@ -326,9 +339,23 @@ def _solve_once(
         warm_start=warm_start,
         scaling=scaling,
     )
+    history: list[tuple[int, float]] = []  # intervals and largest error of each pass
+    held: Solution | None = None  # the last pass that converged
     for remaining in range(max_refinements, -1, -1):
         if not solution.success:
-            return solution
+            if held is None or impulsive:
+                return solution
+            # A refinement pass that did not converge says nothing about the
+            # answer before it, which converged: keep that one, and say why
+            # refinement ended there.
+            return replace(
+                held,
+                refinement=(
+                    f"Mesh refinement stopped on {held.mesh.size - 1} intervals: the "
+                    f"next pass, on {solution.mesh.size - 1}, did not converge "
+                    f"({solution.status})."
+                ),
+            )
         try:
             errors, violations = inspect_intervals(solution)
         except PropagationError:
@@ -336,8 +363,11 @@ def _solve_once(
             # is far too coarse for it, or the flight passes through a body.
             # Stop refining and return it as it stands, marked as no answer.
             return replace(solution, success=False, status=UNFLOWN)
+        largest = float(errors.max())
+        intervals = solution.mesh.size - 1
+        history.append((intervals, largest))
         if callback is not None:
-            callback(solution, float(errors.max()))
+            callback(solution, largest)
         refined = refine_mesh(
             solution.mesh,
             errors,
@@ -347,12 +377,28 @@ def _solve_once(
             switch_resolution=switch_resolution,
             order={"radau": 2 * degree, "birkhoff": 2 * degree + 1}.get(method, 5),
         )
-        if (
-            refined.size == solution.mesh.size
-            or remaining == 0
-            or refined.size - 1 > max_intervals
-        ):
+        if refined.size == solution.mesh.size:
             return solution
+        if remaining == 0:
+            return _stopped(
+                solution,
+                f"Mesh refinement stopped after {max_refinements} refinements "
+                f"(max_refinements), on {intervals} intervals",
+                largest,
+                mesh_tol,
+            )
+        if refined.size - 1 > max_intervals:
+            return _stopped(
+                solution,
+                f"Mesh refinement stopped on {intervals} intervals: the next mesh would "
+                f"have {refined.size - 1}, more than max_intervals ({max_intervals})",
+                largest,
+                mesh_tol,
+            )
+        if stop_early and not impulsive and largest > mesh_tol:
+            hopeless = _hopeless(history, mesh_tol, max_intervals)
+            if hopeless:
+                return replace(solution, refinement=hopeless)
         previous = solution.as_guess()
         held = solution
         lowest = min(lowest, held.cost)
@@ -364,7 +410,7 @@ def _solve_once(
             seconds = left()
             if seconds is not None and seconds <= 0.0:
                 # The mesh still needed refining, so the answer so far is not one.
-                return out_of_time(solution)
+                return out_of_time(held)
             solution = solve_on_mesh(
                 problem,
                 previous,
@@ -378,8 +424,19 @@ def _solve_once(
                 degree=degree,
                 scaling=scaling,
             )
-            if solution.success or solution.status == TIMED_OUT:
+            if solution.success:
                 break
+            if solution.status == TIMED_OUT:
+                # Time ran out inside the pass. Its unfinished iterate is no
+                # answer; the last pass that converged is, on its coarser mesh.
+                return replace(
+                    out_of_time(held),
+                    refinement=(
+                        f"Time ran out while refining from {held.mesh.size - 1} to "
+                        f"{refined.size - 1} intervals; this is the answer on "
+                        f"{held.mesh.size - 1}."
+                    ),
+                )
         if impulsive and solution.status != TIMED_OUT:
             lost = solution.cost > lowest + _BURN_COST_RISE * abs(lowest)
             if not solution.success or lost:
@@ -393,6 +450,47 @@ def _solve_once(
     raise AssertionError("unreachable")  # pragma: no cover
 
 
+def _stopped(solution: Solution, reason: str, largest: float, mesh_tol: float) -> Solution:
+    """Return the solution with why refinement stopped, if its mesh is not yet accurate."""
+    if largest <= mesh_tol:
+        # Only switches or path constraints were still being sharpened.
+        return solution
+    return replace(
+        solution,
+        refinement=f"{reason}, with its largest interval error {largest:.1e} against "
+        f"mesh_tol {mesh_tol:.0e}.",
+    )
+
+
+def _hopeless(history: list[tuple[int, float]], mesh_tol: float, max_intervals: int) -> str:
+    """Say why another pass would not pay for itself, or return an empty string.
+
+    From the last two passes, the order the largest error falls with as the mesh
+    grows, and the mesh that order would need to reach ``mesh_tol``.
+    """
+    if len(history) < 2:
+        return ""
+    (n0, e0), (n1, e1) = history[-2], history[-1]
+    if n1 <= n0:
+        return ""
+    if e1 >= e0:
+        return (
+            f"Mesh refinement stopped on {n1} intervals: the largest interval error did not "
+            f"fall ({e0:.1e} on {n0} intervals, {e1:.1e} on {n1}), so more points would not "
+            f"reach mesh_tol {mesh_tol:.0e}."
+        )
+    order = math.log(e0 / e1) / math.log(n1 / n0)
+    needed = n1 * (e1 / mesh_tol) ** (1.0 / order)
+    if needed <= max_intervals:
+        return ""
+    return (
+        f"Mesh refinement stopped on {n1} intervals: the largest interval error fell from "
+        f"{e0:.1e} to {e1:.1e} as the mesh grew from {n0} intervals, an order of {order:.1f}, "
+        f"so reaching mesh_tol {mesh_tol:.0e} would need about {needed:,.0f} intervals, "
+        f"more than max_intervals ({max_intervals})."
+    )
+
+
 def solve(
     problem: Problem,
     guess: Guess,
@@ -404,6 +502,7 @@ def solve(
     switch_resolution: float = 1e-3,
     max_refinements: int = 10,
     max_intervals: int = 5000,
+    stop_early: bool = True,
     tol: float = 1e-8,
     max_iter: int = 3000,
     max_seconds: float | None = None,
@@ -438,14 +537,24 @@ def solve(
         Most refinement passes after the first solve.
     max_intervals : int
         Largest mesh to solve on. Refinement stops, and the last solution is
-        returned, when the next mesh would be larger. It guards against a mesh
-        that keeps growing without its errors falling.
+        returned, when the next mesh would be larger, or when the error is
+        falling so slowly that reaching ``mesh_tol`` would need more than this
+        many intervals (see ``stop_early``). It guards against a mesh that keeps
+        growing without its errors falling.
+    stop_early : bool
+        Stop refining once the measured rate at which the error falls says
+        ``mesh_tol`` cannot be reached within ``max_intervals``, or the error
+        stops falling. On by default; the solution's ``refinement`` says why
+        it stopped. Off, refinement runs until ``max_refinements`` or
+        ``max_intervals``. Not used for burns that act in an instant, which
+        have rules of their own.
     tol, max_iter, verbose
         IPOPT settings; see :func:`orbitect.optimize.collocation.solve_on_mesh`.
     max_seconds : float, optional
         Wall-clock limit on the whole solve, refinements included, in seconds. If
         it runs out before the mesh is accurate, the result has ``success`` False
-        and the status ``"Maximum_WallTime_Exceeded"``. No limit by default.
+        and the status ``"Maximum_WallTime_Exceeded"``; it holds the last answer
+        that converged, on its mesh, not the unfinished pass. No limit by default.
     callback : callable, optional
         Called after each successful solve with the solution and its largest
         interval error.
@@ -502,6 +611,7 @@ def solve(
         "switch_resolution": switch_resolution,
         "max_refinements": max_refinements,
         "max_intervals": max_intervals,
+        "stop_early": stop_early,
         "tol": tol,
         "max_iter": max_iter,
         "verbose": verbose,
