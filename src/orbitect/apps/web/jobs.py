@@ -44,6 +44,7 @@ from orbitect.apps.documents import (
     mission_document,
     orbit_transfer_document,
     problem_document,
+    search_document,
     sizing_document,
     solve_document,
     sweep_document,
@@ -82,6 +83,7 @@ from orbitect.apps.missions import (
     gateway_mission,
     keep_station,
     plan_disposal,
+    search_routes,
     size_escape_engine,
     solve_climb,
     sweep_departures,
@@ -534,6 +536,19 @@ def gateway_task(request: dict[str, Any]) -> Task:
         )
 
     return Task("gateway", dict(request), run, 4.0)
+
+
+def search_task(mission: Mission) -> Task:
+    """Return the task that solves a mission and searches for a cheaper route: half an hour."""
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        return search_document(search_routes(mission, max_seconds=time_limit_s, progress=progress))
+
+    return Task("search", mission_document(mission), run, SEARCH_TIME_FACTOR)
+
+
+SEARCH_TIME_FACTOR = 6.0
+"""How many of the queue's time limits a route search may take."""
 
 
 _CANCELLED = {"code": "cancelled", "message": "The work was set aside before it finished."}

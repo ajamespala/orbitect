@@ -10,6 +10,7 @@ import { createDesignPage } from "./designpage.js";
 import { createLeavePage } from "./leavepage.js";
 import { createKeepingPage } from "./keepingpage.js";
 import { createBudgetPage } from "./budgetpage.js";
+import { baselineLine, searchVerdict } from "./search.js";
 import {
   formatElapsed,
   formatLimit,
@@ -534,6 +535,11 @@ function showResult(solve, { reveal = true } = {}) {
         ]
       : []),
   );
+  // Beside every direct answer, the low-energy baseline; and a fresh search area.
+  $("baseline").textContent = baselineLine(solve.baseline);
+  $("baseline").hidden = !solve.baseline;
+  $("search-result").hidden = true;
+  $("search-error").hidden = true;
   // The answer solved again with the engine only on or off, beside this one.
   const switched = onOffView(solve.on_off);
   $("on-off").hidden = !switched;
@@ -753,6 +759,81 @@ async function solve() {
     showStatus("");
     $("solve").disabled = false;
     showError(error.message, error.details ?? {});
+  }
+}
+
+/** Look for a cheaper route for the mission on the form: a job of up to half an hour. */
+async function searchRoutes() {
+  const pending = new AbortController();
+  state.searching = pending;
+  $("search-go").disabled = true;
+  $("search-error").hidden = true;
+  const started = performance.now();
+  const status = (message) => {
+    $("search-status").textContent = message;
+    $("search-status").hidden = !message;
+  };
+  status("Sending the flight to the search");
+  try {
+    const doc = await api.search(readMission(), {
+      signal: pending.signal,
+      onUpdate: (job) => {
+        if (job.progress) status(`${job.progress.message} · ${formatElapsed((performance.now() - started) / 1000)}`);
+      },
+    });
+    if (state.searching !== pending) return;
+    const verdict = searchVerdict(doc);
+    $("search-badge").className = `badge ${verdict.passed ? "pass" : "fail"}`;
+    $("search-mark").textContent = verdict.passed ? "PASS" : "FAIL";
+    $("search-verdict").textContent = verdict.text;
+    const td = (text, className) => element("td", className ?? "", text);
+    $("search-answers")
+      .querySelector("tbody")
+      .replaceChildren(
+        ...doc.answers.map((answer, i) => {
+          const row = element("tr");
+          const draw = element("button", "draw", "Draw");
+          draw.type = "button";
+          draw.addEventListener("click", () => viewer?.showStop({ t_days: answer.path.position_km.map((_, k) => k), position_km: answer.path.position_km }));
+          const cell = element("td");
+          cell.append(draw);
+          row.append(
+            td(answer.is_local_answer ? "The answer above" : `${i + 1}`),
+            td(`${answer.delta_v_ms.toFixed(1)} m/s`),
+            td(answer.flight_days.toFixed(1)),
+            td(answer.found === 1 ? "once" : `${answer.found} times`),
+            cell,
+          );
+          return row;
+        }),
+      );
+    $("search-solves")
+      .querySelector("tbody")
+      .replaceChildren(
+        ...doc.solves.map((row) => {
+          const tr = element("tr");
+          tr.append(
+            td(String(row.run)),
+            td(row.kind),
+            td(row.converged ? "PASS" : "FAIL", row.converged ? "pass" : "fail"),
+            td(row.flies ? "PASS" : "FAIL", row.flies ? "pass" : "fail"),
+            td(row.delta_v_ms === null || row.delta_v_ms === undefined ? "n/a" : `${row.delta_v_ms.toFixed(1)} m/s`),
+            td(`${Math.round(row.time_s)} s`),
+          );
+          return tr;
+        }),
+      );
+    $("search-result").hidden = false;
+  } catch (error) {
+    if (error.name === "AbortError" || state.searching !== pending) return;
+    $("search-error").textContent = error.message;
+    $("search-error").hidden = false;
+  } finally {
+    if (state.searching === pending) {
+      state.searching = null;
+      status("");
+      $("search-go").disabled = false;
+    }
   }
 }
 
@@ -985,6 +1066,7 @@ async function start() {
       viewer.showStop(state.leastThrust.path);
     }
   });
+  $("search-go").addEventListener("click", searchRoutes);
   $("tab-keep").addEventListener("click", () => state.mode !== "keep" && setMode("keep"));
   $("tab-budget").addEventListener("click", () => state.mode !== "budget" && setMode("budget"));
   $("sweep-show").addEventListener("click", () => loadSweep(false));

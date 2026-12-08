@@ -102,6 +102,7 @@ from orbitect.apps.web.jobs import (
     manifold_task,
     member_task,
     problem_task,
+    search_task,
     sizing_task,
     solve_task,
     sweep_task,
@@ -652,6 +653,15 @@ class BudgetRequest(BaseModel):
     )
 
 
+class SearchJob(BaseModel):
+    """A mission solved, then searched for a cheaper route, as a job: half an hour."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["search"]
+    request: SolveRequest = SolveRequest()
+
+
 JobRequest = Annotated[
     SolveJob
     | FamilyJob
@@ -666,7 +676,8 @@ JobRequest = Annotated[
     | SizingJob
     | DisposalJob
     | KeepingJob
-    | GatewayJob,
+    | GatewayJob
+    | SearchJob,
     Field(discriminator="kind"),
 ]
 
@@ -779,6 +790,8 @@ def create_app(
                 shooting_growth=trip.shooting_growth,
             )
             return start(task)
+        if isinstance(body, SearchJob):
+            return start(search_task(body.request.mission()))
         if isinstance(body, KeepingJob):
             keeping = body.request
             if keeping.orbit not in KEEPING_ORBITS:

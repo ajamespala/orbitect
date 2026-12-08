@@ -228,6 +228,8 @@ def _write(path: Path, document: dict[str, Any]) -> None:
     path.write_text(json.dumps(document, allow_nan=False, separators=(",", ":")))
 
 
+_DEFAULT_MISSION = Mission()
+
 KEEPING_SUN_SHOWN = 30.0
 """The Sun's angle, degrees, of the station-keeping run the demo ships with the Sun."""
 
@@ -766,6 +768,16 @@ def export_demo(
             },
         }
 
+    # The route search for the default mission: half an hour, so shipped only.
+    search: dict[str, Any] = {}
+    if climbs and (precomputed / "search" / "default.json").exists():
+        shipped("search/default.json", lambda: {}, "route search default")
+        search = {
+            "start": _DEFAULT_MISSION.start,
+            "destination": _DEFAULT_MISSION.destination,
+            "file": "search/default.json",
+        }
+
     manifest = {
         "schema": DEMO_SCHEMA,
         "version": __version__,
@@ -782,6 +794,7 @@ def export_demo(
         "sizings": sizings,
         "disposals": disposals,
         "moon_field": moon_field,
+        "search": search,
         "keeping": keeping,
         "gateway": gateway,
         "hill": {"gateways_nd": hill_region(3.0, samples=9).gateways, "regimes": regions},

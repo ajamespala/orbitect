@@ -197,6 +197,20 @@
         <p class="tanks" id="propellant-left" role="status" hidden></p>
         <p class="hint" id="band-held" hidden></p>
         <p class="hint" id="cross-check" hidden></p>
+        <p class="hint baseline" id="baseline" hidden></p>
+        <div class="search" id="search">
+          <button type="button" id="search-go">Look for a cheaper route</button>
+          <p class="hint">Solves the same flight again from random starts, then nudges the cheapest answer and solves again, to see whether a cheaper answer is nearby. Up to half an hour.</p>
+          <p class="status" id="search-status" role="status" aria-live="polite" hidden></p>
+          <p class="error" id="search-error" role="alert" hidden></p>
+          <div id="search-result" hidden>
+            <p class="badge" id="search-badge"><span class="mark" id="search-mark"></span> <span id="search-verdict"></span></p>
+            <table class="budget-legs" id="search-answers"><caption>Distinct answers, cheapest first</caption><thead><tr><th scope="col">Answer</th><th scope="col">Delta-v</th><th scope="col">Days</th><th scope="col">Found</th><th scope="col"></th></tr></thead><tbody></tbody></table>
+            <details class="checks"><summary>Every solve</summary>
+              <table class="budget-legs" id="search-solves"><thead><tr><th scope="col">Solve</th><th scope="col">Kind</th><th scope="col">Converged</th><th scope="col">Flies</th><th scope="col">Delta-v</th><th scope="col">Time</th></tr></thead><tbody></tbody></table>
+            </details>
+          </div>
+        </div>
         <div class="real-system" id="on-off" hidden>
           <ul id="on-off-row"></ul>
         </div>

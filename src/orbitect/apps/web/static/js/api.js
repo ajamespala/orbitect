@@ -22,6 +22,8 @@ export class ApiError extends Error {
   }
 }
 
+const SEARCH_NOT_IN_DEMO =
+  "Only the search for the default mission is in the demo. Install Orbitect and run orbitect-web to search others.";
 const KEEPING_NOT_IN_DEMO =
   "Only station-keeping on the Gateway's orbit with the default settings is in the demo. Install Orbitect and run orbitect-web to fly others.";
 const GATEWAY_NOT_IN_DEMO =
@@ -220,6 +222,9 @@ export function createApi({
     /** One question about the problems page's climb, as an orbitect.problem/1 document: seconds. */
     problem: (request, watch) => run("jobs", { kind: "problem", request }, { ...watch, cancel: true }),
 
+    /** A mission solved, then searched for a cheaper route, as an orbitect.search/1 document: half an hour. */
+    search: (mission, watch) => run("jobs", { kind: "search", request: mission }, { ...watch, cancel: true }),
+
     /** Station-keeping on an orbit as a Monte Carlo, as an orbitect.keeping/1 document: minutes. */
     keeping: (request, watch) => run("jobs", { kind: "keeping", request }, { ...watch, cancel: true }),
 
@@ -278,6 +283,24 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
       if (entry.error) throw new ApiError(entry.error.code, entry.error.message);
       const result = await read(entry.file);
       if (signal && signal.aborted) throw abortError();
+      onUpdate({ status: "done", progress: null, result });
+      return result;
+    },
+
+    /** The route search for the default mission, as shipped. */
+    async search(mission, { onUpdate = () => {} } = {}) {
+      options ??= await read("options.json");
+      manifest ??= await read("manifest.json");
+      const entry = manifest.search;
+      const { defaults } = options;
+      const asShipped =
+        entry &&
+        mission.start === entry.start &&
+        mission.destination === entry.destination &&
+        same(mission.vehicle ?? {}, defaults.vehicle) &&
+        same(mission.options ?? {}, defaults.options);
+      if (!asShipped) throw new ApiError("not_in_demo", SEARCH_NOT_IN_DEMO);
+      const result = await read(entry.file);
       onUpdate({ status: "done", progress: null, result });
       return result;
     },
