@@ -1682,6 +1682,10 @@ two gateways, at 21 samples: five files, 2.0 MB (0.7 MB compressed) and under a
 second of the export. The page shows the one for the range the energy falls in
 and says so.
 
+It carries the default mission made robust against the default spread, one
+file of 351 kB (154 kB compressed), shipped precomputed: it takes five minutes.
+Another spread says it is not in the demo.
+
 It carries the default mission solved again with the Moon's measured gravity
 to degree 4, one file of 259 kB (119 kB compressed), shipped precomputed so the
 export does not spend the minute it takes. Other degrees say they are not in
