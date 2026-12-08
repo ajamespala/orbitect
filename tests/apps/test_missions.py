@@ -1,6 +1,5 @@
 """Missions: plain choices become a problem, a solve and a checked answer."""
 
-import itertools
 import json
 import math
 from dataclasses import replace
@@ -683,23 +682,17 @@ def test_the_escape_solved_again_in_the_real_solar_system() -> None:
     assert real["path"]["frame"] == "rotating" and len(real["path"]["position_km"]) > 50
 
 
-def test_the_band_is_reached_by_a_ladder_of_ceilings() -> None:
-    # The engine's own sequence for the escape: 8,000 m/s from no ceiling, then
-    # warm steps of at most 1.9 and then 1.35 to the band's top (3,000 s), all
-    # with the band's floor relaxed to what the thrust allows.
+def test_the_band_is_held_in_one_solve_at_its_top() -> None:
+    # The engine's ceiling converges from far away: one solve at the band's top
+    # (3,000 s), the floor left to the thrust where it is the thrust's own.
     vehicle = Vehicle(thrust_n=1.41, isp_min_s=260.0, isp_max_s=3000.0)
     rungs = Mission(engine="electric", hold_band=True, vehicle=vehicle).band_ladder()
-    ceilings = [ceiling for ceiling, _ in rungs]
-    assert ceilings[0] == 8000.0 and ceilings[-1] == pytest.approx(3000.0 * 9.80665)
-    assert all(b / a <= 1.9 for a, b in itertools.pairwise(ceilings))
-    assert not any(floor for _, floor in rungs)  # its floor is the thrust's own
-    # The default spacecraft's floor, 1,500 s, is above 8,000 m/s: the rungs
-    # climb with it relaxed, and a last one at the top applies it.
+    assert len(rungs) == 1 and rungs[0][0] == pytest.approx(3000.0 * 9.80665)
+    assert rungs[0][1] is False  # its floor is the thrust's own
+    # The default spacecraft's floor, 1,500 s, is above what its thrust allows: it applies.
     default = Mission(engine="electric", hold_band=True)
     assert default.vehicle.band_floor_ms == pytest.approx(1500.0 * 9.80665)
-    rungs = default.band_ladder()
-    assert rungs[0] == (8000.0, False) and rungs[-1][1] is True
-    assert rungs[-1][0] == rungs[-2][0] == pytest.approx(3000.0 * 9.80665)
+    assert default.band_ladder() == ((pytest.approx(3000.0 * 9.80665), True),)
     with pytest.raises(MissionError, match="Only the electric engine"):
         Mission(engine="single", hold_band=True)
 
