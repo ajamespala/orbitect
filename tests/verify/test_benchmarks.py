@@ -148,6 +148,18 @@ def test_solution_has_the_reference_structure(solution: Solution) -> None:
     assert np.mean((level < 1e-3) | (level > 1.0 - 1e-3)) > 0.97
 
 
+def test_a_warm_start_from_the_answer_is_already_there(solution: Solution) -> None:
+    # Re-solving the escape on its own mesh from its own answer. Warm-started
+    # with the multipliers taken as zero, IPOPT needed 40 iterations here, 80
+    # with mass, and over 500 on a 120-day electric escape; with multipliers it
+    # estimates itself, 16. Every refinement pass starts like this, from the
+    # answer before it.
+    again = solve_on_mesh(solution.problem, solution.as_guess(), solution.mesh, warm_start=True)
+    assert again.success
+    assert again.iterations <= 25
+    assert again.cost == pytest.approx(solution.cost, abs=1e-9)
+
+
 def test_propellant_matches_the_reference(solution: Solution) -> None:
     # 1,000 kg at 3,000 m/s exhaust velocity: the reference gives 84.4 kg.
     assert propellant_mass(solution.delta_v_ms, 1000.0, 3000.0) == pytest.approx(

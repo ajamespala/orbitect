@@ -1804,15 +1804,25 @@ def _solve_program(
     # their bounds and away from the guess. Starting two orders lower keeps the
     # iterates near the guess; a warm start goes lower still and keeps the guess
     # on its bounds.
+    #
+    # A warm start has only the guess's values, not its multipliers. IPOPT's own
+    # warm start would take the multipliers as zero, which is far from a central
+    # point at any barrier parameter: re-solving an answer on its own mesh then
+    # took over 500 iterations. Instead IPOPT estimates them: the bound
+    # multipliers from the barrier parameter (z = mu / s) and the constraint
+    # multipliers by least squares, with the iterate pushed only 1e-8 off its
+    # bounds. The same re-solve then takes 60 iterations, and a refinement
+    # pass that halves every interval five times fewer. At mu = 1e-4 that
+    # halved pass wandered off; 1e-6 holds it near the answer.
     if warm_start:
         options |= {
-            "ipopt.warm_start_init_point": "yes",
-            "ipopt.mu_init": 1e-4,
-            "ipopt.warm_start_bound_push": 1e-8,
-            "ipopt.warm_start_bound_frac": 1e-8,
-            "ipopt.warm_start_slack_bound_push": 1e-8,
-            "ipopt.warm_start_slack_bound_frac": 1e-8,
-            "ipopt.warm_start_mult_bound_push": 1e-8,
+            "ipopt.mu_init": 1e-6,
+            "ipopt.bound_push": 1e-8,
+            "ipopt.bound_frac": 1e-8,
+            "ipopt.slack_bound_push": 1e-8,
+            "ipopt.slack_bound_frac": 1e-8,
+            "ipopt.bound_mult_init_method": "mu-based",
+            "ipopt.constr_mult_init_max": 1e6,
         }
     else:
         options["ipopt.mu_init"] = 1e-3
