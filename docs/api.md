@@ -152,6 +152,12 @@
 .. automodule:: orbitect.apps.orbit_transfers
 ```
 
+## The least thrust a flight needs
+
+```{eval-rst}
+.. automodule:: orbitect.apps.least_thrust
+```
+
 ## Model interface
 
 ```{eval-rst}
@@ -216,6 +222,14 @@
 
 ```{eval-rst}
 .. automodule:: orbitect.optimize.indirect
+```
+
+## Robust plans
+
+```{eval-rst}
+.. automodule:: orbitect.models.scenarios
+
+.. automodule:: orbitect.optimize.robust
 ```
 
 ## Mesh refinement

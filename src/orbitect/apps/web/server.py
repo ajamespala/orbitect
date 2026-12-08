@@ -198,7 +198,7 @@ class OptionsRequest(BaseModel):
         default=False,
         description=(
             "The electric engine only: hold its exhaust velocity to the band inside the "
-            "solve, reached step by step from 8,000 m/s. Minutes."
+            "solve, in one solve from the answer without it. A few minutes."
         ),
     )
     real_system: bool = Field(
@@ -573,6 +573,13 @@ class KeepingRequest(BaseModel):
     mass_kg: float = Field(default=1000.0, gt=0.0, description="The vehicle's mass, kg.")
     exhaust_velocity_ms: float = Field(
         default=3000.0, gt=0.0, description="The engine's exhaust velocity, m/s."
+    )
+    sun_phase_deg: float | None = Field(
+        default=None,
+        description=(
+            "Fly with the Sun at this angle in degrees, the orbit carried into that model "
+            "first; null for the Earth and the Moon alone."
+        ),
     )
 
 

@@ -34,6 +34,7 @@ def test_a_station_keeping_run_reads_in_m_s_days_and_kg(short_run) -> None:
     assert summary["period_days"] == pytest.approx(6.56, abs=0.01)
     assert {"delta_v_per_year_ms", "propellant_kg", "held"} <= set(document["rows"][0])
     assert document["reference"]["frame"] == document["drift"]["frame"] == "rotating"
+    assert document["sun"] is None and document["settings"]["sun_phase_deg"] is None
     # The drift runs past the revolutions the uncontrolled orbit lasts.
     lost = summary["uncontrolled_median_revolutions"]
     assert document["drift"]["days"] == pytest.approx(
@@ -49,6 +50,7 @@ def test_a_station_keeping_run_reads_in_m_s_days_and_kg(short_run) -> None:
         ({"trials": 0}, "1 to 50 trials"),
         ({"nav_position_km": -1.0}, "navigation error in position must not be negative"),
         ({"mass_kg": 0.0}, "mass and exhaust velocity must be positive"),
+        ({"sun_phase_deg": float("nan")}, "Sun's angle must be a number"),
     ],
 )
 def test_station_keeping_is_refused_in_plain_words(settings: dict, message: str) -> None:
@@ -116,3 +118,15 @@ def test_the_shipped_gateway_mission_matches_todays_documents(short_run) -> None
     # The engine's figures: the arrival dominates, 237.6 m/s of about 239.
     assert plan["rows"][0]["delta_v_ms"] == pytest.approx(237.6, abs=0.1)
     assert plan["summary"]["delta_v_ms"] == pytest.approx(239.4, abs=1.0)
+
+
+@pytest.mark.slow
+def test_station_keeping_with_the_sun_carries_the_orbit_first() -> None:
+    # About two minutes: the orbit carried 14 revolutions into the model with the
+    # Sun at 30 degrees, then one trial of two. The engine's figures: the Sun
+    # moves the orbit about 3,700 km and leaves a metre per second or so of v_x.
+    document = keeping_document(keep_station(trials=1, revolutions=2, sun_phase_deg=30.0))
+    carried = document["sun"]["carried"]
+    assert carried["converged"] and 2_000.0 < carried["moved_km"] < 6_000.0
+    assert 0.1 < carried["largest_vx_ms"] < 5.0
+    assert document["sun"]["carried_path"]["frame"] == "rotating"
