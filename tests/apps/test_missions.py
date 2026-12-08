@@ -779,3 +779,16 @@ def test_the_escape_solved_again_with_the_moons_measured_gravity() -> None:
     assert field["found"] and field["passed"] and field["same_route"]
     assert field["delta_v_ms"] == pytest.approx(document["summary"]["delta_v_ms"], abs=0.01)
     assert document["request"]["options"]["moon_field_degree"] == 4
+
+
+@pytest.mark.slow
+def test_the_escape_holds_the_band_in_one_solve() -> None:
+    # About five minutes. The engine's case (1.41 N, 1.8 W/kg of jet power, 60
+    # days): the band's top, 29,420 m/s, in one solve, 70.07 kg as the ladder gave.
+    vehicle = Vehicle(
+        thrust_n=1.41, isp_min_s=260.0, isp_max_s=3000.0, power_w=1800.0, efficiency=1.0
+    )
+    result = fly(Mission(engine="electric", hold_band=True, vehicle=vehicle, max_days=60.0))
+    assert result.band is not None and result.band.held
+    assert len(result.band.steps) == 1
+    assert result.band.steps[0][2] == pytest.approx(70.07, abs=0.05)
