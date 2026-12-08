@@ -20,6 +20,7 @@ PAGES = [
     "stationkeeping.md",
     pytest.param("fidelity.md", marks=pytest.mark.slow),
     "benchmarks.md",
+    pytest.param("learn.md", marks=pytest.mark.slow),
     pytest.param("viewer.md", marks=pytest.mark.slow),
     "../README.md",
 ]

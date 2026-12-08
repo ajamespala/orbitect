@@ -286,8 +286,9 @@ Why shooting and not collocation here: a coast that ends in a fast pass a
 hundred kilometres above the surface is what collocation with instant burns
 handles worst. Refined that way, the burns scattered into many small ones and
 the solve did not settle in three minutes. Shooting with a fixed pair of burns
-is quick and always flyable, but it carries no costates, so these rows have no
-Pontryagin report.
+is quick and always flyable. When these rows were made it carried no costates,
+so they have no Pontryagin report; a shooting answer now carries them (see
+the [guide](guide.md)).
 
 `refine_two_burn(..., method="shooting")` takes a circular orbit too: the
 three end conditions replace the arrival point, the departure still slides,

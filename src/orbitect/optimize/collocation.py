@@ -107,8 +107,9 @@ from __future__ import annotations
 
 import itertools
 import math
-from collections.abc import Callable
-from dataclasses import dataclass
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from typing import Any
 
 import casadi as ca
@@ -123,6 +124,7 @@ from orbitect.optimize.symbolic import dynamics_function, split
 from orbitect.propagate.propagator import propagate
 
 __all__ = [
+    "ENGINES",
     "TIMED_OUT",
     "Duals",
     "Guess",
@@ -151,6 +153,9 @@ _SUCCESS = ("Solve_Succeeded", "Solved_To_Acceptable_Level")
 # too many digits to bound a control polynomial with, and the control is bounded
 # at its nodes only.
 _MAX_BERNSTEIN_DEGREE = 10
+
+ENGINES = ("ipopt", "sleqp")
+"""The nonlinear programming engines a solve can use; see :func:`solve_on_mesh`."""
 
 TIMED_OUT = "Maximum_WallTime_Exceeded"
 """The status of a solution whose solve ran out of its ``max_seconds``."""
@@ -286,6 +291,12 @@ class Duals:
         For a phase followed by another: the pull of the linkage on this
         phase's final state, shape (n,), which the costate at the end must
         balance together with the end conditions.
+    path_stops : tuple
+        For a solver that imposes path constraints at points that are neither
+        nodes nor interval midpoints, as multiple shooting does along its
+        arcs: for each such point with an active constraint, its time, the
+        mesh interval it lies in, the multiplier of each path constraint
+        there and the state there. Empty for collocation.
     """
 
     costate_before: NDArray[np.float64]
@@ -306,6 +317,7 @@ class Duals:
     start: NDArray[np.float64] | None = None
     linked_time: float = 0.0
     linked_end: NDArray[np.float64] | None = None
+    path_stops: tuple[tuple[float, int, tuple[float, ...], tuple[float, ...]], ...] = ()
 
     @property
     def costate(self) -> NDArray[np.float64]:
@@ -1761,16 +1773,19 @@ def _solve_program(
     max_seconds: float | None,
     verbose: bool,
     warm_start: bool,
+    engine: str = "ipopt",
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], str, int]:
-    """Solve a nonlinear program with IPOPT, scaled if asked.
+    """Solve a nonlinear program with the chosen engine, scaled if asked.
 
     Returns the unknowns, the multipliers of their bounds and of the rows, all
-    in the program's own units whatever the scaling, then IPOPT's return status
-    and iteration count.
+    in the program's own units whatever the scaling, then the return status
+    in IPOPT's words and the iteration count.
     """
+    if engine not in ENGINES:
+        raise ValueError(f"engine must be one of {ENGINES}, got {engine!r}")
     lbw, ubw, lbg, ubg = bounds
     # --- Solve ------------------------------------------------------------------
-    options = {
+    options: dict[str, Any] = {
         # Expanding to scalar operations is faster, but a spline cannot be expanded.
         "expand": expand,
         "print_time": False,
@@ -1805,10 +1820,27 @@ def _solve_program(
         if not max_seconds > 0.0:
             raise ValueError(f"max_seconds must be positive, got {max_seconds!r}")
         options["ipopt.max_wall_time"] = float(max_seconds)
+    if engine == "sleqp" and not ca.has_nlpsol("sleqp"):
+        raise SolverError("this build of CasADi does not include the SLEQP engine")
+    if engine == "sleqp":
+        # A trust-region method: each step is the best one inside a region
+        # whose size it adapts, so no step is longer than the model can be
+        # trusted for. It starts from the guess as it stands, so a warm start
+        # needs nothing more.
+        options = {
+            "expand": expand,
+            "print_time": False,
+            "print_level": 5 if verbose else 0,
+            "max_iter": max_iter,
+            "show_eval_warnings": verbose,
+            "sleqp": {"stat_tol": tol, "feas_tol": tol, "slack_tol": tol},
+        }
+        if max_seconds is not None:
+            options["max_wall_time"] = float(max_seconds)
     try:
         if np.all(sizes == 1.0):
             nlp = {"x": w, "f": objective, "g": constraints}
-            solver = ca.nlpsol("collocation", "ipopt", nlp, options)
+            solver = ca.nlpsol("collocation", engine, nlp, options)
             result = solver(x0=initial, lbx=lbw, ubx=ubw, lbg=lbg, ubg=ubg)
             stats = solver.stats()
             values = np.array(result["x"]).ravel()
@@ -1836,7 +1868,7 @@ def _solve_program(
                 if top > high or 0.0 < top < low:
                     cost_size = top
             nlp = {"x": scaled, "f": f / cost_size, "g": g / ca.DM(row_sizes)}
-            solver = ca.nlpsol("collocation", "ipopt", nlp, options)
+            solver = ca.nlpsol("collocation", engine, nlp, options)
             result = solver(
                 x0=initial / sizes,
                 lbx=lbw / sizes,
@@ -1850,7 +1882,26 @@ def _solve_program(
             lam_g = np.array(result["lam_g"]).ravel() * cost_size / row_sizes
     except RuntimeError as error:
         raise SolverError(str(error)) from error
-    return values, lam_w, lam_g, str(stats["return_status"]), int(stats["iter_count"])
+    status = str(stats["return_status"])
+    if engine != "ipopt":
+        status = _in_ipopts_words(status)
+    return values, lam_w, lam_g, status, int(stats["iter_count"])
+
+
+def _in_ipopts_words(status: str) -> str:
+    """Translate another engine's return status into the ones the package reads.
+
+    The engine's own word is what counts: its success flag is also set when
+    it stops at an iteration limit.
+    """
+    lowered = status.lower()
+    if lowered == "optimal":
+        return "Solve_Succeeded"
+    if "time" in lowered:
+        return TIMED_OUT
+    if "iteration" in lowered:
+        return "Maximum_Iterations_Exceeded"
+    return f"Not_Solved ({status})"
 
 
 def _transcribe(
@@ -2401,6 +2452,7 @@ def solve_on_mesh(
     verbose: bool = False,
     warm_start: bool = False,
     scaling: Scaling | str | None = "auto",
+    engine: str | Sequence[str] = "ipopt",
 ) -> Solution:
     """Solve a problem by direct collocation on a fixed mesh.
 
@@ -2447,12 +2499,27 @@ def solve_on_mesh(
         ``"auto"`` reads them from the bounds and the guess with
         :func:`auto_scaling` and changes nothing for a problem already near
         unit size; None turns scaling off.
+    engine : str or sequence of str
+        The nonlinear programming engine: ``"ipopt"``, an interior-point
+        method with a line search, or ``"sleqp"``, a trust-region method that
+        limits the size of every step. Several, as a sequence, are tried in
+        order from the same start until one converges, sharing ``max_seconds``:
+        ``("ipopt", "sleqp")`` retries a solve that IPOPT did not finish. The
+        answer's ``status`` names the engine when it is not the first. SLEQP
+        as shipped with CasADi suits programs of up to about a thousand
+        unknowns: 60 Hermite-Simpson intervals of a six-state problem. On
+        larger ones its linear solver runs out of room; as one engine of
+        several that counts as not having converged, and alone it raises
+        :class:`SolverError`.
 
     Returns
     -------
     Solution
         Check ``success`` before using it.
     """
+    engines = (engine,) if isinstance(engine, str) else tuple(engine)
+    if not engines or any(name not in ENGINES for name in engines):
+        raise ValueError(f"engine must be one or more of {ENGINES}, got {engine!r}")
     if scaling == "auto":
         scaling = auto_scaling(problem, guess)
     elif isinstance(scaling, str):
@@ -2460,23 +2527,58 @@ def solve_on_mesh(
     if max_seconds is not None and not max_seconds > 0.0:
         raise ValueError(f"max_seconds must be positive, got {max_seconds!r}")
     part = _transcribe(problem, guess, mesh, method=method, degree=degree, scaling=scaling)
-    values, lam_w, lam_g, status, iterations = _solve_program(
-        part.w,
-        part.objective,
-        part.constraints,
-        (part.lower, part.upper, np.concatenate(part.rows.lower), np.concatenate(part.rows.upper)),
-        part.initial,
-        part.sizes,
-        scale_rows=scaling is None or scaling.rows,
-        band=(1e-2, 1e2) if scaling is None else scaling.band,
-        expand=part.expand,
-        tol=tol,
-        max_iter=max_iter,
-        max_seconds=max_seconds,
-        verbose=verbose,
-        warm_start=warm_start,
-    )
-    try:
-        return part.finish(values, lam_w, lam_g, status, iterations)
-    except RuntimeError as error:
-        raise SolverError(str(error)) from error
+    started = time.monotonic()
+    answer: Solution | None = None
+    tried: list[str] = []
+    for name in engines:
+        seconds = max_seconds
+        if max_seconds is not None and tried:
+            seconds = max_seconds - (time.monotonic() - started)
+            if seconds <= 0.0:
+                break
+        try:
+            values, lam_w, lam_g, status, iterations = _solve_program(
+                part.w,
+                part.objective,
+                part.constraints,
+                (
+                    part.lower,
+                    part.upper,
+                    np.concatenate(part.rows.lower),
+                    np.concatenate(part.rows.upper),
+                ),
+                part.initial,
+                part.sizes,
+                scale_rows=scaling is None or scaling.rows,
+                band=(1e-2, 1e2) if scaling is None else scaling.band,
+                expand=part.expand,
+                tol=tol,
+                max_iter=max_iter,
+                max_seconds=seconds,
+                verbose=verbose,
+                warm_start=warm_start,
+                engine=name,
+            )
+        except SolverError as error:
+            if len(engines) == 1:
+                raise
+            # One engine of several broke down: note it and try the next.
+            last = str(error).strip().splitlines()[-1] if str(error).strip() else "error"
+            tried.append(f"{name}: broke down ({last})")
+            continue
+        try:
+            latest = part.finish(values, lam_w, lam_g, status, iterations)
+        except RuntimeError as error:
+            raise SolverError(str(error)) from error
+        if tried:
+            # Say which engine this is, and what the ones before it reported.
+            before = ", ".join(tried)
+            latest = replace(latest, status=f"{latest.status} ({name}, after {before})")
+        tried.append(f"{name}: {status}")
+        if answer is None or latest.success:
+            answer = latest
+        if latest.success:
+            break
+    if answer is None:
+        raise SolverError("every engine broke down: " + "; ".join(tried))
+    return answer

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { ephemerisView, moonFieldView, onOffView } from "../../src/orbitect/apps/web/static/js/ephemeris.js";
+import { ephemerisView, leastThrustNote, moonFieldView, onOffView } from "../../src/orbitect/apps/web/static/js/ephemeris.js";
 
 test("ephemerisView gives the third coast and the Moon's field in plain words", () => {
   const view = ephemerisView({
@@ -89,4 +89,12 @@ test("onOffView says what an engine that cannot throttle costs", () => {
   assert.match(dearer.text, /2\.3 m\/s more than throttled \(0\.98% over the bound\)\. The engine switches 7 times/);
   assert.equal(onOffView(null), null);
   assert.deepEqual(onOffView({ found: false, note: "Not converged." }), { passed: false, text: "Not converged." });
+});
+
+test("leastThrustNote says the least thrust, how long it runs flat out and the checks", () => {
+  assert.equal(
+    leastThrustNote({ least_thrust_n: 0.526, full_throttle_days: 5.7, check: "pass" }),
+    "At 0.53 N, amber where it runs flat out (5.7 days); both checks pass.",
+  );
+  assert.match(leastThrustNote({ least_thrust_n: 0.4, full_throttle_days: 6.5, check: "fail" }), /do not both pass/);
 });

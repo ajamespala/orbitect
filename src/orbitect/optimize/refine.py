@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -339,6 +339,7 @@ def _solve_once(
     callback: Callable[[Solution, float], None] | None = None,
     warm_start: bool = False,
     scaling: Scaling | None = None,
+    engine: str | Sequence[str] = "ipopt",
 ) -> Solution:
     """Solve from one starting point, refining the mesh; see :func:`solve`."""
     started = time.monotonic()
@@ -366,6 +367,7 @@ def _solve_once(
         verbose=verbose,
         warm_start=warm_start,
         scaling=scaling,
+        engine=engine,
     )
     # Intervals, largest interval error and cost of each pass.
     history: list[tuple[int, float, float]] = []
@@ -452,6 +454,7 @@ def _solve_once(
                 method=method,
                 degree=degree,
                 scaling=scaling,
+                engine=engine,
             )
             if solution.success:
                 break
@@ -547,6 +550,7 @@ def solve(
     warm_start: bool = False,
     starts: int | None = None,
     scaling: Scaling | str | None = "auto",
+    engine: str | Sequence[str] = "ipopt",
 ) -> Solution:
     """Solve a problem by collocation, refining the mesh until it is accurate.
 
@@ -616,6 +620,12 @@ def solve(
         :class:`orbitect.optimize.collocation.Scaling`. ``"auto"`` reads them
         once from the bounds and the guess and changes nothing for a problem
         already near unit size; None turns scaling off.
+    engine : str or sequence of str
+        The nonlinear programming engine for every solve, or several to try
+        in order on each mesh until one converges; see
+        :func:`orbitect.optimize.collocation.solve_on_mesh`.
+        ``("ipopt", "sleqp")`` retries with a trust-region method whatever
+        IPOPT does not finish.
 
     Returns
     -------
@@ -653,6 +663,7 @@ def solve(
         "verbose": verbose,
         "callback": callback,
         "scaling": auto_scaling(problem, guess) if scaling == "auto" else scaling,
+        "engine": engine,
     }
     if isinstance(settings["scaling"], str):
         raise ValueError(f"scaling must be a Scaling, 'auto' or None, got {scaling!r}")
