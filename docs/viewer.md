@@ -1661,7 +1661,8 @@ It carries station-keeping on the Gateway's orbit with the default settings
 and the Gateway mission built on it, two files of 177 kB (68 kB compressed), shipped
 precomputed: the run takes minutes. Other settings say they are not in the
 demo; the budget's legs can still be edited there, since the rocket equation
-needs no solver.
+needs no solver. The same station-keeping run with the Sun at 30 degrees is a
+third file of 89 kB (38 kB compressed), shipped too: it takes ten minutes.
 
 And it carries the trade for the reference trip, one file of 6 kB that takes
 about eight minutes of the export to make. `--trade ORBIT` chooses other start
