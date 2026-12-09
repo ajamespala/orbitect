@@ -113,6 +113,9 @@ try {
     assert.equal(await page.locator("#reports .report.pass").count(), 2);
     assert.ok(await page.isVisible("#prices"));
     assert.ok(await page.isVisible("#timeline"));
+    // Sunlight along the flight: the reference escape never passes into shadow.
+    assert.match(await text("#sunlight"), /^In sunlight for the whole flight/);
+    assert.equal(await text("#shadow-hours"), "0.0");
     // The low-energy baseline under the answer, and the shipped route search.
     assert.match(await text("#baseline"), /^Low-energy baseline: No single burn of 0\.5 to 50 m\/s reaches the goal by coasting/);
     await page.click("#search-go");

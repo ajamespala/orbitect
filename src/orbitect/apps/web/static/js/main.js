@@ -11,6 +11,7 @@ import { createLeavePage } from "./leavepage.js";
 import { createKeepingPage } from "./keepingpage.js";
 import { createBudgetPage } from "./budgetpage.js";
 import { baselineLine, searchVerdict } from "./search.js";
+import { sunlightLine } from "./sunlight.js";
 
 import { createLearnPage } from "./learnpage.js";
 import {
@@ -503,6 +504,9 @@ function showResult(solve, { reveal = true } = {}) {
   $("delta-v").textContent = formatNumber(summary.delta_v_ms, 1);
   $("propellant").textContent = formatNumber(summary.propellant_kg, 1);
   $("duration").textContent = formatNumber(summary.duration_days, 1);
+  // Hours in shadow beside the delta-v and days, where the document says.
+  $("shadow-metric").hidden = !solve.sunlight;
+  $("shadow-hours").textContent = solve.sunlight ? formatNumber(solve.sunlight.shadow_hours, 1) : "";
 
   const burns = burnIntervals(control.t_days, control.acceleration_ms2, control.limit_ms2);
   const count = burns.length === 1 ? "one burn" : `${burns.length} burns`;
@@ -550,6 +554,8 @@ function showResult(solve, { reveal = true } = {}) {
       : []),
   );
   // Beside every direct answer, the low-energy baseline; and a fresh search area.
+  $("sunlight").textContent = sunlightLine(solve.sunlight);
+  $("sunlight").hidden = !solve.sunlight;
   $("baseline").textContent = baselineLine(solve.baseline);
   $("baseline").hidden = !solve.baseline;
   $("search-result").hidden = true;

@@ -566,7 +566,8 @@ button:disabled {
 
 .metrics {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  /* Three across, or four with the hours in shadow. */
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
   gap: 8px;
   margin: 12px 0 0;
 }

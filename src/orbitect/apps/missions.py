@@ -97,7 +97,7 @@ from orbitect.models.equinoctial import EquinoctialThrust
 from orbitect.models.extended import Extended, Total
 from orbitect.models.gravity_field import lunar_field
 from orbitect.models.lunar_orientation import lunar_gravity, rotating_lunar_gravity
-from orbitect.models.perturbations import Perturbed
+from orbitect.models.perturbations import Perturbed, Shadow, SolarRadiationPressure
 from orbitect.models.thrust import ThrustWithMass, propellant_mass
 from orbitect.models.two_body import TwoBody
 from orbitect.optimize import (
@@ -5482,3 +5482,40 @@ def find_from_learned(
         proposers["network"] = NeuralWarmStart.fit(data)
     solution, candidates = find_trajectory(family, [thrust_mms2, keepout_km], proposers, cold=cold)
     return LearnedFind(thrust_mms2, keepout_km, solution, candidates, network)
+
+
+# --- Sunlight along a flight, for a browser -------------------------------------------
+
+
+SHADOW_BELOW = 0.5
+"""Sunlight fraction below which a point of the flight counts as in shadow."""
+
+
+def sunlight_along(mission: Mission, t: NDArray[np.float64], x: NDArray[np.float64]) -> Any:
+    """Return the fraction of sunlight, 0 to 1, at each point of a rotating-frame flight.
+
+    The Sun is placed by the mission's date (the bicircular model's Sun, as in
+    the solve with the Sun), and the Earth and the Moon cast shadows
+    (:class:`~orbitect.models.perturbations.SolarRadiationPressure` and its
+    ``sunlight``). ``t`` is nondimensional time from the marked start.
+    """
+    model = mission.ballistic_model() or BCR4BP.from_system(
+        sun_phase_deg=float(mean_sun_phase_deg(mission.epoch))
+    )
+    lu = EARTH_MOON.LU_km
+    moon = (1.0 - EARTH_MOON.mu, 0.0, 0.0)
+    earth = (-EARTH_MOON.mu, 0.0, 0.0)
+    light = SolarRadiationPressure(
+        model.sun_components,  # type: ignore[attr-defined]
+        area_to_mass_m2kg=0.0,
+        shadows=[
+            Shadow(MOON.radius_km / lu, lambda _t: moon),
+            Shadow(EARTH.radius_km / lu, lambda _t: earth),
+        ],
+    )
+    return np.array(
+        [
+            float(light.sunlight(float(ti), [float(v) for v in xi]))
+            for ti, xi in zip(t, x, strict=True)
+        ]
+    )

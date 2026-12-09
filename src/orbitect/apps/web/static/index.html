@@ -202,12 +202,17 @@
             <dt>Flight time</dt>
             <dd><span id="duration"></span><small>days</small></dd>
           </div>
+          <div id="shadow-metric" hidden>
+            <dt>In shadow</dt>
+            <dd><span id="shadow-hours"></span><small>hours</small></dd>
+          </div>
         </dl>
         <p class="hint" id="burn-summary"></p>
         <p class="tanks" id="propellant-left" role="status" hidden></p>
         <p class="hint" id="band-held" hidden></p>
         <p class="hint" id="cross-check" hidden></p>
         <p class="hint baseline" id="baseline" hidden></p>
+        <p class="hint" id="sunlight" hidden></p>
         <div class="search" id="search">
           <button type="button" id="search-go">Look for a cheaper route</button>
           <p class="hint">Solves the same flight again from random starts, then nudges the cheapest answer and solves again, to see whether a cheaper answer is nearby. Up to half an hour.</p>
