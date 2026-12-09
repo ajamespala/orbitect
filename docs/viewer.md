@@ -385,7 +385,7 @@ longer search may find a cheaper route". *Search longer* then runs the same
 search with 300 s a solve, which can take twice as long. From the low lunar
 orbit with a 1,800 km zone, the start that finds a cheaper departure, 302.9
 m/s, needs about 145 s on an idle machine, so under load the default search
-can miss it and the longer one finds it. The default stays at 150 s so that
+can miss it; the longer search gives that start room to finish. The default stays at 150 s so that
 most searches stay within half an hour. Pitfalls: a search says what the
 solves it made found, not that nothing cheaper exists; a solve that runs out
 of time is not counted as an answer; and it takes up to half an hour, or an
