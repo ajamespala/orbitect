@@ -11,6 +11,7 @@ import { createLeavePage } from "./leavepage.js";
 import { createKeepingPage } from "./keepingpage.js";
 import { createBudgetPage } from "./budgetpage.js";
 import { baselineLine, searchVerdict } from "./search.js";
+import { sunlightLine } from "./sunlight.js";
 
 import { createLearnPage } from "./learnpage.js";
 import {
@@ -550,6 +551,8 @@ function showResult(solve, { reveal = true } = {}) {
       : []),
   );
   // Beside every direct answer, the low-energy baseline; and a fresh search area.
+  $("sunlight").textContent = sunlightLine(solve.sunlight);
+  $("sunlight").hidden = !solve.sunlight;
   $("baseline").textContent = baselineLine(solve.baseline);
   $("baseline").hidden = !solve.baseline;
   $("search-result").hidden = true;
