@@ -515,6 +515,9 @@ def _solve_once(
             switch_resolution=switch_resolution,
             order={"radau": 2 * degree, "birkhoff": 2 * degree + 1}.get(method, 5),
         )
+        if not impulsive and largest > _UNRESOLVED:
+            # Cut where the dynamics are fast along the flight, not by the error.
+            refined = np.union1d(refined, _close_pass_points(solution, errors))
         if refined.size == solution.mesh.size:
             return solution
         if (
