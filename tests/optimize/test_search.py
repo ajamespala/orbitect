@@ -508,3 +508,44 @@ def test_a_small_search_on_the_reference_escape_returns_to_the_local_answer() ->
     # With the sphere the halo dips inside it within a day and a half, and no
     # small burn gets away first: the low-energy route is shut.
     assert result.baseline is not None and not result.baseline.found
+
+
+@pytest.mark.slow
+def test_the_route_search_finds_a_cheaper_departure_from_a_low_lunar_orbit() -> None:
+    # Leaving the low prograde orbit with a 1,800 km zone, the single solve
+    # does not give an answer that flies. The route search the viewer runs
+    # (search_routes: eight random single burns, then hops) finds one that
+    # does, at 302.9 m/s, from its eighth start; the hops only confirm it. The
+    # test draws the same eight starts and solves the eighth alone, to keep to
+    # a few minutes. Not a proof that nothing is cheaper: a local optimum the
+    # search reached.
+    from dataclasses import replace
+
+    from orbitect.apps.missions import (
+        MOON_RADIUS_KM,
+        SEARCH_SOLVE_SECONDS,
+        SEARCH_STARTS,
+        Mission,
+        fly,
+    )
+    from orbitect.verify.feasibility import feasibility_report
+
+    mission = Mission(start="low_prograde_eastern", keepout_km=1800.0)
+    local = fly(mission).solution
+    seeds = burn_seeds(
+        replace(mission, keepout_km=MOON_RADIUS_KM).problem(sun=False),
+        SEARCH_STARTS,
+        seed=np.random.default_rng(0),
+    )
+    assert len(seeds) == SEARCH_STARTS
+    result = global_search(
+        local.problem,
+        local=local,
+        starts=seeds[-1:],
+        hops=0,
+        solve_seconds=SEARCH_SOLVE_SECONDS,
+    )
+    best = result.best
+    assert best is not None and feasibility_report(best).passed
+    assert best.delta_v_ms == pytest.approx(302.9, abs=1.0)
+    assert f"({best.delta_v_ms:.1f} m/s delta-v)" in result.verdict
