@@ -1033,6 +1033,16 @@ try {
     await page.click("#tab-mission");
   });
 
+  await step("an orbit is carried into the model with the Sun live, and drawn beside the original", async () => {
+    await page.click("#tab-orbits");
+    await page.waitForSelector("#member:not([hidden])", { timeout: 60_000 });
+    await page.click("#carry-go");
+    await page.waitForSelector("#carry-badge:not([hidden])", { timeout: 120_000 });
+    assert.equal(await text("#carry-mark"), "PASS");
+    assert.match(await text("#carry-verdict"), /^Carried over \d+ days with the Sun: it moved up to/);
+    await page.click("#tab-mission");
+  });
+
   await step("a link to a family opens the browser on it", async () => {
     await page.goto(`${base}#orbits/lyapunov-l3`);
     await page.reload();

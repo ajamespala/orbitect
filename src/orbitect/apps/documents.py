@@ -2332,3 +2332,29 @@ def learned_document(found: Any) -> dict[str, Any]:
 def start_comparison_document(summary: dict[str, Any]) -> dict[str, Any]:
     """Return a ``compare_starts`` summary as an ``orbitect.start-comparison/1`` document."""
     return {"schema": START_COMPARISON_SCHEMA, "version": __version__, **_finite(summary)}
+
+
+CARRIED_SCHEMA = "orbitect.carried/1"
+"""Schema tag of an orbit carried into a model with the Sun or the real solar system."""
+
+
+def carried_document(carried: Any) -> dict[str, Any]:
+    """Return an orbit carried into another model as an ``orbitect.carried/1`` document.
+
+    ``summary`` is the engine's: ``passed`` and its verdict, the span in days,
+    the largest gap left between arcs (``defect_km``, ``defect_ms``) and how
+    far the orbit moved (``moved_km``). ``original`` and ``carried`` are paths
+    in the rotating frame (of each date, in the ephemeris), km.
+    """
+    from orbitect.apps.missions import CARRY_MODELS
+
+    return {
+        "schema": CARRIED_SCHEMA,
+        "version": __version__,
+        "model": carried.model,
+        "label": CARRY_MODELS[carried.model],
+        "departure_utc": carried.departure_utc,
+        "summary": _finite(carried.refined.summary()),
+        "original": {"frame": _FRAME, "position_km": _rows(np.round(carried.original_km, 1))},
+        "carried": {"frame": _FRAME, "position_km": _rows(np.round(carried.carried_km, 1))},
+    }

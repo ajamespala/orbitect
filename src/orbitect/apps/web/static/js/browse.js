@@ -33,6 +33,7 @@ import {
   transfersKey,
 } from "./transfers.js";
 import { countEndings, cssEndingColor, describePush, tubesKey } from "./tubes.js";
+import { carriedVerdict } from "./carry.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -216,7 +217,79 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
   }
 
   /** Put the tubes away: another orbit was chosen, or the person asked. */
+  // --- The orbit carried into the real solar system -------------------------------------
+
+  function carryStatus(message) {
+    $("carry-status").textContent = message;
+    $("carry-status").hidden = !message;
+  }
+
+  function hideCarry() {
+    if (state.carryPending) state.carryPending.abort();
+    state.carryPending = null;
+    carryStatus("");
+    $("carry-error").hidden = true;
+    $("carry-badge").hidden = true;
+    $("carry-go").disabled = false;
+    if (viewer) viewer.setDesign(null);
+  }
+
+  async function carry() {
+    hideCarry();
+    const member = state.family && state.family.members[state.chosen];
+    if (!member) return;
+    const pending = new AbortController();
+    state.carryPending = pending;
+    $("carry-go").disabled = true;
+    const started = performance.now();
+    carryStatus("Carrying the orbit into the new model");
+    try {
+      const doc = await api.carry(
+        {
+          state_nd: member.state_nd,
+          period_days: member.period_days,
+          model: $("carry-model").value,
+          departure_utc: `${$("carry-date").value}T00:00:00`,
+          revolutions: 6,
+          name: `${state.family.label}, orbit ${state.chosen + 1}`,
+        },
+        {
+          signal: pending.signal,
+          onUpdate: (job) => {
+            if (job.progress) carryStatus(`${job.progress.message} · ${formatElapsed((performance.now() - started) / 1000)}`);
+          },
+        },
+      );
+      if (state.carryPending !== pending) return;
+      const verdict = carriedVerdict(doc);
+      $("carry-badge").className = `badge ${verdict.passed ? "pass" : "fail"}`;
+      $("carry-mark").textContent = verdict.passed ? "PASS" : "FAIL";
+      $("carry-verdict").textContent = verdict.text;
+      $("carry-badge").hidden = false;
+      if (viewer) {
+        viewer.setDesign({
+          from: doc.original.position_km,
+          fromLabel: "Earth and Moon alone",
+          to: doc.carried.position_km,
+          toLabel: doc.model === "sun" ? "With the Sun" : "Real solar system",
+        });
+        viewer.fit("design");
+      }
+    } catch (error) {
+      if (error.name === "AbortError" || state.carryPending !== pending) return;
+      $("carry-error").textContent = error.message;
+      $("carry-error").hidden = false;
+    } finally {
+      if (state.carryPending === pending) {
+        state.carryPending = null;
+        carryStatus("");
+        $("carry-go").disabled = false;
+      }
+    }
+  }
+
   function hideTubes() {
+    hideCarry();
     if (state.tubesPending) state.tubesPending.abort();
     state.tubesPending = null;
     state.tubes = null;
@@ -841,6 +914,10 @@ export function createBrowser({ api, viewer, options, onChange = () => {}, onLay
   });
 
   $("tubes-show").addEventListener("click", () => showTubes());
+  $("carry-go").addEventListener("click", carry);
+  if (options.real_system_available) {
+    $("carry-model").append(new Option("The real solar system (JPL's DE440)", "ephemeris"));
+  }
   $("tubes-unstable").addEventListener("click", () => showTubes("unstable"));
   $("tubes-stable").addEventListener("click", () => showTubes("stable"));
   $("tubes-hide").addEventListener("click", hideTubes);

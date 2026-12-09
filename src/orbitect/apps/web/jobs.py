@@ -30,6 +30,7 @@ from typing import Any, Protocol
 import numpy as np
 
 from orbitect.apps.documents import (
+    carried_document,
     disposal_document,
     earth_document,
     error_details,
@@ -71,6 +72,7 @@ from orbitect.apps.missions import (
     RouteTrade,
     Tubes,
     browse_family,
+    carry_orbit,
     check_flight_days,
     check_shooting_growth,
     check_tubes,
@@ -567,6 +569,21 @@ def learned_task(thrust_mms2: float, keepout_km: float, dataset_path: Any) -> Ta
 
     request = {"thrust_mms2": thrust_mms2, "keepout_km": keepout_km}
     return Task("learned", request, run, 1.0)
+
+
+def carry_task(request: dict[str, Any]) -> Task:
+    """Return the task that carries an orbit into a model with the Sun or the ephemeris."""
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        asked = dict(request)
+        asked.pop("name", None)
+        state = asked.pop("state_nd")
+        period = asked.pop("period_days")
+        return carried_document(
+            carry_orbit(state, period, **asked, max_seconds=time_limit_s, progress=progress)
+        )
+
+    return Task("carry", dict(request), run, 1.0)
 
 
 _CANCELLED = {"code": "cancelled", "message": "The work was set aside before it finished."}
