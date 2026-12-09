@@ -148,6 +148,16 @@
               </select>
             </div>
           </fieldset>
+          <div class="field wide moon-field-setting" id="robust-field" hidden>
+            <label class="check"><input type="checkbox" id="robust" /> Make it robust</label>
+            <p class="hint">An optimal plan has nothing to spare, so the first thing that goes wrong breaks it. This finds one thrust plan that still arrives across the errors below, flown as written with no corrections, and says what that costs. About five minutes.</p>
+            <div class="grid robust-spread">
+              <label>Thrust off by <span class="unit"><input type="number" id="robust_thrust_pct" min="0" max="20" step="0.5" value="1" /><span>%</span></span></label>
+              <label>Pointing off by <span class="unit"><input type="number" id="robust_pointing_deg" min="0" max="10" step="0.1" value="0.5" /><span>degrees</span></span></label>
+              <label>Starting late by <span class="unit"><input type="number" id="robust_delay_hours" min="0" step="0.5" value="1" /><span>hours</span></span></label>
+              <label>An engine outage of <span class="unit"><input type="number" id="robust_outage_hours" min="0" step="0.5" value="0" /><span>hours</span></span></label>
+            </div>
+          </div>
           <div class="field wide moon-field-setting" id="moon-field-field" hidden>
             <label for="moon_field_degree">The Moon's gravity</label>
             <select id="moon_field_degree" name="moon_field_degree" aria-describedby="moon-field-hint"></select>
@@ -197,6 +207,27 @@
         <p class="tanks" id="propellant-left" role="status" hidden></p>
         <p class="hint" id="band-held" hidden></p>
         <p class="hint" id="cross-check" hidden></p>
+        <p class="hint baseline" id="baseline" hidden></p>
+        <div class="search" id="search">
+          <button type="button" id="search-go">Look for a cheaper route</button>
+          <p class="hint">Solves the same flight again from random starts, then nudges the cheapest answer and solves again, to see whether a cheaper answer is nearby. Up to half an hour.</p>
+          <p class="status" id="search-status" role="status" aria-live="polite" hidden></p>
+          <p class="error" id="search-error" role="alert" hidden></p>
+          <div id="search-result" hidden>
+            <p class="badge" id="search-badge"><span class="mark" id="search-mark"></span> <span id="search-verdict"></span></p>
+            <table class="budget-legs" id="search-answers"><caption>Distinct answers, cheapest first</caption><thead><tr><th scope="col">Answer</th><th scope="col">Delta-v</th><th scope="col">Days</th><th scope="col">Found</th><th scope="col"></th></tr></thead><tbody></tbody></table>
+            <details class="checks"><summary>Every solve</summary>
+              <table class="budget-legs" id="search-solves"><thead><tr><th scope="col">Solve</th><th scope="col">Kind</th><th scope="col">Converged</th><th scope="col">Flies</th><th scope="col">Delta-v</th><th scope="col">Time</th></tr></thead><tbody></tbody></table>
+            </details>
+          </div>
+        <div class="real-system" id="robust-result" hidden>
+          <ul id="robust-row"></ul>
+          <button type="button" class="draw" id="robust-draw">Draw the robust plan and its test flights</button>
+          <details class="checks" id="robust-cases-box">
+            <summary>Each test case</summary>
+            <table class="budget-legs" id="robust-cases"><thead><tr><th>Case</th><th>Plan as solved</th><th>Robust plan</th></tr></thead><tbody></tbody></table>
+          </details>
+        </div>
         <div class="real-system" id="on-off" hidden>
           <ul id="on-off-row"></ul>
         </div>

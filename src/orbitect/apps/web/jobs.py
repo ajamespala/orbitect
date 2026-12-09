@@ -45,6 +45,7 @@ from orbitect.apps.documents import (
     mission_document,
     orbit_transfer_document,
     problem_document,
+    search_document,
     sizing_document,
     solve_document,
     sweep_document,
@@ -84,6 +85,7 @@ from orbitect.apps.missions import (
     gateway_mission,
     keep_station,
     plan_disposal,
+    search_routes,
     size_escape_engine,
     solve_climb,
     sweep_departures,
@@ -187,6 +189,8 @@ def solve_task(mission: Mission, solver: Solver = fly) -> Task:
     factor += MOON_FIELD_TIME_FACTOR if mission.moon_field_degree else 0.0
     # The engine on or off is the throttled solve again and a phased one.
     factor += ON_OFF_TIME_FACTOR if mission.on_off else 0.0
+    # A robust plan: margin solves, then two plans flown in 112 test cases each.
+    factor += ROBUST_TIME_FACTOR if mission.robust else 0.0
     return Task("solve", mission_document(mission), run, time_factor=factor)
 
 
@@ -195,6 +199,9 @@ ELECTRIC_TIME_FACTOR = 3.0
 
 REAL_SYSTEM_TIME_FACTOR = 3.0
 """How many more of the queue's time limits solving again in the real solar system may take."""
+
+ROBUST_TIME_FACTOR = 4.0
+"""How many more of the queue's time limits finding a robust plan may take."""
 
 ON_OFF_TIME_FACTOR = 2.0
 """How many more of the queue's time limits solving again on or off may take."""
@@ -536,6 +543,19 @@ def gateway_task(request: dict[str, Any]) -> Task:
         )
 
     return Task("gateway", dict(request), run, 4.0)
+
+
+def search_task(mission: Mission) -> Task:
+    """Return the task that solves a mission and searches for a cheaper route: half an hour."""
+
+    def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
+        return search_document(search_routes(mission, max_seconds=time_limit_s, progress=progress))
+
+    return Task("search", mission_document(mission), run, SEARCH_TIME_FACTOR)
+
+
+SEARCH_TIME_FACTOR = 6.0
+"""How many of the queue's time limits a route search may take."""
 
 
 def learned_task(thrust_mms2: float, keepout_km: float, dataset_path: Any) -> Task:

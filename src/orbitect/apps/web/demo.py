@@ -54,6 +54,7 @@ from orbitect.apps.documents import (
     keeping_document,
     learned_document,
     manifold_document,
+    mission_document,
     options_document,
     orbit_document,
     orbit_transfer_document,
@@ -230,6 +231,8 @@ def _write(path: Path, document: dict[str, Any]) -> None:
     # Strict JSON: a NaN or an infinity would not load in a browser.
     path.write_text(json.dumps(document, allow_nan=False, separators=(",", ":")))
 
+
+_DEFAULT_MISSION = Mission()
 
 LEARN_SHOWN = (1.2, 60000.0)
 """Thrust (mm/s^2) and keep-out radius (km) of the escape the demo finds from learned starts."""
@@ -772,6 +775,28 @@ def export_demo(
             },
         }
 
+    # The route search for the default mission: half an hour, so shipped only.
+    search: dict[str, Any] = {}
+    if climbs and (precomputed / "search" / "default.json").exists():
+        shipped("search/default.json", lambda: {}, "route search default")
+        search = {
+            "start": _DEFAULT_MISSION.start,
+            "destination": _DEFAULT_MISSION.destination,
+            "file": "search/default.json",
+        }
+
+    # The default mission made robust against the default spread: minutes, shipped.
+    robust: dict[str, Any] = {}
+    if climbs:
+        sturdy = Mission(robust=True)
+        shipped("solves/robust.json", lambda: solve_document(fly(sturdy)), "robust default")
+        robust = {
+            "start": sturdy.start,
+            "destination": sturdy.destination,
+            "options": mission_document(sturdy)["options"],
+            "file": "solves/robust.json",
+        }
+
     # Learned warm starts: the comparison of kinds of start, and one escape found
     # from learned starts, both shipped.
     learn: dict[str, Any] = {}
@@ -813,6 +838,8 @@ def export_demo(
         "sizings": sizings,
         "disposals": disposals,
         "moon_field": moon_field,
+        "search": search,
+        "robust": robust,
         "learn": learn,
         "keeping": keeping,
         "gateway": gateway,

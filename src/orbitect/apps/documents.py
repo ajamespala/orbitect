@@ -214,6 +214,11 @@ def mission_document(mission: Mission) -> dict[str, Any]:
             "hold_band": mission.hold_band,
             "moon_field_degree": mission.moon_field_degree,
             "on_off": mission.on_off,
+            "robust": mission.robust,
+            "robust_thrust_pct": mission.robust_thrust_pct,
+            "robust_pointing_deg": mission.robust_pointing_deg,
+            "robust_delay_hours": mission.robust_delay_hours,
+            "robust_outage_hours": mission.robust_outage_hours,
         },
     }
 
@@ -467,6 +472,62 @@ SAME_ROUTE_KM = 100.0
 SAME_ROUTE_FRACTION = 0.1
 
 
+ROBUST_DRAWN_CASES = 24
+"""Test cases whose flights a robust plan's document carries for drawing: the extremes first."""
+
+ROBUST_PATH_POINTS = 120
+"""Points kept along each drawn flight."""
+
+
+def _robust_document(result: MissionResult) -> dict[str, Any] | None:
+    """Return the plan that survives the spread of errors, or None if not asked."""
+    asked = result.robust
+    if asked is None:
+        return None
+    mission = result.mission
+    spread = {
+        "thrust_pct": mission.robust_thrust_pct,
+        "pointing_deg": mission.robust_pointing_deg,
+        "delay_hours": mission.robust_delay_hours,
+        "outage_hours": mission.robust_outage_hours,
+    }
+    found = asked.result
+    if found is None or found.plan is None:
+        return {"found": False, "note": asked.note, "spread": spread}
+    scales = found.plan.problem.scales
+
+    def thin(states: Any) -> list[list[float]]:
+        points = np.asarray(states, dtype=np.float64)[:, :3]
+        step = max(1, len(points) // ROBUST_PATH_POINTS)
+        return _rows(np.round(np.asarray(units.length_to_km(points[::step], scales)), 1))
+
+    rows = found.rows()
+    flights = found.certificate.flights if found.certificate is not None else []
+    cases = []
+    for k, row in enumerate(rows):
+        cases.append(
+            {
+                "case": row["case"],
+                "passed": bool(row["passed"]),
+                "nominal_passed": bool(row.get("nominal_passed", False)),
+                "worst_limit": row.get("worst_limit"),
+                "path": None
+                if k >= ROBUST_DRAWN_CASES or k >= len(flights)
+                else {"frame": _FRAME, "position_km": thin(flights[k].x)},
+            }
+        )
+    summary = _finite(found.summary())
+    return {
+        "found": True,
+        "note": asked.note,
+        "spread": spread,
+        "passed": bool(found.passed),
+        "summary": summary,
+        "plan_path": {"frame": _FRAME, "position_km": thin(found.plan.x)},
+        "cases": cases,
+    }
+
+
 def _on_off_document(result: MissionResult) -> dict[str, Any] | None:
     """Return the answer solved again with the engine only on or off, or None if not asked."""
     asked = result.on_off
@@ -716,6 +777,10 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
         "moon_field": _moon_field_document(result),
         # The answer solved again with the engine only on or off, when asked for.
         "on_off": _on_off_document(result),
+        # The smallest single burn that reaches the goal by coasting, or none.
+        "baseline": baseline_document(result.baseline),
+        # A plan that survives the spread of errors, when asked for.
+        "robust": _robust_document(result),
         "stops": [
             {
                 "day": round(stop.day, 3),
@@ -2130,6 +2195,53 @@ def error_details(failure: Exception) -> dict[str, Any]:
                 "engine_on": [bool(level > 0.99) for level in throttle],
             },
         }
+    }
+
+
+SEARCH_SCHEMA = "orbitect.search/1"
+"""Schema tag of a search for a cheaper route."""
+
+
+def baseline_document(baseline: Any) -> dict[str, Any] | None:
+    """Return the low-energy baseline as plain data: found, delta-v in m/s, days and a label."""
+    if baseline is None:
+        return None
+    return dict(_finite(baseline.summary()))
+
+
+def search_document(result: Any) -> dict[str, Any]:
+    """Return a route search as an ``orbitect.search/1`` document.
+
+    ``summary`` is the engine's: the verdict in a sentence, the local and best
+    costs, the gain, the budget and the seed. ``answers`` are the distinct
+    answers, cheapest first, each with a rotating-frame ``path`` in km;
+    ``solves`` has one row per solve. ``baseline`` is the low-energy baseline.
+    """
+    answers = []
+    for row, basin in zip(result.basin_rows(), result.basins, strict=True):
+        solution = basin.solution
+        scales = solution.problem.scales
+        answers.append(
+            {
+                **_finite(row),
+                "path": {
+                    "frame": _FRAME,
+                    "position_km": _rows(
+                        np.round(
+                            np.asarray(units.length_to_km(np.asarray(solution.x)[:, :3], scales)),
+                            1,
+                        )
+                    ),
+                },
+            }
+        )
+    return {
+        "schema": SEARCH_SCHEMA,
+        "version": __version__,
+        "summary": _finite(result.summary()),
+        "answers": answers,
+        "solves": [_finite(row) for row in result.rows()],
+        "baseline": baseline_document(result.baseline),
     }
 
 

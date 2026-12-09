@@ -492,7 +492,8 @@ def test_verdict_separates_flyable_from_optimal(result: MissionResult) -> None:
 def test_progress_tells_the_story_in_order(updates: list[Progress], result: MissionResult) -> None:
     stages = [update.stage for update in updates]
     # One search, the optimization passes, then the two checks, the coasts and
-    # the stops, and the flight in the full ephemeris when the extra is there.
+    # the stops, the flight in the full ephemeris when the extra is there, and
+    # the low-energy baseline.
     checks = [
         "Flying it through the propagator to check",
         "Checking it against the conditions for a local optimum",
@@ -501,6 +502,8 @@ def test_progress_tells_the_story_in_order(updates: list[Progress], result: Miss
     ]
     if ephemeris_available():
         checks.append("Flying it again in the full ephemeris")
+    # Then the low-energy baseline beside the answer.
+    checks.append("Looking for the smallest burn that gets there by coasting")
     last = len(checks)
     assert stages[0] == "guess" and stages[-last:] == ["verify"] * last
     assert stages[1:-last] == ["optimize"] * (len(stages) - last - 1)
@@ -855,3 +858,57 @@ def test_the_escape_with_an_engine_only_on_or_off() -> None:
     assert switched["burn_days"] == pytest.approx(1.87, abs=0.05)
     path = switched["path"]
     assert path["frame"] == "rotating" and len(path["engine_on"]) == len(path["t_days"])
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ({"engine": "electric"}, "thrusters or one engine"),
+        ({"model": "sun"}, "thrusters or one engine"),
+        (
+            {
+                "robust_thrust_pct": 0.0,
+                "robust_pointing_deg": 0.0,
+                "robust_delay_hours": 0.0,
+                "robust_outage_hours": 0.0,
+            },
+            "at least one error",
+        ),
+        ({"robust_delay_hours": -1.0}, "zero or more"),
+        ({"robust_thrust_pct": 50.0}, "within 20 percent"),
+    ],
+)
+def test_a_robust_plan_is_refused_where_it_cannot_be_found(settings: dict, message: str) -> None:
+    with pytest.raises(MissionError, match=message):
+        Mission(robust=True, **settings)
+
+
+def test_a_robust_plan_that_is_not_found_says_why(result: MissionResult) -> None:
+    from orbitect.apps.missions import RobustPlan
+
+    shown = solve_document(replace(result, robust=RobustPlan(None, "No robust plan: x.")))
+    assert shown["robust"] == {
+        "found": False,
+        "note": "No robust plan: x.",
+        "spread": {
+            "thrust_pct": 1.0,
+            "pointing_deg": 0.5,
+            "delay_hours": 1.0,
+            "outage_hours": 0.0,
+        },
+    }
+    assert solve_document(result)["robust"] is None
+
+
+@pytest.mark.slow
+def test_the_escape_made_robust() -> None:
+    # About five minutes. The engine's figures: 112 of 112 test cases against 5,
+    # for 7.1 percent more effort, 274.5 m/s in 46.7 days.
+    robust = solve_document(fly(Mission(robust=True)))["robust"]
+    assert robust["found"] and robust["passed"]
+    summary = robust["summary"]
+    assert summary["robust_cases_passed"] == summary["test_cases"] == 112
+    assert summary["nominal_cases_passed"] == 5
+    assert summary["price_percent"] == pytest.approx(7.1, abs=0.2)
+    assert robust["plan_path"]["frame"] == "rotating"
+    assert sum(1 for case in robust["cases"] if case["path"]) == 24

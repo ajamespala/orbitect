@@ -107,6 +107,7 @@ from orbitect.apps.web.jobs import (
     manifold_task,
     member_task,
     problem_task,
+    search_task,
     sizing_task,
     solve_task,
     sweep_task,
@@ -212,6 +213,27 @@ class OptionsRequest(BaseModel):
             "Solve the answer again in the real solar system at that date (JPL's DE440). "
             "Needs the ephemeris extra and one engine that points anywhere. Minutes."
         ),
+    )
+    robust: bool = Field(
+        default=False,
+        description=(
+            "Find one thrust plan that survives the spread of errors below, beside the plan "
+            "as solved. Thrusters or one engine. About five minutes."
+        ),
+    )
+    robust_thrust_pct: float = Field(
+        default=1.0, ge=0.0, le=20.0, description="Thrust off by up to this, percent."
+    )
+    robust_pointing_deg: float = Field(
+        default=0.5, ge=0.0, le=10.0, description="Pointing off by up to this, degrees."
+    )
+    robust_delay_hours: float = Field(
+        default=1.0, ge=0.0, description="A start up to this late, hours."
+    )
+    robust_outage_hours: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="An engine outage this long, anywhere in the burn, hours.",
     )
     on_off: bool = Field(
         default=False,
@@ -657,6 +679,15 @@ class BudgetRequest(BaseModel):
     )
 
 
+class SearchJob(BaseModel):
+    """A mission solved, then searched for a cheaper route, as a job: half an hour."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["search"]
+    request: SolveRequest = SolveRequest()
+
+
 class LearnedRequest(BaseModel):
     """The escape with a thrust and keep-out radius the learned examples cover."""
 
@@ -692,6 +723,7 @@ JobRequest = Annotated[
     | DisposalJob
     | KeepingJob
     | GatewayJob
+    | SearchJob
     | LearnedJob,
     Field(discriminator="kind"),
 ]
@@ -805,6 +837,9 @@ def create_app(
                 shooting_growth=trip.shooting_growth,
             )
             return start(task)
+        if isinstance(body, SearchJob):
+            return start(search_task(body.request.mission()))
+
         if isinstance(body, LearnedJob):
             learning = body.request
             dataset = PRECOMPUTED_DIR / "learn" / "escape.npz"

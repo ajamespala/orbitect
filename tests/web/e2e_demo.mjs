@@ -113,6 +113,13 @@ try {
     assert.equal(await page.locator("#reports .report.pass").count(), 2);
     assert.ok(await page.isVisible("#prices"));
     assert.ok(await page.isVisible("#timeline"));
+    // The low-energy baseline under the answer, and the shipped route search.
+    assert.match(await text("#baseline"), /^Low-energy baseline: No single burn of 0\.5 to 50 m\/s reaches the goal by coasting/);
+    await page.click("#search-go");
+    await page.waitForSelector("#search-result:not([hidden])", { timeout: 15_000 });
+    assert.match(await text("#search-verdict"), /^No cheaper route found nearby/);
+    assert.ok((await page.locator("#search-answers tbody tr").count()) >= 1);
+    assert.ok((await page.locator("#search-solves tbody tr").count()) >= 8);
     // After the engine is off, and if it stopped early: precomputed like the rest.
     assert.equal(await page.locator('#coast-rows li:not([data-model="ephemeris"])').count(), 2);
     assert.equal(await page.locator("#stop-choices button").count(), 4);
@@ -143,6 +150,23 @@ try {
     assert.match(await text("#error"), /not part of the demo/);
     await page.selectOption("#moon_field_degree", "0");
     await page.click("#advanced summary");
+  });
+
+  await step("the robust plan is in the demo: both plans' test cases, and its flights drawn", async () => {
+    await page.click("#tab-mission");
+    await page.evaluate(() => {
+      document.getElementById("advanced").open = true;
+    });
+    await page.check("#robust");
+    await page.click("#solve");
+    await page.waitForSelector("#robust-result:not([hidden])", { timeout: 15_000 });
+    assert.match(await text("#robust-row"), /^PASS\s*Robust: survives 112 of 112 test cases, against 5 for the plan as solved\. It costs 7\.\d% more/);
+    assert.equal(await page.locator("#robust-cases tbody tr").count(), 112);
+    await page.click("#robust-draw");
+    await page.uncheck("#robust");
+    await page.evaluate(() => {
+      document.getElementById("advanced").open = false;
+    });
   });
 
   await step("learned starts are in the demo: the comparison, and the shipped escape found from them", async () => {

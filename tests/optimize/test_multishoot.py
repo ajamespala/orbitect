@@ -472,7 +472,13 @@ def test_a_long_departure_on_a_quarter_newton(mass: bool) -> None:
     assert sol.delta_v_ms == pytest.approx(3.62 if mass else 3.40, rel=0.03)
     assert units.time_to_days(sol.tf) == pytest.approx(days, abs=0.3)
     thrust = np.linalg.norm(sol.u[:-1], axis=1)
-    assert 1 <= np.count_nonzero(thrust > 1e-9) <= 2
+    # One or two arcs carry the burn. After a single pass an arc beside them
+    # may keep a trace of thrust on one machine and not on another, so an arc
+    # counts as burning above a twentieth of the peak, and the traces must be
+    # traces: under a hundredth of the engine's thrust (0.3 percent, measured).
+    burning = thrust > 0.05 * thrust.max()
+    assert 1 <= np.count_nonzero(burning) <= 2
+    assert thrust[~burning].max(initial=0.0) < 0.01 * problem.control_norm_max
     assert thrust.max() < 0.6 * problem.control_norm_max
     if mass:
         assert 1000.0 * (1.0 - sol.x[-1, -1]) == pytest.approx(0.246, abs=0.01)

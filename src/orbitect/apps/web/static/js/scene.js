@@ -368,9 +368,30 @@ export class Viewer {
     this.applyFrame();
   }
 
+  /**
+   * Draw a plan with flights of it in other cases, faintly round it, or clear them with null.
+   * plan and each case: arrays of [x, y, z] km in the rotating frame.
+   */
+  showCases(plan, cases = []) {
+    if (this.cases) {
+      dispose(this.cases);
+      this.cases = null;
+    }
+    if (!plan) return;
+    const group = new THREE.Group();
+    for (const points of cases) {
+      if (points && points.length > 1) group.add(this.makeLine(flat(points), { color: COLOR.guide, width: 1.0, opacity: 0.35 }));
+    }
+    if (plan.length > 1) group.add(this.makeLine(flat(plan), { color: COLOR.stop, width: 2.2 }));
+    this.cases = group;
+    this.rotating.add(group);
+    this.applyFrame();
+  }
+
   /** Draw a solved trajectory from an orbitect.solve/1 document, or clear it with null. */
   setTrajectory(solve) {
     this.showStop(null);
+    this.showCases(null);
     if (this.track) {
       dispose(this.track.rotating);
       dispose(this.track.inertial);
