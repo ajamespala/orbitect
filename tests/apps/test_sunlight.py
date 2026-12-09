@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
-from orbitect.apps.documents import solve_document
-from orbitect.apps.missions import Mission, MissionResult, fly, sunlight_along
+from orbitect.apps.documents import _sunlight_document, solve_document
+from orbitect.apps.missions import SHADOW_BELOW, Mission, MissionResult, fly, sunlight_along
 from orbitect.core.bodies import MOON
 from orbitect.core.synodic import mean_sun_phase_deg
 from orbitect.core.systems import EARTH_MOON
 from orbitect.models.bcr4bp import BCR4BP
+from orbitect.models.cr3bp import CR3BP
+from orbitect.orbits.catalog import load_orbit
+from orbitect.propagate import propagate
 
 
 def test_behind_the_moon_is_dark_and_in_front_is_lit() -> None:
@@ -33,20 +38,42 @@ def test_the_default_escape_says_it_is_in_sunlight(result: MissionResult) -> Non
     assert len(sunlight["fraction"]) == len(solve_document(result)["trajectory"]["t_days"])
 
 
-@pytest.mark.slow
-def test_leaving_a_low_lunar_orbit_passes_behind_the_moon() -> None:
-    # About ten minutes. On 1 Jan 2027, from the low prograde orbit with a
-    # 1,800 km zone: five passes, a little over three hours in shadow.
-    result = fly(Mission(start="low_prograde_eastern", keepout_km=1800.0))
-    # The delta-v is pinned to catch a regression, not because it is checked:
-    # this answer does not pass its feasibility checks yet, since the pass
-    # after it does not converge. Refinement once fell back to its first,
-    # coarse answer here, at 209.6 m/s and with no passes behind the Moon: the
-    # warm pass that holds near the answer before it stalled, and the cheaper
-    # answer is reached only by a warm start that ranges farther.
-    assert result.delta_v_ms == pytest.approx(102.2, abs=1.0)
-    document = solve_document(result)
-    sunlight = document["sunlight"]
-    assert sunlight["passes"] >= 3
-    assert 1.0 < sunlight["shadow_hours"] < 10.0
+def test_a_coast_in_the_low_lunar_orbit_goes_behind_the_moon_each_revolution() -> None:
+    # Three revolutions of the low prograde orbit, 143 hours each, coasting. It
+    # lies in the plane of the Moon's orbit, as does this model's Sun, so it
+    # passes behind the Moon once a revolution. Each pass lasts as long as it
+    # takes to cross the Moon's shadow: its diameter over the speed across it,
+    # about two hours at 22,000 to 28,000 km.
+    orbit = load_orbit("low_prograde_eastern")
+    mission = Mission(start="low_prograde_eastern", keepout_km=1800.0)
+    t = np.linspace(0.0, 3.0 * orbit.period, 3001)
+    x = propagate(CR3BP(EARTH_MOON.mu), orbit.x0, (0.0, float(t[-1])), t_eval=t).x
+    days = t * EARTH_MOON.TU_s / 86400.0
+    sunlight = _sunlight_document(
+        SimpleNamespace(mission=mission), SimpleNamespace(t=t, x=x), days
+    )
+    assert sunlight["passes"] == 3
     assert sunlight["longest_shadow_hours"] <= sunlight["shadow_hours"]
+
+    dark = sunlight_along(mission, t, x) < SHADOW_BELOW
+    edges = np.flatnonzero(np.diff(dark.astype(int)))
+    expected = 0.0
+    for first, last in zip(edges[::2], edges[1::2], strict=True):
+        middle = (first + last) // 2
+        offset = x[middle, :3] - np.array([1.0 - EARTH_MOON.mu, 0.0, 0.0])
+        # Speed relative to the Moon in an inertial frame, across the shadow.
+        speed = np.linalg.norm((x[middle, 3:6] + np.cross([0.0, 0.0, 1.0], offset))[:2])
+        expected += 2.0 * MOON.radius_km / EARTH_MOON.LU_km / speed * EARTH_MOON.TU_s / 3600.0
+    assert sunlight["shadow_hours"] == pytest.approx(expected, rel=0.06)
+
+
+@pytest.mark.slow
+def test_leaving_a_low_lunar_orbit_does_not_yet_pass_its_checks() -> None:
+    # A known problem, stated as it is. With a 1,800 km zone the optimizer
+    # finds a swing-by of the Earth that its mesh cannot represent: between two
+    # mesh points the flight passes inside the Earth, from the surface to
+    # hundreds of thousands of km in one interval. The answer it returns does
+    # not fly, and the feasibility checks say so. When refinement resolves
+    # close passes by a body, this test flips to passed.
+    result = fly(Mission(start="low_prograde_eastern", keepout_km=1800.0))
+    assert not result.passed

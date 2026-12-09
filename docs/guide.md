@@ -1106,14 +1106,6 @@ The same re-solve takes 60 iterations, and that escape refines to 909
 intervals within `mesh_tol` in about three minutes, accurate and clear of the
 keepout sphere.
 
-Holding near the answer before is the wrong move when that answer is far off,
-on a mesh too coarse for the flight. Leaving a low lunar orbit with a 1,800 km
-zone, the first answer costs 209.6 m/s on 60 intervals for a flight of many
-revolutions, and the warm pass from it stalls. So a pass that fails tries
-again from the values alone, with the multipliers at zero, which lets the
-solver range farther: here it finds an answer at 102.2 m/s. Only then does it
-start cold. Either way, the reports say what the answer is worth.
-
 **Pitfall.** The error is local. Small errors on every interval do not bound
 how far a whole flight drifts in an unstable model; the feasibility report
 checks that, by flying the whole control from the start. And the report is for

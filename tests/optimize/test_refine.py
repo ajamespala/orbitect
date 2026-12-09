@@ -210,14 +210,13 @@ def test_solve_refines_a_constraint_broken_between_nodes() -> None:
 def test_solve_retries_a_failed_warm_start_from_a_cold_start(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Make every warm-started solve report failure. The refinement must then try
-    # a warm start from the values alone, then a cold start from the same point,
-    # and still finish.
+    # Make every warm-started solve report failure. The refinement must then fall
+    # back to a cold start from the same point and still finish.
     from orbitect.optimize import refine
 
-    calls: list[bool | str] = []
+    calls: list[bool] = []
 
-    def flaky(*args: object, warm_start: bool | str = False, **kwargs: object) -> Solution:
+    def flaky(*args: object, warm_start: bool = False, **kwargs: object) -> Solution:
         calls.append(warm_start)
         result = solve_on_mesh(*args, warm_start=warm_start, **kwargs)  # type: ignore[arg-type]
         if warm_start:
@@ -231,10 +230,9 @@ def test_solve_retries_a_failed_warm_start_from_a_cold_start(
     sol = solve(p, Guess(*rest_to_rest_guess(3.0)), mesh=30)
     assert sol.success and sol.status != "forced"
     assert abs(sol.cost - (3.0 - math.sqrt(5.0))) < 1e-5
-    # First solve cold, then each refinement tried warm, from the values alone,
-    # and cold.
-    assert calls[0] is False and len(calls) > 1 and (len(calls) - 1) % 3 == 0
-    assert calls[1:] == [True, "values", False] * ((len(calls) - 1) // 3)
+    # First solve cold, then each refinement tried warm and retried cold.
+    assert calls[0] is False and calls[1:3] == [True, False]
+    assert calls[1::2] == [True] * (len(calls) // 2)
 
 
 def test_time_limit_stops_a_fixed_mesh_solve() -> None:
