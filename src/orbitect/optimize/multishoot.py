@@ -56,7 +56,7 @@ from orbitect.optimize.collocation import (
 from orbitect.optimize.problem import Constraint, Cost, Problem
 from orbitect.propagate import PropagationError, propagate_held
 
-__all__ = ["ShootingSolution", "shooting_mesh", "solve_shooting"]
+__all__ = ["ShootingSolution", "polish_by_shooting", "shooting_mesh", "solve_shooting"]
 
 _ACTIVE = 1e-7  # an inequality or a bound this close to its limit counts as active
 
@@ -1544,4 +1544,44 @@ def solve_shooting(
         infeasibility=worst,
         optimality=optimality,
         growth=float(value["growth"]),
+    )
+
+
+def polish_by_shooting(
+    solution: Solution, *, arcs: int = 30, max_seconds: float | None = None
+) -> ShootingSolution:
+    """Solve a collocation answer again by multiple shooting, so that it flies.
+
+    Collocation holds the dynamics only to its mesh tolerance. Over a long,
+    unstable flight that small gap grows: a 40-day departure from a low lunar
+    orbit, accurate on every interval to 1e-9, misses its final distance by a
+    kilometre when flown. Shooting flies every arc by construction. The answer
+    is solved again with ``arcs`` arcs, the thrust held on each, with node
+    times taken from the answer's own mesh so the arcs follow its burns.
+
+    Parameters
+    ----------
+    solution : Solution
+        A collocation answer to polish.
+    arcs : int
+        About how many shooting arcs. More holds the thrust closer to the
+        answer's, at a cost in time: on that departure 30 arcs gave 304.9 m/s
+        against the answer's 302.9 m/s in 85 s, and 60 arcs ran past 25 minutes.
+    max_seconds : float, optional
+        Wall-clock limit on the shooting solve.
+
+    Returns
+    -------
+    ShootingSolution
+        The polished answer; check it with the feasibility report before using it.
+    """
+    if arcs < 1:
+        raise ValueError(f"arcs must be at least 1, got {arcs}")
+    mesh = np.asarray(solution.mesh, dtype=np.float64)
+    step = max(1, round((mesh.size - 1) / arcs))
+    nodes = mesh[::step]
+    if nodes[-1] != 1.0:
+        nodes = np.append(nodes, 1.0)
+    return solve_shooting(
+        solution.problem, solution.as_guess(), mesh=nodes, max_seconds=max_seconds
     )

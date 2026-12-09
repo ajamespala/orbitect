@@ -1106,19 +1106,31 @@ The same re-solve takes 60 iterations, and that escape refines to 909
 intervals within `mesh_tol` in about three minutes, accurate and clear of the
 keepout sphere.
 
-**An interval that is not a trajectory.** A limit such as the Earth's surface
+**An answer that is not a trajectory.** A limit such as the Earth's surface
 is held at the mesh points, so on a coarse mesh the solver can route a flight
 through a body between two of them: a swing-by of the Earth that one interval
 of half a day carries from the surface to millions of km. The propagator then
-misses that interval by tens of units, nondimensional. Cut in a few pieces by
-its error, each piece is as wrong, and the next pass cannot converge. So an
-interval missed by more than 1e-2 is cut by the dynamics instead: along its
-flown arc the local time scale $|\dot x| / |\ddot x|$ (an orbit's period over
-$2\pi$, a swing-by's time to pass its closest point) is integrated into
-revolutions, and the interval is cut at every eighth. The points gather at the
-closest approach, where the solver can then see the body. Intervals that the
-propagator follows are never cut this way, so answers that already fly do not
-change.
+misses that interval by tens of units, nondimensional, and refining from such
+an answer only chases it. So an answer that misses an interval by more than
+1e-2 is neither refined nor returned. The first one is solved again once, cold,
+from the guess, on its mesh with points added where its flight was fast: along
+each missed interval the local time scale $|\dot x| / |\ddot x|$ (an orbit's
+period over $2\pi$, a swing-by's time to pass its closest point) is integrated
+into revolutions, and the interval is cut at every eighth. If that answer is a
+trajectory, refinement goes on from it; if not, the solve fails with the status
+`Not_Flown` and says why. A later pass that gives such an answer ends
+refinement on the pass before it. Leaving a low lunar orbit with a 1,800 km
+zone, the first answer, 209.6 m/s on 60 intervals, passes inside the Earth;
+solved again on 93 intervals it is a trajectory, and it refines to 483.7 m/s on
+394, which passes its checks. Answers that already fly are not touched.
+
+**An answer that misses only its end.** Collocation holds the dynamics to its
+mesh tolerance, and over a long, unstable flight that small gap can grow into a
+miss at the end: a 40-day departure accurate on every interval to 1e-9 misses
+its final distance by 0.8 km when flown. The mission front end then solves it
+again by multiple shooting on about 30 arcs (`polish_by_shooting`), which flies
+every arc by construction, and keeps that answer if it passes: there, 304.9 m/s
+against 302.9, the price of holding the thrust on each arc.
 
 **Pitfall.** The error is local. Small errors on every interval do not bound
 how far a whole flight drifts in an unstable model; the feasibility report

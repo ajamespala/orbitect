@@ -129,15 +129,15 @@ _SETTLED = 1e-5
 # reproduces every mesh interval this closely, nondimensional.
 _FLOWN_TOL = 1e-6
 
-# An interval the propagator misses by more than this, nondimensional, is not
-# resolved at all: the solver's answer there is not a trajectory, such as a
-# swing-by that passes inside a body between two mesh points. Cutting it in a
-# few pieces, as the error alone would, leaves each piece as unresolved, and
-# the next pass cannot converge. So it is cut by the dynamics instead: into
-# pieces that each span at most this fraction of a local revolution, where
-# the local time scale is |x'| / |x''| along the flown arc (an orbit's period
-# over 2 pi; a swing-by's time to pass its closest point), sampled at this
-# many points.
+# An answer whose interval the propagator misses by more than this,
+# nondimensional, is no trajectory: there the flight does what the dynamics
+# cannot, such as pass inside a body between two mesh points. Refining from it
+# chases that, so it is neither refined nor returned. The first such answer is
+# solved again once, cold, from the guess, on its mesh with points added where
+# the dynamics are fast along its flight: each interval it misses is cut where
+# the revolutions of the local time scale |x'| / |x''| (an orbit's period over
+# 2 pi; a swing-by's time to pass its closest point) reach each eighth, sampled
+# at this many points along the flown arc.
 _UNRESOLVED = 1e-2
 _PIECES_PER_REVOLUTION = 8
 _TIMESCALE_SAMPLES = 200
@@ -436,10 +436,53 @@ def _solve_once(
     # Intervals, largest interval error and cost of each pass.
     history: list[tuple[int, float, float]] = []
     held: Solution | None = None  # the last pass that converged
+    retried = False  # solved again from the guess after an answer that is no trajectory
+    held_errors = np.zeros(0)  # interval errors of the answer held
+    held_largest = 0.0
+
+    def no_trajectory(answer: Solution, largest: float) -> Solution:
+        return replace(
+            answer,
+            success=False,
+            status=UNFLOWN,
+            refinement=(
+                f"No trajectory found: the answer on {answer.mesh.size - 1} intervals is "
+                f"not one the propagator can follow (largest interval error "
+                f"{largest:.2g}), and refining it did not give one."
+            ),
+        )
+
     for remaining in range(max_refinements, -1, -1):
         if not solution.success:
             if held is None or impulsive:
                 return solution
+            if held_largest > _UNRESOLVED:
+                # The answer held is no trajectory: somewhere it does what the
+                # dynamics cannot, such as pass through a body between two mesh
+                # points, and refining it failed. It is no answer to return.
+                if retried:
+                    return no_trajectory(held, held_largest)
+                # Once, from the guess again, cold, on its mesh with points
+                # where its flight was fast.
+                retried = True
+                seconds = left()
+                if seconds is not None and seconds <= 0.0:
+                    return out_of_time(replace(held, success=False))
+                solution = solve_on_mesh(
+                    problem,
+                    guess,
+                    np.union1d(held.mesh, _close_pass_points(held, held_errors)),
+                    method=method,
+                    degree=degree,
+                    tol=tol,
+                    max_iter=max_iter,
+                    max_seconds=seconds,
+                    verbose=verbose,
+                    scaling=scaling,
+                    engine=engine,
+                )
+                held = None
+                continue
             # A refinement pass that did not converge says nothing about the
             # answer before it, which converged: keep that one, and say why
             # refinement ended there.
@@ -473,9 +516,16 @@ def _solve_once(
             order={"radau": 2 * degree, "birkhoff": 2 * degree + 1}.get(method, 5),
         )
         if not impulsive and largest > _UNRESOLVED:
+            # Cut where the dynamics are fast along the flight, not by the error.
             refined = np.union1d(refined, _close_pass_points(solution, errors))
         if refined.size == solution.mesh.size:
             return solution
+        if (
+            not impulsive
+            and largest > _UNRESOLVED
+            and (remaining == 0 or refined.size - 1 > max_intervals)
+        ):
+            return no_trajectory(solution, largest)
         if remaining == 0:
             return _stopped(
                 solution,
@@ -498,6 +548,7 @@ def _solve_once(
                 return replace(solution, refinement=hopeless)
         previous = solution.as_guess()
         held = solution
+        held_errors, held_largest = errors, largest
         lowest = min(lowest, held.cost)
         # A warm start can stall where a cold start from the same point does not.
         # Not for burns that act in an instant: a cold start pushes every

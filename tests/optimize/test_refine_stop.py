@@ -136,6 +136,56 @@ def test_time_running_out_in_a_pass_returns_the_last_converged_state(
     assert "Time ran out while refining from 4" in solution.refinement
 
 
+def test_an_answer_that_is_no_trajectory_is_not_returned_when_refining_it_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Every answer misses its intervals by far more than 1e-2: it is no
+    # trajectory, and every refinement pass from it fails. Refinement then
+    # solves once more from the guess, cold, and when the pass from that fails
+    # too it reports no trajectory instead of returning the answer it held.
+    problem, guess = smooth_problem()
+    calls: list[str] = []
+    solve_on_mesh = refine_module.solve_on_mesh
+
+    def from_the_guess_only(
+        given: object, start: object, *args: object, **kwargs: object
+    ) -> object:
+        result = solve_on_mesh(given, start, *args, **kwargs)  # type: ignore[arg-type]
+        if start is guess:
+            calls.append("guess")
+            return result
+        calls.append("pass")
+        return replace(result, success=False, status="forced")  # type: ignore[type-var]
+
+    def unresolved(solution: object, **_: object) -> tuple[np.ndarray, np.ndarray]:
+        size = solution.mesh.size - 1  # type: ignore[attr-defined]
+        return np.full(size, 1.0), np.zeros(size)
+
+    monkeypatch.setattr(refine_module, "solve_on_mesh", from_the_guess_only)
+    monkeypatch.setattr(refine_module, "inspect_intervals", unresolved)
+    monkeypatch.setattr(refine_module, "_close_pass_points", lambda s, e: np.zeros(0))
+    solution = solve(problem, guess, mesh=20)
+    assert not solution.success and solution.status == refine_module.UNFLOWN
+    assert solution.refinement.startswith("No trajectory found")
+    # The first solve, a pass warm and cold, the guess again, a pass warm and cold.
+    assert calls == ["guess", "pass", "pass", "guess", "pass", "pass"]
+
+
+def test_an_answer_that_is_no_trajectory_is_not_returned_when_refinement_stops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Out of refinements, an answer that is no trajectory is reported as none.
+    problem, guess = smooth_problem()
+
+    def unresolved(solution: object, **_: object) -> tuple[np.ndarray, np.ndarray]:
+        size = solution.mesh.size - 1  # type: ignore[attr-defined]
+        return np.full(size, 1.0), np.zeros(size)
+
+    monkeypatch.setattr(refine_module, "inspect_intervals", unresolved)
+    solution = solve(problem, guess, mesh=20, max_refinements=0)
+    assert not solution.success and solution.status == refine_module.UNFLOWN
+
+
 def test_stop_early_can_be_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
     # A rule that always says stop, to show the setting reaches it.
     monkeypatch.setattr(refine_module, "_hopeless", lambda *args: "stop")
