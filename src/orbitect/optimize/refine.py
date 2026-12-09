@@ -129,6 +129,19 @@ _SETTLED = 1e-5
 # reproduces every mesh interval this closely, nondimensional.
 _FLOWN_TOL = 1e-6
 
+# An interval the propagator misses by more than this, nondimensional, is not
+# resolved at all: the solver's answer there is not a trajectory, such as a
+# swing-by that passes inside a body between two mesh points. Cutting it in a
+# few pieces, as the error alone would, leaves each piece as unresolved, and
+# the next pass cannot converge. So it is cut by the dynamics instead: into
+# pieces that each span at most this fraction of a local revolution, where
+# the local time scale is |x'| / |x''| along the flown arc (an orbit's period
+# over 2 pi; a swing-by's time to pass its closest point), sampled at this
+# many points.
+_UNRESOLVED = 1e-2
+_PIECES_PER_REVOLUTION = 8
+_TIMESCALE_SAMPLES = 200
+
 
 def inspect_intervals(
     solution: Solution,
@@ -182,6 +195,57 @@ def inspect_intervals(
                 scale = constraint.tolerance if constraint.tolerance > 0.0 else worst
                 violations[k] = max(violations[k], worst / scale)
     return errors, violations
+
+
+def _close_pass_points(solution: Solution, errors: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Mesh fractions that split each unresolved interval by its local time scale.
+
+    For each interval whose error is over ``_UNRESOLVED``, the control is flown
+    across it and the rate of revolution ``|x''| / (2 pi |x'|)`` is integrated
+    along the arc. The interval is then cut where that integral reaches each
+    multiple of ``1 / _PIECES_PER_REVOLUTION``, so the points gather where the
+    dynamics are fast, at the closest approach.
+    """
+    problem = solution.problem
+    times = solution.knot_times
+    mesh = solution.mesh
+    points: list[NDArray[np.float64]] = []
+    for k in (int(i) for i in np.flatnonzero(errors > _UNRESOLVED)):
+        paid = solution.interval_paid(k)
+        control = solution.interval_control(k)
+        try:
+            t, x = propagate_pieces(
+                problem.model,
+                solution.interval_start(k),
+                times[k : k + 2],
+                [control],
+                paid=None if paid is None else [paid],
+                samples=_TIMESCALE_SAMPLES,
+            )
+        except PropagationError:
+            continue
+        rate = np.array(
+            [
+                problem.model.rhs(float(ti), xi, np.asarray(control(float(ti))))
+                for ti, xi in zip(t, x, strict=True)
+            ]
+        )
+        speed = np.linalg.norm(rate, axis=1)
+        change = np.linalg.norm(np.gradient(rate, t, axis=0), axis=1)
+        turns = np.divide(change, 2.0 * np.pi * speed, out=np.zeros_like(speed), where=speed > 0.0)
+        revolutions = np.concatenate(
+            [[0.0], np.cumsum(0.5 * (turns[1:] + turns[:-1]) * np.diff(t))]
+        )
+        pieces = math.ceil(revolutions[-1] * _PIECES_PER_REVOLUTION)
+        if pieces < 2:
+            continue
+        share = np.interp(
+            np.linspace(0.0, revolutions[-1], pieces + 1)[1:-1],
+            revolutions,
+            (t - t[0]) / (t[-1] - t[0]),
+        )
+        points.append(mesh[k] + share * (mesh[k + 1] - mesh[k]))
+    return np.concatenate(points) if points else np.zeros(0)
 
 
 def interval_errors(
@@ -408,6 +472,8 @@ def _solve_once(
             switch_resolution=switch_resolution,
             order={"radau": 2 * degree, "birkhoff": 2 * degree + 1}.get(method, 5),
         )
+        if not impulsive and largest > _UNRESOLVED:
+            refined = np.union1d(refined, _close_pass_points(solution, errors))
         if refined.size == solution.mesh.size:
             return solution
         if remaining == 0:
