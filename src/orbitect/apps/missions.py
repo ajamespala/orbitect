@@ -4601,8 +4601,8 @@ def _phased() -> tuple[PhasedSolution, tuple[str, ...]]:
     names = ("Chemical burn", "Coast", "Electric burn")
     parts = [
         phase(0.0, 0.2, exhaust=0.4, limit=0.6),
-        phase(0.2, 0.7, exhaust=0.4, limit=0.0),
-        phase(0.7, 1.0, exhaust=2.5, limit=0.12, last=True),
+        phase(0.2, 0.3, exhaust=0.4, limit=0.0),
+        phase(0.3, 1.0, exhaust=2.5, limit=0.12, last=True),
     ]
     flight = Phases(
         tuple(problem for problem, _ in parts), names=names, total_time=(_DURATION, _DURATION)
