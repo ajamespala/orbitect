@@ -777,6 +777,8 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
         "moon_field": _moon_field_document(result),
         # The answer solved again with the engine only on or off, when asked for.
         "on_off": _on_off_document(result),
+        # The smallest single burn that reaches the goal by coasting, or none.
+        "baseline": baseline_document(result.baseline),
         # A plan that survives the spread of errors, when asked for.
         "robust": _robust_document(result),
         "stops": [
@@ -2193,6 +2195,53 @@ def error_details(failure: Exception) -> dict[str, Any]:
                 "engine_on": [bool(level > 0.99) for level in throttle],
             },
         }
+    }
+
+
+SEARCH_SCHEMA = "orbitect.search/1"
+"""Schema tag of a search for a cheaper route."""
+
+
+def baseline_document(baseline: Any) -> dict[str, Any] | None:
+    """Return the low-energy baseline as plain data: found, delta-v in m/s, days and a label."""
+    if baseline is None:
+        return None
+    return dict(_finite(baseline.summary()))
+
+
+def search_document(result: Any) -> dict[str, Any]:
+    """Return a route search as an ``orbitect.search/1`` document.
+
+    ``summary`` is the engine's: the verdict in a sentence, the local and best
+    costs, the gain, the budget and the seed. ``answers`` are the distinct
+    answers, cheapest first, each with a rotating-frame ``path`` in km;
+    ``solves`` has one row per solve. ``baseline`` is the low-energy baseline.
+    """
+    answers = []
+    for row, basin in zip(result.basin_rows(), result.basins, strict=True):
+        solution = basin.solution
+        scales = solution.problem.scales
+        answers.append(
+            {
+                **_finite(row),
+                "path": {
+                    "frame": _FRAME,
+                    "position_km": _rows(
+                        np.round(
+                            np.asarray(units.length_to_km(np.asarray(solution.x)[:, :3], scales)),
+                            1,
+                        )
+                    ),
+                },
+            }
+        )
+    return {
+        "schema": SEARCH_SCHEMA,
+        "version": __version__,
+        "summary": _finite(result.summary()),
+        "answers": answers,
+        "solves": [_finite(row) for row in result.rows()],
+        "baseline": baseline_document(result.baseline),
     }
 
 

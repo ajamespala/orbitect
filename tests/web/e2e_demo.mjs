@@ -113,6 +113,13 @@ try {
     assert.equal(await page.locator("#reports .report.pass").count(), 2);
     assert.ok(await page.isVisible("#prices"));
     assert.ok(await page.isVisible("#timeline"));
+    // The low-energy baseline under the answer, and the shipped route search.
+    assert.match(await text("#baseline"), /^Low-energy baseline: No single burn of 0\.5 to 50 m\/s reaches the goal by coasting/);
+    await page.click("#search-go");
+    await page.waitForSelector("#search-result:not([hidden])", { timeout: 15_000 });
+    assert.match(await text("#search-verdict"), /^No cheaper route found nearby/);
+    assert.ok((await page.locator("#search-answers tbody tr").count()) >= 1);
+    assert.ok((await page.locator("#search-solves tbody tr").count()) >= 8);
     // After the engine is off, and if it stopped early: precomputed like the rest.
     assert.equal(await page.locator('#coast-rows li:not([data-model="ephemeris"])').count(), 2);
     assert.equal(await page.locator("#stop-choices button").count(), 4);

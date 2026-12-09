@@ -107,6 +107,7 @@ from orbitect.apps.web.jobs import (
     manifold_task,
     member_task,
     problem_task,
+    search_task,
     sizing_task,
     solve_task,
     sweep_task,
@@ -678,6 +679,15 @@ class BudgetRequest(BaseModel):
     )
 
 
+class SearchJob(BaseModel):
+    """A mission solved, then searched for a cheaper route, as a job: half an hour."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["search"]
+    request: SolveRequest = SolveRequest()
+
+
 class LearnedRequest(BaseModel):
     """The escape with a thrust and keep-out radius the learned examples cover."""
 
@@ -713,6 +723,7 @@ JobRequest = Annotated[
     | DisposalJob
     | KeepingJob
     | GatewayJob
+    | SearchJob
     | LearnedJob,
     Field(discriminator="kind"),
 ]
@@ -826,6 +837,9 @@ def create_app(
                 shooting_growth=trip.shooting_growth,
             )
             return start(task)
+        if isinstance(body, SearchJob):
+            return start(search_task(body.request.mission()))
+
         if isinstance(body, LearnedJob):
             learning = body.request
             dataset = PRECOMPUTED_DIR / "learn" / "escape.npz"

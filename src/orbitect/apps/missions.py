@@ -1715,6 +1715,10 @@ class MissionResult:
         The answer solved again with the engine only on or off, when asked for.
     robust : RobustPlan or None
         A plan that survives the spread of errors, when asked for.
+    baseline : Baseline or None
+        The low-energy baseline beside the answer: the smallest single burn
+        that reaches the goal by coasting, with every limit in force. None with
+        the Sun, the electric engine, or where it could not be posed.
     """
 
     mission: Mission
@@ -1730,6 +1734,7 @@ class MissionResult:
     moon_field: MoonField | None = None
     on_off: OnOff | None = None
     robust: RobustPlan | None = None
+    baseline: Any = None
 
     @property
     def delta_v_ms(self) -> float:
@@ -2174,6 +2179,10 @@ def fly(
     if mission.robust:
         tell(Progress("optimize", "Finding a plan that survives the spread of errors"))
         sturdy = solve_robust_plan(mission, solution, left)
+    cheapest = None
+    if mission.model == "cr3bp" and mission.engine != "electric":
+        tell(Progress("verify", "Looking for the smallest burn that gets there by coasting"))
+        cheapest = baseline_for(solution)
     return MissionResult(
         mission,
         solution,
@@ -2188,6 +2197,7 @@ def fly(
         lumpy,
         switched,
         sturdy,
+        baseline=cheapest,
     )
 
 
@@ -5297,6 +5307,79 @@ def gateway_mission(
         "exhaust_velocity_ms": exhaust_velocity_ms,
     }
     return GatewayMission(plan, keeping, settings)
+
+
+# --- Global search and the low-energy baseline, for a browser -------------------------
+
+
+SEARCH_STARTS = 8
+"""Random single-burn starts a route search solves from."""
+
+SEARCH_HOPS = 4
+"""Most local solves a route search spends hopping from the cheapest answer."""
+
+SEARCH_SOLVE_SECONDS = 150.0
+"""Time limit on each local solve of a route search, seconds."""
+
+BASELINE_SECONDS = 60.0
+"""Longest the low-energy baseline under a solve may take, seconds."""
+
+
+def baseline_for(answer: Solution) -> Any:
+    """Return the low-energy baseline for a solved problem, or None if it cannot be posed.
+
+    :func:`~orbitect.optimize.search.low_energy_baseline`: the smallest single
+    burn, along or against the velocity, that reaches the goal by coasting,
+    with every limit in force. 10 to 30 s.
+    """
+    from orbitect.optimize.search import low_energy_baseline
+
+    try:
+        return low_energy_baseline(answer.problem, max_seconds=BASELINE_SECONDS)
+    except (ValueError, RuntimeError, TimeLimitReachedError):
+        return None
+
+
+def search_routes(
+    mission: Mission,
+    *,
+    max_seconds: float | None = None,
+    progress: Callable[[Progress], None] | None = None,
+) -> Any:
+    """Solve the mission, then search for a cheaper route with :func:`global_search`.
+
+    Multi-start from :data:`SEARCH_STARTS` random single burns, then hops from
+    the cheapest answer, each solve held to :data:`SEARCH_SOLVE_SECONDS`. With a
+    keep-out zone the seeds are flown without it and the solver puts it back,
+    since no single burn survives the zone. Half an hour or so.
+    """
+    from orbitect.optimize.search import global_search
+
+    if mission.model != "cr3bp" or mission.engine == "electric":
+        raise MissionError(
+            "invalid_value",
+            "A route search is made for thrusters, one engine or instant burns, with the "
+            "Earth and the Moon alone.",
+        )
+    tell = progress or (lambda update: None)
+    answer = fly(mission, progress=progress, time_limit_s=max_seconds).solution
+    seeds = replace(mission, keepout_km=MOON_RADIUS_KM).problem(sun=False)
+
+    def relay(update: ProgressUpdate) -> None:
+        tell(Progress("optimize", update.message, fraction=update.fraction))
+
+    tell(Progress("optimize", "Searching for a cheaper route from random starts"))
+    return global_search(
+        answer.problem,
+        local=answer,
+        starts=SEARCH_STARTS,
+        hops=SEARCH_HOPS,
+        seed=0,
+        seed_problem=seeds,
+        solve_seconds=SEARCH_SOLVE_SECONDS,
+        max_seconds=max_seconds,
+        progress=relay,
+    )
 
 
 # --- Learned warm starts, for a browser ---------------------------------------------

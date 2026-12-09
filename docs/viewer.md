@@ -342,6 +342,33 @@ less. The default spacecraft's Hall thruster gives 0.245 N on 1,000 kg, and
 the engine's own runs put this escape at 0.526 N, flat out for 5.7 days.
 Reference: Bryson and Ho, *Applied Optimal Control* (1975), section 3.4.
 
+**The low-energy baseline, and looking for a cheaper route.** A solver finds
+a local optimum: the cheapest answer near where it started, not necessarily
+the cheapest there is. Three-body motion is unstable, and the cheapest
+trajectories often ride that instability with a tiny burn and a long coast.
+So under every answer the page now gives the low-energy baseline: the
+smallest single burn, along or against the velocity, that reaches the goal by
+coasting, with every limit in force, or that none does. It tries burns of 0.5
+to 50 m/s at eight places on the orbit, flying each for the longest flight
+allowed, and takes 10 to 30 s. With the 62,112 km keep-out zone none
+reaches the goal: the zone shuts the low-energy route. Without it, the scan
+and the departure map find routes of under a metre per second.
+
+*Look for a cheaper route* goes further. It solves the same flight again
+from eight random single-burn starts (multi-start), then disturbs the
+cheapest answer found and solves again from there, moving to the new answer
+only if it is cheaper (basin hopping). It lists the distinct answers,
+cheapest first, with how often each was found, and draws any of them on
+request. With a keep-out zone the random starts are flown without it and the
+solver puts it back, since no single burn survives it. Pitfalls: a search
+says what the solves it made found, not that nothing cheaper exists; a solve
+that runs out of time is not counted as an answer; and it takes up to half an
+hour. For the escape the engine's own runs find the answer above the
+cheapest, and the one found most often, with the zone; without it, an answer
+over 90 percent cheaper. Reference: D. J. Wales and J. P. K. Doye, "Global
+optimization by basin-hopping", *Journal of Physical Chemistry A* 101
+(1997), as the engine's [search page](search.md) cites.
+
 **An engine that cannot throttle.** Many engines are on or off: a small
 thruster or a cold-gas jet has one thrust, not a dial. *The engine cannot
 throttle*, under advanced settings for one engine that points anywhere, solves
@@ -1821,11 +1848,11 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `optimality.price_rows` | Shown. Plan a flight: *What each limit costs* |
 | `max_seconds` | Shown. Every job has a time limit, and it reaches into the engine's own |
 | `progress` | Shown. The progress line and bar under a running job |
-| `global_search` | Planned, F5. Plan a flight: *Look for a cheaper route*, with the table of distinct answers, how often each was found and the low-energy baseline beside them |
-| `search_result.rows` | Planned, F5. The search's solves as a table, one row a solve |
-| `search_result.basin_rows` | Planned, F5. The distinct answers, cheapest first, each one drawn on request |
-| `search_result.summary` | Planned, F5. The verdict in a sentence, with the budget and the seed |
-| `low_energy_baseline` | Planned, F5. One line under any direct answer: the smallest burn that gets there by coasting, or that none does |
+| `global_search` | Shown. Plan a flight: *Look for a cheaper route*, the distinct answers cheapest first with how often each was found, and the low-energy baseline beside them; a job of up to half an hour |
+| `search_result.rows` | Shown. Plan a flight: *Every solve*, one row a solve with its pass or fail |
+| `search_result.basin_rows` | Shown. Plan a flight: the distinct answers, cheapest first, each drawn on request |
+| `search_result.summary` | Shown. Plan a flight: the verdict in a sentence, with how many solves converged and flew |
+| `low_energy_baseline` | Shown. Plan a flight: one line under every answer with the Earth and the Moon alone: the smallest burn that gets there by coasting, or that none does |
 | `burn_seeds` | Stays out. Starting trajectories for the search, with nothing of their own to show |
 | `hop_guess` | Stays out. A disturbed copy of an answer, for the search's own use |
 | `scan_burns` | Shown. Compare routes: *A small burn, then a long coast* |
