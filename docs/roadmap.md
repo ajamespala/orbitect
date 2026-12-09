@@ -454,7 +454,7 @@ The last row shows what happens: with the zone gone, the optimizer shrinks every
 
 What stands in today: the viewer shrinks the zone in one step and, if the solve without it does not settle, shows a stepped answer that stays clear of its smaller zone, and says so. `solve` keeps to `max_seconds` throughout, so nothing hangs.
 
-Candidates: multiple shooting with its step limit (`solve_shooting`), which is what settled the long seeds above; a start from the departure map's aimed burns where the flight time allows one; and the second nonlinear programming engine of Phase 7.
+Candidates: multiple shooting with its step limit (`solve_shooting`), which is what settled the long seeds above; a start from the departure map's aimed burns where the flight time allows one; and a warm start from the answer with the zone. That last one has been measured on 44 Radau intervals: IPOPT, started warm from the zone's answer, settles at 149.2 m/s in 10 s. The second nonlinear programming engine of Phase 7, a trust-region method, was tried from the same start and was at 152.4 m/s and still moving after two minutes, so it is not a candidate.
 
 ### The slow-test watchdog on Python 3.12
 
