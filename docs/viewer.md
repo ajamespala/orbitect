@@ -342,6 +342,24 @@ less. The default spacecraft's Hall thruster gives 0.245 N on 1,000 kg, and
 the engine's own runs put this escape at 0.526 N, flat out for 5.7 days.
 Reference: Bryson and Ho, *Applied Optimal Control* (1975), section 3.4.
 
+**In the Sun or in shadow.** A spacecraft behind the Earth or the Moon is in
+its shadow, and an engine that runs on solar power has no power there. Under
+every answer the page says whether the flight ever passes into shadow, for
+how long in all, the longest pass and when the first begins, and the 3D view
+draws the coasting flight darker where it is in shadow. The Sun is placed by
+the date at the marked start, as in the solve with the Sun, and each body
+casts a shadow cone. The share of sunlight at a point is 1 in full light, 0 in
+the umbra, and rises smoothly across the penumbra, the partly lit ring where
+the Sun's disk is only partly hidden; a point below one half counts as in
+shadow. Pitfalls: the edge of the shadow is smoothed to at least 10 km so a
+solver can work with it, so a pass of a few minutes can come out a little
+long; and the date matters, since the Sun goes round the rotating frame once
+a month. Leaving the reference halo on 1 Jan 2027 the flight never passes into
+shadow. Leaving the low lunar orbit with a 1,800 km zone it passes behind the
+Moon five times, 3.3 hours in all, the longest 2.2 hours. Reference: O.
+Montenbruck and E. Gill, *Satellite Orbits* (2000), section 3.4, on
+shadow models.
+
 **The low-energy baseline, and looking for a cheaper route.** A solver finds
 a local optimum: the cheapest answer near where it started, not necessarily
 the cheapest there is. Three-body motion is unstable, and the cheapest
@@ -1927,29 +1945,29 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `Table2D` | Stays out. A building block for models |
 | `Epoch.from_utc` | Shown. Plan a flight: *Date at the marked start* |
 | `epoch.utc` | Shown. Plan a flight: the date on the timeline as the flight plays |
-| `epoch.iso` | Planned, F4. Dates on the time axis |
-| `epoch.jd` | Planned, F4. Dates on the time axis |
-| `epoch.seconds` | Planned, F4. Dates on the time axis |
+| `epoch.iso` | Shown. Every document carries its dates in ISO form, UTC; the timeline shows the calendar date |
+| `epoch.jd` | Stays out. A Julian date is for scripts; a person reads the calendar date the timeline shows |
+| `epoch.seconds` | Stays out. Seconds past J2000 are for scripts; a person reads the calendar date |
 | `mean_sun_phase_deg` | Shown. Plan a flight: the date places the Sun |
 | `synodic_frame` | Shown. Plan a flight: *In the full ephemeris*, the frame that places the answer on its date and turns the dated coast back into the rotating view |
 | `frame.to_inertial` | Shown. Plan a flight: *In the full ephemeris*, the answer's last state placed on its date |
 | `frame.to_rotating` | Shown. Plan a flight: *In the full ephemeris*, the dated coast drawn in the rotating view, date by date |
 | `EphemerisModel.from_spice` | Shown. Plan a flight: *In the full ephemeris*, a third coast with a pass or fail when the optional extra is installed, and a plain note when it is not. The model switch to solve in it waits for the engine to pose the escape there |
-| `Perturbed` | Planned, F4. Sunlight and uneven gravity as switches on a model |
-| `sunlight.sunlight` | Planned, F4. A trajectory shaded where it is in shadow |
-| `propagate_regularized` | Planned, F4. A drawing of a close pass with its steps |
+| `Perturbed` | Shown. Plan a flight: *The Moon's gravity* poses the solve in a perturbed model, the measured field added to the CR3BP |
+| `sunlight.sunlight` | Shown. Plan a flight: a line under every answer on time in shadow, and the coast drawn darker where it is |
+| `propagate_regularized` | Stays out. How the integrator steps through a close pass; the flights it flies are drawn like any other |
 | `stack_revolutions` | Shown. Browse orbits: *In the real solar system*, the orbit laid down as six revolutions of nodes |
 | `carry_into` | Shown. Browse orbits: *In the real solar system*, the chain placed on its dates in DE440, with the optional extra |
 | `refine_trajectory` | Shown. Browse orbits: *In the real solar system*, the carried orbit drawn beside the original, with its pass or fail and how far it moved |
 | `refine_in_stages` | Shown. Browse orbits: *In the real solar system*, grown a stretch at a time in DE440 |
 | `continue_through` | Shown. Browse orbits: *In the real solar system*, with the Sun's mass raised in two steps |
-| `cross_check_gmat` | Planned, F4. The GMAT cross-check as a table |
+| `cross_check_gmat` | Stays out. GMAT is an optional engine, not installed with the viewer; the solver's own two reports are its checks |
 | `lunar_field` | Shown. Plan a flight: *The Moon's lumps*, to degree 20 through `lunar_gravity` |
-| `read_shadr` | Planned, F4. Stays out of the first version: a field from the user's own file |
-| `fetch_field` | Planned, F4. The full field, downloaded on request with progress |
-| `fetch_lunar_kernels` | Planned, F4. The Moon's orientation data, downloaded on first use with progress |
-| `lunar_axes` | Planned, F4. The Moon drawn turning as it really does |
-| `locked_axes` | Planned, F4. The same without the orientation data, approximately |
+| `read_shadr` | Stays out. A field from the user's own file; the viewer uses the shipped GRAIL field |
+| `fetch_field` | Stays out. A setup step; the shipped field covers every degree the viewer uses |
+| `fetch_lunar_kernels` | Stays out. A setup step; the viewer turns the Moon by the IAU model, offline |
+| `lunar_axes` | Stays out. The Moon's wobble of a few degrees does not show at the viewer's scale |
+| `locked_axes` | Stays out. As `lunar_axes` |
 | `lunar_gravity` | Shown. Plan a flight: *The Moon's lumps*, the start orbit flown 30 days with the field and as a point, for starts within 10,000 km of the Moon |
 | `IauLunarAxes` | Shown. Plan a flight: *The Moon's lumps* turn the field with the Moon by this model, offline |
 | `Extended(model, constants, totals, clock)` | Shown. Size the engine: the exhaust velocity as a constant the solver chooses, and engine-on time as a total |

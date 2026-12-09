@@ -73,6 +73,7 @@ from orbitect.apps.missions import (
     QUESTIONS,
     ROUTE_KINDS,
     ROUTE_POINTS,
+    SHADOW_BELOW,
     SHOOTING_GROWTH,
     ClimbAnswer,
     ClimbResult,
@@ -95,6 +96,7 @@ from orbitect.apps.missions import (
     moon_distance_km,
     orbit_path,
     start_label,
+    sunlight_along,
 )
 from orbitect.apps.sizing import SizingTrade
 from orbitect.apps.transfers import FreeTransfers
@@ -528,6 +530,38 @@ def _robust_document(result: MissionResult) -> dict[str, Any] | None:
     }
 
 
+def _sunlight_document(result: MissionResult, report: Any, days: Any) -> dict[str, Any]:
+    """Return the sunlight along the flown trajectory, and its shadow passes in hours.
+
+    ``fraction`` is the share of sunlight at each trajectory point, 0 to 1;
+    a point below one half counts as in shadow. ``shadow_hours`` is the time
+    in shadow in all, ``longest_shadow_hours`` the longest pass, ``passes``
+    how many there were and ``first_day`` when the first began.
+    """
+    light = sunlight_along(result.mission, np.asarray(report.t), np.asarray(report.x)[:, :6])
+    dark = light < SHADOW_BELOW
+    hours = np.asarray(days, dtype=np.float64) * 24.0
+    # Each pass runs from its first dark point to the first lit one after it.
+    spans: list[tuple[float, float]] = []
+    start = None
+    for k, is_dark in enumerate(dark):
+        if is_dark and start is None:
+            start = k
+        elif not is_dark and start is not None:
+            spans.append((hours[start], hours[k]))
+            start = None
+    if start is not None:
+        spans.append((hours[start], hours[-1]))
+    lengths = [b - a for a, b in spans]
+    return {
+        "fraction": [round(float(v), 3) for v in light],
+        "shadow_hours": float(sum(lengths)),
+        "longest_shadow_hours": float(max(lengths, default=0.0)),
+        "passes": len(spans),
+        "first_day": None if not spans else spans[0][0] / 24.0,
+    }
+
+
 def _on_off_document(result: MissionResult) -> dict[str, Any] | None:
     """Return the answer solved again with the engine only on or off, or None if not asked."""
     asked = result.on_off
@@ -814,6 +848,8 @@ def solve_document(result: MissionResult) -> dict[str, Any]:
             "start": float(CR3BP(EARTH_MOON.mu).jacobi_constant(solution.x[0, :6])),
             "end": float(CR3BP(EARTH_MOON.mu).jacobi_constant(solution.x[-1, :6])),
         },
+        # Where the flight is in the Earth's or the Moon's shadow.
+        "sunlight": _sunlight_document(result, report, flown_days),
         "trajectory": {
             "frame": _FRAME,
             "source": "propagated",

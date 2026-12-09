@@ -14,6 +14,7 @@ import { LineGeometry } from "../vendor/three/LineGeometry.js";
 import { LineMaterial } from "../vendor/three/LineMaterial.js";
 import { OrbitControls } from "../vendor/three/OrbitControls.js";
 import { frameAngle, pathToInertial } from "./frames.js";
+import { inShadow } from "./sunlight.js";
 import { farthestPoint, lapsToDraw, repeatPath, stabilityColor } from "./ribbon.js";
 import { ending, endingColor, pointsToDraw, pushArrows } from "./tubes.js";
 import { bracket, interpolate, levelsAt, sunDirection } from "./track.js";
@@ -27,6 +28,7 @@ const COLOR = {
   moon: 0xc9ccd3,
   orbit: 0x45d0c1,
   burn: 0xffb347,
+  shadow: 0x46506a,
   coast: 0xa9c9ff,
   zone: 0xff7a7a,
   guide: 0x5c6677,
@@ -411,7 +413,10 @@ export class Viewer {
     const burn = new THREE.Color(COLOR.burn);
     const coast = new THREE.Color(COLOR.coast);
     const colors = new Float32Array(times.length * 3);
-    levels.forEach((level, i) => (level > BURNING_ABOVE ? burn : coast).toArray(colors, 3 * i));
+    // In the Earth's or the Moon's shadow the coast is drawn darker.
+    const dark = inShadow(solve.sunlight, times.length);
+    const night = new THREE.Color(COLOR.shadow);
+    levels.forEach((level, i) => (level > BURNING_ABOVE ? burn : dark && dark[i] ? night : coast).toArray(colors, 3 * i));
 
     const style = { width: 2.6, colors };
     const rotating = this.makeLine(flat(positions), style);

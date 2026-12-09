@@ -97,7 +97,7 @@ from orbitect.models.equinoctial import EquinoctialThrust
 from orbitect.models.extended import Extended, Total
 from orbitect.models.gravity_field import lunar_field
 from orbitect.models.lunar_orientation import lunar_gravity, rotating_lunar_gravity
-from orbitect.models.perturbations import Perturbed
+from orbitect.models.perturbations import Perturbed, Shadow, SolarRadiationPressure
 from orbitect.models.thrust import ThrustWithMass, propellant_mass
 from orbitect.models.two_body import TwoBody
 from orbitect.optimize import (
@@ -4601,8 +4601,8 @@ def _phased() -> tuple[PhasedSolution, tuple[str, ...]]:
     names = ("Chemical burn", "Coast", "Electric burn")
     parts = [
         phase(0.0, 0.2, exhaust=0.4, limit=0.6),
-        phase(0.2, 0.7, exhaust=0.4, limit=0.0),
-        phase(0.7, 1.0, exhaust=2.5, limit=0.12, last=True),
+        phase(0.2, 0.3, exhaust=0.4, limit=0.0),
+        phase(0.3, 1.0, exhaust=2.5, limit=0.12, last=True),
     ]
     flight = Phases(
         tuple(problem for problem, _ in parts), names=names, total_time=(_DURATION, _DURATION)
@@ -5609,4 +5609,41 @@ def carry_orbit(
         np.asarray(units.length_to_km(np.asarray(original.x)[:, :3], scales), dtype=np.float64),
         np.asarray(units.length_to_km(carried, scales), dtype=np.float64),
         departure_utc,
+    )
+
+
+# --- Sunlight along a flight, for a browser -------------------------------------------
+
+
+SHADOW_BELOW = 0.5
+"""Sunlight fraction below which a point of the flight counts as in shadow."""
+
+
+def sunlight_along(mission: Mission, t: NDArray[np.float64], x: NDArray[np.float64]) -> Any:
+    """Return the fraction of sunlight, 0 to 1, at each point of a rotating-frame flight.
+
+    The Sun is placed by the mission's date (the bicircular model's Sun, as in
+    the solve with the Sun), and the Earth and the Moon cast shadows
+    (:class:`~orbitect.models.perturbations.SolarRadiationPressure` and its
+    ``sunlight``). ``t`` is nondimensional time from the marked start.
+    """
+    model = mission.ballistic_model() or BCR4BP.from_system(
+        sun_phase_deg=float(mean_sun_phase_deg(mission.epoch))
+    )
+    lu = EARTH_MOON.LU_km
+    moon = (1.0 - EARTH_MOON.mu, 0.0, 0.0)
+    earth = (-EARTH_MOON.mu, 0.0, 0.0)
+    light = SolarRadiationPressure(
+        model.sun_components,  # type: ignore[attr-defined]
+        area_to_mass_m2kg=0.0,
+        shadows=[
+            Shadow(MOON.radius_km / lu, lambda _t: moon),
+            Shadow(EARTH.radius_km / lu, lambda _t: earth),
+        ],
+    )
+    return np.array(
+        [
+            float(light.sunlight(float(ti), [float(v) for v in xi]))
+            for ti, xi in zip(t, x, strict=True)
+        ]
     )
