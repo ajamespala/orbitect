@@ -518,6 +518,8 @@ def _solve_once(
             switch_resolution=switch_resolution,
             order={"radau": 2 * degree, "birkhoff": 2 * degree + 1}.get(method, 5),
         )
+        if not impulsive and largest > _UNRESOLVED:
+            refined = np.union1d(refined, _close_pass_points(solution, errors))
         if refined.size == solution.mesh.size:
             return solution
         if remaining == 0:
