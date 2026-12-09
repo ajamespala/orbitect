@@ -437,10 +437,52 @@ def _solve_once(
     history: list[tuple[int, float, float]] = []
     held: Solution | None = None  # the last pass that converged
     retried = False  # solved again from the guess after an answer that is no trajectory
+    held_errors = np.zeros(0)  # interval errors of the answer held
+    held_largest = 0.0
+
+    def no_trajectory(answer: Solution, largest: float) -> Solution:
+        return replace(
+            answer,
+            success=False,
+            status=UNFLOWN,
+            refinement=(
+                f"No trajectory found: the answer on {answer.mesh.size - 1} intervals is "
+                f"not one the propagator can follow (largest interval error "
+                f"{largest:.2g}), and refining it did not give one."
+            ),
+        )
+
     for remaining in range(max_refinements, -1, -1):
         if not solution.success:
             if held is None or impulsive:
                 return solution
+            if held_largest > _UNRESOLVED:
+                # The answer held is no trajectory: somewhere it does what the
+                # dynamics cannot, such as pass through a body between two mesh
+                # points, and refining it failed. It is no answer to return.
+                if retried:
+                    return no_trajectory(held, held_largest)
+                # Once, from the guess again, cold, on its mesh with points
+                # where its flight was fast.
+                retried = True
+                seconds = left()
+                if seconds is not None and seconds <= 0.0:
+                    return out_of_time(replace(held, success=False))
+                solution = solve_on_mesh(
+                    problem,
+                    guess,
+                    np.union1d(held.mesh, _close_pass_points(held, held_errors)),
+                    method=method,
+                    degree=degree,
+                    tol=tol,
+                    max_iter=max_iter,
+                    max_seconds=seconds,
+                    verbose=verbose,
+                    scaling=scaling,
+                    engine=engine,
+                )
+                held = None
+                continue
             # A refinement pass that did not converge says nothing about the
             # answer before it, which converged: keep that one, and say why
             # refinement ended there.
@@ -461,51 +503,6 @@ def _solve_once(
             return replace(solution, success=False, status=UNFLOWN)
         largest = float(errors.max())
         intervals = solution.mesh.size - 1
-        if not impulsive and largest > _UNRESOLVED:
-            # Not a trajectory: somewhere the flight does what the dynamics
-            # cannot, such as pass through a body between two mesh points.
-            # Refining from it chases that, and an answer from it is no answer.
-            if held is not None:
-                return replace(
-                    held,
-                    refinement=(
-                        f"Mesh refinement stopped on {held.mesh.size - 1} intervals: the "
-                        f"next pass, on {intervals}, gave an answer the propagator cannot "
-                        f"follow (largest interval error {largest:.2g})."
-                    ),
-                )
-            if not retried:
-                # Once, from the guess again, cold, on a mesh that also has points
-                # where the dynamics are fast along that answer's flight.
-                retried = True
-                points = _close_pass_points(solution, errors)
-                seconds = left()
-                if seconds is not None and seconds <= 0.0:
-                    return out_of_time(replace(solution, success=False))
-                solution = solve_on_mesh(
-                    problem,
-                    guess,
-                    np.union1d(solution.mesh, points),
-                    method=method,
-                    degree=degree,
-                    tol=tol,
-                    max_iter=max_iter,
-                    max_seconds=seconds,
-                    verbose=verbose,
-                    scaling=scaling,
-                    engine=engine,
-                )
-                continue
-            return replace(
-                solution,
-                success=False,
-                status=UNFLOWN,
-                refinement=(
-                    f"No trajectory found: the answer on {intervals} intervals is not one "
-                    f"the propagator can follow (largest interval error {largest:.2g}), "
-                    "even when solved again from the guess on a finer mesh."
-                ),
-            )
         history.append((intervals, largest, float(solution.cost)))
         if callback is not None:
             callback(solution, largest)
@@ -520,6 +517,12 @@ def _solve_once(
         )
         if refined.size == solution.mesh.size:
             return solution
+        if (
+            not impulsive
+            and largest > _UNRESOLVED
+            and (remaining == 0 or refined.size - 1 > max_intervals)
+        ):
+            return no_trajectory(solution, largest)
         if remaining == 0:
             return _stopped(
                 solution,
@@ -542,6 +545,7 @@ def _solve_once(
                 return replace(solution, refinement=hopeless)
         previous = solution.as_guess()
         held = solution
+        held_errors, held_largest = errors, largest
         lowest = min(lowest, held.cost)
         # A warm start can stall where a cold start from the same point does not.
         # Not for burns that act in an instant: a cold start pushes every
