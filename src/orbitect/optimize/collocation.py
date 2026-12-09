@@ -110,7 +110,7 @@ import math
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, Literal
 
 import casadi as ca
 import numpy as np
@@ -1772,7 +1772,7 @@ def _solve_program(
     max_iter: int,
     max_seconds: float | None,
     verbose: bool,
-    warm_start: bool,
+    warm_start: bool | str,
     engine: str = "ipopt",
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], str, int]:
     """Solve a nonlinear program with the chosen engine, scaled if asked.
@@ -1814,7 +1814,22 @@ def _solve_program(
     # bounds. The same re-solve then takes 60 iterations, and a refinement
     # pass that halves every interval five times fewer. At mu = 1e-4 that
     # halved pass wandered off; 1e-6 holds it near the answer.
-    if warm_start:
+    #
+    # Holding near the answer is wrong when the answer is far off, as on a mesh
+    # too coarse for the flight. Then a warm start from the values alone, with
+    # the multipliers at zero, lets the solver range farther; refinement tries
+    # it after the warm start above fails and before a cold start.
+    if warm_start == "values":
+        options |= {
+            "ipopt.warm_start_init_point": "yes",
+            "ipopt.mu_init": 1e-4,
+            "ipopt.warm_start_bound_push": 1e-8,
+            "ipopt.warm_start_bound_frac": 1e-8,
+            "ipopt.warm_start_slack_bound_push": 1e-8,
+            "ipopt.warm_start_slack_bound_frac": 1e-8,
+            "ipopt.warm_start_mult_bound_push": 1e-8,
+        }
+    elif warm_start:
         options |= {
             "ipopt.mu_init": 1e-6,
             "ipopt.bound_push": 1e-8,
@@ -2632,7 +2647,7 @@ def solve_on_mesh(
     max_iter: int = 3000,
     max_seconds: float | None = None,
     verbose: bool = False,
-    warm_start: bool = False,
+    warm_start: bool | Literal["values"] = False,
     scaling: Scaling | str | None = "auto",
     engine: str | Sequence[str] = "ipopt",
 ) -> Solution:
@@ -2671,10 +2686,13 @@ def solve_on_mesh(
         ``"Maximum_WallTime_Exceeded"``. No limit by default.
     verbose : bool
         Print IPOPT's iteration log.
-    warm_start : bool
+    warm_start : bool or "values"
         Set when the guess is already close to a solution, such as the solution on
         a coarser mesh. The solver then starts near it instead of first pushing
-        every variable away from its bounds.
+        every variable away from its bounds, and estimates the multipliers the
+        guess does not carry. ``"values"`` starts from the guess's values with
+        the multipliers at zero, which lets the solver range farther from a guess
+        that is not close; mesh refinement tries it when a warm pass fails.
 
     scaling : Scaling, "auto" or None
         Typical sizes of the unknowns, which the solver divides them by.

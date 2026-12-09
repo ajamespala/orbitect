@@ -35,9 +35,15 @@ def test_the_default_escape_says_it_is_in_sunlight(result: MissionResult) -> Non
 
 @pytest.mark.slow
 def test_leaving_a_low_lunar_orbit_passes_behind_the_moon() -> None:
-    # About two minutes. On 1 Jan 2027, from the low prograde orbit with a
+    # About ten minutes. On 1 Jan 2027, from the low prograde orbit with a
     # 1,800 km zone: five passes, a little over three hours in shadow.
-    document = solve_document(fly(Mission(start="low_prograde_eastern", keepout_km=1800.0)))
+    result = fly(Mission(start="low_prograde_eastern", keepout_km=1800.0))
+    # The delta-v is pinned because refinement once fell back to its first,
+    # coarse answer here, at 209.6 m/s and with no passes behind the Moon: the
+    # warm pass that holds near the answer before it stalled, and the cheaper
+    # answer is reached only by a warm start that ranges farther.
+    assert result.delta_v_ms == pytest.approx(102.2, abs=1.0)
+    document = solve_document(result)
     sunlight = document["sunlight"]
     assert sunlight["passes"] >= 3
     assert 1.0 < sunlight["shadow_hours"] < 10.0

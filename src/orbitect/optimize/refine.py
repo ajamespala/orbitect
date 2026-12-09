@@ -47,7 +47,7 @@ import math
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import replace
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -433,11 +433,17 @@ def _solve_once(
         previous = solution.as_guess()
         held = solution
         lowest = min(lowest, held.cost)
-        # A warm start can stall where a cold start from the same point does not.
-        # Not for burns that act in an instant: a cold start pushes every
-        # candidate burn off zero at once and sends the solve wandering, so
-        # their passes are warm-started only and limited in iterations.
-        for warm in (True,) if impulsive else (True, False):
+        # A warm start holds the solve near the answer before it. When that
+        # answer is far off, on a mesh too coarse for the flight, the warm pass
+        # can stall: then a warm start from the values alone, which ranges
+        # farther, and last a cold start. Not for burns that act in an instant:
+        # a cold start pushes every candidate burn off zero at once and sends
+        # the solve wandering, so their passes are warm-started only and
+        # limited in iterations.
+        warms: tuple[bool | Literal["values"], ...] = (
+            (True,) if impulsive else (True, "values", False)
+        )
+        for warm in warms:
             seconds = left()
             if seconds is not None and seconds <= 0.0:
                 # The mesh still needed refining, so the answer so far is not one.
