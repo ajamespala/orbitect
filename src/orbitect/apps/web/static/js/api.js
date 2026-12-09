@@ -22,6 +22,8 @@ export class ApiError extends Error {
   }
 }
 
+const SEARCH_LONGER_NOT_IN_DEMO =
+  "A longer search is not part of the demo. Install Orbitect and run orbitect-web to search for longer.";
 const SEARCH_NOT_IN_DEMO =
   "Only the search for the default mission is in the demo. Install Orbitect and run orbitect-web to search others.";
 
@@ -228,7 +230,8 @@ export function createApi({
     problem: (request, watch) => run("jobs", { kind: "problem", request }, { ...watch, cancel: true }),
 
     /** A mission solved, then searched for a cheaper route, as an orbitect.search/1 document: half an hour. */
-    search: (mission, watch) => run("jobs", { kind: "search", request: mission }, { ...watch, cancel: true }),
+    search: (mission, { longer = false, ...watch } = {}) =>
+      run("jobs", { kind: "search", request: mission, longer }, { ...watch, cancel: true }),
 
     /** The same escapes solved from each kind of start, as an orbitect.start-comparison/1 document. */
     learn: ({ signal } = {}) => request("learn", { signal }),
@@ -302,7 +305,8 @@ export function createStaticApi({ base = "demo/", fetch = globalThis.fetch.bind(
     },
 
     /** The route search for the default mission, as shipped. */
-    async search(mission, { onUpdate = () => {} } = {}) {
+    async search(mission, { onUpdate = () => {}, longer = false } = {}) {
+      if (longer) throw new ApiError("not_in_demo", SEARCH_LONGER_NOT_IN_DEMO);
       options ??= await read("options.json");
       manifest ??= await read("manifest.json");
       const entry = manifest.search;

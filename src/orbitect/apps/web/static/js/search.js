@@ -15,5 +15,25 @@ export function searchVerdict(doc) {
   const outcome = s.improved
     ? `Cheaper route found: ${s.best_delta_v_ms.toFixed(1)} m/s in ${s.best_flight_days.toFixed(1)} days, ${s.gain_percent.toFixed(1)}% less than the answer above.`
     : "No cheaper route found nearby: the answer above is the cheapest the search found.";
-  return { passed, text: `${outcome} ${found}${passed ? "" : " The time limit cut the search short."}` };
+  const stopped = timedOutLine(doc.effort);
+  return {
+    passed,
+    text: `${outcome} ${found}${passed ? "" : " The time limit cut the search short."}${stopped ? ` ${stopped}` : ""}`,
+  };
+}
+
+/**
+ * How many starts a solve's time limit stopped before they finished, in plain words,
+ * or "" when none did. A start that ran out of time is not an answer, so a cheaper
+ * route may lie behind it.
+ */
+export function timedOutLine(effort) {
+  if (!effort || !effort.timed_out_starts) return "";
+  const seconds = effort.solve_seconds ? ` (${Math.round(effort.solve_seconds)} s a solve)` : "";
+  return `${effort.timed_out_starts} of ${effort.starts} starts ran out of time${seconds}; a longer search may find a cheaper route.`;
+}
+
+/** Whether to offer a longer search: some start ran out of time and the limit was not yet raised. */
+export function offerLonger(effort) {
+  return Boolean(effort && effort.timed_out_starts > 0 && (effort.solve_seconds ?? 0) < 300);
 }

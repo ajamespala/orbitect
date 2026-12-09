@@ -2271,12 +2271,24 @@ def search_document(result: Any) -> dict[str, Any]:
                 },
             }
         )
+    from orbitect.optimize.collocation import TIMED_OUT
+
+    rows = result.rows()
+    starts = [row for row in rows if row.get("kind") == "start"]
     return {
         "schema": SEARCH_SCHEMA,
         "version": __version__,
+        # How hard the search looked: starts it made, how many a solve's time
+        # limit stopped before they finished, and that limit in seconds.
+        "effort": {
+            "starts": len(starts),
+            "timed_out_starts": sum(1 for row in starts if row.get("status") == TIMED_OUT),
+            "timed_out_solves": sum(1 for row in rows if row.get("status") == TIMED_OUT),
+            "solve_seconds": _finite(result.budget.get("solve_seconds")),
+        },
         "summary": _finite(result.summary()),
         "answers": answers,
-        "solves": [_finite(row) for row in result.rows()],
+        "solves": [_finite(row) for row in rows],
         "baseline": baseline_document(result.baseline),
     }
 

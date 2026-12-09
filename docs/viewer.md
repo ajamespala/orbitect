@@ -378,10 +378,18 @@ cheapest answer found and solves again from there, moving to the new answer
 only if it is cheaper (basin hopping). It lists the distinct answers,
 cheapest first, with how often each was found, and draws any of them on
 request. With a keep-out zone the random starts are flown without it and the
-solver puts it back, since no single burn survives it. Pitfalls: a search
-says what the solves it made found, not that nothing cheaper exists; a solve
-that runs out of time is not counted as an answer; and it takes up to half an
-hour. For the escape the engine's own runs find the answer above the
+solver puts it back, since no single burn survives it. Each solve has 150 s.
+A start that runs out of time is not an answer, and a cheaper route may lie
+behind it, so the page says how many did: "2 of 8 starts ran out of time; a
+longer search may find a cheaper route". *Search longer* then runs the same
+search with 300 s a solve, which can take twice as long. From the low lunar
+orbit with a 1,800 km zone, the start that finds a cheaper departure, 302.9
+m/s, needs about 145 s on an idle machine, so under load the default search
+can miss it; the longer search gives that start room to finish. The default stays at 150 s so that
+most searches stay within half an hour. Pitfalls: a search says what the
+solves it made found, not that nothing cheaper exists; a solve that runs out
+of time is not counted as an answer; and it takes up to half an hour, or an
+hour searching longer. For the escape the engine's own runs find the answer above the
 cheapest, and the one found most often, with the zone; without it, an answer
 over 90 percent cheaper. Reference: D. J. Wales and J. P. K. Doye, "Global
 optimization by basin-hopping", *Journal of Physical Chemistry A* 101
