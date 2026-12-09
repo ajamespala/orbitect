@@ -129,15 +129,15 @@ _SETTLED = 1e-5
 # reproduces every mesh interval this closely, nondimensional.
 _FLOWN_TOL = 1e-6
 
-# An interval the propagator misses by more than this, nondimensional, is not
-# resolved at all: the solver's answer there is not a trajectory, such as a
-# swing-by that passes inside a body between two mesh points. Cutting it in a
-# few pieces, as the error alone would, leaves each piece as unresolved, and
-# the next pass cannot converge. So it is cut by the dynamics instead: into
-# pieces that each span at most this fraction of a local revolution, where
-# the local time scale is |x'| / |x''| along the flown arc (an orbit's period
-# over 2 pi; a swing-by's time to pass its closest point), sampled at this
-# many points.
+# An answer whose interval the propagator misses by more than this,
+# nondimensional, is no trajectory: there the flight does what the dynamics
+# cannot, such as pass inside a body between two mesh points. Refining from it
+# chases that, so it is neither refined nor returned. The first such answer is
+# solved again once, cold, from the guess, on its mesh with points added where
+# the dynamics are fast along its flight: each interval it misses is cut where
+# the revolutions of the local time scale |x'| / |x''| (an orbit's period over
+# 2 pi; a swing-by's time to pass its closest point) reach each eighth, sampled
+# at this many points along the flown arc.
 _UNRESOLVED = 1e-2
 _PIECES_PER_REVOLUTION = 8
 _TIMESCALE_SAMPLES = 200

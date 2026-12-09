@@ -136,6 +136,52 @@ def test_time_running_out_in_a_pass_returns_the_last_converged_state(
     assert "Time ran out while refining from 4" in solution.refinement
 
 
+def test_an_answer_that_is_no_trajectory_is_neither_refined_nor_returned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Every answer misses its intervals by far more than 1e-2: it is no
+    # trajectory. Refinement solves once more from the guess, cold, and when
+    # that is no trajectory either it fails and says so; it never refines.
+    problem, guess = smooth_problem()
+    calls: list[object] = []
+    solve_on_mesh = refine_module.solve_on_mesh
+
+    def counted(*args: object, **kwargs: object) -> object:
+        calls.append(kwargs.get("warm_start", False))
+        return solve_on_mesh(*args, **kwargs)  # type: ignore[arg-type]
+
+    def unresolved(solution: object, **_: object) -> tuple[np.ndarray, np.ndarray]:
+        size = solution.mesh.size - 1  # type: ignore[attr-defined]
+        return np.full(size, 1.0), np.zeros(size)
+
+    monkeypatch.setattr(refine_module, "solve_on_mesh", counted)
+    monkeypatch.setattr(refine_module, "inspect_intervals", unresolved)
+    monkeypatch.setattr(refine_module, "_close_pass_points", lambda s, e: np.zeros(0))
+    solution = solve(problem, guess, mesh=20)
+    assert not solution.success and solution.status == refine_module.UNFLOWN
+    assert solution.refinement.startswith("No trajectory found")
+    assert calls == [False, False]  # the first solve and the one from the guess again
+
+
+def test_a_later_answer_that_is_no_trajectory_leaves_the_one_before(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The first answer is a trajectory still over the tolerance; the pass from
+    # it is not one. The first answer comes back, with the reason.
+    problem, guess = smooth_problem()
+    seen: list[int] = []
+
+    def worse_on_the_second(solution: object, **_: object) -> tuple[np.ndarray, np.ndarray]:
+        size = solution.mesh.size - 1  # type: ignore[attr-defined]
+        seen.append(size)
+        return np.full(size, 1e-6 if len(seen) == 1 else 1.0), np.zeros(size)
+
+    monkeypatch.setattr(refine_module, "inspect_intervals", worse_on_the_second)
+    solution = solve(problem, guess, mesh=20)
+    assert solution.success and solution.mesh.size - 1 == 20
+    assert "gave an answer the propagator cannot follow" in solution.refinement
+
+
 def test_stop_early_can_be_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
     # A rule that always says stop, to show the setting reaches it.
     monkeypatch.setattr(refine_module, "_hopeless", lambda *args: "stop")
