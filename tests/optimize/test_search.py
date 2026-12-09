@@ -11,6 +11,8 @@ from orbitect.optimize import Constraint, Cost, Guess, Problem, solve
 from orbitect.optimize.search import (
     Baseline,
     SearchResult,
+    _cost_name,
+    _cost_unit,
     _same_basin,
     burn_seeds,
     global_search,
@@ -212,6 +214,13 @@ def test_given_starts_find_the_short_way_round_an_obstacle() -> None:
     assert len(hops) == 3 and all(result.runs[run.parent].basin == 0 for run in hops)
     assert {run.basin for run in hops if run.accepted} <= {0}
     assert "Found a cheaper answer" in result.verdict
+    # The cost is named, and when it is not the delta-v the delta-v is given too,
+    # so a figure in m/s is never read as a delta-v it is not.
+    factor, unit = _cost_unit(problem)
+    name = _cost_name(problem)
+    assert f"{best.cost * factor:.6g} {unit} of {name}" in result.verdict
+    if name != "delta-v":
+        assert f"({best.delta_v_ms:.1f} m/s delta-v)" in result.verdict
 
 
 @pytest.mark.slow

@@ -84,6 +84,32 @@ def _cost_unit(problem: Problem) -> tuple[float, str]:
     return 1e3 * float(units.velocity_to_kms(1.0, scales)), "m/s"
 
 
+def _cost_name(problem: Problem) -> str:
+    """Return what the cost measures, in plain words."""
+    if problem.cost is Cost.END and problem.end_cost is not None:
+        return problem.end_cost.name.lower()
+    return {
+        Cost.L1_CONTROL: "thruster effort",
+        Cost.DELTA_V: "delta-v",
+        Cost.TIME: "flight time",
+        Cost.CONTROL_ENERGY: "control energy",
+    }.get(problem.cost, "cost")
+
+
+def _amount(problem: Problem, solution: Solution) -> str:
+    """Return a solution's cost in its unit and words, with its delta-v if that differs.
+
+    Thruster effort is in m/s but is not the delta-v: each axis that fires adds
+    its own share. A reader who sees m/s reads delta-v, so both are given.
+    """
+    factor, unit = _cost_unit(problem)
+    name = _cost_name(problem)
+    text = f"{solution.cost * factor:.6g} {unit} of {name}"
+    if name != "delta-v":
+        text += f" ({solution.delta_v_ms:.1f} m/s delta-v)"
+    return text
+
+
 def _unit_key(unit: str) -> str:
     """Write a unit as the end of a dictionary key: ``m/s`` becomes ``ms``."""
     return "".join(ch for ch in unit if ch.isalnum()) or "value"
@@ -641,7 +667,6 @@ class SearchResult:
     @property
     def verdict(self) -> str:
         """The outcome in one plain sentence."""
-        factor, unit = _cost_unit(self.problem)
         solves = len(self.runs)
         accepted = sum(run.accepted for run in self.runs)
         local, best = self.local, self.best
@@ -649,19 +674,19 @@ class SearchResult:
             return f"No answer that flies in {solves} solves"
         if local is None:
             return (
-                f"The local solve failed; the search found {best.cost * factor:.6g} {unit} "
-                f"in {solves} solves"
+                f"The local solve did not give an answer that flies; the search found "
+                f"{_amount(self.problem, best)} in {solves} solves"
             )
         if self.improved:
             return (
-                f"Found a cheaper answer: {best.cost * factor:.6g} {unit} against the local "
-                f"answer's {local.cost * factor:.6g} {unit} ({100.0 * self.gain:.2g}% less), "
+                f"Found a cheaper answer: {_amount(self.problem, best)} against the local "
+                f"answer's {_amount(self.problem, local)} ({100.0 * self.gain:.2g}% less), "
                 f"in {solves} solves"
             )
         return (
             f"No cheaper answer found: {accepted} of {solves} solves converged to "
             f"{len(self.basins)} distinct answers and the local answer, "
-            f"{local.cost * factor:.6g} {unit}, is the cheapest of them"
+            f"{_amount(self.problem, local)}, is the cheapest of them"
         )
 
     def rows(self) -> list[dict[str, Any]]:
