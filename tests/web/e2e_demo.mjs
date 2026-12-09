@@ -121,6 +121,12 @@ try {
     await page.click("#search-go");
     await page.waitForSelector("#search-result:not([hidden])", { timeout: 15_000 });
     assert.match(await text("#search-verdict"), /^No cheaper route found nearby/);
+    // Two of the shipped search's eight starts ran out of time: said, with a longer search offered.
+    assert.match(await text("#search-verdict"), /2 of 8 starts ran out of time \(150 s a solve\); a longer search may find a cheaper route\.$/);
+    assert.ok(await page.isVisible("#search-longer"));
+    await page.click("#search-longer");
+    await page.waitForSelector("#search-error:not([hidden])");
+    assert.match(await text("#search-error"), /longer search is not part of the demo/);
     assert.ok((await page.locator("#search-answers tbody tr").count()) >= 1);
     assert.ok((await page.locator("#search-solves tbody tr").count()) >= 8);
     // After the engine is off, and if it stopped early: precomputed like the rest.

@@ -687,6 +687,10 @@ class SearchJob(BaseModel):
 
     kind: Literal["search"]
     request: SolveRequest = SolveRequest()
+    longer: bool = Field(
+        default=False,
+        description="Give each solve 300 s instead of 150 s, for starts that ran out of time.",
+    )
 
 
 class LearnedRequest(BaseModel):
@@ -872,7 +876,7 @@ def create_app(
         if isinstance(body, CarryJob):
             return start(carry_task(body.request.model_dump()))
         if isinstance(body, SearchJob):
-            return start(search_task(body.request.mission()))
+            return start(search_task(body.request.mission(), longer=body.longer))
 
         if isinstance(body, LearnedJob):
             learning = body.request

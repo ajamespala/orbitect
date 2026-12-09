@@ -10,7 +10,7 @@ import { createDesignPage } from "./designpage.js";
 import { createLeavePage } from "./leavepage.js";
 import { createKeepingPage } from "./keepingpage.js";
 import { createBudgetPage } from "./budgetpage.js";
-import { baselineLine, searchVerdict } from "./search.js";
+import { baselineLine, offerLonger, searchVerdict } from "./search.js";
 import { sunlightLine } from "./sunlight.js";
 
 import { createLearnPage } from "./learnpage.js";
@@ -803,10 +803,11 @@ async function solve() {
 }
 
 /** Look for a cheaper route for the mission on the form: a job of up to half an hour. */
-async function searchRoutes() {
+async function searchRoutes({ longer = false } = {}) {
   const pending = new AbortController();
   state.searching = pending;
   $("search-go").disabled = true;
+  $("search-longer").disabled = true;
   $("search-error").hidden = true;
   const started = performance.now();
   const status = (message) => {
@@ -816,6 +817,7 @@ async function searchRoutes() {
   status("Sending the flight to the search");
   try {
     const doc = await api.search(readMission(), {
+      longer,
       signal: pending.signal,
       onUpdate: (job) => {
         if (job.progress) status(`${job.progress.message} · ${formatElapsed((performance.now() - started) / 1000)}`);
@@ -826,6 +828,7 @@ async function searchRoutes() {
     $("search-badge").className = `badge ${verdict.passed ? "pass" : "fail"}`;
     $("search-mark").textContent = verdict.passed ? "PASS" : "FAIL";
     $("search-verdict").textContent = verdict.text;
+    $("search-longer-box").hidden = !offerLonger(doc.effort);
     const td = (text, className) => element("td", className ?? "", text);
     $("search-answers")
       .querySelector("tbody")
@@ -873,6 +876,7 @@ async function searchRoutes() {
       state.searching = null;
       status("");
       $("search-go").disabled = false;
+      $("search-longer").disabled = false;
     }
   }
 }
@@ -1110,7 +1114,8 @@ async function start() {
       viewer.showStop(state.leastThrust.path);
     }
   });
-  $("search-go").addEventListener("click", searchRoutes);
+  $("search-go").addEventListener("click", () => searchRoutes());
+  $("search-longer").addEventListener("click", () => searchRoutes({ longer: true }));
   $("tab-keep").addEventListener("click", () => state.mode !== "keep" && setMode("keep"));
   $("tab-budget").addEventListener("click", () => state.mode !== "budget" && setMode("budget"));
   $("sweep-show").addEventListener("click", () => loadSweep(false));
