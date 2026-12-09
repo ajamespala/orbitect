@@ -742,6 +742,24 @@
               <button type="button" class="link" id="tubes-hide">Hide these trajectories</button>
             </div>
           </section>
+          <section class="tubes" id="carry">
+            <h2>In the real solar system</h2>
+            <p class="hint">This orbit repeats exactly only with the Earth and the Moon alone. Carry it into a model with the Sun, or the real solar system on a date, and see how far it moves to stay continuous there.</p>
+            <div class="grid">
+              <div class="field">
+                <label for="carry-model">Into</label>
+                <select id="carry-model"><option value="sun">With the Sun</option></select>
+              </div>
+              <div class="field">
+                <label for="carry-date">From</label>
+                <input type="date" id="carry-date" value="2027-01-01" />
+              </div>
+            </div>
+            <button type="button" class="secondary" id="carry-go">Carry six revolutions</button>
+            <p class="status" id="carry-status" role="status" aria-live="polite" hidden></p>
+            <p class="error" id="carry-error" role="alert" hidden></p>
+            <p class="badge" id="carry-badge" hidden><span class="mark" id="carry-mark"></span> <span id="carry-verdict"></span></p>
+          </section>
           <section class="hill" id="hill">
             <button type="button" class="secondary" id="hill-show">Show where it can never go</button>
             <div id="hill-panel" hidden>

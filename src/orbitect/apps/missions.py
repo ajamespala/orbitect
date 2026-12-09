@@ -5484,6 +5484,134 @@ def find_from_learned(
     return LearnedFind(thrust_mms2, keepout_km, solution, candidates, network)
 
 
+# --- An orbit carried into the real system, for a browser ----------------------------
+
+
+CARRY_MODELS = {
+    "sun": "With the Sun",
+    "ephemeris": "The real solar system (JPL's DE440)",
+}
+"""Models an orbit can be carried into, with their labels."""
+
+CARRY_REVOLUTIONS = 6
+"""Revolutions carried by default: seconds with the Sun, ten seconds or so in the ephemeris."""
+
+
+@dataclass(frozen=True)
+class CarriedOrbit:
+    """A periodic orbit carried into a model with the Sun or the real solar system.
+
+    Attributes
+    ----------
+    model : str
+        A key of :data:`CARRY_MODELS`.
+    refined : RefinedTrajectory
+        The engine's answer: the chain of nodes made continuous in that model.
+    original_km : numpy.ndarray
+        The orbit's revolutions in the Earth-Moon model, rotating frame, km.
+    carried_km : numpy.ndarray
+        The carried trajectory, rotating frame (of each date, in the
+        ephemeris), km.
+    departure_utc : str
+        The date at the first node.
+    """
+
+    model: str
+    refined: Any
+    original_km: NDArray[np.float64]
+    carried_km: NDArray[np.float64]
+    departure_utc: str
+
+
+def carry_orbit(
+    state_nd: Sequence[float],
+    period_days: float,
+    *,
+    model: str = "sun",
+    departure_utc: str = DEFAULT_DEPARTURE_UTC,
+    revolutions: int = CARRY_REVOLUTIONS,
+    max_seconds: float | None = None,
+    progress: Callable[[Progress], None] | None = None,
+) -> CarriedOrbit:
+    """Carry a periodic orbit into a model with the Sun, or into the ephemeris.
+
+    The orbit is laid down as a chain of revolutions, three nodes each
+    (:func:`~orbitect.orbits.transition.stack_revolutions`), and the chain is
+    made continuous in the new model while staying as close to the orbit as
+    continuity allows. With the Sun, its mass is raised in two steps
+    (:func:`~orbitect.orbits.transition.continue_through`); into the
+    ephemeris the chain is placed on its dates in pulsating units
+    (:func:`~orbitect.orbits.transition.carry_into`) and grown a stretch at a
+    time (:func:`~orbitect.orbits.transition.refine_in_stages`). Seconds.
+    """
+    from orbitect.orbits.transition import (
+        carry_into,
+        continue_through,
+        refine_in_stages,
+        stack_revolutions,
+    )
+
+    if model not in CARRY_MODELS:
+        raise MissionError("invalid_value", f"There is no model named {model!r} to carry into.")
+    if not 1 <= revolutions <= 40:
+        raise MissionError("invalid_value", "Carry 1 to 40 revolutions.")
+    if not (math.isfinite(period_days) and period_days > 0.0):
+        raise MissionError(
+            "invalid_value", "The orbit's period must be a positive number of days."
+        )
+    if model == "ephemeris" and not ephemeris_available():
+        raise MissionError(
+            "invalid_value",
+            "Carrying an orbit into the real solar system needs the optional extra: "
+            f"{EPHEMERIS_EXTRA}.",
+        )
+    try:
+        epoch = Epoch.from_utc(departure_utc)
+    except ValueError as error:
+        raise MissionError("invalid_value", f"{departure_utc!r} is not a date.") from error
+    tell = progress or (lambda update: None)
+    scales = EARTH_MOON
+    x0 = np.asarray(state_nd, dtype=np.float64)
+    period = float(units.days_to_nd(period_days, scales))
+    cr3bp = CR3BP(EARTH_MOON.mu)
+    times, chain = stack_revolutions(cr3bp, x0, period, revolutions)
+    span = (0.0, float(times[-1]))
+    original = propagate(
+        cr3bp, x0, span, t_eval=np.linspace(*span, 120 * revolutions), rtol=1e-12, atol=1e-12
+    )
+    tell(Progress("optimize", f"Carrying {revolutions} revolutions into the new model"))
+    try:
+        if model == "sun":
+            phase = float(mean_sun_phase_deg(epoch))
+            steps = [BCR4BP.from_system(sun_phase_deg=phase, sun_scale=s) for s in (0.5, 1.0)]
+            refined = continue_through(steps, times, chain, max_seconds=max_seconds)[-1]
+            flown = refined.fly()
+            carried = np.asarray(flown.x)[:, :3]
+        else:
+            days = float(units.time_to_days(times[-1], scales)) + 5.0
+            dated = EphemerisModel.from_spice(epoch, days)
+            dates, placed = carry_into(dated, times, chain)
+            refined = refine_in_stages(dated, dates, placed, max_seconds=max_seconds)
+            flown = refined.fly()
+            carried = np.array(
+                [
+                    dated.to_rotating(np.asarray(x, dtype=np.float64)[:6], float(t))[:3]
+                    for x, t in zip(flown.x, flown.t, strict=True)
+                ]
+            )
+    except (ValueError, RuntimeError) as error:
+        raise MissionError(
+            "no_family", f"The orbit could not be carried into the new model: {error}."
+        ) from error
+    return CarriedOrbit(
+        model,
+        refined,
+        np.asarray(units.length_to_km(np.asarray(original.x)[:, :3], scales), dtype=np.float64),
+        np.asarray(units.length_to_km(carried, scales), dtype=np.float64),
+        departure_utc,
+    )
+
+
 # --- Sunlight along a flight, for a browser -------------------------------------------
 
 
