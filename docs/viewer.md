@@ -669,6 +669,42 @@ viewer says so.
 Each trajectory is drawn from where it has moved 1,000 km off the orbit; until
 then it is the orbit, lap after lap.
 
+### In the real solar system
+
+An orbit from the catalog repeats exactly only with the Earth and the Moon
+alone. With the Sun, or with the Moon's real, eccentric orbit, it no longer
+closes. *In the real solar system*, under each orbit in the browser, carries
+six revolutions of it into a model with the Sun, or into JPL's DE440 on a date
+when the optional extra is installed, and draws the result beside the
+original with how far it moved.
+
+**The idea.** The orbit is laid down as a chain of states, three a revolution,
+starting at the far point. In the new model the arc flown from one node no
+longer arrives at the next, and the gaps are the defects
+
+$$
+F_k = \varphi(t_k \to t_{k+1};\, X_k) - X_{k+1} .
+$$
+
+Newton's method closes them, using each arc's state transition matrix for the
+slope. There are more unknowns than gaps, so of all the corrections that close
+them it takes the one that keeps the chain nearest the original orbit. With the
+Sun its mass is raised in two steps; into the ephemeris each node is placed on
+its date in the rotating frame of the real Earth and Moon, and the chain is
+grown a stretch at a time. The page says whether the arcs join (PASS when
+every gap is below 4 cm), how far the orbit moved to stay continuous, and the
+size of the largest gap left.
+
+Pitfalls: continuous is not lasting, since an unstable orbit leaves soon after
+the last node, and keeping it there is station-keeping; and the answer depends
+on the date, because the Sun and the Moon's eccentricity enter with it. The
+first halo of the L2 family carried with the Sun from 1 Jan 2027 joins to
+micrometres and moves up to 9,100 km; the Gateway's 9:2 orbit moves 2,200 km
+with the Sun and 8,000 km in the ephemeris, in 6 and 14 s. Reference: Dei Tos
+and Topputo, "Trajectory refinement of three-body orbits in the real solar
+system model", *Advances in Space Research* 59 (2017), as the engine's
+[fidelity page](fidelity.md) cites.
+
 ### Where it can never go
 
 A coasting spacecraft in the three-body model keeps one number fixed, its
@@ -1902,11 +1938,11 @@ row. Engine sessions add a row with the stage; the front end fills in the view.
 | `Perturbed` | Planned, F4. Sunlight and uneven gravity as switches on a model |
 | `sunlight.sunlight` | Planned, F4. A trajectory shaded where it is in shadow |
 | `propagate_regularized` | Planned, F4. A drawing of a close pass with its steps |
-| `stack_revolutions` | Planned, F4. An orbit laid down for carrying into another model |
-| `carry_into` | Planned, F4. The same chain in a dated model |
-| `refine_trajectory` | Planned, F4. An orbit carried into the next model, drawn beside the original |
-| `refine_in_stages` | Planned, F4. The same over years, with progress |
-| `continue_through` | Planned, F4. The same through a sequence of models |
+| `stack_revolutions` | Shown. Browse orbits: *In the real solar system*, the orbit laid down as six revolutions of nodes |
+| `carry_into` | Shown. Browse orbits: *In the real solar system*, the chain placed on its dates in DE440, with the optional extra |
+| `refine_trajectory` | Shown. Browse orbits: *In the real solar system*, the carried orbit drawn beside the original, with its pass or fail and how far it moved |
+| `refine_in_stages` | Shown. Browse orbits: *In the real solar system*, grown a stretch at a time in DE440 |
+| `continue_through` | Shown. Browse orbits: *In the real solar system*, with the Sun's mass raised in two steps |
 | `cross_check_gmat` | Planned, F4. The GMAT cross-check as a table |
 | `lunar_field` | Shown. Plan a flight: *The Moon's lumps*, to degree 20 through `lunar_gravity` |
 | `read_shadr` | Planned, F4. Stays out of the first version: a field from the user's own file |

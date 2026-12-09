@@ -45,6 +45,7 @@ from typing import Any
 
 from orbitect import __version__
 from orbitect.apps.documents import (
+    carried_document,
     disposal_document,
     earth_document,
     families_document,
@@ -70,6 +71,8 @@ from orbitect.apps.documents import (
 from orbitect.apps.hill import hill_region, regime_jacobis
 from orbitect.apps.missions import (
     CLIMB_POWERS,
+    DEFAULT_DEPARTURE_UTC,
+    DEFAULT_FAMILY,
     DESTINATIONS,
     EARTH_ORBITS,
     QUESTIONS,
@@ -83,6 +86,7 @@ from orbitect.apps.missions import (
     RouteTrade,
     Tubes,
     browse_family,
+    carry_orbit,
     compare_routes,
     design_orbit_transfer,
     earth_trade,
@@ -822,6 +826,23 @@ def export_demo(
             "request": {"thrust_mms2": LEARN_SHOWN[0], "keepout_km": LEARN_SHOWN[1]},
         }
 
+    # The first orbit of the family the browser opens on, carried with the Sun
+    # from the default date: seconds, shipped like the rest.
+    carried: dict[str, Any] = {}
+    opening = ribbons.get(DEFAULT_FAMILY, {})
+    if climbs and "file" in opening:
+        first = json.loads((demo / opening["file"]).read_text())["members"][0]
+        key = f"sun|{first['period_days']:.4f}|{DEFAULT_DEPARTURE_UTC[:10]}"
+        file = f"carried/{DEFAULT_FAMILY}-0-sun.json"
+        shipped(
+            file,
+            lambda: carried_document(
+                carry_orbit(first["state_nd"], first["period_days"], model="sun")
+            ),
+            f"carried {DEFAULT_FAMILY} orbit 1 with the Sun",
+        )
+        carried[key] = {"file": file}
+
     manifest = {
         "schema": DEMO_SCHEMA,
         "version": __version__,
@@ -839,6 +860,7 @@ def export_demo(
         "disposals": disposals,
         "moon_field": moon_field,
         "search": search,
+        "carried": carried,
         "robust": robust,
         "learn": learn,
         "keeping": keeping,

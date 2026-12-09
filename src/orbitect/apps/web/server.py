@@ -97,6 +97,7 @@ from orbitect.apps.web.jobs import (
     QueueFullError,
     Solver,
     Task,
+    carry_task,
     design_task,
     disposal_task,
     earth_task,
@@ -708,6 +709,36 @@ class LearnedJob(BaseModel):
     request: LearnedRequest = LearnedRequest()
 
 
+class CarryRequest(BaseModel):
+    """A periodic orbit to carry into a model with the Sun, or the real solar system."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    state_nd: list[float] = Field(
+        min_length=6,
+        max_length=6,
+        description="A state on the orbit, nondimensional, rotating frame.",
+    )
+    period_days: float = Field(description="The orbit's period, days.")
+    model: Literal["sun", "ephemeris"] = Field(
+        default="sun", description="With the Sun, or the real solar system (DE440)."
+    )
+    departure_utc: str = Field(
+        default="2027-01-01T00:00:00", description="The date at the first node, UTC."
+    )
+    revolutions: int = Field(default=6, ge=1, le=40, description="Revolutions to carry.")
+    name: str = Field(default="orbit", max_length=80, description="A label for the orbit.")
+
+
+class CarryJob(BaseModel):
+    """An orbit carried into another model, as a job: seconds."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["carry"]
+    request: CarryRequest
+
+
 JobRequest = Annotated[
     SolveJob
     | FamilyJob
@@ -724,6 +755,7 @@ JobRequest = Annotated[
     | KeepingJob
     | GatewayJob
     | SearchJob
+    | CarryJob
     | LearnedJob,
     Field(discriminator="kind"),
 ]
@@ -837,6 +869,8 @@ def create_app(
                 shooting_growth=trip.shooting_growth,
             )
             return start(task)
+        if isinstance(body, CarryJob):
+            return start(carry_task(body.request.model_dump()))
         if isinstance(body, SearchJob):
             return start(search_task(body.request.mission()))
 

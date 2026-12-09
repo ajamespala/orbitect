@@ -219,9 +219,18 @@ try {
     assert.equal(await text("#member-closest"), "51,650");
     assert.match(await text("#family-count"), /^0 of 41 orbits/);
     assert.equal(await page.locator("#along-strip i").count(), 41);
+    // The first orbit carried into the model with the Sun, as shipped.
+    await page.click("#carry-go");
+    await page.waitForSelector("#carry-badge:not([hidden])", { timeout: 15_000 });
+    assert.equal(await text("#carry-mark"), "PASS");
+    assert.match(await text("#carry-verdict"), /^Carried over 91 days with the Sun: it moved up to 9,1\d\d km/);
     await page.focus("#along-slider");
     await page.keyboard.press("ArrowRight");
     assert.equal(await text("#member-title"), "Orbit 2 of 41");
+    // Another orbit is not carried in the demo, and says so.
+    await page.click("#carry-go");
+    await page.waitForSelector("#carry-error:not([hidden])");
+    assert.match(await text("#carry-error"), /is in the demo/);
     if (SHOTS) {
       await page.waitForTimeout(1500);
       await page.screenshot({ path: `${SHOTS}/demo-family.png` });
