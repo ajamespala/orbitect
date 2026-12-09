@@ -1106,6 +1106,20 @@ The same re-solve takes 60 iterations, and that escape refines to 909
 intervals within `mesh_tol` in about three minutes, accurate and clear of the
 keepout sphere.
 
+**An interval that is not a trajectory.** A limit such as the Earth's surface
+is held at the mesh points, so on a coarse mesh the solver can route a flight
+through a body between two of them: a swing-by of the Earth that one interval
+of half a day carries from the surface to millions of km. The propagator then
+misses that interval by tens of units, nondimensional. Cut in a few pieces by
+its error, each piece is as wrong, and the next pass cannot converge. So an
+interval missed by more than 1e-2 is cut by the dynamics instead: along its
+flown arc the local time scale $|\dot x| / |\ddot x|$ (an orbit's period over
+$2\pi$, a swing-by's time to pass its closest point) is integrated into
+revolutions, and the interval is cut at every eighth. The points gather at the
+closest approach, where the solver can then see the body. Intervals that the
+propagator follows are never cut this way, so answers that already fly do not
+change.
+
 **Pitfall.** The error is local. Small errors on every interval do not bound
 how far a whole flight drifts in an unstable model; the feasibility report
 checks that, by flying the whole control from the start. And the report is for
