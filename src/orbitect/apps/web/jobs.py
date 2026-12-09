@@ -547,13 +547,21 @@ def gateway_task(request: dict[str, Any]) -> Task:
     return Task("gateway", dict(request), run, 4.0)
 
 
-def search_task(mission: Mission) -> Task:
-    """Return the task that solves a mission and searches for a cheaper route: half an hour."""
+def search_task(mission: Mission, *, longer: bool = False) -> Task:
+    """Return the task that solves a mission and searches for a cheaper route: half an hour.
+
+    ``longer`` gives each solve twice the time, for a search whose starts ran
+    out of it; the task may then take twice as long.
+    """
 
     def run(progress: Callable[[Progress], None], time_limit_s: float) -> dict[str, Any]:
-        return search_document(search_routes(mission, max_seconds=time_limit_s, progress=progress))
+        return search_document(
+            search_routes(mission, longer=longer, max_seconds=time_limit_s, progress=progress)
+        )
 
-    return Task("search", mission_document(mission), run, SEARCH_TIME_FACTOR)
+    request = {**mission_document(mission), "longer": longer}
+    factor = SEARCH_TIME_FACTOR * (2.0 if longer else 1.0)
+    return Task("search", request, run, factor)
 
 
 SEARCH_TIME_FACTOR = 6.0

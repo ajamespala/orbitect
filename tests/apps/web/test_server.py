@@ -659,3 +659,11 @@ def test_learned_starts_refuse_numbers_outside_the_examples(client: TestClient) 
         "/api/jobs", json={"kind": "learned", "request": {"thrust_mms2": 3.0, "keepout_km": 60000}}
     )
     assert refused.status_code in (404, 422)
+
+
+def test_a_longer_search_is_its_own_job() -> None:
+    from orbitect.apps.web.jobs import search_task
+
+    plain, longer = search_task(Mission()), search_task(Mission(), longer=True)
+    assert plain.key != longer.key
+    assert longer.time_factor == 2 * plain.time_factor

@@ -5358,6 +5358,9 @@ SEARCH_HOPS = 4
 SEARCH_SOLVE_SECONDS = 150.0
 """Time limit on each local solve of a route search, seconds."""
 
+SEARCH_LONGER_SOLVE_SECONDS = 300.0
+"""The same, when a longer search is asked for: about twice the worst-case search time."""
+
 BASELINE_SECONDS = 60.0
 """Longest the low-energy baseline under a solve may take, seconds."""
 
@@ -5380,13 +5383,15 @@ def baseline_for(answer: Solution) -> Any:
 def search_routes(
     mission: Mission,
     *,
+    longer: bool = False,
     max_seconds: float | None = None,
     progress: Callable[[Progress], None] | None = None,
 ) -> Any:
     """Solve the mission, then search for a cheaper route with :func:`global_search`.
 
     Multi-start from :data:`SEARCH_STARTS` random single burns, then hops from
-    the cheapest answer, each solve held to :data:`SEARCH_SOLVE_SECONDS`. With a
+    the cheapest answer, each solve held to :data:`SEARCH_SOLVE_SECONDS`, or
+    :data:`SEARCH_LONGER_SOLVE_SECONDS` when ``longer``. With a
     keep-out zone the seeds are flown without it and the solver puts it back,
     since no single burn survives the zone. Half an hour or so.
     """
@@ -5413,7 +5418,7 @@ def search_routes(
         hops=SEARCH_HOPS,
         seed=0,
         seed_problem=seeds,
-        solve_seconds=SEARCH_SOLVE_SECONDS,
+        solve_seconds=SEARCH_LONGER_SOLVE_SECONDS if longer else SEARCH_SOLVE_SECONDS,
         max_seconds=max_seconds,
         progress=relay,
     )
