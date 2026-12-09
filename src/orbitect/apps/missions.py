@@ -126,10 +126,11 @@ from orbitect.optimize.dated import (
     departure_sweep,
     outside_body,
 )
-from orbitect.optimize.multishoot import shooting_mesh, solve_shooting
+from orbitect.optimize.multishoot import polish_by_shooting, shooting_mesh, solve_shooting
 from orbitect.optimize.phases import PhasedSolution, Phases, solve_phases
 from orbitect.optimize.problem import Constraint, Cost, EndCost, Problem
 from orbitect.optimize.qlaw import qlaw
+from orbitect.optimize.refine import UNFLOWN
 from orbitect.optimize.robust import RobustResult, Uncertainty, solve_robust
 from orbitect.optimize.switching import SwitchedSolution, solve_switching
 from orbitect.optimize.whole import solve_whole
@@ -144,7 +145,7 @@ from orbitect.orbits.manifolds import FloquetFrame, Manifold, floquet_frame, man
 from orbitect.orbits.poincare import Section
 from orbitect.orbits.porkchop import Porkchop, porkchop
 from orbitect.orbits.stability import Floquet, floquet
-from orbitect.propagate.propagator import propagate
+from orbitect.propagate.propagator import PropagationError, propagate
 from orbitect.verify.benchmarks import escape_problem
 from orbitect.verify.coast import CoastReport, coast_from, coast_on
 from orbitect.verify.feasibility import FeasibilityReport, feasibility_report
@@ -1983,6 +1984,21 @@ def _electric_failed(
     return failed
 
 
+_POLISH_SECONDS = 300.0
+"""Longest the shooting polish of an answer that misses only its end may take, s."""
+
+
+def _misses_only_its_end(report: Any) -> bool:
+    """Return whether a feasibility report fails only on margins at the end.
+
+    Those are the terminal constraints, checked at the flown end state: the
+    rows named "...: margin at the end". An answer that fails only there flies
+    and keeps every limit along the way; what it misses is where it ends.
+    """
+    failing = [check for check in report.checks if not check.passed]
+    return bool(failing) and all("margin at the end" in check.name for check in failing)
+
+
 def fly(
     mission: Mission,
     *,
@@ -2041,6 +2057,13 @@ def fly(
         if solution.status == TIMED_OUT and time_limit_s is not None:
             raise TimeLimitError(time_limit_s)
         if not solution.success:
+            if solution.status == UNFLOWN:
+                raise NoTrajectoryError(
+                    solution.refinement or f"the optimizer stopped with {solution.status}",
+                    "No trajectory that flies was found from this start: the optimizer's "
+                    "answer passes where the dynamics cannot take it, such as through a "
+                    "body between two of its points. The route search tries other starts.",
+                )
             raise NoTrajectoryError(f"the optimizer stopped with {solution.status}")
         return solution
 
@@ -2145,6 +2168,20 @@ def fly(
             raise failed from error
     tell(Progress("verify", "Flying it through the propagator to check"))
     report = feasibility_report(solution)
+    if _misses_only_its_end(report):
+        # Accurate on every interval, yet over a long, unstable flight the small
+        # gap grows into a miss at the end. Shooting flies every arc by
+        # construction: solve it again that way and keep it if it passes.
+        tell(Progress("optimize", "Polishing it by shooting, so it flies to its end"))
+        try:
+            seconds = left()
+            limit = _POLISH_SECONDS if seconds is None else min(seconds, _POLISH_SECONDS)
+            polished = polish_by_shooting(solution, max_seconds=limit)
+            polished_report = feasibility_report(polished)
+        except (PropagationError, SolverError, ValueError):
+            polished_report = None
+        if polished_report is not None and polished_report.passed:
+            solution, report = polished, polished_report
     tell(Progress("verify", "Checking it against the conditions for a local optimum"))
     try:
         optimality = pontryagin_report(solution)

@@ -436,6 +436,7 @@ def _solve_once(
     # Intervals, largest interval error and cost of each pass.
     history: list[tuple[int, float, float]] = []
     held: Solution | None = None  # the last pass that converged
+    retried = False  # solved again from the guess after an answer that is no trajectory
     for remaining in range(max_refinements, -1, -1):
         if not solution.success:
             if held is None or impulsive:
@@ -460,6 +461,51 @@ def _solve_once(
             return replace(solution, success=False, status=UNFLOWN)
         largest = float(errors.max())
         intervals = solution.mesh.size - 1
+        if not impulsive and largest > _UNRESOLVED:
+            # Not a trajectory: somewhere the flight does what the dynamics
+            # cannot, such as pass through a body between two mesh points.
+            # Refining from it chases that, and an answer from it is no answer.
+            if held is not None:
+                return replace(
+                    held,
+                    refinement=(
+                        f"Mesh refinement stopped on {held.mesh.size - 1} intervals: the "
+                        f"next pass, on {intervals}, gave an answer the propagator cannot "
+                        f"follow (largest interval error {largest:.2g})."
+                    ),
+                )
+            if not retried:
+                # Once, from the guess again, cold, on a mesh that also has points
+                # where the dynamics are fast along that answer's flight.
+                retried = True
+                points = _close_pass_points(solution, errors)
+                seconds = left()
+                if seconds is not None and seconds <= 0.0:
+                    return out_of_time(replace(solution, success=False))
+                solution = solve_on_mesh(
+                    problem,
+                    guess,
+                    np.union1d(solution.mesh, points),
+                    method=method,
+                    degree=degree,
+                    tol=tol,
+                    max_iter=max_iter,
+                    max_seconds=seconds,
+                    verbose=verbose,
+                    scaling=scaling,
+                    engine=engine,
+                )
+                continue
+            return replace(
+                solution,
+                success=False,
+                status=UNFLOWN,
+                refinement=(
+                    f"No trajectory found: the answer on {intervals} intervals is not one "
+                    f"the propagator can follow (largest interval error {largest:.2g}), "
+                    "even when solved again from the guess on a finer mesh."
+                ),
+            )
         history.append((intervals, largest, float(solution.cost)))
         if callback is not None:
             callback(solution, largest)
@@ -472,8 +518,6 @@ def _solve_once(
             switch_resolution=switch_resolution,
             order={"radau": 2 * degree, "birkhoff": 2 * degree + 1}.get(method, 5),
         )
-        if not impulsive and largest > _UNRESOLVED:
-            refined = np.union1d(refined, _close_pass_points(solution, errors))
         if refined.size == solution.mesh.size:
             return solution
         if remaining == 0:

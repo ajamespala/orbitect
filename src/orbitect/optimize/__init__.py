@@ -22,7 +22,12 @@ from orbitect.optimize.collocation import (
 from orbitect.optimize.departure import Aim, DepartureMap, map_departures
 from orbitect.optimize.guess import GuessError, burn_coast_guess, coast_guess
 from orbitect.optimize.indirect import IndirectError, solve_indirect
-from orbitect.optimize.multishoot import ShootingSolution, shooting_mesh, solve_shooting
+from orbitect.optimize.multishoot import (
+    ShootingSolution,
+    polish_by_shooting,
+    shooting_mesh,
+    solve_shooting,
+)
 from orbitect.optimize.phases import (
     Link,
     PhasedSolution,
@@ -81,6 +86,7 @@ __all__ = [
     "global_search",
     "map_departures",
     "outside_sphere",
+    "polish_by_shooting",
     "scan_burns",
     "shooting_mesh",
     "solve",
