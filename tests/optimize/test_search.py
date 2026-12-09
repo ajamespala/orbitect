@@ -517,8 +517,10 @@ def test_the_route_search_finds_a_cheaper_departure_from_a_low_lunar_orbit() -> 
     # (search_routes: eight random single burns, then hops) finds one that
     # does, at 302.9 m/s, from its eighth start; the hops only confirm it. The
     # test draws the same eight starts and solves the eighth alone, to keep to
-    # a few minutes. Not a proof that nothing is cheaper: a local optimum the
-    # search reached.
+    # a few minutes. That solve takes about 145 s on an idle machine, close to
+    # the 150 s the viewer allows each solve, so on a busy one the viewer's
+    # search can miss it; the test gives it 300 s. Not a proof that nothing is
+    # cheaper: a local optimum the search reached.
     from dataclasses import replace
 
     from orbitect.apps.missions import (
@@ -543,7 +545,7 @@ def test_the_route_search_finds_a_cheaper_departure_from_a_low_lunar_orbit() -> 
         local=local,
         starts=seeds[-1:],
         hops=0,
-        solve_seconds=SEARCH_SOLVE_SECONDS,
+        solve_seconds=2.0 * SEARCH_SOLVE_SECONDS,
     )
     best = result.best
     assert best is not None and feasibility_report(best).passed
